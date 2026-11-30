@@ -55,7 +55,7 @@ function fail(response, status, message) {
 async function proxy(request, response, url) {
   const path = url.pathname.slice(4);
   const timelineMessage = /^\/admin\/timeline\/messages\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(path);
-  const serviceConfig = /^\/admin\/services\/(gemini|resend|serper|parallel|everyinfra|cloudflare_r2|aliyun_fc)$/.test(path);
+  const serviceConfig = /^\/admin\/services\/(gemini|resend|serper|parallel|everyinfra|aliyun_fc)$/.test(path);
   const modelProvider = /^\/admin\/model-providers\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(path);
   const methods =
     apiMethods.get(path) ||

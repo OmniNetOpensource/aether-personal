@@ -249,9 +249,9 @@ In-App Browser 验证默认值、修改与保存，以及刷新和服务重启�
 
 本地已用真实配置验证：OpenRouter 返回账户剩余（验收时约 $0.67／已购 $40）、Serper 返回 1,089 次、EveryInfra 返回 $9.02 并附近 24 小时消费、ikun 返回 Key 不限额、Resend 未配置、Parallel 无法查询，六种状态与页面展示一致；未登录访问返回 401。Go build、vet 与管理端语法检查通过，未新增测试文件。尚未提交或推送；正式部署仍在运行旧后端与旧看板代理，重启后才生效。
 
-### Cloudflare R2 附件存储
+### Cloudflare R2 附件存储（2026-11-30 移出管理看板）
 
-在配置页填写 Account ID、Bucket、Access Key ID 与 Secret Access Key。后端加密保存整组配置，只回显 Account ID、Bucket 与密钥末四位。用量和账单在 Cloudflare 查看。
+2026-11-30，用户确认 Cloudflare R2 属于部署级基础设施而非业务 API Key，从管理看板「服务凭证」中移除（迁移 `00075_remove_cloudflare_r2_service.sql` 清理 `service_settings` 中的 `cloudflare_r2` 并收紧 `CHECK` 约束），改为通过部署环境变量 `R2_ACCOUNT_ID`、`R2_BUCKET`、`R2_ACCESS_KEY_ID`、`R2_ACCESS_KEY_SECRET` 配置并在后端启动时初始化复用客户端。用量和账单仍在 Cloudflare 控制台查看。
 
 ## 看板改用 TanStack Start（2026-11-03）
 

@@ -216,5 +216,5 @@ make prod-backup
    rclone check "oldoss:$bucket" "newr2:$bucket" --one-way --download
    ```
 
-5. 切换期间暂停旧应用的附件写入，并等已签发的 PUT 链接过期（10 分钟）。再执行一次复制与核对以覆盖新增对象，确认成功后发布新版本，在管理看板保存 R2 凭证、Account ID 和 Bucket。
+5. 切换期间暂停旧应用的附件写入，并等已签发的 PUT 链接过期（10 分钟）。再执行一次复制与核对以覆盖新增对象，将 `R2_ACCOUNT_ID`、`R2_BUCKET`、`R2_ACCESS_KEY_ID`、`R2_ACCESS_KEY_SECRET` 写入生产 `.env` 后发布新版本。
 6. 恢复写入，打开一张历史图片、下载一个旧文件，再从聊天页面新上传一个附件并刷新预览。切换验收完成前保留旧 Bucket。

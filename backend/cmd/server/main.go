@@ -78,8 +78,8 @@ func main() {
 		slog.Error("initialize service encryption failed")
 		os.Exit(1)
 	}
-	// 上传、工具和模型请求通过 Redis 跨实例共享图片缓存；过期由 Redis TTL 自动回收，无需后台清理协程。
-	imageStore := images.NewStore(serviceSettings, redisClient, appConfig.ImageCacheMaxBytes, appConfig.ImageCacheTTL)
+	// 上传、工具和模型请求通过 Redis 跨实例共享图片缓存；R2 凭证与存储桶来自部署环境变量，过期由 Redis TTL 自动回收。
+	imageStore := images.NewStore(appConfig.R2, redisClient, appConfig.ImageCacheMaxBytes, appConfig.ImageCacheTTL)
 	manager := agent.NewManager(databasePool, redisClient, appConfig, serviceSettings, imageStore)
 	managerDone := make(chan error, 1)
 	go func() {

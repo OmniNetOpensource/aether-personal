@@ -1,4 +1,4 @@
-// 本文件封装聊天图片的 R2 存储与预签名直传：浏览器按预签名 PUT 直传私有 R2，发消息校验与模型请求共享 Redis 图片缓存并校验真实魔数。
+// 本文件封装聊天图片的 R2 存储与预签名直传：启动时按部署环境变量初始化单一 S3 客户端，浏览器按预签名 PUT 直传私有 R2，发消息校验与模型请求共享 Redis 图片缓存并校验真实魔数。
 
 package images
 
@@ -12,16 +12,48 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
+
+// ErrNotConfigured 表示服务端部署环境尚未配置 Cloudflare R2 凭证与存储桶。
+var ErrNotConfigured = errors.New("cloudflare_r2: service is not configured")
+
+var (
+	r2AccessKeyIDPattern     = regexp.MustCompile(`^[a-zA-Z0-9]{8,128}$`)
+	r2AccessKeySecretPattern = regexp.MustCompile(`^[a-zA-Z0-9+/=_-]{8,256}$`)
+	r2BucketPattern          = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
+	r2AccountIDPattern       = regexp.MustCompile(`^[a-f0-9]{32}$`)
+)
+
+// R2Config 保存从部署环境变量读取的 Cloudflare R2 访问凭证与目标存储桶。
+type R2Config struct {
+	AccessKeyID     string
+	AccessKeySecret string
+	Bucket          string
+	AccountID       string
+}
+
+// ValidateR2Config 校验部署环境中的 R2 配置：全部留空表示未启用，部分填写或格式不合法时在启动期报错。
+func ValidateR2Config(cfg R2Config) (bool, error) {
+	if cfg.AccessKeyID == "" && cfg.AccessKeySecret == "" && cfg.Bucket == "" && cfg.AccountID == "" {
+		return false, nil
+	}
+	if !r2AccessKeyIDPattern.MatchString(cfg.AccessKeyID) ||
+		!r2AccessKeySecretPattern.MatchString(cfg.AccessKeySecret) ||
+		!r2BucketPattern.MatchString(cfg.Bucket) ||
+		!r2AccountIDPattern.MatchString(cfg.AccountID) {
+		return false, errors.New("invalid R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID or R2_ACCESS_KEY_SECRET")
+	}
+	return true, nil
+}
 
 const MaxImageBytes = 4 << 20
 const MaxMessageImageBytes = 8 << 20
@@ -47,27 +79,35 @@ type PresignedUpload struct {
 	Attachment    File              `json:"attachment"`
 }
 
-// Store 跨后端实例通过 Redis 共享图片原始字节缓存；服务凭证仍在每次操作时从看板配置读取。
+// Store 跨后端实例通过 Redis 共享图片原始字节缓存，并复用启动时初始化好的 R2 客户端与存储桶配置。
 type Store struct {
-	services      *services.Store
+	r2Client      *s3.Client
+	r2Bucket      string
 	redisClient   *redis.Client
 	cacheMaxBytes int64
 	cacheTTL      time.Duration
 }
 
-// client 将服务配置转换成官方 SDK 客户端；仅使用看板凭证与固定的 R2 HTTPS 端点。
-func (s *Store) client(ctx context.Context) (*s3.Client, services.R2Settings, error) {
-	settings, err := s.services.LoadR2(ctx)
-	if err != nil {
-		return nil, settings, err
+// newR2Client 将部署配置的 R2 凭证转换成单一可复用的官方 S3 客户端，仅使用固定的 R2 HTTPS 端点。
+func newR2Client(cfg R2Config) *s3.Client {
+	if configured, err := ValidateR2Config(cfg); err != nil || !configured {
+		return nil
 	}
-	cfg := aws.Config{
-		Region: "auto", Credentials: credentials.NewStaticCredentialsProvider(settings.AccessKeyID, settings.AccessKeySecret, ""),
-		BaseEndpoint:               aws.String("https://" + settings.AccountID + ".r2.cloudflarestorage.com"),
+	awsConfig := aws.Config{
+		Region: "auto", Credentials: credentials.NewStaticCredentialsProvider(cfg.AccessKeyID, cfg.AccessKeySecret, ""),
+		BaseEndpoint:               aws.String("https://" + cfg.AccountID + ".r2.cloudflarestorage.com"),
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired, ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
 		HTTPClient: &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
-	return s3.NewFromConfig(cfg, func(o *s3.Options) { o.UsePathStyle = true }), settings, nil
+	return s3.NewFromConfig(awsConfig, func(o *s3.Options) { o.UsePathStyle = true })
+}
+
+// client 返回已初始化的 R2 客户端与存储桶名称；部署未配置 R2 时返回 ErrNotConfigured。
+func (s *Store) client() (*s3.Client, string, error) {
+	if s.r2Client == nil || s.r2Bucket == "" {
+		return nil, "", ErrNotConfigured
+	}
+	return s.r2Client, s.r2Bucket, nil
 }
 
 // ImageExtension 校验并返回受支持视觉图片 MIME 对应的文件扩展名，不信任任意扩展名。
@@ -120,18 +160,18 @@ func (s *Store) PresignImageUpload(ctx context.Context, userID uuid.UUID, name, 
 	if !ok {
 		return PresignedUpload{}, fmt.Errorf("仅支持 PNG、JPEG、GIF 和 WebP 图片")
 	}
-	client, settings, err := s.client(ctx)
+	client, bucket, err := s.client()
 	if err != nil {
 		return PresignedUpload{}, err
 	}
 	cleanName := CleanFileName(name)
 	key := "aether-chat/" + userID.String() + "/" + uuid.NewString() + "." + ext
-	uploadURL, uploadHeaders, err := presignPutObject(ctx, client, settings.Bucket, key, cleanMIME, size)
+	uploadURL, uploadHeaders, err := presignPutObject(ctx, client, bucket, key, cleanMIME, size)
 	if err != nil {
 		return PresignedUpload{}, err
 	}
 	preview, err := s3.NewPresignClient(client).PresignGetObject(ctx, &s3.GetObjectInput{
-		Bucket: aws.String(settings.Bucket),
+		Bucket: aws.String(bucket),
 		Key:    aws.String(key),
 	}, func(o *s3.PresignOptions) { o.Expires = 24 * time.Hour })
 	if err != nil {
@@ -143,7 +183,7 @@ func (s *Store) PresignImageUpload(ctx context.Context, userID uuid.UUID, name, 
 		Attachment: File{
 			Name:       cleanName,
 			URL:        preview.URL,
-			StorageURL: "oss://" + settings.Bucket + "/" + key,
+			StorageURL: "oss://" + bucket + "/" + key,
 			Size:       size,
 			MIMEType:   cleanMIME,
 		},
@@ -169,17 +209,17 @@ func (s *Store) Put(ctx context.Context, userID uuid.UUID, name string, data []b
 	if err != nil {
 		return Image{}, err
 	}
-	client, settings, err := s.client(ctx)
+	client, bucket, err := s.client()
 	if err != nil {
 		return Image{}, err
 	}
 	ext := map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}[mime]
 	key := "aether-chat/" + userID.String() + "/" + uuid.NewString() + "." + ext
-	_, err = client.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(settings.Bucket), Key: aws.String(key), Body: bytes.NewReader(data), ContentType: aws.String(mime), CacheControl: aws.String("private, max-age=86400"), IfNoneMatch: aws.String("*")})
+	_, err = client.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String(key), Body: bytes.NewReader(data), ContentType: aws.String(mime), CacheControl: aws.String("private, max-age=86400"), IfNoneMatch: aws.String("*")})
 	if err != nil {
 		return Image{}, fmt.Errorf("R2 图片上传失败")
 	}
-	image := Image{Name: name, StorageURL: "oss://" + settings.Bucket + "/" + key, Size: len(data), MIMEType: mime}
+	image := Image{Name: name, StorageURL: "oss://" + bucket + "/" + key, Size: len(data), MIMEType: mime}
 	// 上传成功后直接写入共享 Redis 缓存，无论下一跳落在哪个后端实例都不必从 R2 重新下载。
 	if err := s.writeCachedImage(ctx, image.StorageURL, data); err != nil {
 		return Image{}, err
@@ -209,15 +249,15 @@ func objectKey(reference, bucket string) (string, error) {
 
 // Preview 生成一天有效的私有对象链接；每次历史读取重新签名，签名不作为持久引用保存。
 func (s *Store) Preview(ctx context.Context, reference string) (string, error) {
-	client, settings, err := s.client(ctx)
+	client, bucket, err := s.client()
 	if err != nil {
 		return "", err
 	}
-	key, err := objectKey(reference, settings.Bucket)
+	key, err := objectKey(reference, bucket)
 	if err != nil {
 		return "", err
 	}
-	result, err := s3.NewPresignClient(client).PresignGetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(settings.Bucket), Key: aws.String(key)}, func(o *s3.PresignOptions) { o.Expires = 24 * time.Hour })
+	result, err := s3.NewPresignClient(client).PresignGetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)}, func(o *s3.PresignOptions) { o.Expires = 24 * time.Hour })
 	if err != nil {
 		return "", fmt.Errorf("R2 图片链接生成失败")
 	}
@@ -226,11 +266,11 @@ func (s *Store) Preview(ctx context.Context, reference string) (string, error) {
 
 // loadImageBytes 按 oss:// 引用优先读取共享 Redis 缓存，未命中时从 R2 下载、校验真实魔数与大小并回填缓存。
 func (s *Store) loadImageBytes(ctx context.Context, reference string) ([]byte, string, error) {
-	client, settings, err := s.client(ctx)
+	client, bucket, err := s.client()
 	if err != nil {
 		return nil, "", err
 	}
-	key, err := objectKey(reference, settings.Bucket)
+	key, err := objectKey(reference, bucket)
 	if err != nil {
 		return nil, "", err
 	}
@@ -245,7 +285,7 @@ func (s *Store) loadImageBytes(ctx context.Context, reference string) ([]byte, s
 		}
 		return data, mime, nil
 	}
-	result, err := client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(settings.Bucket), Key: aws.String(key)})
+	result, err := client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
 	if err != nil {
 		return nil, "", fmt.Errorf("R2 图片读取失败（获取 %s）: %w", reference, err)
 	}

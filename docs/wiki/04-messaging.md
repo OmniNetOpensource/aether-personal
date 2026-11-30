@@ -123,7 +123,7 @@ sequenceDiagram
 
 聊天附件通过 `POST /uploads/presign` 获取 10 分钟有效的 R2 PUT 地址和 24 小时预览或下载地址。签名绑定大小、媒体类型、缓存策略与 `If-None-Match: *`。浏览器自动填写 Content-Length。图片提交时校验真实字节并写入共享 Redis 缓存，工作区文件通过 HeadObject 核对大小。模型请求前由后端读取图片并转换为 base64。
 
-对象存储采用私有 Cloudflare R2。沿用原 Bucket 名、对象键与 `oss://` 引用，使历史消息与缓存无需重写。凭证与 Account ID、Bucket 一起加密保存在服务配置中。切换步骤见[部署说明](09-deployment.md#聊天附件迁移到-cloudflare-r2)。
+对象存储采用私有 Cloudflare R2。沿用原 Bucket 名、对象键与 `oss://` 引用，使历史消息与缓存无需重写。2026-11-30 起，R2 的 Account ID、Bucket 与 S3 凭证统一改由部署环境变量（`R2_ACCOUNT_ID`、`R2_BUCKET`、`R2_ACCESS_KEY_ID`、`R2_ACCESS_KEY_SECRET`）提供并在后端启动时构造单一复用客户端，不再放入管理看板；上下文 `compact` 摘要成功提交后，后端立即按被压缩消息中的 `oss://` 图片引用清理其在 Redis 中的共享图片缓存并同步扣减索引容量，不影响其他用户或未压缩的新消息。切换步骤见[部署说明](09-deployment.md#聊天附件迁移到-cloudflare-r2)。
 
 新增迁移 `00022` 修复多段内容搜索文本提取时的 SQL 运算顺序问题，`00023` 将 `aliyun_oss` 纳入服务目录。两项均在隔离数据库中验证执行、回滚、再执行。 已实际验证文字与引用混排、删除与撤销、上传失败保留草稿、Enter 换行与 Ctrl+Enter 发送。OSS 图片实际上传后，消息中为对象引用，模型调用存档中为 base64，OpenRouter 与 ikun Gemini 均正确识别了用于验收的红色正方形与蓝色圆形。粘贴图片、纯图片发送和刷新后恢复也已通过实际验收；未登录上传、不支持的格式、超大图片和跨用户图片引用均被入口拒绝。
 

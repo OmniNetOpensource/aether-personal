@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -52,10 +51,11 @@ redis.call("SET", KEYS[3], totalBytes + newSize)
 return evicted
 `
 
-// NewStore 创建共享 Redis 图片缓存的图片与文件存储；键到期由 Redis 自动释放，无需本地目录与后台清理协程。
-func NewStore(serviceSettings *services.Store, redisClient *redis.Client, maxBytes int64, ttl time.Duration) *Store {
+// NewStore 创建共享 Redis 图片缓存的图片与文件存储：启动时按部署环境变量构造单一 R2 客户端，键到期由 Redis 自动释放。
+func NewStore(r2 R2Config, redisClient *redis.Client, maxBytes int64, ttl time.Duration) *Store {
 	return &Store{
-		services:      serviceSettings,
+		r2Client:      newR2Client(r2),
+		r2Bucket:      r2.Bucket,
 		redisClient:   redisClient,
 		cacheMaxBytes: maxBytes,
 		cacheTTL:      ttl,
@@ -109,3 +109,4 @@ func (s *Store) writeCachedImage(ctx context.Context, reference string, data []b
 	}
 	return nil
 }
+

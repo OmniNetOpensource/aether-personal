@@ -18,6 +18,7 @@ import (
 
 type Config struct {
 	Sandbox              sandbox.Config
+	R2                   images.R2Config
 	AdminPasswordSalt    []byte
 	AdminPasswordKey     []byte
 	ServiceEncryptionKey []byte
@@ -94,6 +95,17 @@ func Load() (Config, error) {
 		imageCacheTTL = parsed
 	}
 
+	// Cloudflare R2 作为部署级私有附件存储由环境变量提供；全部留空时允许启动，调用附件接口再报未配置。
+	r2Config := images.R2Config{
+		AccountID:       strings.TrimSpace(os.Getenv("R2_ACCOUNT_ID")),
+		Bucket:          strings.TrimSpace(os.Getenv("R2_BUCKET")),
+		AccessKeyID:     strings.TrimSpace(os.Getenv("R2_ACCESS_KEY_ID")),
+		AccessKeySecret: strings.TrimSpace(os.Getenv("R2_ACCESS_KEY_SECRET")),
+	}
+	if _, err := images.ValidateR2Config(r2Config); err != nil {
+		return Config{}, err
+	}
+
 	// 沙箱可暂不配置；一旦调用工具，运行时检查地域、模板和 VPC 是否完整。
 	sandboxTimeout := 10 * time.Minute
 	if value := os.Getenv("SANDBOX_TIMEOUT"); value != "" {
@@ -155,6 +167,7 @@ func Load() (Config, error) {
 
 	return Config{
 		Sandbox:              sandboxConfig,
+		R2:                   r2Config,
 		AppEnv:               appEnv,
 		AdminPasswordSalt:    adminPasswordSalt,
 		AdminPasswordKey:     adminPasswordKey,

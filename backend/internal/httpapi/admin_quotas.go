@@ -89,8 +89,6 @@ func (s *server) fetchServiceQuota(ctx context.Context, definition services.Defi
 		return s.serperQuota(ctx, quota, credentials.APIKey)
 	case services.EveryInfra:
 		return s.everyInfraQuota(ctx, quota, credentials.APIKey)
-	case services.CloudflareR2:
-		quota.Status, quota.Detail = "unsupported", "请在 Cloudflare 控制台查看 R2 用量与账单"
 	case services.AliyunFC:
 		quota.Status, quota.Detail = "unsupported", "FC 沙箱与 AgenticFS 按实际用量计费，请在阿里云费用中心查看账单"
 	}

@@ -34,6 +34,10 @@ x-api: &api-service
     SANDBOX_TIMEOUT: ${SANDBOX_TIMEOUT:-10m}
     IMAGE_CACHE_MAX_BYTES: ${IMAGE_CACHE_MAX_BYTES:-134217728}
     IMAGE_CACHE_TTL: ${IMAGE_CACHE_TTL:-24h}
+    R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+    R2_BUCKET: ${R2_BUCKET:-}
+    R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+    R2_ACCESS_KEY_SECRET: ${R2_ACCESS_KEY_SECRET:-}
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }

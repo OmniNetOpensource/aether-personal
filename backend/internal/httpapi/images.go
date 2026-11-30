@@ -1,4 +1,4 @@
-// 本文件提供已登录用户的附件预签名直传入口：签发私有 OSS 预签名 PUT 地址、为历史消息签发预览或下载链接，并在入库前校验附件真实大小与图片魔数。
+// 本文件提供已登录用户的附件预签名直传入口：签发私有 R2 预签名 PUT 地址、为历史消息签发预览或下载链接，并在入库前校验附件真实大小与图片魔数。
 
 package httpapi
 
@@ -12,7 +12,6 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 )
@@ -81,8 +80,8 @@ func (s *server) presignUpload(w http.ResponseWriter, r *http.Request, userID uu
 	}
 
 	if err != nil {
-		if errors.Is(err, services.ErrNotConfigured) {
-			http.Error(w, "请先在管理看板配置Cloudflare R2", http.StatusServiceUnavailable)
+		if errors.Is(err, images.ErrNotConfigured) {
+			http.Error(w, "服务端尚未配置 Cloudflare R2", http.StatusServiceUnavailable)
 			return
 		}
 		slog.Error("presign upload failed", "user_id", userID, "kind", input.Kind, "error", err)

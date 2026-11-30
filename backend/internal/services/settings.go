@@ -29,7 +29,6 @@ const (
 	Serper            = "serper"
 	Parallel          = "parallel"
 	EveryInfra        = "everyinfra"
-	CloudflareR2      = "cloudflare_r2"
 	AliyunFC          = "aliyun_fc"
 )
 
@@ -46,7 +45,6 @@ var Definitions = []Definition{
 	{Serper, "Serper"},
 	{Parallel, "Parallel"},
 	{EveryInfra, "EveryInfra"},
-	{CloudflareR2, "Cloudflare R2"},
 	{AliyunFC, "阿里云 FC 沙箱"},
 }
 
@@ -69,7 +67,6 @@ type Settings struct {
 
 // Info 是管理接口唯一返回的服务状态，不含完整 Key 或密文，也不声称供应商已验证通过。
 type Info struct {
-	R2        *R2Info    `json:"r2,omitempty"`
 	ID        string     `json:"id"`
 	Name      string     `json:"name"`
 	Status    string     `json:"status"`
@@ -158,13 +155,6 @@ func (s *Store) List(ctx context.Context) ([]Info, error) {
 			info.BaseURL, info.EmailFrom, info.UpdatedAt = row.BaseUrl, row.EmailFrom, &row.UpdatedAt
 			if row.ApiKeyCiphertext != nil {
 				info.Status, info.KeySuffix = "saved", row.KeySuffix
-				if row.Service == CloudflareR2 {
-					if decoded, err := s.cipher.Open(nil, nil, row.ApiKeyCiphertext, []byte(row.Service)); err == nil {
-						if config, err := parseR2Settings(string(decoded)); err == nil {
-							info.R2 = &R2Info{Bucket: config.Bucket, AccountID: config.AccountID}
-						}
-					}
-				}
 				if _, err := s.cipher.Open(nil, nil, row.ApiKeyCiphertext, []byte(row.Service)); err != nil {
 					info.Status = "unreadable"
 				}
@@ -189,17 +179,8 @@ func (s *Store) Update(ctx context.Context, service string, key, baseURL, emailF
 			if err := validateAPIKey(*key); err != nil {
 				return err
 			}
-			if service == CloudflareR2 {
-				if _, err := parseR2Settings(*key); err != nil {
-					return err
-				}
-			}
 			settings.ApiKeyCiphertext = s.cipher.Seal(nil, nil, []byte(*key), []byte(service))
 			settings.KeySuffix = keySuffix(*key)
-			if service == CloudflareR2 {
-				config, _ := parseR2Settings(*key)
-				settings.KeySuffix = keySuffix(config.AccessKeySecret)
-			}
 		}
 	}
 	if baseURL != nil {
@@ -259,7 +240,7 @@ func validate(service string, configured bool, baseURL, emailFrom string) error 
 				return fmt.Errorf("%w: invalid sender address", ErrInvalid)
 			}
 		}
-	case Gemini, Serper, Parallel, EveryInfra, CloudflareR2, AliyunFC:
+	case Gemini, Serper, Parallel, EveryInfra, AliyunFC:
 		if baseURL != "" || emailFrom != "" {
 			return fmt.Errorf("%w: unsupported service fields", ErrInvalid)
 		}
