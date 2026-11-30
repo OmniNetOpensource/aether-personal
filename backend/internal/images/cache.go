@@ -1,11 +1,14 @@
-// 本文件管理跨实例共享的 Redis 图片缓存：直接以 oss:// 引用为键保存原始字节，按绝对 TTL 过期并在图片键空间内按最近访问时间淘汰。
+// 本文件管理跨实例共享的 Redis 图片缓存：直接以 oss:// 引用为键保存原始字节，按绝对 TTL 过期、按最近访问时间淘汰，并在上下文压缩后主动清理已摘要图片的缓存。
 
 package images
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -49,6 +52,25 @@ redis.call("HSET", KEYS[2], ARGV[1], newSize)
 redis.call("ZADD", KEYS[1], nowMilli, ARGV[1])
 redis.call("SET", KEYS[3], totalBytes + newSize)
 return evicted
+`
+
+// evictCachedImagesLua 在同一哈希槽内原子移除指定 oss:// 键的淘汰索引并扣减已占用字节数，保持容量统计准确。
+const evictCachedImagesLua = `
+local totalBytes = tonumber(redis.call("GET", KEYS[3]) or "0")
+for i = 1, #ARGV do
+	local key = ARGV[i]
+	local oldSize = tonumber(redis.call("HGET", KEYS[2], key) or "0")
+	if oldSize > 0 then
+		redis.call("HDEL", KEYS[2], key)
+		redis.call("ZREM", KEYS[1], key)
+		totalBytes = totalBytes - oldSize
+	end
+end
+if totalBytes < 0 then
+	totalBytes = 0
+end
+redis.call("SET", KEYS[3], totalBytes)
+return totalBytes
 `
 
 // NewStore 创建共享 Redis 图片缓存的图片与文件存储：启动时按部署环境变量构造单一 R2 客户端，键到期由 Redis 自动释放。
@@ -110,3 +132,65 @@ func (s *Store) writeCachedImage(ctx context.Context, reference string, data []b
 	return nil
 }
 
+// ExtractImageReferences 从一批模型消息中提取去重后的 oss:// 图片引用，保持首次出现顺序，供上下文压缩后按消息范围精准清理缓存。
+func ExtractImageReferences(messages []json.RawMessage) []string {
+	var refs []string
+	seen := map[string]struct{}{}
+	for _, raw := range messages {
+		if !bytes.Contains(raw, []byte("oss://")) {
+			continue
+		}
+		var message map[string]json.RawMessage
+		if json.Unmarshal(raw, &message) != nil {
+			continue
+		}
+		var blocks []map[string]json.RawMessage
+		if json.Unmarshal(message["content"], &blocks) != nil {
+			continue
+		}
+		for _, block := range blocks {
+			var kind string
+			_ = json.Unmarshal(block["type"], &kind)
+			if kind != "image_url" {
+				continue
+			}
+			var image struct {
+				URL string `json:"url"`
+			}
+			_ = json.Unmarshal(block["image_url"], &image)
+			if !strings.HasPrefix(image.URL, "oss://") {
+				continue
+			}
+			if _, exists := seen[image.URL]; exists {
+				continue
+			}
+			seen[image.URL] = struct{}{}
+			refs = append(refs, image.URL)
+		}
+	}
+	return refs
+}
+
+// EvictMessages 清除指定一批消息引用的 Redis 图片缓存并同步扣减索引容量，不影响其他用户或尚未压缩的尾部消息。
+func (s *Store) EvictMessages(ctx context.Context, messages []json.RawMessage) error {
+	refs := ExtractImageReferences(messages)
+	if len(refs) == 0 {
+		return nil
+	}
+	args := make([]any, len(refs))
+	for index, ref := range refs {
+		args[index] = ref
+	}
+	if err := s.redisClient.Eval(
+		ctx,
+		evictCachedImagesLua,
+		[]string{imageCacheLRUKey, imageCacheSizesKey, imageCacheBytesKey},
+		args...,
+	).Err(); err != nil {
+		return fmt.Errorf("untrack compacted images: %w", err)
+	}
+	if err := s.redisClient.Del(ctx, refs...).Err(); err != nil {
+		return fmt.Errorf("delete compacted images: %w", err)
+	}
+	return nil
+}
