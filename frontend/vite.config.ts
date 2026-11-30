@@ -36,8 +36,7 @@ export default defineConfig({
       '/oauth/authorize/context': { target: 'http://127.0.0.1:8080' },
       '/oauth/authorize/decision': { target: 'http://127.0.0.1:8080' },
       '/oauth/connections': { target: 'http://127.0.0.1:8080' },
-      '/images': { target: 'http://127.0.0.1:8080' },
-      '/files': { target: 'http://127.0.0.1:8080' },
+      '/uploads/presign': { target: 'http://127.0.0.1:8080' },
     },
   },
   fmt: {

@@ -19,7 +19,7 @@ pnpm install --frozen-lockfile
 pnpm run dev
 ```
 
-打开命令输出的地址，默认是 `localhost:3000`。Vite+ 提供 React 热更新，并将 `/ws`、`/sandbox/desktop`、`/model-settings`、`/memory-files`、`/.well-known`、`/mcp`、`/oauth/*`、`/images` 与 `/files` 代理至本地后端：页面打开即建立 WebSocket，收到后端 `ready` 事件前显示 loading，登录、历史与收发都走这条连接。端口已占用时可使用 `pnpm run dev -- --port 3001`。
+打开命令输出的地址，默认是 `localhost:3000`。Vite+ 提供 React 热更新，并将 `/ws`、`/sandbox/desktop`、`/model-settings`、`/memory-files`、`/.well-known`、`/mcp`、`/oauth/*` 与 `/uploads/presign` 代理至本地后端：页面打开即建立 WebSocket，收到后端 `ready` 事件前显示 loading，登录、历史与收发都走这条连接。端口已占用时可使用 `pnpm run dev -- --port 3001`。
 
 构建、静态检查与格式化：
 

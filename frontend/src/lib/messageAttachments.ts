@@ -1,4 +1,4 @@
-// 本文件用 Effect Schema 定义引用、OSS 图片与工作区文件的通信结构，并用受控并发 Effect 负责附件校验与上传。
+// 本文件用 Effect Schema 定义引用、OSS 图片与工作区文件的通信结构，并用受控并发 Effect 完成附件校验、预签名申请与 OSS 直传。
 
 import { Effect, Schema } from 'effect';
 import { HttpBody } from 'effect/http';
@@ -40,6 +40,13 @@ export const MessageFileSchema = Schema.Struct({
   mime_type: Schema.String,
 });
 export type MessageFile = typeof MessageFileSchema.Type;
+
+// PresignedUploadSchema 描述后端签发的 OSS 直传 PUT 地址、签名请求头与附件展示元数据。
+const PresignedUploadSchema = Schema.Struct({
+  upload_url: Schema.String,
+  upload_headers: Schema.Record(Schema.String, Schema.String),
+  attachment: MessageFileSchema,
+});
 
 // MessagePartSchema 保留文字、引用、图片与工作区文件在消息中的顺序，发送和历史展示共用同一结构。
 export const MessagePartSchema = Schema.Union([
@@ -149,7 +156,7 @@ function planUploads(
   });
 }
 
-// uploadAttachmentsEffect 按并发上限批量上传附件；任一文件失败时 Effect 会自动中断其余在途上传。
+// uploadAttachmentsEffect 按并发上限先向后端申请预签名 PUT 链接，再由浏览器直接上传至私有 OSS；任一文件失败会自动中断其余在途上传。
 export function uploadAttachmentsEffect(
   token: string,
   files: readonly File[],
@@ -162,29 +169,41 @@ export function uploadAttachmentsEffect(
 
     return yield* Effect.all(
       files.map((file, index): Effect.Effect<MessagePart, ApiError> => {
-        if (plan[index] === 'image') {
-          return api
-            .requestJson(
-              `/images?name=${encodeURIComponent(file.name)}`,
-              token,
-              MessageImageSchema,
-              {
-                method: 'POST',
-                body: HttpBody.raw(file, { contentType: file.type }),
-                timeout: '60 seconds',
-                fallbackError: '图片上传失败',
-              },
-            )
-            .pipe(Effect.map((image): MessagePart => ({ type: 'image', image })));
-        }
-        return api
-          .requestJson(`/files?name=${encodeURIComponent(file.name)}`, token, MessageFileSchema, {
-            method: 'POST',
-            body: HttpBody.raw(file, { contentType: file.type || 'application/octet-stream' }),
-            timeout: '300 seconds',
-            fallbackError: '文件上传失败',
-          })
-          .pipe(Effect.map((fileMeta): MessagePart => ({ type: 'file', file: fileMeta })));
+        const kind = plan[index];
+        const fallbackError = kind === 'image' ? '图片上传失败' : '文件上传失败';
+        return Effect.gen(function* () {
+          const presigned = yield* api.requestJson(
+            '/uploads/presign',
+            token,
+            PresignedUploadSchema,
+            {
+              method: 'POST',
+              headers: { Accept: 'application/json' },
+              body: HttpBody.jsonUnsafe({
+                kind,
+                name: file.name,
+                size: file.size,
+                mime_type: file.type || 'application/octet-stream',
+              }),
+              fallbackError,
+            },
+          );
+          const contentType =
+            presigned.upload_headers['Content-Type'] ??
+            presigned.upload_headers['content-type'] ??
+            presigned.attachment.mime_type;
+          // 直传目标为阿里云 OSS 预签名地址，使用无站内 Bearer 头的公开请求，原样携带后端签名的请求头。
+          yield* api.requestPublicVoid(presigned.upload_url, {
+            method: 'PUT',
+            headers: presigned.upload_headers,
+            body: HttpBody.raw(file, { contentType }),
+            timeout: kind === 'image' ? '60 seconds' : '300 seconds',
+            fallbackError,
+          });
+          return kind === 'image'
+            ? { type: 'image', image: presigned.attachment }
+            : { type: 'file', file: presigned.attachment };
+        });
       }),
       { concurrency: uploadConcurrency },
     );

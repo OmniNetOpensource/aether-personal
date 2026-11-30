@@ -260,3 +260,5 @@ Actions 发布不再根据 GitHub 工件副本轮换主机旧备份，因此发�
 维护者账号已开通 OSS 按量付费服务，专用 Bucket 为 `aether-personal-images-20261102`，地域 `cn-hangzhou`，标准存储、本地冗余、私有访问，阻止公共访问已开启，使用 OSS 托管 AES256 加密。阿里云的服务开通订单金额为零，后续存储、请求和流量按实际使用计费。
 
 专用 RAM 用户 `aether-personal-images` 不开放控制台登录，只绑定 `AetherPersonalImageObjects` 自定义策略。策略仅允许此 Bucket 的 `aether-chat/*` 对象的 GetObject 与 PutObject，原文保存在 `infra/oss/ram-policy.json`。凭证已加密导入本地项目服务配置，临时明文导出文件已删除。本次未更新生产配置或执行部署。
+
+2026-11-28 浏览器端附件上传改为 Presigned PUT 直传 OSS 后，Bucket 仍保持私有与阻止公共访问、RAM 策略不变，但需在阿里云 OSS 控制台为该 Bucket 配置 CORS 规则（允许生产与本地开发 Origin 发起 `PUT`，允许请求头 `content-type`、`cache-control`、`x-oss-forbid-overwrite`），参考配置见 `infra/oss/cors.json`。

@@ -113,8 +113,7 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("GET /ws", s.chatWebSocket)
 	mux.HandleFunc("GET /shares/{token}", s.getPublicShare)
 	mux.HandleFunc("GET /sandbox/desktop", s.sandboxDesktop)
-	mux.HandleFunc("POST /images", s.uploadImage)
-	mux.HandleFunc("POST /files", s.uploadFile)
+	mux.HandleFunc("POST /uploads/presign", s.requireChatUser(s.presignUpload))
 	if appConfig.FrontendDir != "" {
 		mux.HandleFunc("GET /memories", s.serveFrontendShell)
 		mux.HandleFunc("GET /oauth/authorize", s.serveFrontendShell)

@@ -1,4 +1,4 @@
-// 本文件管理聊天工作区文件的 OSS 流式读写与下载签名：文件保存在用户专属子目录，下载链接按原文件名返回。
+// 本文件管理聊天工作区文件的 OSS 预签名直传、服务端流式读写与下载签名：文件保存在用户专属子目录，下载链接按原文件名返回。
 
 package images
 
@@ -77,6 +77,47 @@ func (c *countingReader) Read(buffer []byte) (int, error) {
 	readBytes, err := c.reader.Read(buffer)
 	c.bytes += int64(readBytes)
 	return readBytes, err
+}
+
+// PresignFileUpload 为已登录用户签发工作区文件直传 OSS 的预签名 PUT 地址，同时本地签发带原文件名的 24 小时下载链接。
+func (s *Store) PresignFileUpload(ctx context.Context, userID uuid.UUID, name, mimeType string, size int64) (PresignedUpload, error) {
+	if size <= 0 {
+		return PresignedUpload{}, fmt.Errorf("文件不能为空")
+	}
+	if size > MaxFileBytes {
+		return PresignedUpload{}, fmt.Errorf("单个文件不能超过 50 MB")
+	}
+	client, settings, err := s.client(ctx, "content-length", "cache-control")
+	if err != nil {
+		return PresignedUpload{}, err
+	}
+	cleanName := CleanFileName(name)
+	cleanMIME := cleanMIMEType(mimeType)
+	key := "aether-chat/" + userID.String() + "/files/" + uuid.NewString()
+	uploadURL, uploadHeaders, err := presignPutObject(ctx, client, settings.Bucket, key, cleanMIME, size)
+	if err != nil {
+		return PresignedUpload{}, err
+	}
+	disposition := "attachment; filename*=UTF-8''" + url.PathEscape(cleanName)
+	download, err := client.Presign(ctx, &oss.GetObjectRequest{
+		Bucket:                     oss.Ptr(settings.Bucket),
+		Key:                        oss.Ptr(key),
+		ResponseContentDisposition: oss.Ptr(disposition),
+	}, oss.PresignExpires(24*time.Hour))
+	if err != nil {
+		return PresignedUpload{}, fmt.Errorf("OSS 文件下载链接生成失败")
+	}
+	return PresignedUpload{
+		UploadURL:     uploadURL,
+		UploadHeaders: uploadHeaders,
+		Attachment: File{
+			Name:       cleanName,
+			URL:        download.URL,
+			StorageURL: "oss://" + settings.Bucket + "/" + key,
+			Size:       size,
+			MIMEType:   cleanMIME,
+		},
+	}, nil
 }
 
 // PutFile 将流式读取的文件写入当前用户专属的 files 子目录：先读入首个字节确认非空，再通过调用方传入的限长流写入 OSS，无需 oss:DeleteObject 权限。

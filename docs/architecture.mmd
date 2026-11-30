@@ -5,7 +5,7 @@ flowchart TD
     end
 
     subgraph L2["第二层：Go 后端（对等无状态多容器：api-1 · api-2）"]
-        API["API：HTTP 认证与消息读写 · 聊天 WS 推送 · 图片/文件上传 · 只读桌面流 · 管理接口"]
+        API["API：HTTP 认证与消息读写 · 聊天 WS 推送 · 附件直传预签名 · 只读桌面流 · 管理接口"]
         MESSAGES["消息服务：保存消息 · 聊天变更推送 · 页面历史搜索"]
         IMAGES["存储与缓存：私有 OSS 读写签名 · Redis 共享图片缓存"]
         MANAGER["Manager：对等实例双队列调度<br/>Main 与 Subagent 独立槽位池 · 租约续期 · 思考打断与子代理取消 · 5 秒补偿"]
@@ -35,7 +35,7 @@ flowchart TD
         SUB <-->|"并行调研调用 / 结果"| WEB_TOOLS
         MAIN <-->|"有序串行调用 / 结果"| PC_TOOLS
         API <-->|"用户输入 / 历史搜索 / 对外消息与事件"| MESSAGES
-        API <-->|"POST /images · POST /files"| IMAGES
+        API <-->|"POST /uploads/presign"| IMAGES
         IMAGES <-->|"oss:// 键读写与容量淘汰"| REDIS
         MESSAGES <-->|"保存与读取消息"| DB
         MESSAGES <-->|"发布与订阅 chat:notify"| REDIS
@@ -68,9 +68,10 @@ flowchart TD
     ADMIN["管理看板：admin/ · Main/Subagent 运行过程时间线、全局运行参数与凭证<br/>同一仓库 / 独立部署 / 多上游自动故障切换"]
     ADMIN <-->|"独立密码登录 / Main 与 Subagent 轨迹与配置"| API
     CLIENT <-->|"Caddy 轮询与健康检查 / HTTP 认证、历史与发消息 · WS 实时推送"| API
+    CLIENT <-->|"Presigned PUT 直传 · 24h 签名预览与下载"| OSS
     DESKTOP_UI <-->|"WebSocket 首帧认证 / 只读 RFB 转发"| API
     API <-->|"被动观察桌面流（不唤醒实例）"| SANDBOX
-    IMAGES <-->|"流式读写与临时签名"| OSS
+    IMAGES <-->|"服务端读写与临时签名"| OSS
     MAIN <-->|"Main 推理与独立上下文压缩"| MODEL
     SUB <-->|"Subagent 推理（默认跟随 Main，看板可独立配置）"| MODEL
     WEB_TOOLS <-->|"联网搜索与网页读取"| EXTERNAL

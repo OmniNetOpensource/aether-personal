@@ -14,7 +14,7 @@
 
 > 我想定义一下后端会传来的事件类型们，然后在一个文件里专门中转这些事件
 
-2026-11-27，用户确认将聊天通信协议对齐为「**HTTP 负责全部请求-响应（认证、首屏与历史翻页、历史搜索/上下文、发消息、图片与文件上传），WebSocket 仅作为已登录用户的单向实时推送通道**」（取代 2026-10-28 的全量 WebSocket RPC 方案）。选择理由是：消除前后端手搓 `request_id`/`Deferred` RPC 层与单连接命令串行队头阻塞、让弱网或滚动发布期间发消息与搜索不再受 WS 断连阻断、避免未登录用户占用长连接，并与已有的 `/images`、`/files`、`/model-settings`、`/memory-files` 等 HTTP 接口统一鉴权与可观测性模型。
+2026-11-27，用户确认将聊天通信协议对齐为「**HTTP 负责全部请求-响应（认证、首屏与历史翻页、历史搜索/上下文、发消息、图片与文件直传预签名），WebSocket 仅作为已登录用户的单向实时推送通道**」（取代 2026-10-28 的全量 WebSocket RPC 方案）。选择理由是：消除前后端手搓 `request_id`/`Deferred` RPC 层与单连接命令串行队头阻塞、让弱网或滚动发布期间发消息与搜索不再受 WS 断连阻断、避免未登录用户占用长连接，并与已有的 `/uploads/presign`、`/model-settings`、`/memory-files` 等 HTTP 接口统一鉴权与可观测性模型。
 
 服务器实时推送事件仍先集中定义、再由一个文件统一中转：后端推送事件结构只定义在 `backend/internal/httpapi/events.go`（仅保留 `ready` 与 `messages`）并经 `eventRelay` 写出；前端在 `frontend/src/lib/serverEvents.ts` 定义对应的校验结构，`frontend/src/lib/ServerEventRelay.ts` 是前端唯一接触聊天 WebSocket 的文件，负责首帧 `hello` 鉴权与下行事件解码。
 
@@ -121,7 +121,7 @@ sequenceDiagram
 
 消息的 `parts` 有四种类型：`text` 保存正文，`quote` 保存引用快照与位置，`image` 保存文件名、OSS 对象引用、字节大小和 MIME 类型，`file`（2026-11-11 新增，面向已绑定工作区的账号）保存任意格式工作区文件的文件名、OSS 持久引用、字节大小和 MIME 类型。发送、重发、历史展示与模型内容均保留这些项的先后顺序。允许只发引用、只发图片或只发文件。每条最多 20 段引用、8 张视觉图片（单张 `<= 4 MiB`、视觉图片合计 `<= 8 MiB`，支持 PNG、JPEG、GIF 和 WebP）、10 个工作区文件（单个与整条消息全部附件合计均 `<= 50 MiB`）。按需导入工作区（`sandbox_import_file`）与 `sandbox_send_file` 独立气泡详见 [07](07-sandbox.md#聊天--mntworkspace-双向文件流转2026-11-11)。
 
-图片通过 `POST /images?name=...` 上传，工作区文件通过 `POST /files?name=...` 流式上传，均使用当前登录令牌的 Bearer 认证。图片写入私有 OSS Bucket 的 `aether-chat/<user_id>/<UUID>.<扩展名>`；工作区文件流式写入 `aether-chat/<user_id>/files/<UUID>`。2026-11-11 起，视觉图片的旁路缓存由每容器独立磁盘卷改为共享 Redis 缓存：直接以 `oss://` 引用为键保存原始图片字节，默认 24 小时绝对有效期（读取不续期，到期由 Redis 自动回收）并在 `{image:cache}:*` 独立键空间内按 `128 MiB` 容量上限淘汰最久未访问的图片。选择理由是双对等容器架构下一次上传即可跨容器共享命中（避免上传落在 `api-1`、发消息校验或模型组装落在 `api-2` 时重复回源 OSS），同时彻底去掉后端容器的磁盘挂载卷与后台清理协程；使用独立 Lua LRU 索引而非全局 `maxmemory-policy`，是为了确保图片缓存淘汰绝不触碰同一 Redis 实例上的唤醒队列与用户租约。消息只保存 `oss://` 持久引用，不保存临时签名链接。前端图片预览与文件下载链接（含 RFC 5987 原文件名 `Content-Disposition`）由后端本地签名，有效期一天。Bucket 保持私有与阻止公共访问，不需要浏览器跨域写入权限。
+2026-11-28 起，浏览器端的图片与工作区文件上传统一改为 **Presigned PUT 直传私有 OSS**（取代此前经 Cloudflare Worker 与 Go 后端转发的 `POST /images`、`POST /files`）：前端先向 `POST /uploads/presign`（Bearer 鉴权）提交 `{kind, name, size, mime_type}`，后端校验大小上限、图片 MIME 白名单与工作区绑定状态后，纯本地使用 OSS Signature V4 签发 10 分钟有效的一次性 `PutObject` 预签名链接（将 `content-length` 与 `cache-control` 纳入 `x-oss-additional-headers` 锁死精确上传字节数，并签名绑定 `x-oss-forbid-overwrite: true` 防止覆盖），同时附带 24 小时有效的预览或下载 `GetObject` 签名链接；浏览器随后直接 `PUT` 到阿里云 OSS，绕开 Cloudflare Worker 与应用主机带宽。图片对象仍写入 `aether-chat/<user_id>/<UUID>.<扩展名>`，工作区文件仍写入 `aether-chat/<user_id>/files/<UUID>`。2026-11-11 引入的共享 Redis 图片缓存继续沿用（直接以 `oss://` 为键保存原始字节，24 小时绝对 TTL + `{image:cache}:*` 128 MiB 独立键空间 LRU 淘汰）：在用户真正提交 `POST /messages` 时，`Store.Inspect` 若未命中 Redis 缓存，会从 OSS 读取图片字节并调用 `ValidateBytes` 核对真实魔数与大小、顺带回填共享 Redis 缓存并用真实 MIME 覆盖客户端声明（既阻止伪装非图片入库，又让紧随其后的模型请求直接命中缓存，而草稿中删除的未发送图片完全不消耗后端带宽）；工作区文件则在 `POST /messages` 通过 `HeadObject` 核对存在性与精确字节数。消息只保存 `oss://` 持久引用，不保存临时签名链接。Bucket 保持私有与阻止公共访问，并按 `infra/oss/cors.json` 配置仅面向聊天站点与本地开发域名的 `PUT` 跨域规则。
 
 后端在渠道适配前读取 OSS 图片并转为 base64 data URL，OpenRouter 与 ikun Gemini 共用这一步。2026-11-09 起 `read_image` 抓到的图片也写入同一 OSS 前缀，工具回执只保存 `oss://`，发送时走同一次转换，详见 [05](05-main-runtime.md#read_image-已实现)。普通上下文合并与压缩都保留图片段，避免把图片退化成 `[image]` 文本。模型调用日志仍按原有规则记录实际发出的请求，其中可包含图片 base64。OSS 凭证未配置时，文字与引用仍可使用，图片上传明确提示到看板配置。
 

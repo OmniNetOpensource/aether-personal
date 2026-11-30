@@ -1,4 +1,4 @@
-// 本文件封装聊天图片的 OSS 存储：上传后填入共享 Redis 缓存，模型请求优先读缓存并转换为 base64，历史返回临时预览链接。
+// 本文件封装聊天图片的 OSS 存储与预签名直传：浏览器按预签名 PUT 直传私有 OSS，发消息校验与模型请求共享 Redis 图片缓存并校验真实魔数。
 
 package images
 
@@ -25,6 +25,11 @@ import (
 const MaxImageBytes = 4 << 20
 const MaxMessageImageBytes = 8 << 20
 
+const (
+	uploadPresignTTL    = 10 * time.Minute
+	privateCacheControl = "private, max-age=86400"
+)
+
 // Image 的 StorageURL 是持久引用，URL 只用于短期预览，不写入数据库。
 type Image struct {
 	Name       string `json:"name"`
@@ -32,6 +37,13 @@ type Image struct {
 	StorageURL string `json:"storage_url"`
 	Size       int    `json:"size"`
 	MIMEType   string `json:"mime_type"`
+}
+
+// PresignedUpload 保存浏览器直传私有 OSS 所需的预签名 PUT 地址、必填请求头与预签名的附件展示描述。
+type PresignedUpload struct {
+	UploadURL     string            `json:"upload_url"`
+	UploadHeaders map[string]string `json:"upload_headers"`
+	Attachment    File              `json:"attachment"`
 }
 
 // Store 跨后端实例通过 Redis 共享图片原始字节缓存；服务凭证仍在每次操作时从看板配置读取。
@@ -42,14 +54,100 @@ type Store struct {
 	cacheTTL      time.Duration
 }
 
-// client 将服务配置转换成官方 SDK 客户端；连接和读取受调用方超时控制，兜底上限覆盖 50 MB 文件流传输。
-func (s *Store) client(ctx context.Context) (*oss.Client, services.OSSSettings, error) {
+// client 将服务配置转换成官方 SDK 客户端；可选 additionalHeaders 用于在 V4 预签名中锁定额外请求头。
+func (s *Store) client(ctx context.Context, additionalHeaders ...string) (*oss.Client, services.OSSSettings, error) {
 	settings, err := s.services.LoadOSS(ctx)
 	if err != nil {
 		return nil, settings, err
 	}
-	cfg := oss.LoadDefaultConfig().WithRegion(settings.Region).WithCredentialsProvider(credentials.NewStaticCredentialsProvider(settings.AccessKeyID, settings.AccessKeySecret)).WithHttpClient(&http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }})
+	cfg := oss.LoadDefaultConfig().
+		WithRegion(settings.Region).
+		WithCredentialsProvider(credentials.NewStaticCredentialsProvider(settings.AccessKeyID, settings.AccessKeySecret)).
+		WithHttpClient(&http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }})
+	if len(additionalHeaders) > 0 {
+		cfg = cfg.WithAdditionalHeaders(additionalHeaders)
+	}
 	return oss.NewClient(cfg), settings, nil
+}
+
+// ImageExtension 校验并返回受支持视觉图片 MIME 对应的文件扩展名，不信任任意扩展名。
+func ImageExtension(mimeType string) (string, bool) {
+	switch cleanMIMEType(mimeType) {
+	case "image/png":
+		return "png", true
+	case "image/jpeg":
+		return "jpg", true
+	case "image/gif":
+		return "gif", true
+	case "image/webp":
+		return "webp", true
+	default:
+		return "", false
+	}
+}
+
+// presignPutObject 生成 10 分钟有效的一次性 PutObject 预签名链接，锁定精确字节长度、内容类型与禁止覆盖头。
+func presignPutObject(ctx context.Context, client *oss.Client, bucket, key, contentType string, size int64) (string, map[string]string, error) {
+	result, err := client.Presign(ctx, &oss.PutObjectRequest{
+		Bucket:          oss.Ptr(bucket),
+		Key:             oss.Ptr(key),
+		ContentType:     oss.Ptr(contentType),
+		ContentLength:   oss.Ptr(size),
+		CacheControl:    oss.Ptr(privateCacheControl),
+		ForbidOverwrite: oss.Ptr("true"),
+	}, oss.PresignExpires(uploadPresignTTL))
+	if err != nil {
+		return "", nil, fmt.Errorf("OSS 上传签名生成失败: %w", err)
+	}
+	// Content-Length 已编入 V4 签名以防伪造体积，但浏览器 Fetch 禁止脚本手动设置该头并会自动按 File 大小填充，因此不返回给前端。
+	headers := make(map[string]string, len(result.SignedHeaders))
+	for name, value := range result.SignedHeaders {
+		if strings.EqualFold(name, "Content-Length") {
+			continue
+		}
+		headers[name] = value
+	}
+	return result.URL, headers, nil
+}
+
+// PresignImageUpload 为已登录用户签发视觉图片直传 OSS 的预签名 PUT 地址，同时本地签发 24 小时预览链接。
+func (s *Store) PresignImageUpload(ctx context.Context, userID uuid.UUID, name, mimeType string, size int64) (PresignedUpload, error) {
+	if size <= 0 || size > MaxImageBytes {
+		return PresignedUpload{}, fmt.Errorf("图片必须非空且不超过 4 MB")
+	}
+	cleanMIME := cleanMIMEType(mimeType)
+	ext, ok := ImageExtension(cleanMIME)
+	if !ok {
+		return PresignedUpload{}, fmt.Errorf("仅支持 PNG、JPEG、GIF 和 WebP 图片")
+	}
+	client, settings, err := s.client(ctx, "content-length", "cache-control")
+	if err != nil {
+		return PresignedUpload{}, err
+	}
+	cleanName := CleanFileName(name)
+	key := "aether-chat/" + userID.String() + "/" + uuid.NewString() + "." + ext
+	uploadURL, uploadHeaders, err := presignPutObject(ctx, client, settings.Bucket, key, cleanMIME, size)
+	if err != nil {
+		return PresignedUpload{}, err
+	}
+	preview, err := client.Presign(ctx, &oss.GetObjectRequest{
+		Bucket: oss.Ptr(settings.Bucket),
+		Key:    oss.Ptr(key),
+	}, oss.PresignExpires(24*time.Hour))
+	if err != nil {
+		return PresignedUpload{}, fmt.Errorf("OSS 图片链接生成失败")
+	}
+	return PresignedUpload{
+		UploadURL:     uploadURL,
+		UploadHeaders: uploadHeaders,
+		Attachment: File{
+			Name:       cleanName,
+			URL:        preview.URL,
+			StorageURL: "oss://" + settings.Bucket + "/" + key,
+			Size:       size,
+			MIMEType:   cleanMIME,
+		},
+	}, nil
 }
 
 // ValidateBytes 在图片上传和 OSS 读取这两个外部边界核对真实字节，不信任浏览器的 MIME 声明。
@@ -126,6 +224,45 @@ func (s *Store) Preview(ctx context.Context, reference string) (string, error) {
 	return result.URL, nil
 }
 
+// loadImageBytes 按 oss:// 引用优先读取共享 Redis 缓存，未命中时从 OSS 下载、校验真实魔数与大小并回填缓存。
+func (s *Store) loadImageBytes(ctx context.Context, reference string) ([]byte, string, error) {
+	client, settings, err := s.client(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	key, err := objectKey(reference, settings.Bucket)
+	if err != nil {
+		return nil, "", err
+	}
+	data, err := s.readCachedImage(ctx, reference)
+	if err != nil {
+		return nil, "", err
+	}
+	if data != nil {
+		mime, err := ValidateBytes(data)
+		if err != nil {
+			return nil, "", err
+		}
+		return data, mime, nil
+	}
+	result, err := client.GetObject(ctx, &oss.GetObjectRequest{Bucket: oss.Ptr(settings.Bucket), Key: oss.Ptr(key)})
+	if err != nil {
+		return nil, "", fmt.Errorf("OSS 图片读取失败（获取 %s）: %w", reference, err)
+	}
+	data, err = io.ReadAll(io.LimitReader(result.Body, MaxImageBytes+1))
+	if err := errors.Join(err, result.Body.Close()); err != nil {
+		return nil, "", fmt.Errorf("OSS 图片读取失败（读取 %s）: %w", reference, err)
+	}
+	mime, err := ValidateBytes(data)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := s.writeCachedImage(ctx, reference, data); err != nil {
+		return nil, "", err
+	}
+	return data, mime, nil
+}
+
 // ResolveMessages 在渠道适配之前替换 OSS 引用，OpenRouter 和 Gemini 因而拿到相同的 base64 内容。
 func (s *Store) ResolveMessages(ctx context.Context, messages []json.RawMessage) ([]json.RawMessage, error) {
 	resolved := make([]json.RawMessage, len(messages))
@@ -158,36 +295,10 @@ func (s *Store) ResolveMessages(ctx context.Context, messages []json.RawMessage)
 			}
 			encoded, exists := cache[image.URL]
 			if !exists {
-				client, settings, err := s.client(ctx)
+				data, mime, err := s.loadImageBytes(ctx, image.URL)
 				if err != nil {
 					return nil, err
 				}
-				key, err := objectKey(image.URL, settings.Bucket)
-				if err != nil {
-					return nil, err
-				}
-				data, err := s.readCachedImage(ctx, image.URL)
-				if err != nil {
-					return nil, err
-				}
-				// 只有未命中或过期才下载，校验成功后写入共享缓存；其他错误直接交给请求后阶段收尾。
-				if data == nil {
-					result, err := client.GetObject(ctx, &oss.GetObjectRequest{Bucket: oss.Ptr(settings.Bucket), Key: oss.Ptr(key)})
-					if err != nil {
-						return nil, fmt.Errorf("OSS 图片读取失败（获取 %s）: %w", image.URL, err)
-					}
-					data, err = io.ReadAll(io.LimitReader(result.Body, MaxImageBytes+1))
-					if err := errors.Join(err, result.Body.Close()); err != nil {
-						return nil, fmt.Errorf("OSS 图片读取失败（读取 %s）: %w", image.URL, err)
-					}
-					if _, err := ValidateBytes(data); err != nil {
-						return nil, err
-					}
-					if err := s.writeCachedImage(ctx, image.URL, data); err != nil {
-						return nil, err
-					}
-				}
-				mime := http.DetectContentType(data)
 				encoded = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
 				cache[image.URL] = encoded
 			}
@@ -199,30 +310,11 @@ func (s *Store) ResolveMessages(ctx context.Context, messages []json.RawMessage)
 	return resolved, nil
 }
 
-// Inspect 优先从共享 Redis 缓存核对真实字节大小与类型，未命中时再向 OSS 读取对象元信息，不信任客户端回传的 size。
+// Inspect 校验浏览器直传 OSS 的图片真实字节与魔数，并顺带预热共享 Redis 缓存，供随后组装模型请求直接命中。
 func (s *Store) Inspect(ctx context.Context, reference string) (int, string, error) {
-	client, settings, err := s.client(ctx)
+	data, mime, err := s.loadImageBytes(ctx, reference)
 	if err != nil {
 		return 0, "", err
 	}
-	key, err := objectKey(reference, settings.Bucket)
-	if err != nil {
-		return 0, "", err
-	}
-	cachedData, err := s.readCachedImage(ctx, reference)
-	if err != nil {
-		return 0, "", err
-	}
-	if cachedData != nil {
-		mime, err := ValidateBytes(cachedData)
-		if err != nil {
-			return 0, "", err
-		}
-		return len(cachedData), mime, nil
-	}
-	result, err := client.HeadObject(ctx, &oss.HeadObjectRequest{Bucket: oss.Ptr(settings.Bucket), Key: oss.Ptr(key)})
-	if err != nil || result.ContentLength <= 0 || result.ContentLength > MaxImageBytes || result.ContentType == nil {
-		return 0, "", fmt.Errorf("OSS 图片不存在或超出大小限制")
-	}
-	return int(result.ContentLength), *result.ContentType, nil
+	return len(data), mime, nil
 }

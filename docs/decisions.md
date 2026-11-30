@@ -162,7 +162,7 @@
 | 聊天与工作区双向文件流转 | 2026-11-11 确认：单文件与单条附件合计上限 50 MiB，全程流式读写私有 OSS；同日由启动自动补同步改为对称按需工具（`00054` 删同步游标）：aether 需要电脑处理聊天附件时通过 `sandbox_import_file` 同轮按序导入 `/mnt/workspace` 指定路径（避免无关截图搬运与跨消息同名覆盖），再通过 `sandbox_send_file` 将最终产物作为独立气泡（`<= 4 MiB` 图片预览或带原文件名下载卡片）发回聊天 | [07](wiki/07-sandbox.md#聊天--mntworkspace-双向文件流转2026-11-11) |
 | 幻灯片 PDF 制作与视觉自检 | 2026-11-16 确认：采用「HTML/CSS + Playwright 复用系统 Chrome 直出矢量 PDF」路线，不装 LibreOffice、不导出 `.pptx`；`infra/sandbox/build.sh` 预装 `poppler-utils`、`python3-pil`、补充字体、`playwright-core` 与 `echarts` 并在 `/opt/aether/skills/slides/` 内置规范、DOM 越界校验与缩略图拼图脚本，后端新增 `sandbox_read_image` 供模型自检工作区图片后通过 `sandbox_send_file` 仅交付最终 `.pdf` 文件卡片 | [07](wiki/07-sandbox.md) |
 | 引用与多模态输入 | 2026-11-02 对齐 Aether Start，Tiptap 内混排文字、引用、图片与工作区文件，Enter 换行、Ctrl+Enter 发送；选区引用可回看原文，消息保留编辑顺序。2026-11-11 用户消息正文也可以选区引用，位置只计用户自己写的文字 | [04](wiki/04-messaging.md#引用图片与多模态输入框) |
-| 图片存储与缓存 | 私有阿里云 OSS Bucket 保存聊天图片与工作区文件；2026-11-11 将图片旁路缓存由每容器独立磁盘卷改为跨实例共享 Redis 缓存（直接以 `oss://` 引用为键存原始字节，默认 24h 绝对 TTL + 128 MiB 独立键空间 LRU 淘汰），调用模型前优先从缓存转 base64、发消息校验优先命中缓存并并行检查 | [04](wiki/04-messaging.md#引用图片与多模态输入框) |
+| 图片存储与缓存 | 私有阿里云 OSS Bucket 保存聊天图片与工作区文件；2026-11-28 将浏览器端的图片与工作区文件上传统一改为 `POST /uploads/presign` 签发 V4 Presigned PUT（锁定 `Content-Length`、`Cache-Control` 与 `x-oss-forbid-overwrite: true`）直传 OSS，绕过 Cloudflare Worker 与后端带宽，视觉图片在 `POST /messages` 的 `Inspect` 阶段校验真实魔数并顺带预热跨实例共享 Redis 缓存（`oss://` 键、24h 绝对 TTL + 128 MiB 独立键空间 LRU 淘汰），Bucket 需配置 `PUT` CORS 规则（见 `infra/oss/cors.json`） | [04](wiki/04-messaging.md#引用图片与多模态输入框) |
 
 ## 待确认问题
 

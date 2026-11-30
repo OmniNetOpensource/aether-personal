@@ -1,4 +1,4 @@
-// 本文件是 Cloudflare Worker 入口：把聊天、模型设置、记忆查看、远程记忆 MCP 与 OAuth 2.1、公开分享读取、只读桌面流和图片文件请求安全转发到后端源站，其余路径交给静态资源托管。
+// 本文件是 Cloudflare Worker 入口：把聊天、模型设置、记忆查看、远程记忆 MCP 与 OAuth 2.1、公开分享读取、只读桌面流和直传预签名请求安全转发到后端源站，其余路径交给静态资源托管。
 
 const apiMethods = new Map([
   // 聊天认证与消息读写走标准 HTTP；/ws 仅用于已登录用户的实时推送。
@@ -13,8 +13,7 @@ const apiMethods = new Map([
   ['/shares', 'GET, POST'],
   ['/ws', 'GET'],
   ['/sandbox/desktop', 'GET'],
-  ['/images', 'POST'],
-  ['/files', 'POST'],
+  ['/uploads/presign', 'POST'],
   ['/healthz', 'GET'],
   ['/model-settings', 'GET, PUT'],
   ['/memory-files', 'GET'],
