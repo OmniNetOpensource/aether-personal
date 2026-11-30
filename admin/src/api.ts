@@ -461,7 +461,7 @@ export const formatMoney = (value: string | number | null | undefined, compact =
 };
 export const shortModel = (value: string | null | undefined) => {
   if (!value) return '未知';
-  const withoutProvider = value.replace(/^(?:provider:[0-9a-f-]+:|chatgpt:)/i, '');
+  const withoutProvider = value.replace(/^(?:provider:[0-9a-f-]+:|chatgpt:|gemini:)/i, '');
   return withoutProvider.split('/').slice(1).join('/') || withoutProvider;
 };
 

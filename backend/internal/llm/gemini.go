@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -507,9 +508,10 @@ func listGeminiModels(ctx context.Context, client *http.Client, config Config) (
 		}
 		var page struct {
 			Models []struct {
-				Name            string `json:"name"`
-				DisplayName     string `json:"displayName"`
-				InputTokenLimit int64  `json:"inputTokenLimit"`
+				Name                       string   `json:"name"`
+				DisplayName                string   `json:"displayName"`
+				InputTokenLimit            int64    `json:"inputTokenLimit"`
+				SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
 			} `json:"models"`
 			NextPageToken string `json:"nextPageToken"`
 		}
@@ -519,6 +521,10 @@ func listGeminiModels(ctx context.Context, client *http.Client, config Config) (
 		for _, entry := range page.Models {
 			name := strings.TrimPrefix(entry.Name, "models/")
 			if !strings.HasPrefix(name, "gemini-") || strings.ContainsAny(name, "/?#:") || len(name) > 155 || seenModels[name] {
+				continue
+			}
+			// 官方目录会一并返回 embedding 等非对话模型；仅当上游声明了支持方法时校验 generateContent，兼容省略该字段的代理。
+			if len(entry.SupportedGenerationMethods) > 0 && !slices.Contains(entry.SupportedGenerationMethods, "generateContent") {
 				continue
 			}
 			seenModels[name] = true

@@ -10,6 +10,7 @@ import { notifyToastAtom, saveServiceSettingAtom, serviceSettingsAtom } from './
 import { Empty } from './ui.js';
 
 const descriptions: Record<string, string> = {
+  gemini: '直连 Google 官方 Gemini API（generativelanguage.googleapis.com），保存后模型自动出现在 App 模型选择器。',
   resend: '发送正式环境的登录验证码邮件。',
   serper: 'Google 搜索。',
   parallel: '普通网页与 Reddit 正文读取。',

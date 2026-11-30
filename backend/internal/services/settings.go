@@ -23,6 +23,8 @@ import (
 const (
 	OpenRouter        = "openrouter"
 	OpenRouterBaseURL = "https://openrouter.ai/api/v1"
+	Gemini            = "gemini"
+	GeminiBaseURL     = "https://generativelanguage.googleapis.com"
 	Resend            = "resend"
 	Serper            = "serper"
 	Parallel          = "parallel"
@@ -39,6 +41,7 @@ type Definition struct {
 
 var Definitions = []Definition{
 	{OpenRouter, "OpenRouter"},
+	{Gemini, "Google Gemini"},
 	{Resend, "Resend"},
 	{Serper, "Serper"},
 	{Parallel, "Parallel"},
@@ -256,7 +259,7 @@ func validate(service string, configured bool, baseURL, emailFrom string) error 
 				return fmt.Errorf("%w: invalid sender address", ErrInvalid)
 			}
 		}
-	case Serper, Parallel, EveryInfra, CloudflareR2, AliyunFC:
+	case Gemini, Serper, Parallel, EveryInfra, CloudflareR2, AliyunFC:
 		if baseURL != "" || emailFrom != "" {
 			return fmt.Errorf("%w: unsupported service fields", ErrInvalid)
 		}

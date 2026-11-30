@@ -21,6 +21,23 @@ const providerModelPrefix = "provider:"
 // chatGPTModelPrefix 标识绑定到看板 ChatGPT 订阅渠道的模型引用，格式为 chatgpt:<upstream_model>。
 const chatGPTModelPrefix = "chatgpt:"
 
+// geminiModelPrefix 标识绑定到看板官方 Google Gemini 渠道的模型引用，格式为 gemini:<upstream_model>。
+const geminiModelPrefix = "gemini:"
+
+// EncodeGeminiModel 将官方 Google Gemini 渠道的上游模型名编码为稳定的选择标识。
+func EncodeGeminiModel(upstreamModel string) string {
+	return geminiModelPrefix + upstreamModel
+}
+
+// ParseGeminiModel 解析官方 Google Gemini 渠道的模型引用；未带 gemini: 前缀或缺少模型名时返回 ok=false。
+func ParseGeminiModel(model string) (string, bool) {
+	upstreamModel, found := strings.CutPrefix(model, geminiModelPrefix)
+	if !found || upstreamModel == "" {
+		return "", false
+	}
+	return upstreamModel, true
+}
+
 // EncodeChatGPTModel 将 ChatGPT 订阅渠道的上游模型名编码为稳定的选择标识。
 func EncodeChatGPTModel(upstreamModel string) string {
 	return chatGPTModelPrefix + upstreamModel

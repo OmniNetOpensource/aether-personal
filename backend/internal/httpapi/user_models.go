@@ -1,4 +1,4 @@
-// 本文件提供 App 的个人模型设置：验证聊天会话，通过统一的 llm 包并行拉取内置 OpenRouter 与自定义模型供应商目录，并保存当前账号的模型选择。
+// 本文件提供 App 的个人模型设置：验证聊天会话，通过统一的 llm 包并行拉取内置 OpenRouter、官方 Gemini、ChatGPT 订阅与自定义模型供应商目录，并保存当前账号的模型选择。
 
 package httpapi
 
@@ -27,12 +27,13 @@ type userModel struct {
 	ContextLength *int64 `json:"-"`
 }
 
-// catalogSource 描述一次目录拉取任务：内置 OpenRouter、ChatGPT 订阅与每个自定义供应商都统一表达为一份 llm.Config。
+// catalogSource 描述一次目录拉取任务：内置 OpenRouter、官方 Gemini、ChatGPT 订阅与每个自定义供应商都统一表达为一份 llm.Config。
 type catalogSource struct {
 	id         string
 	name       string
 	providerID *uuid.UUID
 	isChatGPT  bool
+	isGemini   bool
 	config     llm.Config
 	err        error
 }
@@ -56,7 +57,7 @@ func (s *server) getUserModels(w http.ResponseWriter, r *http.Request, userID uu
 		internalError(w, "load model providers for catalog", err)
 		return
 	}
-	sources := make([]catalogSource, 0, 2+len(customProviders))
+	sources := make([]catalogSource, 0, 3+len(customProviders))
 	openRouterCfg, openRouterErr := s.services.OpenRouterConfig()
 	sources = append(sources, catalogSource{
 		id:     services.OpenRouter,
@@ -64,6 +65,16 @@ func (s *server) getUserModels(w http.ResponseWriter, r *http.Request, userID uu
 		config: openRouterCfg,
 		err:    openRouterErr,
 	})
+	geminiCfg, geminiErr := s.services.GeminiConfig(r.Context())
+	if !errors.Is(geminiErr, services.ErrNotConfigured) {
+		sources = append(sources, catalogSource{
+			id:       services.Gemini,
+			name:     "Google Gemini",
+			isGemini: true,
+			config:   geminiCfg,
+			err:      geminiErr,
+		})
+	}
 	chatGPTCfg, chatGPTErr := s.services.ChatGPTConfig(r.Context())
 	if !errors.Is(chatGPTErr, services.ErrNotConfigured) {
 		sources = append(sources, catalogSource{
@@ -119,9 +130,10 @@ func (s *server) saveUserModels(w http.ResponseWriter, r *http.Request, userID u
 		return
 	}
 
-	// 默认路由和跟随选项始终可保存；具体型号按它指向的 OpenRouter、ChatGPT 订阅或自定义供应商实时校验。
+	// 默认路由和跟随选项始终可保存；具体型号按它指向的 OpenRouter、官方 Gemini、ChatGPT 订阅或自定义供应商实时校验。
 	selectedModels := []string{selection.MainModel, selection.SubagentModel}
 	needOpenRouter := false
+	needGemini := false
 	needChatGPT := false
 	neededProviders := map[uuid.UUID]bool{}
 	for _, id := range selectedModels {
@@ -131,6 +143,14 @@ func (s *server) saveUserModels(w http.ResponseWriter, r *http.Request, userID u
 		if len(id) > 256 {
 			http.Error(w, "模型 ID 过长", http.StatusBadRequest)
 			return
+		}
+		if strings.HasPrefix(id, "gemini:") {
+			if _, ok := modelsettings.ParseGeminiModel(id); !ok {
+				http.Error(w, "所选模型已不可用，请重新选择", http.StatusBadRequest)
+				return
+			}
+			needGemini = true
+			continue
 		}
 		if strings.HasPrefix(id, "chatgpt:") {
 			if _, ok := modelsettings.ParseChatGPTModel(id); !ok {
@@ -156,6 +176,10 @@ func (s *server) saveUserModels(w http.ResponseWriter, r *http.Request, userID u
 	if needOpenRouter {
 		cfg, err := s.services.OpenRouterConfig()
 		sources = append(sources, catalogSource{id: services.OpenRouter, name: "OpenRouter", config: cfg, err: err})
+	}
+	if needGemini {
+		cfg, err := s.services.GeminiConfig(r.Context())
+		sources = append(sources, catalogSource{id: services.Gemini, name: "Google Gemini", isGemini: true, config: cfg, err: err})
 	}
 	if needChatGPT {
 		cfg, err := s.services.ChatGPTConfig(r.Context())
@@ -234,6 +258,18 @@ func (s *server) fetchModelCatalogs(ctx context.Context, sources []catalogSource
 			}
 			items := make([]userModel, 0, len(catalog))
 			for _, entry := range catalog {
+				if source.isGemini {
+					encodedID := modelsettings.EncodeGeminiModel(entry.ID)
+					if len(encodedID) > 256 {
+						continue
+					}
+					items = append(items, userModel{
+						ID:            encodedID,
+						Name:          entry.Name + " · Gemini",
+						ContextLength: entry.ContextLength,
+					})
+					continue
+				}
 				if source.isChatGPT {
 					encodedID := modelsettings.EncodeChatGPTModel(entry.ID)
 					if len(encodedID) > 256 {

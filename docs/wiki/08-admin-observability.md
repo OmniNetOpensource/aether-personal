@@ -163,6 +163,14 @@ OpenRouter 可选模型实时读取 [OpenRouter 模型目录](https://openrouter
 - **OpenAI 原生 Responses API 协议**：`backend/internal/llm/openai_responses.go` 新增 `openai_responses` 协议族，请求 `POST {BaseURL}/responses`（`store: false`、`stream: true`、`include: ["reasoning.encrypted_content"]`），同时兼容 ChatGPT OAuth 的 `{ models: [...] }` 与标准 OpenAI API Key 的 `{ data: [...] }` 两种 `/models` 目录格式；`model_providers.protocol` 同步扩充允许自定义供应商选用 `openai_responses`，时间线解析 `openai_responses_output` 中的推理摘要或加密推理状态。
 - **管理接口与风险边界**：新增 `GET /admin/chatgpt`、`POST /admin/chatgpt/start`、`POST /admin/chatgpt/complete` 与 `DELETE /admin/chatgpt`（同步加入 `admin/server.mjs` 代理白名单）。维护者已知悉当前实例对公众开放注册时挂载个人订阅存在额度消耗与 OpenAI 多用户代理条款风险，现阶段仅维护者自用，后续可随时在看板断开连接。
 
+### 官方 Google Gemini API Key 渠道（2026-11-30）
+
+2026-11-30，维护者确认新增独立的官方 Google Gemini 渠道，配置方式选择在管理看板「服务凭证」中加密存库而非环境变量（理由：无需改动服务器部署配置或重启双容器即可随时填写、轮换或清除 Key，与其余第三方服务凭证保持一致）：
+
+- **凭证与固定端点**：迁移 `00074_add_gemini_service.sql` 将 `'gemini'` 加入 `service_settings` 的 `CHECK` 约束，`services.Gemini` 复用 `PUT /admin/services/gemini`（同步放行于 `admin/server.mjs`）以 `"gemini"` 为 AES-GCM AAD 加密保存 API Key；后端固定使用官方端点 `https://generativelanguage.googleapis.com` 与 `llm.ProtocolGemini`，不要求管理员手填协议或 Base URL。
+- **目录与模型路由**：模型标识编码为 `gemini:<upstream_model>`（与 OpenRouter 的 `google/gemini-*`、自定义供应商的 `provider:<uuid>:*` 及 `chatgpt:*` 命名空间互斥）。未配置 Key 时 App 模型目录静默跳过，已配置时并行拉取 `/v1beta/models` 并以 ` · Gemini` 展示；`listGeminiModels` 在上游返回 `supportedGenerationMethods` 时校验包含 `generateContent` 以过滤官方目录中的非对话模型，省略该字段的自定义代理仍保持兼容。
+- **额度面板**：Google AI Studio 不提供 Key 余额查询接口，看板额度栏如实标注 `unsupported` 并提示到 Google AI Studio 查看。
+
 ## ikun Gemini（2026-10-30，已于 2026-11-27 移除，历史记录）
 
 用户要求把 Aether 的 ikun 接入模型配置，随后明确选择 Gemini。实现采用 Aether 的 Gemini 原生协议与环境变量命名，保留 OpenRouter。选择理由是让 Main 在同一个配置页选择渠道，无需把 Gemini 强行转换为 Chat Completions 服务。

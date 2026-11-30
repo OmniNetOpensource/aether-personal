@@ -73,10 +73,30 @@ func (s *Store) OpenRouterConfig() (llm.Config, error) {
 	}, nil
 }
 
+// GeminiConfig 构造官方 Google Gemini 渠道的 llm.Config，凭证从 service_settings 按需解密。
+func (s *Store) GeminiConfig(ctx context.Context) (llm.Config, error) {
+	settings, err := s.Load(ctx, Gemini)
+	if err != nil {
+		return llm.Config{}, err
+	}
+	return llm.Config{
+		Protocol: llm.ProtocolGemini,
+		BaseURL:  GeminiBaseURL,
+		APIKey:   settings.APIKey,
+	}, nil
+}
+
 // ResolveModelConfig 将用户保存的模型标识解析为协议配置与上游真实模型名。
 func (s *Store) ResolveModelConfig(ctx context.Context, selectedModel string) (llm.Config, string, error) {
 	if upstreamModel, ok := modelsettings.ParseChatGPTModel(selectedModel); ok {
 		config, err := s.ChatGPTConfig(ctx)
+		if err != nil {
+			return llm.Config{}, "", err
+		}
+		return config, upstreamModel, nil
+	}
+	if upstreamModel, ok := modelsettings.ParseGeminiModel(selectedModel); ok {
+		config, err := s.GeminiConfig(ctx)
 		if err != nil {
 			return llm.Config{}, "", err
 		}

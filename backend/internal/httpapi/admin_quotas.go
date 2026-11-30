@@ -81,6 +81,8 @@ func (s *server) fetchServiceQuota(ctx context.Context, definition services.Defi
 	switch definition.ID {
 	case services.OpenRouter:
 		return s.openRouterQuota(ctx, quota, credentials.APIKey)
+	case services.Gemini:
+		quota.Status, quota.Detail = "unsupported", "Google AI Studio 暂不提供 Key 余额查询接口，请在 Google AI Studio 查看用量与账单"
 	case services.Resend:
 		return s.resendQuota(ctx, quota, credentials.APIKey)
 	case services.Serper:

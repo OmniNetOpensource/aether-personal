@@ -298,6 +298,7 @@ compact 保留普通 Main 的固定指令和待压历史原顺序，包括曾主
 | `00070_drop_hot_compact_delay_seconds.sql` | 删除 `model_settings.hot_compact_delay_seconds` 列，热压缩改为在最终回答落库后立即于当前 Main 租约内执行 | `已实现` |
 | `00071_model_providers.sql` | 新增 `model_providers` 自定义模型供应商表，移除 `service_settings` 的 `ikun` 渠道并扩充 `user_model_settings` 模型 ID 长度上限至 256 | `已实现` |
 | `00072_chatgpt_oauth.sql` | 新增部署级 `chatgpt_oauth` 与 `chatgpt_oauth_flows` 表，并扩充 `model_providers.protocol` 约束加入 `openai_responses` | `已实现` |
+| `00074_add_gemini_service.sql` | 扩充 `service_settings.service` 约束加入 `gemini`，支持在看板直接管理官方 Google Gemini API Key | `已实现` |
 
 - 迁移工具使用 goose `v3.29.0`，以 `go tool` 方式固定在 `go.mod` 中，clone 后无需另外安装；命令行工具附带的其他数据库驱动只进入 `go.mod` / `go.sum`，不编入后端程序。
 - 迁移作为单独命令执行，不在后端启动时自动执行：本地为 `make migrate`，部署时在启动新版本前执行。迁移失败不影响正在运行的旧版本。
