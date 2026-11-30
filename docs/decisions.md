@@ -31,7 +31,7 @@
 | 用户删除 | 仅管理员可删除，用户不能自行删除 | [01](wiki/01-overview.md#项目定位) |
 | 管理后台 | 2026-10-26 纳入本仓库 `admin/`，独立运行与部署；2026-11-03 改用 TanStack Start SPA；2026-11-27 随 `frontend/` 一并迁至 Vite+ + TanStack Router 纯静态 SPA（去掉 TanStack Start 预渲染壳与 `build/server`，收紧 `server.mjs` CSP 去除 `script-src 'unsafe-inline'`），同日将前端数据层与状态全面迁至 **Effect 4 + `@effect/atom-react`**（`Schema` 边界解码、`Data.TaggedError` 分流、`effect/http` 请求与 `Atom` 自动刷新/取消，`server.mjs` 保持零依赖纯 Node）；后续合并为「运行过程」与「配置」两页（全局运行参数与服务凭证同页展示）；2026-11-11 修复 CSP 以允许加载私有 OSS 时间线截图、识别 ikun Claude 加密推理、关联压缩摘要调用详情并清理废弃的 `/admin/calls` 接口与冗余快照聚合；2026-11-12 运行过程页支持查看各 Subagent 独立轨迹，模型选择移至 App；2026-11-17 移除 `model_calls` 表（`00059`）与请求详情弹窗，运行过程时间线直接展示消息轨迹 | [08](wiki/08-admin-observability.md) |
 | Agent 运行过程 | 2026-10-30 新增“运行过程”页；按时间降序（最新在上）显示输入、推理、工具调用与结果（含按需签名的截图）、压缩摘要、定时与闲置触发节点、Subagent 回报和不可见指令，支持在 Main 与各后台 Subagent 间切换与一键跳转，长内容截断后按需加载；2026-11-17 随 `model_calls` 移除不再展示请求/响应 JSON 详情；2026-11-25 基于 `steps`（含新增的 `cached_input_tokens`）恢复顶部 5 卡用量汇总（步骤数、输入 Token、缓存命中率、输出 Token、费用）与时间线单步 Token/缓存/费用展示 | [08](wiki/08-admin-observability.md#agent-运行过程2026-10-30) |
-| API 额度面板 | 2026-10-30 新增：在配置页服务卡片显示可查剩余额度，后端用已保存 Key 实时查询供应商；查不到（如 Parallel、阿里云 OSS/FC 按量账单）如实标注原因，不估算；2026-11-27 随 `ikun` 移除取消 New API 专用额度查询 | [08](wiki/08-admin-observability.md#api-额度面板2026-10-30) |
+| API 额度面板 | 2026-10-30 新增：在配置页服务卡片显示可查剩余额度，后端用已保存 Key 实时查询供应商；查不到（如 Parallel、R2 和阿里云 FC 按量账单）如实标注原因，不估算；2026-11-27 随 `ikun` 移除取消 New API 专用额度查询 | [08](wiki/08-admin-observability.md#api-额度面板2026-10-30) |
 | Main Agent | 逻辑概念，不对应常驻进程或容器 | [01](wiki/01-overview.md#main-是逻辑概念) |
 | 任务（已删除） | 2026-11-13 整体移除：`tasks` 表（`00058`）、三个任务工具、收尾提醒轮以及前端任务进度胶囊与浮层全部删除；理由是每条简单请求先登记再改状态的 2~3 轮工具调用开销过高、影响响应速度与日常体感，多目标并行直接交由上下文与 `spawn_subagent` 处理。此前 2026-11-06 新增、2026-11-07 增设收尾提醒、2026-11-12 新增前端展示及 `00055` 放开并发的历史记录保留供追溯 | [11](wiki/11-tasks.md) |
 | 仓库组织 | 同一仓库：`backend/`、`frontend/`、`admin/`、`infra/`、`docs/` | [01](wiki/01-overview.md#工程组织) |
@@ -53,7 +53,7 @@
 | Go 模块路径 | `github.com/OmniNetOpensource/aether-personal/backend` | [01](wiki/01-overview.md#技术栈) |
 | 数据库访问层 | `pgx v5.11.0 + sqlc v1.31.1` | [01](wiki/01-overview.md#技术栈) |
 | 配置来源 | 基础设施、加密主密钥与 `OPENROUTER_API_KEY` 由部署端提供。个人模型选择、全局运行参数及其他服务凭证保存在数据库 | [01](wiki/01-overview.md#配置) |
-| 服务凭证 | 2026-10-30 起在看板统一管理服务凭证，AES-GCM 加密存库、完整 Key 不回显、下次请求生效、不回退旧环境变量；2026-11-27 移除 `ikun_gemini` / `ikun_claude`（`00071`），现含 OpenRouter（环境变量只读展示）、Resend、Serper、Parallel、EveryInfra、阿里云 OSS、阿里云 FC 七组，自定义模型供应商独立由 `model_providers` 管理 | [08](wiki/08-admin-observability.md#服务凭证管理2026-10-30) |
+| 服务凭证 | 2026-10-30 起在看板统一管理服务凭证，AES-GCM 加密存库、完整 Key 不回显、下次请求生效、不回退旧环境变量；2026-11-27 移除 `ikun_gemini` / `ikun_claude`（`00071`），现含 OpenRouter（环境变量只读展示）、Resend、Serper、Parallel、EveryInfra、Cloudflare R2、阿里云 FC 七组，自定义模型供应商独立由 `model_providers` 管理 | [08](wiki/08-admin-observability.md#服务凭证管理2026-10-30) |
 | 健康检查 | `GET /healthz`，同时探测 PostgreSQL 与 Redis 连通性，供 Caddy 主动健康检查在单容器重启或异常时自动切流 | [01](wiki/01-overview.md#后端骨架-已实现) |
 | 监听端口 | `PORT`，默认 `8080` | [01](wiki/01-overview.md#配置) |
 | 本地 dev 基础设施 | Docker Compose，PostgreSQL `${POSTGRES_PORT:-5432}` 与纯内存 Redis `${REDIS_PORT:-6379}` | [01](wiki/01-overview.md#后端骨架-已实现) |
@@ -161,7 +161,7 @@
 | 聊天与工作区双向文件流转 | 2026-11-11 确认：单文件与单条附件合计上限 50 MiB，全程流式读写私有 OSS；同日由启动自动补同步改为对称按需工具（`00054` 删同步游标）：aether 需要电脑处理聊天附件时通过 `sandbox_import_file` 同轮按序导入 `/mnt/workspace` 指定路径（避免无关截图搬运与跨消息同名覆盖），再通过 `sandbox_send_file` 将最终产物作为独立气泡（`<= 4 MiB` 图片预览或带原文件名下载卡片）发回聊天 | [07](wiki/07-sandbox.md#聊天--mntworkspace-双向文件流转2026-11-11) |
 | 幻灯片 PDF 制作与视觉自检 | 2026-11-16 确认：采用「HTML/CSS + Playwright 复用系统 Chrome 直出矢量 PDF」路线，不装 LibreOffice、不导出 `.pptx`；`infra/sandbox/build.sh` 预装 `poppler-utils`、`python3-pil`、补充字体、`playwright-core` 与 `echarts` 并在 `/opt/aether/skills/slides/` 内置规范、DOM 越界校验与缩略图拼图脚本，后端新增 `sandbox_read_image` 供模型自检工作区图片后通过 `sandbox_send_file` 仅交付最终 `.pdf` 文件卡片 | [07](wiki/07-sandbox.md) |
 | 引用与多模态输入 | 2026-11-02 对齐 Aether Start，Tiptap 内混排文字、引用、图片与工作区文件，Enter 换行、Ctrl+Enter 发送；选区引用可回看原文，消息保留编辑顺序。2026-11-11 用户消息正文也可以选区引用，位置只计用户自己写的文字 | [04](wiki/04-messaging.md#引用图片与多模态输入框) |
-| 图片存储与缓存 | 私有阿里云 OSS Bucket 保存聊天图片与工作区文件；2026-11-28 将浏览器端的图片与工作区文件上传统一改为 `POST /uploads/presign` 签发 V4 Presigned PUT（锁定 `Content-Length`、`Cache-Control` 与 `x-oss-forbid-overwrite: true`）直传 OSS，绕过 Cloudflare Worker 与后端带宽，视觉图片在 `POST /messages` 的 `Inspect` 阶段校验真实魔数并顺带预热跨实例共享 Redis 缓存（`oss://` 键、24h 绝对 TTL + 128 MiB 独立键空间 LRU 淘汰），Bucket 需配置 `PUT` CORS 规则（见 `infra/oss/cors.json`） | [04](wiki/04-messaging.md#引用图片与多模态输入框) |
+| 图片存储与缓存 | 2026-11-30 选择私有 Cloudflare R2，沿用原对象键、Bucket 名与 oss:// 引用以兼容历史消息和 Redis 缓存。浏览器经预签名 PUT 直传。 | [04](wiki/04-messaging.md) |
 
 ## 待确认问题
 

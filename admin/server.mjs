@@ -55,7 +55,7 @@ function fail(response, status, message) {
 async function proxy(request, response, url) {
   const path = url.pathname.slice(4);
   const timelineMessage = /^\/admin\/timeline\/messages\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(path);
-  const serviceConfig = /^\/admin\/services\/(resend|serper|parallel|everyinfra|aliyun_oss|aliyun_fc)$/.test(path);
+  const serviceConfig = /^\/admin\/services\/(resend|serper|parallel|everyinfra|cloudflare_r2|aliyun_fc)$/.test(path);
   const modelProvider = /^\/admin\/model-providers\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(path);
   const methods =
     apiMethods.get(path) ||
@@ -140,8 +140,8 @@ const server = http.createServer(async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'no-referrer');
-  // 纯静态 SPA 入口不含内联脚本，script-src 仅放行同源；时间线按需加载私有 OSS 签名预览图，img-src 放行阿里云 OSS。
-  response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: https://*.aliyuncs.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+  // 纯静态 SPA 入口不含内联脚本，script-src 仅放行同源；时间线按需加载私有 OSS 签名预览图，img-src 放行Cloudflare R2。
+  response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: https://*.r2.cloudflarestorage.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
   try {
     const url = new URL(request.url, 'http://localhost');
     if (url.pathname.startsWith('/api/')) return await proxy(request, response, url);

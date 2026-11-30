@@ -35,11 +35,11 @@ func (s *server) updateAdminService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
-		APIKey    *string `json:"api_key"`
-		OSSBucket *string `json:"oss_bucket"`
-		OSSRegion *string `json:"oss_region"`
-		BaseURL   *string `json:"base_url"`
-		EmailFrom *string `json:"email_from"`
+		APIKey      *string `json:"api_key"`
+		R2Bucket    *string `json:"r2_bucket"`
+		R2AccountID *string `json:"r2_account_id"`
+		BaseURL     *string `json:"base_url"`
+		EmailFrom   *string `json:"email_from"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
 	decoder.DisallowUnknownFields()
@@ -49,18 +49,18 @@ func (s *server) updateAdminService(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	// 已有 OSS 配置允许只改 Bucket 和地域，留空的凭证仍沿用当前密文载荷。
-	if service == services.AliyunOSS && request.APIKey == nil && (request.OSSBucket != nil || request.OSSRegion != nil) {
-		settings, err := s.services.LoadOSS(ctx)
+	// 已有 R2 配置允许只改 Bucket 和 Account ID，留空的凭证仍沿用当前密文载荷。
+	if service == services.CloudflareR2 && request.APIKey == nil && (request.R2Bucket != nil || request.R2AccountID != nil) {
+		settings, err := s.services.LoadR2(ctx)
 		if err != nil {
-			http.Error(w, "OSS credentials are not configured", http.StatusBadRequest)
+			http.Error(w, "R2 credentials are not configured", http.StatusBadRequest)
 			return
 		}
-		if request.OSSBucket != nil {
-			settings.Bucket = *request.OSSBucket
+		if request.R2Bucket != nil {
+			settings.Bucket = *request.R2Bucket
 		}
-		if request.OSSRegion != nil {
-			settings.Region = *request.OSSRegion
+		if request.R2AccountID != nil {
+			settings.AccountID = *request.R2AccountID
 		}
 		raw, _ := json.Marshal(settings)
 		key := string(raw)

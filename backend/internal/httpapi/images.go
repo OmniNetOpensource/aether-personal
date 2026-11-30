@@ -82,7 +82,7 @@ func (s *server) presignUpload(w http.ResponseWriter, r *http.Request, userID uu
 
 	if err != nil {
 		if errors.Is(err, services.ErrNotConfigured) {
-			http.Error(w, "请先在管理看板配置阿里云 OSS", http.StatusServiceUnavailable)
+			http.Error(w, "请先在管理看板配置Cloudflare R2", http.StatusServiceUnavailable)
 			return
 		}
 		slog.Error("presign upload failed", "user_id", userID, "kind", input.Kind, "error", err)

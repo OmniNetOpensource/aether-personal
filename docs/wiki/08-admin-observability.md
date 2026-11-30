@@ -241,9 +241,9 @@ In-App Browser 验证默认值、修改与保存，以及刷新和服务重启�
 
 本地已用真实配置验证：OpenRouter 返回账户剩余（验收时约 $0.67／已购 $40）、Serper 返回 1,089 次、EveryInfra 返回 $9.02 并附近 24 小时消费、ikun 返回 Key 不限额、Resend 未配置、Parallel 无法查询，六种状态与页面展示一致；未登录访问返回 401。Go build、vet 与管理端语法检查通过，未新增测试文件。尚未提交或推送；正式部署仍在运行旧后端与旧看板代理，重启后才生效。
 
-### 阿里云 OSS 图片服务（2026-11-02）
+### Cloudflare R2 附件存储
 
-服务配置页新增阿里云 OSS，填写一组 AccessKey ID、AccessKey Secret、Bucket 与地域。凭证与配置整体按 AES-GCM 加密保存，管理接口只回显 Bucket、地域与 Secret 末尾四位。使用私有 Bucket 与项目专用 RAM 身份；仅授予图片路径的 GetObject 和 PutObject 权限。OSS 按实际存储、请求与流量计费，看板不把未查询到的账单记为零。OSS 密钥不从环境变量回退。
+在配置页填写 Account ID、Bucket、Access Key ID 与 Secret Access Key。后端加密保存整组配置，只回显 Account ID、Bucket 与密钥末四位。用量和账单在 Cloudflare 查看。
 
 ## 看板改用 TanStack Start（2026-11-03）
 

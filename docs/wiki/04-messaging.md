@@ -121,11 +121,9 @@ sequenceDiagram
 
 消息的 `parts` 有四种类型：`text` 保存正文，`quote` 保存引用快照与位置，`image` 保存文件名、OSS 对象引用、字节大小和 MIME 类型，`file`（2026-11-11 新增，面向已绑定工作区的账号）保存任意格式工作区文件的文件名、OSS 持久引用、字节大小和 MIME 类型。发送、重发、历史展示与模型内容均保留这些项的先后顺序。允许只发引用、只发图片或只发文件。每条最多 20 段引用、8 张视觉图片（单张 `<= 4 MiB`、视觉图片合计 `<= 8 MiB`，支持 PNG、JPEG、GIF 和 WebP）、10 个工作区文件（单个与整条消息全部附件合计均 `<= 50 MiB`）。按需导入工作区（`sandbox_import_file`）与 `sandbox_send_file` 独立气泡详见 [07](07-sandbox.md#聊天--mntworkspace-双向文件流转2026-11-11)。
 
-2026-11-28 起，浏览器端的图片与工作区文件上传统一改为 **Presigned PUT 直传私有 OSS**（取代此前经 Cloudflare Worker 与 Go 后端转发的 `POST /images`、`POST /files`）：前端先向 `POST /uploads/presign`（Bearer 鉴权）提交 `{kind, name, size, mime_type}`，后端校验大小上限、图片 MIME 白名单与工作区绑定状态后，纯本地使用 OSS Signature V4 签发 10 分钟有效的一次性 `PutObject` 预签名链接（将 `content-length` 与 `cache-control` 纳入 `x-oss-additional-headers` 锁死精确上传字节数，并签名绑定 `x-oss-forbid-overwrite: true` 防止覆盖），同时附带 24 小时有效的预览或下载 `GetObject` 签名链接；浏览器随后直接 `PUT` 到阿里云 OSS，绕开 Cloudflare Worker 与应用主机带宽。图片对象仍写入 `aether-chat/<user_id>/<UUID>.<扩展名>`，工作区文件仍写入 `aether-chat/<user_id>/files/<UUID>`。2026-11-11 引入的共享 Redis 图片缓存继续沿用（直接以 `oss://` 为键保存原始字节，24 小时绝对 TTL + `{image:cache}:*` 128 MiB 独立键空间 LRU 淘汰）：在用户真正提交 `POST /messages` 时，`Store.Inspect` 若未命中 Redis 缓存，会从 OSS 读取图片字节并调用 `ValidateBytes` 核对真实魔数与大小、顺带回填共享 Redis 缓存并用真实 MIME 覆盖客户端声明（既阻止伪装非图片入库，又让紧随其后的模型请求直接命中缓存，而草稿中删除的未发送图片完全不消耗后端带宽）；工作区文件则在 `POST /messages` 通过 `HeadObject` 核对存在性与精确字节数。消息只保存 `oss://` 持久引用，不保存临时签名链接。Bucket 保持私有与阻止公共访问，并按 `infra/oss/cors.json` 配置仅面向聊天站点与本地开发域名的 `PUT` 跨域规则。
+聊天附件通过 `POST /uploads/presign` 获取 10 分钟有效的 R2 PUT 地址和 24 小时预览或下载地址。签名绑定大小、媒体类型、缓存策略与 `If-None-Match: *`。浏览器自动填写 Content-Length。图片提交时校验真实字节并写入共享 Redis 缓存，工作区文件通过 HeadObject 核对大小。模型请求前由后端读取图片并转换为 base64。
 
-后端在渠道适配前读取 OSS 图片并转为 base64 data URL，OpenRouter 与 ikun Gemini 共用这一步。2026-11-09 起 `read_image` 抓到的图片也写入同一 OSS 前缀，工具回执只保存 `oss://`，发送时走同一次转换，详见 [05](05-main-runtime.md#read_image-已实现)。普通上下文合并与压缩都保留图片段，避免把图片退化成 `[image]` 文本。模型调用日志仍按原有规则记录实际发出的请求，其中可包含图片 base64。OSS 凭证未配置时，文字与引用仍可使用，图片上传明确提示到看板配置。
-
-OSS AccessKey ID、Secret、Bucket 与地域作为一组配置保存在 `service_settings` 的加密载荷中，沿用 AES-GCM 与独立部署主密钥。看板只回显 Bucket、地域和 Secret 末尾四位；替换凭证时同时输入 ID 和 Secret。项目专用 RAM 身份仅需要指定 Bucket 的 `aether-chat/*` 对象的 `oss:GetObject`、`oss:PutObject` 权限，策略见 `infra/oss/ram-policy.json`。
+对象存储采用私有 Cloudflare R2。沿用原 Bucket 名、对象键与 `oss://` 引用，使历史消息与缓存无需重写。凭证与 Account ID、Bucket 一起加密保存在服务配置中。切换步骤见[部署说明](09-deployment.md#聊天附件迁移到-cloudflare-r2)。
 
 新增迁移 `00022` 修复多段内容搜索文本提取时的 SQL 运算顺序问题，`00023` 将 `aliyun_oss` 纳入服务目录。两项均在隔离数据库中验证执行、回滚、再执行。 已实际验证文字与引用混排、删除与撤销、上传失败保留草稿、Enter 换行与 Ctrl+Enter 发送。OSS 图片实际上传后，消息中为对象引用，模型调用存档中为 base64，OpenRouter 与 ikun Gemini 均正确识别了用于验收的红色正方形与蓝色圆形。粘贴图片、纯图片发送和刷新后恢复也已通过实际验收；未登录上传、不支持的格式、超大图片和跨用户图片引用均被入口拒绝。
 

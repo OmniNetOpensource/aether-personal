@@ -1,11 +1,11 @@
-// 本文件管理聊天工作区文件的 OSS 预签名直传、服务端流式读写与下载签名：文件保存在用户专属子目录，下载链接按原文件名返回。
+// 本文件管理聊天工作区文件的 R2 预签名直传、服务端流式读写与下载签名：文件保存在用户专属子目录，下载链接按原文件名返回。
 
 package images
 
 import (
-	"bytes"
 	"context"
 	"fmt"
+	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"io"
 	"net/url"
 	"path/filepath"
@@ -14,7 +14,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/google/uuid"
 )
 
@@ -67,19 +68,7 @@ func cleanMIMEType(raw string) string {
 	return mediaType
 }
 
-// countingReader 在流式上传期间统计实际写入的字节数，避免把大文件整块缓存在内存里。
-type countingReader struct {
-	reader io.Reader
-	bytes  int64
-}
-
-func (c *countingReader) Read(buffer []byte) (int, error) {
-	readBytes, err := c.reader.Read(buffer)
-	c.bytes += int64(readBytes)
-	return readBytes, err
-}
-
-// PresignFileUpload 为已登录用户签发工作区文件直传 OSS 的预签名 PUT 地址，同时本地签发带原文件名的 24 小时下载链接。
+// PresignFileUpload 为已登录用户签发工作区文件直传 R2 的预签名 PUT 地址，同时本地签发带原文件名的 24 小时下载链接。
 func (s *Store) PresignFileUpload(ctx context.Context, userID uuid.UUID, name, mimeType string, size int64) (PresignedUpload, error) {
 	if size <= 0 {
 		return PresignedUpload{}, fmt.Errorf("文件不能为空")
@@ -87,7 +76,7 @@ func (s *Store) PresignFileUpload(ctx context.Context, userID uuid.UUID, name, m
 	if size > MaxFileBytes {
 		return PresignedUpload{}, fmt.Errorf("单个文件不能超过 50 MB")
 	}
-	client, settings, err := s.client(ctx, "content-length", "cache-control")
+	client, settings, err := s.client(ctx)
 	if err != nil {
 		return PresignedUpload{}, err
 	}
@@ -99,13 +88,13 @@ func (s *Store) PresignFileUpload(ctx context.Context, userID uuid.UUID, name, m
 		return PresignedUpload{}, err
 	}
 	disposition := "attachment; filename*=UTF-8''" + url.PathEscape(cleanName)
-	download, err := client.Presign(ctx, &oss.GetObjectRequest{
-		Bucket:                     oss.Ptr(settings.Bucket),
-		Key:                        oss.Ptr(key),
-		ResponseContentDisposition: oss.Ptr(disposition),
-	}, oss.PresignExpires(24*time.Hour))
+	download, err := s3.NewPresignClient(client).PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket:                     aws.String(settings.Bucket),
+		Key:                        aws.String(key),
+		ResponseContentDisposition: aws.String(disposition),
+	}, func(o *s3.PresignOptions) { o.Expires = 24 * time.Hour })
 	if err != nil {
-		return PresignedUpload{}, fmt.Errorf("OSS 文件下载链接生成失败")
+		return PresignedUpload{}, fmt.Errorf("R2 文件下载链接生成失败")
 	}
 	return PresignedUpload{
 		UploadURL:     uploadURL,
@@ -120,15 +109,10 @@ func (s *Store) PresignFileUpload(ctx context.Context, userID uuid.UUID, name, m
 	}, nil
 }
 
-// PutFile 将流式读取的文件写入当前用户专属的 files 子目录：先读入首个字节确认非空，再通过调用方传入的限长流写入 OSS，无需 oss:DeleteObject 权限。
-func (s *Store) PutFile(ctx context.Context, userID uuid.UUID, name, mimeType string, body io.Reader) (File, error) {
-	var firstByte [1]byte
-	readFirst, firstErr := io.ReadFull(body, firstByte[:])
-	if readFirst == 0 {
-		if firstErr == io.EOF || firstErr == io.ErrUnexpectedEOF {
-			return File{}, fmt.Errorf("文件不能为空")
-		}
-		return File{}, firstErr
+// PutFile 按已知长度流式上传工作区文件，避免为计算载荷哈希而缓存整个文件。
+func (s *Store) PutFile(ctx context.Context, userID uuid.UUID, name, mimeType string, body io.Reader, size int64) (File, error) {
+	if size <= 0 || size > MaxFileBytes {
+		return File{}, fmt.Errorf("文件大小必须在 1 字节到 50 MiB 之间")
 	}
 	client, settings, err := s.client(ctx)
 	if err != nil {
@@ -137,27 +121,26 @@ func (s *Store) PutFile(ctx context.Context, userID uuid.UUID, name, mimeType st
 	cleanName := CleanFileName(name)
 	cleanMIME := cleanMIMEType(mimeType)
 	key := "aether-chat/" + userID.String() + "/files/" + uuid.NewString()
-	counter := &countingReader{reader: io.MultiReader(bytes.NewReader(firstByte[:]), body)}
-	_, err = client.PutObject(ctx, &oss.PutObjectRequest{
-		Bucket:          oss.Ptr(settings.Bucket),
-		Key:             oss.Ptr(key),
-		Body:            counter,
-		ContentType:     oss.Ptr(cleanMIME),
-		CacheControl:    oss.Ptr("private, max-age=86400"),
-		ForbidOverwrite: oss.Ptr("true"),
+	_, err = client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:        aws.String(settings.Bucket),
+		Key:           aws.String(key),
+		Body:          body,
+		ContentLength: aws.Int64(size),
+		ContentType:   aws.String(cleanMIME),
+		CacheControl:  aws.String("private, max-age=86400"),
+		IfNoneMatch:   aws.String("*"),
+	}, func(o *s3.Options) {
+		o.APIOptions = append(o.APIOptions, v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)
 	})
 	if err != nil {
-		return File{}, fmt.Errorf("OSS 文件上传失败: %w", err)
-	}
-	if counter.bytes > MaxFileBytes {
-		return File{}, fmt.Errorf("单个文件不能超过 50 MB")
+		return File{}, fmt.Errorf("R2 文件上传失败: %w", err)
 	}
 	storageURL := "oss://" + settings.Bucket + "/" + key
 	downloadURL, err := s.DownloadURL(ctx, storageURL, cleanName)
 	if err != nil {
 		return File{}, err
 	}
-	return File{Name: cleanName, URL: downloadURL, StorageURL: storageURL, Size: counter.bytes, MIMEType: cleanMIME}, nil
+	return File{Name: cleanName, URL: downloadURL, StorageURL: storageURL, Size: size, MIMEType: cleanMIME}, nil
 }
 
 // OwnedFileReference 检查文件对象引用属于当前用户的 files 子目录，与视觉图片引用严格隔离。
@@ -174,7 +157,7 @@ func OwnedFileReference(reference string, userID uuid.UUID) bool {
 func fileObjectKey(reference, bucket string) (string, error) {
 	parsed, err := url.Parse(reference)
 	if err != nil || parsed.Scheme != "oss" || parsed.Host != bucket || !strings.HasPrefix(parsed.Path, "/aether-chat/") || !strings.Contains(parsed.Path, "/files/") || strings.Contains(parsed.Path, "..") || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.User != nil {
-		return "", fmt.Errorf("无效的 OSS 文件引用")
+		return "", fmt.Errorf("无效的 R2 文件引用")
 	}
 	return strings.TrimPrefix(parsed.Path, "/"), nil
 }
@@ -191,18 +174,18 @@ func (s *Store) DownloadURL(ctx context.Context, reference, fileName string) (st
 	}
 	cleanName := CleanFileName(fileName)
 	disposition := "attachment; filename*=UTF-8''" + url.PathEscape(cleanName)
-	result, err := client.Presign(ctx, &oss.GetObjectRequest{
-		Bucket:                     oss.Ptr(settings.Bucket),
-		Key:                        oss.Ptr(key),
-		ResponseContentDisposition: oss.Ptr(disposition),
-	}, oss.PresignExpires(24*time.Hour))
+	result, err := s3.NewPresignClient(client).PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket:                     aws.String(settings.Bucket),
+		Key:                        aws.String(key),
+		ResponseContentDisposition: aws.String(disposition),
+	}, func(o *s3.PresignOptions) { o.Expires = 24 * time.Hour })
 	if err != nil {
-		return "", fmt.Errorf("OSS 文件下载链接生成失败")
+		return "", fmt.Errorf("R2 文件下载链接生成失败")
 	}
 	return result.URL, nil
 }
 
-// InspectFile 向 OSS 读取文件真实大小与媒体类型，发消息入口据此校验总体积。
+// InspectFile 向 R2 读取文件真实大小与媒体类型，发消息入口据此校验总体积。
 func (s *Store) InspectFile(ctx context.Context, reference string) (int64, string, error) {
 	client, settings, err := s.client(ctx)
 	if err != nil {
@@ -212,15 +195,15 @@ func (s *Store) InspectFile(ctx context.Context, reference string) (int64, strin
 	if err != nil {
 		return 0, "", err
 	}
-	result, err := client.HeadObject(ctx, &oss.HeadObjectRequest{Bucket: oss.Ptr(settings.Bucket), Key: oss.Ptr(key)})
-	if err != nil || result.ContentLength <= 0 || result.ContentLength > MaxFileBytes {
-		return 0, "", fmt.Errorf("OSS 文件不存在或超出大小限制")
+	result, err := client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(settings.Bucket), Key: aws.String(key)})
+	if err != nil || aws.ToInt64(result.ContentLength) <= 0 || aws.ToInt64(result.ContentLength) > MaxFileBytes {
+		return 0, "", fmt.Errorf("R2 文件不存在或超出大小限制")
 	}
 	mimeType := "application/octet-stream"
 	if result.ContentType != nil && *result.ContentType != "" {
 		mimeType = cleanMIMEType(*result.ContentType)
 	}
-	return result.ContentLength, mimeType, nil
+	return aws.ToInt64(result.ContentLength), mimeType, nil
 }
 
 // OpenObject 打开当前 Bucket 下任意聊天图片或文件的读取流，供 sandbox_import_file 按需流式写入 /mnt/workspace。
@@ -236,9 +219,9 @@ func (s *Store) OpenObject(ctx context.Context, reference string) (io.ReadCloser
 			return nil, err
 		}
 	}
-	result, err := client.GetObject(ctx, &oss.GetObjectRequest{Bucket: oss.Ptr(settings.Bucket), Key: oss.Ptr(key)})
+	result, err := client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(settings.Bucket), Key: aws.String(key)})
 	if err != nil {
-		return nil, fmt.Errorf("读取 OSS 附件失败: %w", err)
+		return nil, fmt.Errorf("读取 R2 附件失败: %w", err)
 	}
 	return result.Body, nil
 }

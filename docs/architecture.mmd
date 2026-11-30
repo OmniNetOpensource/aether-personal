@@ -7,7 +7,7 @@ flowchart TD
     subgraph L2["第二层：Go 后端（对等无状态多容器：api-1 · api-2）"]
         API["API：HTTP 认证与消息读写 · 聊天 WS 推送 · 附件直传预签名 · 只读桌面流 · 管理接口"]
         MESSAGES["消息服务：保存消息 · 聊天变更推送 · 页面历史搜索"]
-        IMAGES["存储与缓存：私有 OSS 读写签名 · Redis 共享图片缓存"]
+        IMAGES["存储与缓存：私有 R2 读写签名 · Redis 共享图片缓存"]
         MANAGER["Manager：对等实例双队列调度<br/>Main 与 Subagent 独立槽位池 · 租约续期 · 思考打断与子代理取消 · 5 秒补偿"]
         REDIS[("Redis 8（纯内存无持久化）：Main/Subagent 唤醒队列 · 临时租约 · 思考打断/取消/聊天推送 Pub/Sub · oss:// 图片缓存")]
         DB[("PostgreSQL：消息历史 · Main/Subagent 栅栏代数 · 后台 Subagent · 主题记忆 · 定时任务 · 工作区绑定 · 执行步骤")]
@@ -61,17 +61,17 @@ flowchart TD
     subgraph L3["第三层：外部服务"]
         MODEL["App 模型供应商：内置 OpenRouter · 看板自定义（OpenAI 兼容 / Gemini / Claude）"]
         EXTERNAL["联网服务：Serper · Parallel · EveryInfra · Resend"]
-        OSS["阿里云私有 OSS：聊天图片与工作区文件"]
+        R2["Cloudflare 私有 R2：聊天图片与工作区文件"]
         SANDBOX["阿里云 FC Sandbox + AgenticFS<br/>持久 /mnt/workspace · AIO MCP · VNC"]
     end
 
     ADMIN["管理看板：admin/ · Main/Subagent 运行过程时间线、全局运行参数与凭证<br/>同一仓库 / 独立部署 / 多上游自动故障切换"]
     ADMIN <-->|"独立密码登录 / Main 与 Subagent 轨迹与配置"| API
     CLIENT <-->|"Caddy 轮询与健康检查 / HTTP 认证、历史与发消息 · WS 实时推送"| API
-    CLIENT <-->|"Presigned PUT 直传 · 24h 签名预览与下载"| OSS
+    CLIENT <-->|"Presigned PUT 直传 · 24h 签名预览与下载"| R2
     DESKTOP_UI <-->|"WebSocket 首帧认证 / 只读 RFB 转发"| API
     API <-->|"被动观察桌面流（不唤醒实例）"| SANDBOX
-    IMAGES <-->|"服务端读写与临时签名"| OSS
+    IMAGES <-->|"服务端读写与临时签名"| R2
     MAIN <-->|"Main 推理与独立上下文压缩"| MODEL
     SUB <-->|"Subagent 推理（默认跟随 Main，看板可独立配置）"| MODEL
     WEB_TOOLS <-->|"联网搜索与网页读取"| EXTERNAL

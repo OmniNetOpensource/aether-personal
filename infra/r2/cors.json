@@ -1,0 +1,20 @@
+[
+  {
+    "AllowedOrigins": [
+      "https://aether.forkicks.fun",
+      "http://localhost:3000"
+    ],
+    "AllowedMethods": [
+      "PUT"
+    ],
+    "AllowedHeaders": [
+      "content-type",
+      "cache-control",
+      "if-none-match"
+    ],
+    "ExposeHeaders": [
+      "ETag"
+    ],
+    "MaxAgeSeconds": 3600
+  }
+]

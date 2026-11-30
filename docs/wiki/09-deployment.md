@@ -203,10 +203,18 @@ make prod-backup
 - [Workers WebSocket](https://developers.cloudflare.com/workers/runtime-apis/websockets/)
 - [Caddy 反向代理](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)
 
-### 聊天图片 OSS（2026-11-02）
+### 聊天附件迁移到 Cloudflare R2
 
-维护者账号已开通 OSS 按量付费服务，专用 Bucket 为 `aether-personal-images-20261102`，地域 `cn-hangzhou`，标准存储、本地冗余、私有访问，阻止公共访问已开启，使用 OSS 托管 AES256 加密。阿里云的服务开通订单金额为零，后续存储、请求和流量按实际使用计费。
+1. 在 Cloudflare 控制台的 R2 Object Storage 创建私有 Bucket。现有实例使用原名 `aether-personal-images-20261102`，因为历史消息的 `oss://` 引用包含 Bucket 名。保持公共访问关闭。
+2. 打开 Bucket → Settings → CORS Policy，将 `infra/r2/cors.json` 粘贴到 JSON 编辑器。自建实例把 AllowedOrigins 改成实际聊天站点。
+3. 在 R2 → Manage API Tokens 创建仅限该 Bucket 的 Object Read & Write 凭证，保存 Access Key ID、Secret Access Key，并记下 Cloudflare Account ID。迁移前单独保管旧 OSS 凭证，数据库迁移 00073 删除旧配置，Down 只能恢复约束。
+4. 用 `rclone config` 配置两个 S3 remote，分别命名为 `oldoss` 和 `newr2`。源选择 Alibaba，填源地域和 OSS endpoint，源身份需列举与读取对象。目标选择 Cloudflare，endpoint 填 `https://<account_id>.r2.cloudflarestorage.com`。按原对象键复制和逐字节核对：
 
-专用 RAM 用户 `aether-personal-images` 不开放控制台登录，只绑定 `AetherPersonalImageObjects` 自定义策略。策略仅允许此 Bucket 的 `aether-chat/*` 对象的 GetObject 与 PutObject，原文保存在 `infra/oss/ram-policy.json`。凭证已加密导入本地项目服务配置，临时明文导出文件已删除。本次未更新生产配置或执行部署。
+   ```sh
+   bucket=aether-personal-images-20261102
+   rclone copy "oldoss:$bucket" "newr2:$bucket" --progress
+   rclone check "oldoss:$bucket" "newr2:$bucket" --one-way --download
+   ```
 
-2026-11-28 浏览器端附件上传改为 Presigned PUT 直传 OSS 后，Bucket 仍保持私有与阻止公共访问、RAM 策略不变，但需在阿里云 OSS 控制台为该 Bucket 配置 CORS 规则（允许生产与本地开发 Origin 发起 `PUT`，允许请求头 `content-type`、`cache-control`、`x-oss-forbid-overwrite`），参考配置见 `infra/oss/cors.json`。
+5. 切换期间暂停旧应用的附件写入，并等已签发的 PUT 链接过期（10 分钟）。再执行一次复制与核对以覆盖新增对象，确认成功后发布新版本，在管理看板保存 R2 凭证、Account ID 和 Bucket。
+6. 恢复写入，打开一张历史图片、下载一个旧文件，再从聊天页面新上传一个附件并刷新预览。切换验收完成前保留旧 Bucket。

@@ -1,4 +1,4 @@
-// 本文件封装聊天图片的 OSS 存储与预签名直传：浏览器按预签名 PUT 直传私有 OSS，发消息校验与模型请求共享 Redis 图片缓存并校验真实魔数。
+// 本文件封装聊天图片的 R2 存储与预签名直传：浏览器按预签名 PUT 直传私有 R2，发消息校验与模型请求共享 Redis 图片缓存并校验真实魔数。
 
 package images
 
@@ -16,8 +16,9 @@ import (
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
-	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
-	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss/credentials"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
@@ -39,7 +40,7 @@ type Image struct {
 	MIMEType   string `json:"mime_type"`
 }
 
-// PresignedUpload 保存浏览器直传私有 OSS 所需的预签名 PUT 地址、必填请求头与预签名的附件展示描述。
+// PresignedUpload 保存浏览器直传私有 R2 所需的预签名 PUT 地址、必填请求头与预签名的附件展示描述。
 type PresignedUpload struct {
 	UploadURL     string            `json:"upload_url"`
 	UploadHeaders map[string]string `json:"upload_headers"`
@@ -54,20 +55,19 @@ type Store struct {
 	cacheTTL      time.Duration
 }
 
-// client 将服务配置转换成官方 SDK 客户端；可选 additionalHeaders 用于在 V4 预签名中锁定额外请求头。
-func (s *Store) client(ctx context.Context, additionalHeaders ...string) (*oss.Client, services.OSSSettings, error) {
-	settings, err := s.services.LoadOSS(ctx)
+// client 将服务配置转换成官方 SDK 客户端；仅使用看板凭证与固定的 R2 HTTPS 端点。
+func (s *Store) client(ctx context.Context) (*s3.Client, services.R2Settings, error) {
+	settings, err := s.services.LoadR2(ctx)
 	if err != nil {
 		return nil, settings, err
 	}
-	cfg := oss.LoadDefaultConfig().
-		WithRegion(settings.Region).
-		WithCredentialsProvider(credentials.NewStaticCredentialsProvider(settings.AccessKeyID, settings.AccessKeySecret)).
-		WithHttpClient(&http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }})
-	if len(additionalHeaders) > 0 {
-		cfg = cfg.WithAdditionalHeaders(additionalHeaders)
+	cfg := aws.Config{
+		Region: "auto", Credentials: credentials.NewStaticCredentialsProvider(settings.AccessKeyID, settings.AccessKeySecret, ""),
+		BaseEndpoint:               aws.String("https://" + settings.AccountID + ".r2.cloudflarestorage.com"),
+		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired, ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
+		HTTPClient: &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
-	return oss.NewClient(cfg), settings, nil
+	return s3.NewFromConfig(cfg, func(o *s3.Options) { o.UsePathStyle = true }), settings, nil
 }
 
 // ImageExtension 校验并返回受支持视觉图片 MIME 对应的文件扩展名，不信任任意扩展名。
@@ -87,30 +87,30 @@ func ImageExtension(mimeType string) (string, bool) {
 }
 
 // presignPutObject 生成 10 分钟有效的一次性 PutObject 预签名链接，锁定精确字节长度、内容类型与禁止覆盖头。
-func presignPutObject(ctx context.Context, client *oss.Client, bucket, key, contentType string, size int64) (string, map[string]string, error) {
-	result, err := client.Presign(ctx, &oss.PutObjectRequest{
-		Bucket:          oss.Ptr(bucket),
-		Key:             oss.Ptr(key),
-		ContentType:     oss.Ptr(contentType),
-		ContentLength:   oss.Ptr(size),
-		CacheControl:    oss.Ptr(privateCacheControl),
-		ForbidOverwrite: oss.Ptr("true"),
-	}, oss.PresignExpires(uploadPresignTTL))
+func presignPutObject(ctx context.Context, client *s3.Client, bucket, key, contentType string, size int64) (string, map[string]string, error) {
+	result, err := s3.NewPresignClient(client).PresignPutObject(ctx, &s3.PutObjectInput{
+		Bucket:        aws.String(bucket),
+		Key:           aws.String(key),
+		ContentType:   aws.String(contentType),
+		ContentLength: aws.Int64(size),
+		CacheControl:  aws.String(privateCacheControl),
+		IfNoneMatch:   aws.String("*"),
+	}, func(o *s3.PresignOptions) { o.Expires = uploadPresignTTL })
 	if err != nil {
-		return "", nil, fmt.Errorf("OSS 上传签名生成失败: %w", err)
+		return "", nil, fmt.Errorf("R2 上传签名生成失败: %w", err)
 	}
 	// Content-Length 已编入 V4 签名以防伪造体积，但浏览器 Fetch 禁止脚本手动设置该头并会自动按 File 大小填充，因此不返回给前端。
-	headers := make(map[string]string, len(result.SignedHeaders))
-	for name, value := range result.SignedHeaders {
-		if strings.EqualFold(name, "Content-Length") {
+	headers := make(map[string]string, len(result.SignedHeader))
+	for name, value := range result.SignedHeader {
+		if strings.EqualFold(name, "Host") || strings.EqualFold(name, "Content-Length") {
 			continue
 		}
-		headers[name] = value
+		headers[name] = strings.Join(value, ",")
 	}
 	return result.URL, headers, nil
 }
 
-// PresignImageUpload 为已登录用户签发视觉图片直传 OSS 的预签名 PUT 地址，同时本地签发 24 小时预览链接。
+// PresignImageUpload 为已登录用户签发视觉图片直传 R2 的预签名 PUT 地址，同时本地签发 24 小时预览链接。
 func (s *Store) PresignImageUpload(ctx context.Context, userID uuid.UUID, name, mimeType string, size int64) (PresignedUpload, error) {
 	if size <= 0 || size > MaxImageBytes {
 		return PresignedUpload{}, fmt.Errorf("图片必须非空且不超过 4 MB")
@@ -120,7 +120,7 @@ func (s *Store) PresignImageUpload(ctx context.Context, userID uuid.UUID, name, 
 	if !ok {
 		return PresignedUpload{}, fmt.Errorf("仅支持 PNG、JPEG、GIF 和 WebP 图片")
 	}
-	client, settings, err := s.client(ctx, "content-length", "cache-control")
+	client, settings, err := s.client(ctx)
 	if err != nil {
 		return PresignedUpload{}, err
 	}
@@ -130,12 +130,12 @@ func (s *Store) PresignImageUpload(ctx context.Context, userID uuid.UUID, name, 
 	if err != nil {
 		return PresignedUpload{}, err
 	}
-	preview, err := client.Presign(ctx, &oss.GetObjectRequest{
-		Bucket: oss.Ptr(settings.Bucket),
-		Key:    oss.Ptr(key),
-	}, oss.PresignExpires(24*time.Hour))
+	preview, err := s3.NewPresignClient(client).PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(settings.Bucket),
+		Key:    aws.String(key),
+	}, func(o *s3.PresignOptions) { o.Expires = 24 * time.Hour })
 	if err != nil {
-		return PresignedUpload{}, fmt.Errorf("OSS 图片链接生成失败")
+		return PresignedUpload{}, fmt.Errorf("R2 图片链接生成失败")
 	}
 	return PresignedUpload{
 		UploadURL:     uploadURL,
@@ -150,7 +150,7 @@ func (s *Store) PresignImageUpload(ctx context.Context, userID uuid.UUID, name, 
 	}, nil
 }
 
-// ValidateBytes 在图片上传和 OSS 读取这两个外部边界核对真实字节，不信任浏览器的 MIME 声明。
+// ValidateBytes 在图片上传和 R2 读取这两个外部边界核对真实字节，不信任浏览器的 MIME 声明。
 func ValidateBytes(data []byte) (string, error) {
 	if len(data) == 0 || len(data) > MaxImageBytes {
 		return "", fmt.Errorf("图片必须非空且不超过 4 MB")
@@ -175,12 +175,12 @@ func (s *Store) Put(ctx context.Context, userID uuid.UUID, name string, data []b
 	}
 	ext := map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}[mime]
 	key := "aether-chat/" + userID.String() + "/" + uuid.NewString() + "." + ext
-	_, err = client.PutObject(ctx, &oss.PutObjectRequest{Bucket: oss.Ptr(settings.Bucket), Key: oss.Ptr(key), Body: bytes.NewReader(data), ContentType: oss.Ptr(mime), CacheControl: oss.Ptr("private, max-age=86400"), ForbidOverwrite: oss.Ptr("true")})
+	_, err = client.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(settings.Bucket), Key: aws.String(key), Body: bytes.NewReader(data), ContentType: aws.String(mime), CacheControl: aws.String("private, max-age=86400"), IfNoneMatch: aws.String("*")})
 	if err != nil {
-		return Image{}, fmt.Errorf("OSS 图片上传失败")
+		return Image{}, fmt.Errorf("R2 图片上传失败")
 	}
 	image := Image{Name: name, StorageURL: "oss://" + settings.Bucket + "/" + key, Size: len(data), MIMEType: mime}
-	// 上传成功后直接写入共享 Redis 缓存，无论下一跳落在哪个后端实例都不必从 OSS 重新下载。
+	// 上传成功后直接写入共享 Redis 缓存，无论下一跳落在哪个后端实例都不必从 R2 重新下载。
 	if err := s.writeCachedImage(ctx, image.StorageURL, data); err != nil {
 		return Image{}, err
 	}
@@ -202,7 +202,7 @@ func OwnedReference(reference string, userID uuid.UUID) bool {
 func objectKey(reference, bucket string) (string, error) {
 	parsed, err := url.Parse(reference)
 	if err != nil || parsed.Scheme != "oss" || parsed.Host != bucket || !strings.HasPrefix(parsed.Path, "/aether-chat/") || strings.Contains(parsed.Path, "..") || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.User != nil {
-		return "", fmt.Errorf("无效的 OSS 图片引用")
+		return "", fmt.Errorf("无效的 R2 图片引用")
 	}
 	return strings.TrimPrefix(parsed.Path, "/"), nil
 }
@@ -217,14 +217,14 @@ func (s *Store) Preview(ctx context.Context, reference string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	result, err := client.Presign(ctx, &oss.GetObjectRequest{Bucket: oss.Ptr(settings.Bucket), Key: oss.Ptr(key)}, oss.PresignExpires(24*time.Hour))
+	result, err := s3.NewPresignClient(client).PresignGetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(settings.Bucket), Key: aws.String(key)}, func(o *s3.PresignOptions) { o.Expires = 24 * time.Hour })
 	if err != nil {
-		return "", fmt.Errorf("OSS 图片链接生成失败")
+		return "", fmt.Errorf("R2 图片链接生成失败")
 	}
 	return result.URL, nil
 }
 
-// loadImageBytes 按 oss:// 引用优先读取共享 Redis 缓存，未命中时从 OSS 下载、校验真实魔数与大小并回填缓存。
+// loadImageBytes 按 oss:// 引用优先读取共享 Redis 缓存，未命中时从 R2 下载、校验真实魔数与大小并回填缓存。
 func (s *Store) loadImageBytes(ctx context.Context, reference string) ([]byte, string, error) {
 	client, settings, err := s.client(ctx)
 	if err != nil {
@@ -245,13 +245,13 @@ func (s *Store) loadImageBytes(ctx context.Context, reference string) ([]byte, s
 		}
 		return data, mime, nil
 	}
-	result, err := client.GetObject(ctx, &oss.GetObjectRequest{Bucket: oss.Ptr(settings.Bucket), Key: oss.Ptr(key)})
+	result, err := client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(settings.Bucket), Key: aws.String(key)})
 	if err != nil {
-		return nil, "", fmt.Errorf("OSS 图片读取失败（获取 %s）: %w", reference, err)
+		return nil, "", fmt.Errorf("R2 图片读取失败（获取 %s）: %w", reference, err)
 	}
 	data, err = io.ReadAll(io.LimitReader(result.Body, MaxImageBytes+1))
 	if err := errors.Join(err, result.Body.Close()); err != nil {
-		return nil, "", fmt.Errorf("OSS 图片读取失败（读取 %s）: %w", reference, err)
+		return nil, "", fmt.Errorf("R2 图片读取失败（读取 %s）: %w", reference, err)
 	}
 	mime, err := ValidateBytes(data)
 	if err != nil {
@@ -263,7 +263,7 @@ func (s *Store) loadImageBytes(ctx context.Context, reference string) ([]byte, s
 	return data, mime, nil
 }
 
-// ResolveMessages 在渠道适配之前替换 OSS 引用，OpenRouter 和 Gemini 因而拿到相同的 base64 内容。
+// ResolveMessages 在渠道适配之前替换 R2 引用，OpenRouter 和 Gemini 因而拿到相同的 base64 内容。
 func (s *Store) ResolveMessages(ctx context.Context, messages []json.RawMessage) ([]json.RawMessage, error) {
 	resolved := make([]json.RawMessage, len(messages))
 	cache := map[string]string{}
@@ -310,7 +310,7 @@ func (s *Store) ResolveMessages(ctx context.Context, messages []json.RawMessage)
 	return resolved, nil
 }
 
-// Inspect 校验浏览器直传 OSS 的图片真实字节与魔数，并顺带预热共享 Redis 缓存，供随后组装模型请求直接命中。
+// Inspect 校验浏览器直传 R2 的图片真实字节与魔数，并顺带预热共享 Redis 缓存，供随后组装模型请求直接命中。
 func (s *Store) Inspect(ctx context.Context, reference string) (int, string, error) {
 	data, mime, err := s.loadImageBytes(ctx, reference)
 	if err != nil {

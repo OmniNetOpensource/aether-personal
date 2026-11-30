@@ -251,10 +251,10 @@ export const ServiceItemSchema = Schema.Struct({
   key_suffix: Schema.String,
   email_from: Schema.String,
   updated_at: Schema.NullOr(Schema.String),
-  oss: Schema.optional(
+  r2: Schema.optional(
     Schema.Struct({
       bucket: Schema.String,
-      region: Schema.String,
+      account_id: Schema.String,
     }),
   ),
 });

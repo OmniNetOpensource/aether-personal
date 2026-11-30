@@ -3,6 +3,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -150,7 +151,7 @@ func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) 
 			if detectedMIME == "" {
 				detectedMIME = http.DetectContentType(data)
 			}
-			storedFile, putErr := s.images.PutFile(ctx, userID, fileName, detectedMIME, strings.NewReader(string(data)))
+			storedFile, putErr := s.images.PutFile(ctx, userID, fileName, detectedMIME, bytes.NewReader(data), int64(len(data)))
 			if putErr != nil {
 				return "", nil, putErr
 			}
@@ -167,7 +168,7 @@ func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) 
 	if detectedMIME == "" {
 		detectedMIME = "application/octet-stream"
 	}
-	storedFile, err := s.images.PutFile(ctx, userID, fileName, detectedMIME, stream)
+	storedFile, err := s.images.PutFile(ctx, userID, fileName, detectedMIME, stream, int64(info.Size))
 	if err != nil {
 		return "", nil, err
 	}

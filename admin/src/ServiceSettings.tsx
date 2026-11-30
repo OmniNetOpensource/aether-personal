@@ -14,7 +14,7 @@ const descriptions: Record<string, string> = {
   serper: 'Google 搜索。',
   parallel: '普通网页与 Reddit 正文读取。',
   everyinfra: '微信公众号与小红书搜索、正文读取，以及 X（Twitter）推文搜索。',
-  aliyun_oss: '聊天图片保存到私有 Bucket，模型调用前由后端读取并转为 base64。',
+  cloudflare_r2: '聊天图片保存到私有 Bucket，模型调用前由后端读取并转为 base64。',
   aliyun_fc: '保存 FC 沙箱 API Key。电脑的地域与模板由部署配置指定，长期工作区由维护者按用户绑定。',
 };
 
@@ -70,12 +70,12 @@ function ServiceCard({ service, quota }: { service: ServiceItem; quota?: QuotaIt
 
   const [key, setKey] = useState('');
   const [accessKeyId, setAccessKeyId] = useState('');
-  const [bucket, setBucket] = useState(service.oss?.bucket || '');
-  const [region, setRegion] = useState(service.oss?.region || '');
+  const [bucket, setBucket] = useState(service.r2?.bucket || '');
+  const [accountId, setAccountId] = useState(service.r2?.account_id || '');
   const [emailFrom, setEmailFrom] = useState(service.email_from);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const isOss = service.id === 'aliyun_oss';
+  const isR2 = service.id === 'cloudflare_r2';
   const statusLabels: Record<string, string> = {
     saved: '已保存 · 未验证',
     not_configured: '未配置',
@@ -109,23 +109,23 @@ function ServiceCard({ service, quota }: { service: ServiceItem; quota?: QuotaIt
       setError('请输入新的 API Key。');
       return;
     }
-    if (!clearKey && isOss && (key || accessKeyId) && (!key || !accessKeyId)) {
+    if (!clearKey && isR2 && (key || accessKeyId) && (!key || !accessKeyId)) {
       setError('替换凭证时请同时填写 AccessKey ID 和 Secret。');
       return;
     }
     const body: Record<string, unknown> = clearKey
       ? { api_key: '' }
       : { api_key: key || null, ...(service.id === 'resend' ? { email_from: emailFrom } : {}) };
-    if (!clearKey && isOss && key)
+    if (!clearKey && isR2 && key)
       body.api_key = JSON.stringify({
         access_key_secret: key,
         access_key_id: accessKeyId,
         bucket,
-        region,
+        account_id: accountId,
       });
-    if (!clearKey && isOss) {
-      body.oss_bucket = bucket;
-      body.oss_region = region;
+    if (!clearKey && isR2) {
+      body.r2_bucket = bucket;
+      body.r2_account_id = accountId;
     }
     setSaving(true);
     try {
@@ -134,7 +134,7 @@ function ServiceCard({ service, quota }: { service: ServiceItem; quota?: QuotaIt
         const httpError = extractAdminHttpError(exit.cause);
         setError(
           httpError?.status === 400
-            ? '配置未保存。请检查凭证、Bucket、地域和发件人格式。'
+            ? '配置未保存。请检查凭证、Bucket、Account ID 和发件人格式。'
             : '未能确认保存结果，请刷新查看当前配置后重试。',
         );
         return;
@@ -183,7 +183,7 @@ function ServiceCard({ service, quota }: { service: ServiceItem; quota?: QuotaIt
         <p className="form-error">无法读取当前凭证。请核对部署加密主密钥，或重新输入 Key 替换。</p>
       ) : null}
       <label className="model-picker">
-        {isOss ? '新的 AccessKey Secret' : '新的 API Key'}
+        {isR2 ? '新的 AccessKey Secret' : '新的 API Key'}
         <input
           type="password"
           autoComplete="new-password"
@@ -196,7 +196,7 @@ function ServiceCard({ service, quota }: { service: ServiceItem; quota?: QuotaIt
           onChange={(event) => setKey(event.target.value)}
         />
       </label>
-      {isOss ? (
+      {isR2 ? (
         <>
           <label className="model-picker">
             新的 AccessKey ID
@@ -221,14 +221,14 @@ function ServiceCard({ service, quota }: { service: ServiceItem; quota?: QuotaIt
             />
           </label>
           <label className="model-picker">
-            地域，例如 cn-hangzhou
+            Cloudflare Account ID
             <input
               autoComplete="off"
               spellCheck={false}
               maxLength={128}
-              value={region}
+              value={accountId}
               disabled={saving}
-              onChange={(event) => setRegion(event.target.value)}
+              onChange={(event) => setAccountId(event.target.value)}
             />
           </label>
         </>
