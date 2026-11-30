@@ -1,4 +1,4 @@
-# 本工作流在 main push 后串行发布，数据库备份只保留在生产主机。
+# 本工作流在 main push 后串行发布：检查并推送镜像到 GHCR，触发主机无损滚动更新，再原子发布 Cloudflare 并核验公网。
 name: Deploy production
 run-name: Deploy ${{ github.sha }}
 
@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 # 发布不能因后续 push 被取消，避免中断数据库迁移或留下前后端版本不一致。
 concurrency:
@@ -19,7 +20,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     environment:
       name: production
       url: https://aether.forkicks.fun
@@ -33,19 +34,38 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      # 排队期间若 main 已推进到后续提交，直接跳过本次过时发布，避免把线上回退到旧版本。
+      - name: Check whether commit is still latest main
+        id: latest
+        run: |
+          current_main=$(git ls-remote origin refs/heads/main | awk '{print $1}')
+          if [[ -z $current_main ]]; then
+            echo "无法读取远端 main" >&2
+            exit 1
+          fi
+          if [[ $current_main != "${{ github.sha }}" ]]; then
+            echo "main 已推进到 $current_main，跳过本次过时发布。"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Set up Go
+        if: steps.latest.outputs.skip == 'false'
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
       - name: Set up pnpm
+        if: steps.latest.outputs.skip == 'false'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: '10.32.1'
 
       - name: Set up Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.latest.outputs.skip == 'false'
+        uses: actions/setup-node@249970729cb0ef3589644e289645e5dc5ba9c38 # v6
         with:
           node-version-file: '.node-version'
           cache: pnpm
@@ -54,66 +74,158 @@ jobs:
             admin/pnpm-lock.yaml
             infra/cloudflare/pnpm-lock.yaml
 
-      # 独立 BuildKit builder 可导出中间构建层，临时 runner 从前一次提交恢复缓存。
+      - name: Check backend and build frontend edge bundle
+        if: steps.latest.outputs.skip == 'false'
+        run: |
+          (cd backend && go build ./... && go vet ./...)
+          make edge-dry-run
+
       - name: Set up Docker Buildx
+        if: steps.latest.outputs.skip == 'false'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
-      - name: Restore Docker build cache
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      - name: Log in to GitHub Container Registry
+        if: steps.latest.outputs.skip == 'false'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          path: ${{ runner.temp }}/aether-build-cache
-          key: production-buildkit-${{ runner.os }}-amd64-v1-${{ github.sha }}
-          restore-keys: production-buildkit-${{ runner.os }}-amd64-v1-
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install image compression
-        run: sudo apt-get update && sudo apt-get install -y pigz
+      - name: Build and push backend image
+        if: steps.latest.outputs.skip == 'false'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: infra/prod/Dockerfile.backend
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/omninetopensource/aether-personal/backend:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
 
-      # 凭证只写入 runner 的私有目录；主机公钥来自已核对的 Secrets，不现场信任 keyscan。
-      - name: Configure deployment access
+      - name: Build and push admin image
+        if: steps.latest.outputs.skip == 'false'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: infra/prod/Dockerfile.admin
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/omninetopensource/aether-personal/admin:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=admin
+          cache-to: type=gha,mode=max,scope=admin
+
+      # 凭证只写入 runner 的私有临时目录；主机公钥来自已核对的 Secrets，不现场信任 keyscan。
+      - name: Deploy production host
+        if: steps.latest.outputs.skip == 'false'
         env:
           SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
           SSH_USER: ${{ secrets.PROD_SSH_USER }}
           SSH_PRIVATE_KEY: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          REVISION: ${{ github.sha }}
         run: |
           umask 077
+          for var in SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS; do
+            [[ -n ${!var} ]] || { echo "缺少部署凭证：$var" >&2; exit 1; }
+          done
+          [[ $SSH_HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $SSH_USER =~ ^[a-z_][a-z0-9_-]*$ ]] || {
+            echo "SSH 主机或用户名格式无效" >&2
+            exit 1
+          }
+          ssh_dir="$RUNNER_TEMP/aether-ssh"
+          mkdir -p "$ssh_dir"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh_opts=(
+            -i "$ssh_dir/key"
+            -o IdentitiesOnly=yes
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+            -o StrictHostKeyChecking=yes
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts"
+            -o ServerAliveInterval=15
+            -o ServerAliveCountMax=3
+          )
+          target="$SSH_USER@$SSH_HOST"
+          staging="/tmp/aether-deploy-${REVISION:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          ssh "${ssh_opts[@]}" "$target" "mkdir -p -m 700 '$staging'"
+          scp "${ssh_opts[@]}" infra/prod/compose.yaml infra/prod/Caddyfile scripts/deploy-host.sh "$target:$staging/"
+          ssh "${ssh_opts[@]}" "$target" "sudo -n bash '$staging/deploy-host.sh' '$staging' '$REVISION'"
+
+      # 后端健康后才原子发布 Cloudflare Worker 与前端静态产物，随后核验 100% 流量切换与公网端点。
+      - name: Deploy Cloudflare edge and verify public endpoints
+        if: steps.latest.outputs.skip == 'false'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          PUBLIC_URL: https://aether.forkicks.fun
+          REVISION: ${{ github.sha }}
+        run: |
+          [[ -n $CLOUDFLARE_API_TOKEN && -n $CLOUDFLARE_ACCOUNT_ID ]] || {
+            echo "缺少 Cloudflare 部署凭证" >&2
+            exit 1
+          }
           python3 - <<'PY'
+          import hashlib
           import json
           import os
           from pathlib import Path
           import re
+          import subprocess
 
-          required = ('SSH_HOST', 'SSH_USER', 'SSH_PRIVATE_KEY', 'SSH_KNOWN_HOSTS',
-                      'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID')
-          missing = [name for name in required if not os.environ.get(name)]
-          if missing:
-              raise SystemExit('Missing deployment configuration: ' + ', '.join(missing))
-          host, user = os.environ['SSH_HOST'], os.environ['SSH_USER']
-          if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9.-]*', host) or not re.fullmatch(r'[a-z_][a-z0-9_-]*', user):
-              raise SystemExit('Invalid deployment SSH host or user')
-          root = Path('.local').resolve()
-          root.mkdir(mode=0o700, exist_ok=True)
-          (root / 'ci-key').write_text(os.environ['SSH_PRIVATE_KEY'].rstrip() + '\n')
-          (root / 'ci-known-hosts').write_text(os.environ['SSH_KNOWN_HOSTS'].rstrip() + '\n')
-          (root / 'ci.ssh').write_text(
-              f'Host aether-prod\n  HostName {host}\n  User {user}\n'
-              f'  IdentityFile "{root}/ci-key"\n  IdentitiesOnly yes\n'
-              f'  UserKnownHostsFile "{root}/ci-known-hosts"\n')
-          (root / 'publish.json').write_text(json.dumps({
-              'ssh_host': 'aether-prod', 'ssh_config': '.local/ci.ssh',
-              'public_url': 'https://aether.forkicks.fun',
-          }) + '\n')
+          edge = Path("infra/cloudflare")
+          public_url = os.environ["PUBLIC_URL"].rstrip("/")
+          revision = os.environ["REVISION"]
+
+          deploy = subprocess.run(
+              ["pnpm", "exec", "wrangler", "deploy", "--no-autoconfig", "--message", f"Deploy {revision[:12]}"],
+              cwd=edge, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
+          )
+          print(deploy.stdout, end="", flush=True)
+          deploy.check_returncode()
+
+          match = re.search(r"Current Version ID:\s*([a-f0-9-]{36})", deploy.stdout)
+          if not match:
+              raise SystemExit("Cloudflare 未返回版本编号")
+          version_id = match.group(1)
+
+          deployments = json.loads(subprocess.check_output(
+              ["pnpm", "exec", "wrangler", "deployments", "list", "--json"],
+              cwd=edge, text=True,
+          ))
+          latest = max(deployments, key=lambda item: item["created_on"])
+          if latest["versions"] != [{"version_id": version_id, "percentage": 100}]:
+              raise SystemExit(f"Cloudflare 当前流量未全部指向本次版本：{latest['versions']}")
+
+          # 公网文件逐字节核对，同时确认数据库健康与管理路径隔离。
+          checks = (("/", 200), ("/manifest.webmanifest", 200), ("/sw.js", 404), ("/healthz", 200), ("/admin", 404))
+          verify_dir = Path(os.environ["RUNNER_TEMP"]) / "aether-verify"
+          verify_dir.mkdir(parents=True, exist_ok=True)
+          for path, expected in checks:
+              name = path.strip("/").replace("/", "_") or "index.html"
+              out = verify_dir / name
+              status = subprocess.check_output(
+                  ["curl", "--silent", "--show-error", "--retry", "3", "--max-time", "30",
+                   "-o", str(out), "-w", "%{http_code}", public_url + path],
+                  text=True,
+              ).strip()
+              if status != str(expected):
+                  raise SystemExit(f"公网校验失败：{path} 返回 {status}，预期 {expected}")
+              if path in ("/", "/manifest.webmanifest"):
+                  local = Path("frontend/build/web") / name
+                  if hashlib.sha256(out.read_bytes()).hexdigest() != hashlib.sha256(local.read_bytes()).hexdigest():
+                      raise SystemExit(f"公网文件与本次构建不一致：{path}")
+          print(f"发布完成：{public_url}（提交 {revision}，Worker 版本 {version_id}）")
           PY
-      - name: Build and deploy
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          PUBLISH_BUILD_CACHE: ${{ runner.temp }}/aether-build-cache
-        run: python3 scripts/publish.py --ci
 
       - name: Remove runner credentials
         if: ${{ always() }}
-        run: |
-          rm -f .local/ci-key .local/ci-known-hosts .local/ci.ssh .local/publish.json
+        run: rm -rf "$RUNNER_TEMP/aether-ssh"

@@ -118,93 +118,25 @@ make edge-deploy
 
 ## 备份与更新
 
-### 一键更新现有部署
+### Push 后自动发布（GHCR + 固定目录滚动更新）
 
-2026-11-03，用户要求将维护者实例的发布流程整理为一键脚本。入口为 `make publish`。本机的 Python 标准库脚本负责冻结源码、构建、SSH 传输和 Cloudflare 发布，主机上的 Bash 脚本负责备份、迁移与 Compose 更新。选择现有 SSH 与 Wrangler 是为了复用已经部署的主机和 Worker，无需新增 CI、镜像仓库或公开推送流程。
+2026-11-30，用户确认彻底简化发布链路：统一只通过 GitHub Actions 自动发布（`push` 到 `main` 或网页手动 `workflow_dispatch`），移除本机直发脚本 `scripts/publish.py`（`make publish`）与 `scripts/prune-publish-backups.sh`，改用免费的 GitHub Container Registry（`ghcr.io`）分发镜像，并将生产机目录收敛为固定单目录 `/opt/aether-personal/prod/`。选择理由是消除手工 `docker save` / `pigz` / `scp` / `docker load` 与本机发版状态机的冗余复杂度，利用 Docker 原生分层增量拉取与 SHA-256 校验提速发版，同时 100% 保留双容器无损滚动更新能力。
 
-首次使用时，准备可无人值守登录生产主机的 SSH alias。该账号需要 `sudo -n` 执行 Docker 和安装命令。通过可信渠道核对主机公钥，保留 SSH 主机校验。密钥、连接代理与端口写在本机 SSH 配置中，脚本不创建服务器权限或修改防火墙。
+工作流位于 `.github/workflows/deploy.yml`，主机端脚本位于 `scripts/deploy-host.sh`。
 
-在仓库根目录创建本地配置：
+1. **串行防撞与跳过过时提交**：工作流只接受 `main` 的 `push` 或手动运行，使用统一 concurrency group（`aether-personal-production`）且 `cancel-in-progress: false`，避免新 push 打断正在执行的迁移。真正启动前通过 `git ls-remote origin refs/heads/main` 核对远端最新提交，若排队期间已有更新的提交则直接跳过。
+2. **静态检查与前端构建**：固定 Go（读 `backend/go.mod`）、Node（读 `.node-version`）与 pnpm `10.32.1`，执行 `go build ./...`、`go vet ./...` 与 `make edge-dry-run`（编译 `frontend/build/web` 静态产物并检查 Worker）。
+3. **构建并推送镜像到 `ghcr.io`**：使用 `docker/build-push-action` 构建 `linux/amd64` 的后端与管理看板镜像，借助 `GITHUB_TOKEN`（`packages: write`）免密推送到 `ghcr.io/omninetopensource/aether-personal/backend:<git-sha>` 与 `.../admin:<git-sha>`，并按 `scope=backend` / `scope=admin` 启用 `type=gha` 构建层缓存。镜像仅包含公开源码与构建产物，不含任何生产密钥。首次推送若组织策略将新建 Package 默认设为私有，需在 GitHub Packages 页面一次性将 `backend` 与 `admin` 设为 Public，之后应用主机拉取公开镜像无需任何登录凭证。
+4. **主机无损滚动更新（`scripts/deploy-host.sh`）**：Actions 仅通过 SSH/SCP 上传 `compose.yaml`、`Caddyfile` 与 `deploy-host.sh`（总计几 KB）到 `/tmp/aether-deploy-*`，主机脚本取得 `/opt/aether-personal/publish/install.lock` 排他锁后按顺序执行：
+   - 检查主机架构（`x86_64`）与磁盘可用空间（至少预留最近一份备份大小 + 2 GiB 余量）。
+   - 首次从旧 `releases/<id>/` 布局升级时，自动从正在运行的 `api-1` 容器定位并复制原生产 `.env` 到固定目录 `/opt/aether-personal/prod/.env`；此后生产密钥始终留在固定目录，仅更新 `compose.yaml`、`Caddyfile` 与 `.env` 中的 `RELEASE_TAG=<git-sha>`，并先在临时目录跑 `docker compose config --quiet` 校验后再落盘。
+   - 执行 `docker compose pull` 按层增量拉取新镜像（若拉取失败直接退出，线上零影响），拉取后再复查一次磁盘余量。
+   - **不停服在线热备**：利用 PostgreSQL MVCC 一致性快照在线执行 `pg_dump -Fc` 导出至 `/opt/aether-personal/backups/pre-<12位SHA>-<UTC时间>.dump`，并用 `pg_restore --list` 校验归档可读。
+   - **数据库迁移与双后端滚动切换**：执行一次性容器 `compose run --rm --pull never migrate`（`goose up`），随后依次执行 `up -d --wait --pull never redis api-1`、`up -d --wait --pull never api-2`、`up -d --wait --pull never --remove-orphans api-1 api-2 admin gateway`，最后对 `gateway` 执行 `caddy reload` 使固定路径挂载的 `Caddyfile` 热生效。滚动期间新旧容器短暂并存，数据库迁移需保持向后兼容（如删列分两步提交）；一旦开始迁移失败，保留现场与备份，不自动执行 `goose down`。
+   - **状态验收与自动清理**：核对 `redis`、`api-1`、`api-2`、`admin` 全部 `healthy`、三个业务容器的 `org.opencontainers.image.revision` 等于本次提交 SHA，且数据库 `goose_db_version` 等于运行镜像内最新迁移文件编号。全部通过后自动保留 `/opt/aether-personal/backups/pre-*.dump` 最新的 **3 份**（删除更早的旧备份），并执行 `docker image prune -af` 清理未被容器引用的旧镜像。
+5. **Cloudflare 边缘原子切换与公网核验**：后端健康后运行 `wrangler deploy --no-autoconfig` 原子发布新前端静态资源与 Worker，校验最新部署 100% 流量指向本次 Version ID，并逐一核验公网 `/`（含与本次构建 `index.html` 的 SHA-256 一致性）、`/manifest.webmanifest`（含 SHA-256 一致性）、`/sw.js`（404）、`/healthz`（200）、`/admin`（404）。最后由 `if: always()` 清理 runner 临时 SSH 凭证。
 
-```sh
-mkdir -p .local
-cp infra/prod/publish.example.json .local/publish.json
-chmod 600 .local/publish.json
-```
-
-`ssh_host` 填 SSH alias 或 `user@host`，`ssh_config` 填本机 SSH 配置路径。示例使用被 Git 忽略的 `.local/publish.ssh`；使用默认 `~/.ssh/config` 时删除 `ssh_config` 字段。`public_url` 填与 Wrangler 配置一致的 HTTPS 聊天站点。其他 fork 需要同时修改自己的域名和 Wrangler 配置。
-
-本机需要 Python 3、Go、Docker、Node.js、pnpm、Git、OpenSSH、tar、gzip 和 curl。先在 `infra/cloudflare/` 使用 `pnpm exec wrangler login` 完成已有 Cloudflare 账号的登录。如果本机联网需要代理，在运行命令的环境中设置 `HTTPS_PROXY`、`HTTP_PROXY`；SSH 的代理单独在 SSH 配置中指定。
-
-配置完成后检查接入：
-
-```sh
-make publish-check
-```
-
-预检会读取主机的 Compose、Docker 和当前提交，并查询 Cloudflare 部署记录。首次服务器安装仍按本页前面的步骤完成；一键脚本要求已有 `aether-personal-prod` Compose 项目及生产 `.env`。当前应用主机镜像构建目标为 `linux/amd64`。
-
-提交准备发布的改动，在 `main` 分支运行：
-
-```sh
-make publish
-```
-
-脚本拒绝未提交改动，获取并快进合并 `origin/main`，允许发布尚未推送的本地提交。随后从固定提交建立独立源码快照，执行 Go 构建与 vet、前端构建与类型检查、Worker 检查，并在看板镜像构建中执行构建、类型和服务脚本检查，构建带完整提交标签的镜像。运行期间工作区的后续修改不会进入该快照。
-
-所有上传文件均有 SHA-256 摘要。主机先加载镜像和验证配置，2026-11-11 起改为**不停服滚动发布**：直接利用 PostgreSQL MVCC 一致性快照在线执行 `pg_dump` 导出并校验完整数据库备份，随后执行 `goose up` 迁移，再依次更新 `redis` + `api-1`（等待健康接流后）与 `api-2`，最后更新 `admin`、`gateway` 并通过 `--remove-orphans` 自动清理历史单实例遗留的旧 `api` 容器（首次升级时安装器自动兼容读取旧 `api` 容器路径与 `.env`）。图片缓存直接共享同机 Redis，两个后端容器完全无状态、不挂载本地缓存卷。注意滚动切换期间新旧容器会短暂并存数秒，后续编写数据库迁移应保持向后兼容（如删列分两步提交）。生产 `.env` 只从当前服务器复制，Compose 项目名和数据库卷沿用原值；模型、邮件与 OSS/FC 服务配置继续使用生产数据库中的现有记录。
-
-主机安装成功后，脚本通过 SSH 下载并校验数据库备份，再发布该快照的静态资源与 Worker。最终检查 Worker 的 100% 流量版本、网页与 Service Worker 及清单的字节一致性、`/healthz` 与管理路径隔离。成功提示不代表真实邮件、模型回复或移动设备已验收，这些检查仍按需求单独进行。已有 PWA 标签页检测到新版后自动切换。离线或被系统暂停的页面在恢复时检查更新。
-
-2026-11-12，发布备份和临时上传包填满生产主机磁盘，导致 PostgreSQL 无法完成恢复。维护者决定保留主机最近三份发布备份，只有在确认异机副本后才清理更早的备份。
-
-发布脚本在构建前和上传前检查磁盘空间。安装器拿到主机锁后再次检查。空间预算包含最近一份备份的大小和 2 GiB 工作余量，上传前还会计入发布包。安装完成后，安装器删除本次上传的临时文件。
-
-发布编号包含提交前缀、UTC 时间与随机后缀。产物、日志、数据库备份和 `release.json` 保存在 `.local/publish/<发布编号>/`，目录仅当前用户可读写。数据库备份包含用户数据，不要公开上传。脚本只复制数据库备份到本机，生产主加密密钥仍需单独保管。
-
-本机发布下载备份并核对 SHA-256 后，会检查本机发布目录中的异机副本。主机在安装锁内重新排序备份，并在删除每份旧备份前核对其 SHA-256。只想重试这一步时，运行 `python3 scripts/publish.py --rotate-backups`。
-
-只生成本地发布包、不连接生产时运行：
-
-```sh
-python3 scripts/publish.py --prepare-only
-```
-
-发布包生成后若失败，先查看日志并修正原因，然后复用同一份产物继续。构建阶段尚未生成完整发布包时，修正后重新运行 `make publish`。
-
-```sh
-python3 scripts/publish.py --resume <发布编号>
-```
-
-构建或上传失败不影响原服务。在线备份阶段不停止原服务，若在迁移开始前失败，现有容器继续正常服务。迁移一旦开始，部分迁移可能已经提交，安装器保留原备份和阶段记录，不自动运行 goose down、恢复数据库或启动旧镜像。相同发布编号重试会继续 goose up 与滚动更新；已经健康安装的版本不会重复迁移。新版本健康而备份下载或 Cloudflare 发布失败时，命令报告未完成，保留新后端供同一发布编号继续。
-
-本机文件锁覆盖主机与 Worker 发布，主机文件锁保护数据库迁移与服务切换。维护者从一台工作站执行发布；不要从不同工作站同时更新同一个 Worker。原有 `prod-*` 与 `edge-*` 命令继续用于首次安装和手工恢复。
-
-在修改现有数据库之前先备份：
-
-```sh
-make prod-backup
-```
-
-成功后文件位于被 Git 忽略的 `infra/prod/.local/backups/`。脚本使用 PostgreSQL 自定义格式，失败时删除未完成的文件，文件仅当前用户可读写。必须定期将备份复制到另一台主机或独立存储，服务器上的同一份磁盘不构成灾难恢复备份。
-
-恢复时先停止写入，并使用独立空数据库验证。将备份文件传给 PostgreSQL 容器中的 `pg_restore --exit-on-error --no-owner --no-acl -U aether -d <空数据库>`，核对 goose 版本与关键表行数后再安排切换。不要直接在正在使用的生产库中验证恢复。
-
-更新应用前保存当前 `RELEASE_TAG`，执行备份，然后为新版本重新执行构建、迁移和启动命令。回退应用时用旧版本源码和旧标签运行 `prod-up`，前提是数据库仍兼容旧代码。不要假设回退镜像能撤销迁移，不要自动对有生产数据的库执行 goose down。
-
-Cloudflare 的静态资源和 Worker 一起版本化，使用 Cloudflare 的部署回退功能恢复旧 Web 版本。后端和 Web 发布必须保持接口兼容。
-
-### Push 后自动发布
-
-2026-11-03，用户确认采用 GitHub Actions：push 到 `main` 后自动更新维护者生产实例。工作流位于 `.github/workflows/deploy.yml`，仍复用 `scripts/publish.py` 和 `scripts/install-release.sh`。选择 GitHub 托管 runner 是为了让发布不再依赖维护者电脑在线，同时保留已有主机、Docker Compose 和 Cloudflare Worker。2026-11-27，用户确认移除 Actions 数据库备份副本：生产快照保留在阿里云，不再复制到 GitHub Actions 工件。
-
-工作流固定 checkout 触发事件的提交，通过 `python3 scripts/publish.py --ci` 构建和发布。Node 固定为 `24.22.1`、pnpm 固定为 `10.32.1`，与现有 Docker 构建镜像一致，避免工具链随 runner 更新而变化。CI 模式不 fetch 或合并新的 `main`，并在开始前跳过已被后续提交取代的任务。工作流只接受 `main` 的 push 或手动运行，使用同一个 concurrency group 串行执行，`cancel-in-progress: false` 避免新 push 中断正在执行的迁移。排队中的中间版本可能被后续任务替代，目标是最终发布最新的 `main`，不保证每次 push 都单独上线。
-
-Actions 使用独立 Buildx builder，将后端与看板的中间构建层分别导出到本地 OCI 缓存，再由 Actions Cache 按提交保存；新 runner 优先恢复最近一次提交的缓存。每次导出后替换原缓存目录，避免历史层持续累积。缓存只包含公开源码的构建层，不包含生产配置或数据库备份。本机发布默认沿用本机 Docker 缓存；设置绝对路径环境变量 `PUBLISH_BUILD_CACHE` 时也可导入和导出同样的缓存。
-
-后端镜像将只支持 PostgreSQL 的 goose 提前到应用源码之前编译，应用代码变化不会使迁移工具的构建层失效；三个 Go 可执行文件去掉调试符号，减少镜像传输量。看板的 `pnpm run build` 已包含检查，发布脚本不再在宿主机重复安装和检查。Actions 安装 pigz 并行压缩镜像，本机缺少 pigz 时回退 gzip，两者仍生成相同格式的发布包。外部命令输出会记录耗时与退出码，便于区分构建、传输和主机安装耗时。
-
-发布顺序为检查与构建、上传、在线热备数据库、迁移与滚动更新双后端容器、发布 Cloudflare、核对公网文件和健康状态。本机 `make publish` 会下载并校验主机备份后再轮换旧备份；GitHub Actions 不复制或轮换数据库备份。生产 `.env` 与服务配置仍留在原主机，不复制到 GitHub。启用 CI 后，不要同时在本机运行 `make publish`，以免两个入口交错更新 Worker。
+紧急回退应用时，若数据库仍兼容旧代码，可在生产主机修改 `/opt/aether-personal/prod/.env` 中的 `RELEASE_TAG` 为旧提交 SHA 并执行 `docker compose --project-name aether-personal-prod --env-file /opt/aether-personal/prod/.env -f /opt/aether-personal/prod/compose.yaml up -d --wait api-1 api-2 admin`。不要自动对有生产数据的库执行 `goose down`。Cloudflare 的静态资源和 Worker 一起版本化，可通过 Cloudflare 部署回退功能恢复旧 Web 版本。
 
 #### 配置 GitHub production 环境
 
@@ -213,7 +145,7 @@ Actions 使用独立 Buildx builder，将后端与看板的中间构建层分别
 | Secret | 内容 |
 | --- | --- |
 | `PROD_SSH_HOST` | 已有生产主机的地址 |
-| `PROD_SSH_USER` | 已有可无人值守 sudo 的部署用户 |
+| `PROD_SSH_USER` | 已有可无人值守 `sudo -n` 权限的部署用户 |
 | `PROD_SSH_PRIVATE_KEY` | 专供 Actions 使用的 SSH 私钥；对应公钥在服务器使用 `restrict` 授权 |
 | `PROD_SSH_KNOWN_HOSTS` | 经可信渠道核对的主机公钥记录；不在发布时自动信任 keyscan |
 | `CLOUDFLARE_API_TOKEN` | 限定维护者账号与目标 Zone 的部署 Token，具备 Workers Scripts Edit、Account Settings Read、Zone Read、Workers Routes Edit 权限 |
@@ -224,15 +156,31 @@ Actions 使用独立 Buildx builder，将后端与看板的中间构建层分别
 | --- | --- |
 | `CLOUDFLARE_ACCOUNT_ID` | Worker 所属账号 ID |
 
-这些凭证在发布步骤运行前检查。SSH 严格核对主机公钥，Cloudflare 使用专用 API Token，不复制本机 Wrangler 的 OAuth 登录或刷新令牌。Actions 不需要数据库备份加密公钥。其他 fork 需修改工作流中的域名，以及自身的 Wrangler 路由和生产地址。
+镜像推送复用 Actions 内置 `GITHUB_TOKEN`（`packages: write`），无需新增仓库 Secret。SSH 严格核对主机公钥，生产 `.env` 与数据库快照始终留在阿里云主机，不复制到 GitHub。
 
-#### Actions 数据库备份
+#### 线上排查配置
 
-2026-11-27，用户确认 Actions 不再复制或保存数据库备份，以避免数据库快照占用 Actions 工件存储。每次发布仍在阿里云生产主机生成发布前数据库快照。GitHub Actions runner 不下载、不加密、不上传该快照；备份恢复直接使用主机上的快照或另行保管的副本。
+本机使用 `python3 infra/prod/inspect-prod.py` 排查生产健康、容器日志与只读 SQL 时，读取被 Git 忽略的 `.local/publish.json`：
 
-Actions 发布不再根据 GitHub 工件副本轮换主机旧备份，因此发布快照会保留在主机上，直到本机 `make publish` 根据已下载且校验通过的异机副本执行安全轮换。没有异机副本证明的旧备份不会被本机脚本删除。需要长期保留的备份应另行归档。
+```sh
+mkdir -p .local
+cp infra/prod/publish.example.json .local/publish.json
+chmod 600 .local/publish.json
+```
 
-发布失败时查看 Actions 日志中的发布编号和主机阶段记录。开始迁移后不自动回滚数据库。已有健康后端而 Worker 未完成时，先处理失败步骤并使用原主机发布记录恢复，不根据 Actions 红色状态推断后端仍为旧版本。
+`ssh_host` 填本机可无人值守登录且具备 `sudo -n docker` 权限的 SSH alias 或 `user@host`，`ssh_config` 填本机 SSH 配置路径（使用默认 `~/.ssh/config` 时可删去该字段），`public_url` 填公开 HTTPS 聊天地址。
+
+#### 手工备份与恢复
+
+需要手工额外备份时（原 `prod-*` 命令仍可用于首次安装和手工运维）：
+
+```sh
+make prod-backup
+```
+
+成功后文件位于被 Git 忽略的 `infra/prod/.local/backups/`。脚本使用 PostgreSQL 自定义格式，失败时删除未完成的文件，文件仅当前用户可读写。自动发布生成的最近三份快照位于主机 `/opt/aether-personal/backups/pre-*.dump`；同机快照用于防范迁库或误操作，需要异机容灾归档时另行复制并妥善保管主加密密钥 `SERVICE_ENCRYPTION_KEY`。
+
+恢复时先停止写入，并使用独立空数据库验证。将备份文件传给 PostgreSQL 容器中的 `pg_restore --exit-on-error --no-owner --no-acl -U aether -d <空数据库>`，核对 goose 版本与关键表行数后再安排切换。不要直接在正在使用的生产库中验证恢复。
 
 ## 本地验证记录
 

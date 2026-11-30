@@ -72,7 +72,7 @@ updates:
     commit-message:
       prefix: "chore(deps)"
     ignore:
-      - dependency-name: "aether-personal-*"
+      - dependency-name: "ghcr.io/omninetopensource/aether-personal/*"
 
   - package-ecosystem: "github-actions"
     directory: "/"

@@ -59,7 +59,7 @@ go build ./... && go vet ./... && go test ./...
 
 ## 排查生产
 
-接到线上排查任务时，从仓库根目录调用 `python3 infra/prod/inspect-prod.py`。CLI 读取 `.local/publish.json`，复用发布用的公网地址和 SSH 配置。接入方式见[生产部署](docs/wiki/09-deployment.md#一键更新现有部署)。
+接到线上排查任务时，从仓库根目录调用 `python3 infra/prod/inspect-prod.py`。CLI 读取 `.local/publish.json` 中的公网地址和 SSH 配置。接入方式见[生产部署](docs/wiki/09-deployment.md#线上排查配置)。
 
 - 用 `python3 infra/prod/inspect-prod.py health` 查公网 `/healthz` 的 HTTP 状态和正文。这个端点检查 PostgreSQL 和 Redis 的连通性。
 - 用 `python3 infra/prod/inspect-prod.py status` 查生产容器状态、健康检查结果和镜像版本。输出为 JSON Lines。

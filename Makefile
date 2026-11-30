@@ -1,13 +1,7 @@
-# Makefile 编排全仓构建、静态检查、本地开发与生产一键发布；不包含任何本地测试目标。
-.PHONY: dev frontend admin check edge-check edge-dry-run edge-dev edge-deploy prod-build prod-db-up prod-migrate prod-up prod-status prod-backup publish publish-check
+# Makefile 编排全仓构建、静态检查、本地开发与手工生产运维；不包含任何本地测试目标。
+.PHONY: dev frontend admin check edge-check edge-dry-run edge-dev edge-deploy prod-build prod-db-up prod-migrate prod-up prod-status prod-backup
 
 PROD_COMPOSE = docker compose --env-file infra/prod/.env -f infra/prod/compose.yaml
-
-publish:
-	python3 scripts/publish.py
-
-publish-check:
-	python3 scripts/publish.py --check
 
 edge-check:
 	cd infra/cloudflare && pnpm install --frozen-lockfile && pnpm run check

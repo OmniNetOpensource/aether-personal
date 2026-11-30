@@ -12,7 +12,7 @@
 | 产品名称 | `aether` |
 | 前端 | Vite+ + TanStack Router + React + TypeScript；纯静态 SPA 部署，移动端使用 PWA |
 | 后端 | Go |
-| 部署方式 | 通用 Docker Compose；维护者 Web 使用 Cloudflare，阿里云新加坡单机运行双对等后端容器（`api-1`、`api-2`）、纯内存 Redis 8 与 PostgreSQL 18；通过 `make publish` 零停机滚动更新 |
+| 部署方式 | 通用 Docker Compose；维护者 Web 使用 Cloudflare，阿里云新加坡单机运行双对等后端容器（`api-1`、`api-2`）、纯内存 Redis 8 与 PostgreSQL 18；push 到 `main` 后经 GitHub Actions + GHCR 零停机滚动更新 |
 | Go 版本 | `1.27.2` |
 | Go 模块路径 | `github.com/OmniNetOpensource/aether-personal/backend` |
 | HTTP 层 | Go 标准库 `net/http` |
@@ -137,9 +137,7 @@ make db-down   # 停止本地容器
 
 生产部署配置位于 `infra/prod/` 和 `infra/cloudflare/`，首次安装与更新步骤见 [Web 生产部署](docs/wiki/09-deployment.md)。维护者聊天域名为 `aether.forkicks.fun`，公众开放注册，首版无限额度开放。
 
-完成一次 SSH 与 Cloudflare 登录配置后，在干净的 `main` 工作区运行 `make publish`，即可构建、上传、备份、迁移并发布前后端。`make publish-check` 只检查接入与依赖，不修改生产。脚本保留服务器上的生产密钥，发布记录和异机数据库备份保存在被 Git 忽略的 `.local/publish/`。具体配置及失败恢复见 [一键更新现有部署](docs/wiki/09-deployment.md#一键更新现有部署)。
-
-仓库还提供 GitHub Actions 自动发布工作流：配置 `production` 环境的部署凭证后，push 到 `main` 自动构建并更新前后端。数据库备份先用 age 加密再保存为 Actions 产物，解密私钥保留在维护者本机。配置与恢复步骤见 [Push 后自动发布](docs/wiki/09-deployment.md#push-后自动发布)。
+仓库通过 GitHub Actions 自动发布：配置 `production` 环境的 SSH 与 Cloudflare 部署凭证后，push 到 `main` 即自动检查、推送镜像到 `ghcr.io`，在阿里云主机完成在线热备、数据库迁移与双后端零停机滚动更新（并自动保留最近 3 份备份、清理旧镜像），随后原子发布 Cloudflare Worker 与前端静态产物并验收公网。详见 [Push 后自动发布](docs/wiki/09-deployment.md#push-后自动发布ghcr--固定目录滚动更新)。
 
 - [架构 Wiki](docs/wiki/README.md)：按主题完整说明架构与设计，包括每项决定的理由和各部分的实现状态。
 - [架构图](docs/architecture.mmd)：Mermaid 格式的三层架构图。

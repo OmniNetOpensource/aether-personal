@@ -61,9 +61,8 @@
 | 代码托管 | GitHub `OmniNetOpensource/aether-personal`，公开，Apache-2.0，提交使用 noreply 邮箱 | [01](wiki/01-overview.md#代码托管) |
 | 开发分支 | 2026-10-27 用户要求默认直接在最新 `main` 开发，不自行创建独立开发分支；公开仓库推送仍需授权 | [01](wiki/01-overview.md#代码托管) |
 | 部署方式 | 通用 Docker Compose；维护者实例使用 Cloudflare Workers Static Assets 托管 Web，阿里云新加坡单机运行两个对等无状态 Go 后端容器（`api-1`、`api-2`）、纯内存 Redis 8 与 PostgreSQL 18，由 Caddy 轮询及健康检查，零新增云服务账单 | [09](wiki/09-deployment.md) |
-| 一键发布 | 2026-11-03 以 `make publish` 更新已有实例；2026-11-11 改为不停服滚动更新：在线 MVCC `pg_dump` 热备份后执行迁移，先更新 `api-1` 等健康再更新 `api-2`、看板与网关，随后发布 Cloudflare 并校验；生产密钥留在服务器 | [09](wiki/09-deployment.md#一键更新现有部署) |
-| Push 自动发布 | 2026-11-03 用户确认以 GitHub Actions 在 `main` push 后自动发布；固定事件提交、串行迁移、专用部署凭证。2026-11-27 用户确认 Actions 不再复制或保存数据库备份，阿里云保留发布前快照 | [09](wiki/09-deployment.md#push-后自动发布) |
-| 发布备份轮换 | 2026-11-12 生产盘写满后，用户确认主机保留最近三份发布备份，旧备份只有在确认异机副本后才清理。发布前检查磁盘空间，主机安装成功后清理上传包 | [09](wiki/09-deployment.md#一键更新现有部署) |
+| Push 自动发布 | 2026-11-30 确认彻底瘦身发布链路：统一只走 GitHub Actions（`main` push 或手动触发），移除本机 `make publish` / `scripts/publish.py`，改由 `docker/build-push-action` 推送镜像至 `ghcr.io`（`type=gha` 自动层缓存），主机侧 `scripts/deploy-host.sh` 收敛为固定目录 `/opt/aether-personal/prod/`，增量 `docker compose pull` 后执行 MVCC 在线热备、`goose up`、双后端（`api-1` → `api-2`）零停机滚动切换、`caddy reload` 及 Cloudflare 原子切流与公网核验（取代 2026-11-03 的本机直发与 `docker save`/`scp` 搬运方案） | [09](wiki/09-deployment.md#push-后自动发布ghcr--固定目录滚动更新) |
+| 发布备份与镜像清理 | 2026-11-30 确认由主机脚本在发布验收全部通过后自动保留最近 3 份 `pre-*.dump` 快照并执行 `docker image prune -af` 清理无用旧镜像，替代此前依赖本机下载异机副本触发的手工轮换，防止长期纯 CI 发布写满磁盘；发布前仍保留磁盘余量检查 | [09](wiki/09-deployment.md#push-后自动发布ghcr--固定目录滚动更新) |
 | 维护者 Web 域名 | 2026-10-26 确认 `aether.forkicks.fun`，公众开放注册 | [09](wiki/09-deployment.md) |
 | 模型与发信费用 | Key 由实际部署者配置，费用由部署者承担；维护者实例由维护者承担 | [01](wiki/01-overview.md#模型服务与费用) |
 | 项目资料 | `README.md`、`docs/architecture.mmd`、`docs/wiki/`（自包含的详细说明）、`docs/decisions.md`（本总览） | [Wiki](wiki/README.md#维护) |
