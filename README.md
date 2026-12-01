@@ -16,7 +16,7 @@
 | Go 版本 | `1.27.2` |
 | Go 模块路径 | `github.com/OmniNetOpensource/aether-personal/backend` |
 | HTTP 层 | Go 标准库 `net/http` |
-| 数据库与信号层 | `pgx v5.11.0 + sqlc v1.31.1`（PostgreSQL 持久事实与栅栏代数）+ `redis/go-redis v9`（纯内存唤醒、临时租约、Pub/Sub 与图片缓存） |
+| 数据库与信号层 | `pgx v5.11.0 + sqlc v1.31.1`（PostgreSQL 持久事实与栅栏代数）+ `redis/go-redis v9`（纯内存唤醒、临时租约与 Pub/Sub） |
 | 代码托管 | GitHub，仓库 `OmniNetOpensource/aether-personal`，公开 |
 | 许可协议 | [Apache-2.0](LICENSE) |
 | 数据库 | PostgreSQL 18（镜像 `pgvector/pgvector:pg18`）与纯内存 Redis 8；本地 dev 使用 Docker Compose |

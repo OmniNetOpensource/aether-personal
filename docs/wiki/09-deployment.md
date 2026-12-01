@@ -9,7 +9,7 @@
 | Web/PWA 静态资源与 Worker 代理 | Cloudflare Workers Static Assets | `aether.forkicks.fun` |
 | Go API、Agent Runtime（`api-1`、`api-2` 双对等无状态容器） | 阿里云新加坡的应用主机 | `origin-aether.forkicks.fun`，要求源站凭证，由 Caddy 轮询与健康检查 |
 | PostgreSQL 18 | 应用主机的独立生产数据卷 | 不发布宿主机端口 |
-| Redis 8（纯内存无持久化） | 应用主机的内部容器网络 | 不发布宿主机端口，传递跨容器信号、临时租约并共享图片缓存 |
+| Redis 8（纯内存无持久化） | 应用主机的内部容器网络 | 不发布宿主机端口，仅传递跨容器信号与临时租约 |
 | 管理看板 | 应用主机的独立 Node 容器（双后端上游自动故障切换） | `admin-aether.forkicks.fun`，独立管理员密码 |
 
 源站和管理子域名由部署实现选定。2026-10-30 已在维护者个人阿里云账号的新加坡轻量服务器部署，并连接 Cloudflare；实际验收进度见下方记录。这些域名不作为其他 fork 的默认生产入口。

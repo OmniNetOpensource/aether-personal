@@ -1,4 +1,4 @@
-// 本文件封装聊天图片的 R2 存储与预签名直传：启动时按部署环境变量初始化单一 S3 客户端，浏览器按预签名 PUT 直传私有 R2，发消息校验与模型请求共享 Redis 图片缓存并校验真实魔数。
+// 本文件封装聊天图片的 R2 存储、预签名直传与按需并发读取：启动时按部署环境变量初始化单一 S3 客户端，浏览器按预签名 PUT 直传私有 R2，发消息校验与模型请求直连 R2 读取并校验真实魔数。
 
 package images
 
@@ -20,7 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/google/uuid"
-	"github.com/redis/go-redis/v9"
+	"golang.org/x/sync/errgroup"
 )
 
 // ErrNotConfigured 表示服务端部署环境尚未配置 Cloudflare R2 凭证与存储桶。
@@ -79,13 +79,18 @@ type PresignedUpload struct {
 	Attachment    File              `json:"attachment"`
 }
 
-// Store 跨后端实例通过 Redis 共享图片原始字节缓存，并复用启动时初始化好的 R2 客户端与存储桶配置。
+// Store 复用启动时初始化好的 R2 客户端与存储桶配置，承担聊天图片与工作区文件的存取、校验与预签名。
 type Store struct {
-	r2Client      *s3.Client
-	r2Bucket      string
-	redisClient   *redis.Client
-	cacheMaxBytes int64
-	cacheTTL      time.Duration
+	r2Client *s3.Client
+	r2Bucket string
+}
+
+// NewStore 创建图片与文件存储：启动时按部署环境变量构造单一 R2 客户端。
+func NewStore(r2 R2Config) *Store {
+	return &Store{
+		r2Client: newR2Client(r2),
+		r2Bucket: r2.Bucket,
+	}
 }
 
 // newR2Client 将部署配置的 R2 凭证转换成单一可复用的官方 S3 客户端，仅使用固定的 R2 HTTPS 端点。
@@ -220,10 +225,6 @@ func (s *Store) Put(ctx context.Context, userID uuid.UUID, name string, data []b
 		return Image{}, fmt.Errorf("R2 图片上传失败")
 	}
 	image := Image{Name: name, StorageURL: "oss://" + bucket + "/" + key, Size: len(data), MIMEType: mime}
-	// 上传成功后直接写入共享 Redis 缓存，无论下一跳落在哪个后端实例都不必从 R2 重新下载。
-	if err := s.writeCachedImage(ctx, image.StorageURL, data); err != nil {
-		return Image{}, err
-	}
 	image.URL, err = s.Preview(ctx, image.StorageURL)
 	return image, err
 }
@@ -264,7 +265,7 @@ func (s *Store) Preview(ctx context.Context, reference string) (string, error) {
 	return result.URL, nil
 }
 
-// loadImageBytes 按 oss:// 引用优先读取共享 Redis 缓存，未命中时从 R2 下载、校验真实魔数与大小并回填缓存。
+// loadImageBytes 按 oss:// 引用直接从 R2 下载图片并校验真实魔数与大小。
 func (s *Store) loadImageBytes(ctx context.Context, reference string) ([]byte, string, error) {
 	client, bucket, err := s.client()
 	if err != nil {
@@ -274,22 +275,11 @@ func (s *Store) loadImageBytes(ctx context.Context, reference string) ([]byte, s
 	if err != nil {
 		return nil, "", err
 	}
-	data, err := s.readCachedImage(ctx, reference)
-	if err != nil {
-		return nil, "", err
-	}
-	if data != nil {
-		mime, err := ValidateBytes(data)
-		if err != nil {
-			return nil, "", err
-		}
-		return data, mime, nil
-	}
 	result, err := client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
 	if err != nil {
 		return nil, "", fmt.Errorf("R2 图片读取失败（获取 %s）: %w", reference, err)
 	}
-	data, err = io.ReadAll(io.LimitReader(result.Body, MaxImageBytes+1))
+	data, err := io.ReadAll(io.LimitReader(result.Body, MaxImageBytes+1))
 	if err := errors.Join(err, result.Body.Close()); err != nil {
 		return nil, "", fmt.Errorf("R2 图片读取失败（读取 %s）: %w", reference, err)
 	}
@@ -297,18 +287,25 @@ func (s *Store) loadImageBytes(ctx context.Context, reference string) ([]byte, s
 	if err != nil {
 		return nil, "", err
 	}
-	if err := s.writeCachedImage(ctx, reference, data); err != nil {
-		return nil, "", err
-	}
 	return data, mime, nil
 }
 
-// ResolveMessages 在渠道适配之前替换 R2 引用，OpenRouter 和 Gemini 因而拿到相同的 base64 内容。
+// ResolveMessages 在渠道适配之前将消息中的 oss:// 引用并发从 R2 读取并替换为 base64 data URL；同一张图在单次请求内只拉取一次。
 func (s *Store) ResolveMessages(ctx context.Context, messages []json.RawMessage) ([]json.RawMessage, error) {
 	resolved := make([]json.RawMessage, len(messages))
-	cache := map[string]string{}
+	copy(resolved, messages)
+
+	// 先扫描含 oss:// 的消息并收集去重后的引用，便于统一并发回源 R2，避免多图串行等待。
+	type parsedMessage struct {
+		index   int
+		message map[string]json.RawMessage
+		blocks  []map[string]json.RawMessage
+		urls    map[int]string
+	}
+	var pending []parsedMessage
+	var refs []string
+	seen := map[string]struct{}{}
 	for index, raw := range messages {
-		resolved[index] = raw
 		if !bytes.Contains(raw, []byte("oss://")) {
 			continue
 		}
@@ -320,7 +317,8 @@ func (s *Store) ResolveMessages(ctx context.Context, messages []json.RawMessage)
 		if json.Unmarshal(message["content"], &blocks) != nil {
 			continue
 		}
-		for _, block := range blocks {
+		urls := map[int]string{}
+		for blockIndex, block := range blocks {
 			var kind string
 			_ = json.Unmarshal(block["type"], &kind)
 			if kind != "image_url" {
@@ -333,24 +331,53 @@ func (s *Store) ResolveMessages(ctx context.Context, messages []json.RawMessage)
 			if !strings.HasPrefix(image.URL, "oss://") {
 				continue
 			}
-			encoded, exists := cache[image.URL]
-			if !exists {
-				data, mime, err := s.loadImageBytes(ctx, image.URL)
-				if err != nil {
-					return nil, err
-				}
-				encoded = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
-				cache[image.URL] = encoded
+			urls[blockIndex] = image.URL
+			if _, exists := seen[image.URL]; !exists {
+				seen[image.URL] = struct{}{}
+				refs = append(refs, image.URL)
 			}
-			block["image_url"], _ = json.Marshal(map[string]string{"url": encoded})
 		}
-		message["content"], _ = json.Marshal(blocks)
-		resolved[index], _ = json.Marshal(message)
+		if len(urls) > 0 {
+			pending = append(pending, parsedMessage{index: index, message: message, blocks: blocks, urls: urls})
+		}
+	}
+	if len(refs) == 0 {
+		return resolved, nil
+	}
+
+	// 按唯一引用并行从 R2 读取并编码，写入按索引隔离的结果切片以避免共享写入竞争。
+	encodedByRef := make([]string, len(refs))
+	group, loadCtx := errgroup.WithContext(ctx)
+	group.SetLimit(8)
+	for index, ref := range refs {
+		group.Go(func() error {
+			data, mime, err := s.loadImageBytes(loadCtx, ref)
+			if err != nil {
+				return err
+			}
+			encodedByRef[index] = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+
+	encoded := make(map[string]string, len(refs))
+	for index, ref := range refs {
+		encoded[ref] = encodedByRef[index]
+	}
+	for _, item := range pending {
+		for blockIndex, ref := range item.urls {
+			item.blocks[blockIndex]["image_url"], _ = json.Marshal(map[string]string{"url": encoded[ref]})
+		}
+		item.message["content"], _ = json.Marshal(item.blocks)
+		resolved[item.index], _ = json.Marshal(item.message)
 	}
 	return resolved, nil
 }
 
-// Inspect 校验浏览器直传 R2 的图片真实字节与魔数，并顺带预热共享 Redis 缓存，供随后组装模型请求直接命中。
+// Inspect 从 R2 读取并校验浏览器直传图片的真实字节与魔数。
 func (s *Store) Inspect(ctx context.Context, reference string) (int, string, error) {
 	data, mime, err := s.loadImageBytes(ctx, reference)
 	if err != nil {

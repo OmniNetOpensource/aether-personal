@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"time"
 
@@ -237,12 +236,6 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 		return err
 	}
 	committed = true
-	// 摘要落库后，本次被压缩上下文里的图片不再进入后续模型请求；立即清理它们在 Redis 中的旁路缓存，不影响其他用户与未压缩的新消息。
-	evictCtx, cancelEvict := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancelEvict()
-	if err := r.toolDeps.Images.EvictMessages(evictCtx, request.Messages); err != nil {
-		slog.Warn("evict compacted images from redis cache failed", "user_id", r.userID, "subagent_id", r.subagentID, "error", err)
-	}
 	return nil
 }
 

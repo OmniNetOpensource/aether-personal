@@ -7,9 +7,9 @@ flowchart TD
     subgraph L2["第二层：Go 后端（对等无状态多容器：api-1 · api-2）"]
         API["API：HTTP 认证与消息读写 · 聊天 WS 推送 · 附件直传预签名 · 只读桌面流 · 管理接口"]
         MESSAGES["消息服务：保存消息 · 聊天变更推送 · 页面历史搜索"]
-        IMAGES["存储与缓存：私有 R2 读写签名 · Redis 共享图片缓存"]
+        IMAGES["附件存储：私有 R2 预签名直传与按需并发读取"]
         MANAGER["Manager：对等实例双队列调度<br/>Main 与 Subagent 独立槽位池 · 租约续期 · 思考打断与子代理取消 · 5 秒补偿"]
-        REDIS[("Redis 8（纯内存无持久化）：Main/Subagent 唤醒队列 · 临时租约 · 思考打断/取消/聊天推送 Pub/Sub · oss:// 图片缓存")]
+        REDIS[("Redis 8（纯内存无持久化）：Main/Subagent 唤醒队列 · 临时租约 · 思考打断/取消/聊天推送 Pub/Sub")]
         DB[("PostgreSQL：消息历史 · Main/Subagent 栅栏代数 · 后台 Subagent · 主题记忆 · 定时任务 · 工作区绑定 · 执行步骤")]
 
         subgraph MAINBOX["每用户固定一个 Main + 按需并行后台 Subagent"]

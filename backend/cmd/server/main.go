@@ -1,4 +1,4 @@
-// 本文件是后端进程入口：装配数据库、Redis 客户端、共享图片缓存、Agent 与调度器、HTTP 服务，并在停机时先摘流再等待当前步骤安全交棒退出。
+// 本文件是后端进程入口：装配数据库、Redis 客户端、R2 附件存储、Agent 与调度器、HTTP 服务，并在停机时先摘流再等待当前步骤安全交棒退出。
 
 package main
 
@@ -78,8 +78,8 @@ func main() {
 		slog.Error("initialize service encryption failed")
 		os.Exit(1)
 	}
-	// 上传、工具和模型请求通过 Redis 跨实例共享图片缓存；R2 凭证与存储桶来自部署环境变量，过期由 Redis TTL 自动回收。
-	imageStore := images.NewStore(appConfig.R2, redisClient, appConfig.ImageCacheMaxBytes, appConfig.ImageCacheTTL)
+	// 聊天图片与工作区文件直接读写私有 Cloudflare R2；凭证与存储桶来自部署环境变量。
+	imageStore := images.NewStore(appConfig.R2)
 	manager := agent.NewManager(databasePool, redisClient, appConfig, serviceSettings, imageStore)
 	managerDone := make(chan error, 1)
 	go func() {

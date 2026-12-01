@@ -1,4 +1,4 @@
-# 本文件编排生产单机多容器环境：PostgreSQL 持久化业务数据，纯内存 Redis 传递跨实例信号并共享图片缓存，两个对等后端容器无状态运行。
+# 本文件编排生产单机多容器环境：PostgreSQL 持久化业务数据，纯内存 Redis 传递跨实例信号与租约，两个对等后端容器无状态运行。
 name: aether-personal-prod
 
 x-logging: &logging
@@ -32,8 +32,6 @@ x-api: &api-service
     SANDBOX_SECURITY_GROUP_ID: ${SANDBOX_SECURITY_GROUP_ID:-}
     SANDBOX_VSWITCH_IDS: ${SANDBOX_VSWITCH_IDS:-}
     SANDBOX_TIMEOUT: ${SANDBOX_TIMEOUT:-10m}
-    IMAGE_CACHE_MAX_BYTES: ${IMAGE_CACHE_MAX_BYTES:-134217728}
-    IMAGE_CACHE_TTL: ${IMAGE_CACHE_TTL:-24h}
     R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
     R2_BUCKET: ${R2_BUCKET:-}
     R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}

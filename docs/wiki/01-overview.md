@@ -29,7 +29,7 @@ flowchart LR
         RUNTIME["Agent 运行时<br/>Main"]
     end
     DB[("PostgreSQL 18<br/>全部持久状态 + 栅栏代数")]
-    REDIS[("Redis 8<br/>纯内存信号、租约与图片缓存")]
+    REDIS[("Redis 8<br/>纯内存信号与临时租约")]
     subgraph EXTERNAL["第三层：外部服务"]
         OPENROUTER["OpenRouter / 自定义供应商<br/>模型"]
         RESEND["Resend<br/>验证码邮件"]
@@ -114,7 +114,7 @@ PWA 的清单位于 `frontend/public/manifest.webmanifest`，多尺寸图标（1
 | OpenRouter 及自定义模型供应商（OpenAI 兼容 / Gemini / Claude） | Main 与 Subagent 对话及上下文压缩模型 | `已实现` |
 | Resend | 发送验证码邮件（仅 `prod`） | `已实现` |
 | `search`、`search_twitter`、`fetch_url`、`read_image` | Serper、Parallel、EveryInfra 与直接图片读取，见 [05](05-main-runtime.md#search-与-fetch_url-已实现) | `已实现` |
-| 阿里云私有 OSS（配 Redis 共享图片缓存） | 聊天图片与 50 MiB 工作区文件的流式存取与临时签名 | `已实现` |
+| 私有 Cloudflare R2 | 聊天图片与 50 MiB 工作区文件的预签名直传、流式存取与并发读取 | `已实现` |
 | 阿里云 FC Agent Sandbox + AgenticFS | 持久化 `/mnt/workspace` 个人 Linux 电脑、只读实时桌面与双向文件流转，见 [07](07-sandbox.md) | `已实现` |
 | 其余 HTTP API、MCP | 后续外部执行工具 | `待确认` |
 
@@ -152,7 +152,7 @@ PWA 的清单位于 `frontend/public/manifest.webmanifest`，多尺寸图标（1
 
 ## 关键设计
 
-**持久状态全在 PostgreSQL，Redis 只传跨实例信号、临时租约与旁路图片缓存，对等容器运行 Main（2026-11-11 更新）。** 对齐 LangSmith Data Plane 模式：消息、记忆、工作区绑定与步骤轨迹 100% 保存在 PostgreSQL（文件原件在私有 OSS）；同机纯内存 Redis（关闭磁盘持久化）只承担唤醒队列、每用户 30 秒临时租约、跨实例思考打断与聊天新消息推送广播，以及以 `oss://` 为键的共享图片缓存，Redis 重启清空不丢失任何业务数据。生产部署两个完全对等的无状态后端容器（`api-1`、`api-2`），每个容器同时接收 WebSocket 与运行 Agent，并配合 `users.main_lease_epoch` 栅栏代数防脑裂覆盖，实现发版零停机滚动更新与单容器异常自动切流，详见 [05](05-main-runtime.md#对等多实例调度与停机交接2026-11-11)。此前 2026-11-09 曾简化为单进程，现已升级为本方案。
+**持久状态全在 PostgreSQL，Redis 只传跨实例信号与临时租约，对等容器运行 Main（2026-11-11 更新，2026-12-01 移除图片缓存）。** 对齐 LangSmith Data Plane 模式：消息、记忆、工作区绑定与步骤轨迹 100% 保存在 PostgreSQL（文件原件在私有 Cloudflare R2）；同机纯内存 Redis（关闭磁盘持久化）只承担唤醒队列、每用户 30 秒临时租约、跨实例思考打断与聊天新消息推送广播，Redis 重启清空不丢失任何业务数据。生产部署两个完全对等的无状态后端容器（`api-1`、`api-2`），每个容器同时接收 WebSocket 与运行 Agent，并配合 `users.main_lease_epoch` 栅栏代数防脑裂覆盖，实现发版零停机滚动更新与单容器异常自动切流，详见 [05](05-main-runtime.md#对等多实例调度与停机交接2026-11-11)。此前 2026-11-09 曾简化为单进程，现已升级为本方案。
 
 **一切通信都是消息。** 用户与 Main 只通过消息联系，Main 的消息列表就是它的模型上下文（见 [02 数据模型](02-data-model.md)）。2026-10-30 起，Main 生成的正文就是它对用户说的话（整条生成结束后一次性推送）。
 
@@ -191,7 +191,7 @@ PWA 的清单位于 `frontend/public/manifest.webmanifest`，多尺寸图标（1
 | 日志 | `log/slog`；dev 输出文本，prod 输出 JSON | 标准库 |
 | 数据库访问 | pgx `v5.11.0` + sqlc `v1.31.1` | 手写 SQL，sqlc 生成带类型的 Go 调用代码，由 pgx 执行 |
 | 数据库 | PostgreSQL 18（镜像暂留 `pgvector/pgvector:pg18`），主键 `uuidv7()` | 业务持久事实、历史检索与租约栅栏代数共用一个数据库 |
-| 信号协调与图片缓存 | Redis 8（`redis:8-alpine` 纯内存模式）+ `redis/go-redis` v9 | 跨实例唤醒队列、用户临时租约、思考打断/聊天推送 Pub/Sub 及 `oss://` 图片旁路缓存，不存持久业务状态 |
+| 信号协调 | Redis 8（`redis:8-alpine` 纯内存模式）+ `redis/go-redis` v9 | 跨实例唤醒队列、用户临时租约、思考打断与聊天推送 Pub/Sub，不存持久业务状态或图片大对象 |
 | 迁移 | goose `v3.29.0`（`go tool goose`） | 见 [02 数据模型](02-data-model.md#迁移) |
 | WebSocket | `coder/websocket` | 见 [04 消息与实时通信](04-messaging.md#websocket) |
 | 模型 | OpenRouter | 一个 Key 接入多家模型 |
@@ -224,7 +224,6 @@ PWA 的清单位于 `frontend/public/manifest.webmanifest`，多尺寸图标（1
 | `OPENROUTER_API_KEY` | 模型请求、模型目录与额度查询使用的 OpenRouter Key。缺少 Key 时后端仍可启动 |
 | `DATABASE_MAX_CONNS` | 单容器默认 20，最小 5；聊天推送已改走 Redis Pub/Sub，不再占用池外 PostgreSQL 长连接 |
 | `AGENT_CAPACITY` | 单容器默认 `DATABASE_MAX_CONNS - 4`，可调小，最小 1；满载时暂停从 Redis 队列取活，新待办自动流向空闲容器 |
-| `IMAGE_CACHE_MAX_BYTES`、`IMAGE_CACHE_TTL` | 可选，Redis 共享图片缓存总字节上限（默认 `134217728` 即 128 MiB，至少 4 MiB）与绝对有效期（默认 `24h`，最小 `1s`） |
 | `FRONTEND_DIR` | 同源提供 Web/PWA 的构建目录 |
 | `POSTGRES_PORT`、`REDIS_PORT` | 可选，本地 dev 容器映射到本机的端口，默认 `5432` 与 `6379` |
 

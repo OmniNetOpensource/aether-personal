@@ -108,7 +108,7 @@
 
 | 事项 | 选择 | 详见 |
 | --- | --- | --- |
-| 整体结构 | 2026-11-11 改为对齐 LangSmith Data Plane 的对等无状态多容器架构：PostgreSQL 保存 100% 持久业务事实与单调递增栅栏代数 `users.main_lease_epoch`（`00052`），纯内存无持久化 Redis 8 负责跨实例唤醒队列、用户临时租约、思考打断广播、聊天推送广播与共享图片旁路缓存；消除 PostgreSQL 池外 `LISTEN` 长连接（取代 2026-11-09 的单进程方案） | [05](wiki/05-main-runtime.md#对等多实例调度与停机交接2026-11-11) |
+| 整体结构 | 2026-11-11 改为对齐 LangSmith Data Plane 的对等无状态多容器架构：PostgreSQL 保存 100% 持久业务事实与单调递增栅栏代数 `users.main_lease_epoch`（`00052`），纯内存无持久化 Redis 8 负责跨实例唤醒队列、用户临时租约、思考打断广播与聊天推送广播；消除 PostgreSQL 池外 `LISTEN` 长连接（取代 2026-11-09 的单进程方案；2026-12-01 移除 Redis 图片旁路缓存） | [05](wiki/05-main-runtime.md#对等多实例调度与停机交接2026-11-11) |
 | 实时通道 | 2026-11-27 改为「HTTP 负责全部请求-响应（认证、首屏与翻页 `GET /messages`、发送 `POST /messages`、搜索与上下文、分享），WebSocket（`coder/websocket`）仅作为已登录用户的单向实时推送通道」：建连首帧 `hello` 传令牌与游标，后端以 `CloseRead` 保持控制帧并只下推 `ready` 与 `messages` 两类事件（取代 2026-10-28 的全量 WebSocket RPC 方案），消除手搓 `request_id` RPC 层、单连接队头阻塞及未登录长连接占用 | [04](wiki/04-messaging.md#websocket) |
 | 后台连接 | 2026-11-03：页面隐藏时保留 WebSocket 与自动重连，网络恢复时允许后台重连，返回前台时确保连接存在；离线或离开页面仍关闭。理由是普通页面切换不应中断消息接收或使发送中的请求失败；系统冻结或回收网页后靠重连与游标补齐恢复 | [04](wiki/04-messaging.md#websocket) |
 | 服务器事件中转 | 2026-10-28 确认先定义后端事件类型、再由一个文件专门中转；2026-11-27 随协议精简为纯推送通道，后端事件只保留 `ready` 与 `messages` 定义在 `events.go` 并经 `eventRelay` 写出，前端对应定义在 `frontend/src/lib/serverEvents.ts` 并经 `frontend/src/lib/ServerEventRelay.ts` 中转 | [04](wiki/04-messaging.md#websocket) |
@@ -162,7 +162,7 @@
 | 聊天与工作区双向文件流转 | 2026-11-11 确认：单文件与单条附件合计上限 50 MiB，全程流式读写私有 OSS；同日由启动自动补同步改为对称按需工具（`00054` 删同步游标）：aether 需要电脑处理聊天附件时通过 `sandbox_import_file` 同轮按序导入 `/mnt/workspace` 指定路径（避免无关截图搬运与跨消息同名覆盖），再通过 `sandbox_send_file` 将最终产物作为独立气泡（`<= 4 MiB` 图片预览或带原文件名下载卡片）发回聊天 | [07](wiki/07-sandbox.md#聊天--mntworkspace-双向文件流转2026-11-11) |
 | 幻灯片 PDF 制作与视觉自检 | 2026-11-16 确认：采用「HTML/CSS + Playwright 复用系统 Chrome 直出矢量 PDF」路线，不装 LibreOffice、不导出 `.pptx`；`infra/sandbox/build.sh` 预装 `poppler-utils`、`python3-pil`、补充字体、`playwright-core` 与 `echarts` 并在 `/opt/aether/skills/slides/` 内置规范、DOM 越界校验与缩略图拼图脚本，后端新增 `sandbox_read_image` 供模型自检工作区图片后通过 `sandbox_send_file` 仅交付最终 `.pdf` 文件卡片 | [07](wiki/07-sandbox.md) |
 | 引用与多模态输入 | 2026-11-02 对齐 Aether Start，Tiptap 内混排文字、引用、图片与工作区文件，Enter 换行、Ctrl+Enter 发送；选区引用可回看原文，消息保留编辑顺序。2026-11-11 用户消息正文也可以选区引用，位置只计用户自己写的文字 | [04](wiki/04-messaging.md#引用图片与多模态输入框) |
-| 图片存储与缓存 | 2026-11-30 选择私有 Cloudflare R2，沿用原对象键、Bucket 名与 oss:// 引用以兼容历史消息和 Redis 缓存。浏览器经预签名 PUT 直传。 | [04](wiki/04-messaging.md) |
+| 图片存储与读取 | 2026-11-30 选择私有 Cloudflare R2，沿用原对象键、Bucket 名与 `oss://` 引用以兼容历史消息，浏览器经预签名 PUT 直传；2026-12-01 移除 Redis 图片旁路缓存（R2 零出站流量费且避免大二进制对象占用与阻塞单线程 Redis），模型请求前去重并行直连 R2 读取并校验魔数 | [04](wiki/04-messaging.md) |
 
 ## 待确认问题
 

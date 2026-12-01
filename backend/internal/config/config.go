@@ -34,8 +34,6 @@ type Config struct {
 	AgentCapacity        int32
 	OpenRouterAPIKey     string
 	FrontendDir          string
-	ImageCacheMaxBytes   int64
-	ImageCacheTTL        time.Duration
 }
 
 func Load() (Config, error) {
@@ -75,24 +73,6 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("AGENT_CAPACITY must be between 1 and DATABASE_MAX_CONNS - 4, got %q", value)
 		}
 		agentCapacity = int32(parsed)
-	}
-
-	// Redis 图片缓存容量须容得下一张合法图片，默认 128 MiB；TTL 为从写入起算的绝对有效期，读取不续期。
-	imageCacheMaxBytes := int64(128 << 20)
-	if value := os.Getenv("IMAGE_CACHE_MAX_BYTES"); value != "" {
-		parsed, err := strconv.ParseInt(value, 10, 64)
-		if err != nil || parsed < images.MaxImageBytes {
-			return Config{}, fmt.Errorf("IMAGE_CACHE_MAX_BYTES must be at least %d, got %q", images.MaxImageBytes, value)
-		}
-		imageCacheMaxBytes = parsed
-	}
-	imageCacheTTL := 24 * time.Hour
-	if value := os.Getenv("IMAGE_CACHE_TTL"); value != "" {
-		parsed, err := time.ParseDuration(value)
-		if err != nil || parsed < time.Second {
-			return Config{}, fmt.Errorf("IMAGE_CACHE_TTL must be at least 1s, got %q", value)
-		}
-		imageCacheTTL = parsed
 	}
 
 	// Cloudflare R2 作为部署级私有附件存储由环境变量提供；全部留空时允许启动，调用附件接口再报未配置。
@@ -183,7 +163,5 @@ func Load() (Config, error) {
 		AgentCapacity:        agentCapacity,
 		OpenRouterAPIKey:     strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY")),
 		FrontendDir:          os.Getenv("FRONTEND_DIR"),
-		ImageCacheMaxBytes:   imageCacheMaxBytes,
-		ImageCacheTTL:        imageCacheTTL,
 	}, nil
 }
