@@ -1,4 +1,4 @@
-// 本文件组合聊天列表、输入框、历史搜索、只读桌面、模型设置与账号入口；状态通过 Effect Atom 细粒度订阅。
+// 本文件组合聊天列表、输入框、历史搜索、实时桌面、模型设置与账号入口；状态通过 Effect Atom 细粒度订阅。
 
 import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -14,6 +14,7 @@ import { ChatModelSettings } from './models/ChatModelSettings.js';
 // ChatPage 承载登录后的全屏对话界面与右上角悬浮操作入口。
 export function ChatPage() {
   const desktopAvailable = useAtomValue(chatStateAtom, (state) => state.desktopAvailable);
+  const mainThinking = useAtomValue(chatStateAtom, (state) => state.mainThinking);
   const email = useAtomValue(chatStateAtom, (state) => state.email);
   const token = useAtomValue(chatStateAtom, (state) => state.token);
   const signOut = useAtomSet(signOutAtom, { mode: 'promiseExit' });
@@ -160,7 +161,11 @@ export function ChatPage() {
         />
       )}
       {desktopOpen && token && (
-        <DesktopViewer token={token} onClose={() => setDesktopOpen(false)} />
+        <DesktopViewer
+          token={token}
+          agentThinking={mainThinking}
+          onClose={() => setDesktopOpen(false)}
+        />
       )}
     </main>
   );

@@ -1,4 +1,4 @@
-/* 本文件定义只读桌面窗口：与聊天配色一致，手机占满可视视口，画面按比例缩放。 */
+/* 本文件定义桌面窗口样式：支持只读查看与接管控制高亮态，手机占满可视视口，画面按比例缩放。 */
 .desktop-dialog {
   position: fixed;
   inset: calc(var(--app-top, 0px) + 24px) 24px auto auto;
@@ -17,6 +17,9 @@
   background: var(--surface);
   box-shadow: 0 16px 52px #081a184d;
 }
+.desktop-dialog-controlling {
+  border-color: var(--gold);
+}
 .desktop-dialog:not([open]) {
   display: none;
 }
@@ -26,20 +29,26 @@
 .desktop-viewer-header {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding: 16px 20px;
   border-bottom: 1px solid var(--line);
 }
 .desktop-viewer-header > div {
   flex: 1;
+  min-width: 0;
 }
 .desktop-viewer-header h2 {
   margin: 0 0 3px;
   font-size: 18px;
 }
 .desktop-viewer-header span {
+  display: block;
   color: var(--text-muted);
   font-size: 12px;
+}
+.desktop-viewer-header .desktop-status-controlling {
+  color: var(--warning);
+  font-weight: 600;
 }
 .desktop-dialog button {
   min-height: 40px;
@@ -50,10 +59,39 @@
   background: var(--surface);
   font: inherit;
   font-size: 14px;
+  white-space: nowrap;
   cursor: pointer;
 }
 .desktop-dialog button:hover {
   background: var(--surface-muted);
+}
+.desktop-dialog .desktop-control-btn-active,
+.desktop-dialog .desktop-primary-btn {
+  border-color: var(--gold);
+  color: var(--on-gold);
+  background: var(--gold);
+  font-weight: 600;
+}
+.desktop-dialog .desktop-control-btn-active:hover,
+.desktop-dialog .desktop-primary-btn:hover {
+  background: var(--gold);
+  filter: brightness(0.95);
+}
+.desktop-viewer-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--gold-soft);
+  color: var(--text);
+  font-size: 13px;
+}
+.desktop-viewer-notice button {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
 }
 .desktop-viewer-content {
   position: relative;
@@ -128,7 +166,7 @@
   .desktop-viewer-header {
     padding: max(12px, env(safe-area-inset-top)) 16px 12px;
   }
-  .desktop-viewer-header > button:first-of-type {
+  .desktop-expand-btn {
     display: none;
   }
   .desktop-viewer-footer {

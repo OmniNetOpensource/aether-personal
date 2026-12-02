@@ -1,4 +1,4 @@
-// 本文件显示当前用户的只读实时桌面；用 Effect Schema 校验状态帧，并用 Effect Scope 托管连接、握手超时与 noVNC 资源释放。
+// 本文件显示当前用户的实时桌面：默认只读观察不唤醒电脑，支持用户主动开机与「接管控制 / 退出控制」切换。
 
 import { useEffect, useRef, useState } from 'react';
 import { Deferred, Effect, Fiber, FiberHandle, Result, Schema } from 'effect';
@@ -17,6 +17,9 @@ const DesktopStateSchema = Schema.Literals([
   'killed',
 ]);
 type DesktopState = typeof DesktopStateSchema.Type;
+type DesktopMode = 'view' | 'control';
+
+const desktopControlTakenCloseCode = 4003;
 
 const DesktopFrameFromJsonSchema = Schema.fromJsonString(
   Schema.Union([
@@ -28,46 +31,118 @@ const decodeDesktopFrame = Schema.decodeUnknownResult(DesktopFrameFromJsonSchema
 
 const desktopStateLabels: Record<DesktopState, string> = {
   unconfigured: '电脑尚未配置，请联系维护者配置长期工作区。',
-  unallocated: 'Agent 还没有使用过电脑，首次使用后即可查看。',
-  paused: '电脑已休眠，Agent 下次使用时会自动恢复。',
-  missing: '电脑实例已释放，Agent 下次使用时会重建并接回原文件。',
+  unallocated: '电脑尚未启动，可等待 Agent 使用或手动启动。',
+  paused: '电脑已休眠，可等待 Agent 使用或手动启动。',
+  missing: '电脑当前未运行，手动启动或由 Agent 使用时会自动新建并接回原文件。',
   needs_update: '电脑环境需要更新，维护者更新后即可查看实时画面。',
-  killing: '电脑正在释放，等待 Agent 下次使用。',
-  killed: '电脑实例已释放，Agent 下次使用时会重建并接回原文件。',
+  killing: '电脑正在释放，请稍候再启动或等待 Agent 下次使用。',
+  killed: '电脑当前未运行，手动启动或由 Agent 使用时会自动新建并接回原文件。',
 };
+
+// 仅在实例确实处于未运行且可安全拉起的状态时展示「启动电脑」按钮。
+function canStartDesktop(state: DesktopState): boolean {
+  return state === 'unallocated' || state === 'paused' || state === 'missing' || state === 'killed';
+}
 
 type ViewerState =
   | { readonly kind: 'connecting' }
+  | { readonly kind: 'starting' }
   | { readonly kind: 'live' }
   | { readonly kind: 'hidden' }
   | { readonly kind: 'waiting'; readonly state: DesktopState }
   | { readonly kind: 'error'; readonly message: string };
 
-// DesktopViewer 独立持有观察连接；不改变聊天草稿、消息滚动位置或沙箱的空闲计时。
-export function DesktopViewer({ token, onClose }: { token: string; onClose: () => void }) {
+// DesktopViewer 独立持有桌面连接：只读模式不唤醒不续期，控制模式由后端持锁并自动续期，意外断开一律退回只读。
+export function DesktopViewer({
+  token,
+  agentThinking = false,
+  onClose,
+}: {
+  token: string;
+  agentThinking?: boolean;
+  onClose: () => void;
+}) {
   const screen = useRef<HTMLDivElement>(null);
+  const startAbort = useRef<AbortController | null>(null);
+  const [mode, setMode] = useState<DesktopMode>('view');
   const [state, setState] = useState<ViewerState>({ kind: 'connecting' });
+  const [notice, setNotice] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [starting, setStarting] = useState(false);
+
+  // 组件卸载时中止尚未返回的手动启动请求，避免卸载后写入状态。
+  useEffect(() => {
+    return () => {
+      startAbort.current?.abort();
+    };
+  }, []);
+
+  // 手动启动电脑：显式发起 POST 请求拉起或重建云电脑，绝不放入自动重连循环。
+  const handleStartDesktop = async () => {
+    if (starting) return;
+    startAbort.current?.abort();
+    const controller = new AbortController();
+    startAbort.current = controller;
+    setNotice(null);
+    setStarting(true);
+    setState({ kind: 'starting' });
+    try {
+      const response = await fetch('/sandbox/desktop/start', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      });
+      if (response.status === 401) {
+        setState({ kind: 'error', message: '登录已失效，请重新登录后再启动电脑。' });
+        return;
+      }
+      if (!response.ok) {
+        setState({ kind: 'error', message: '启动电脑失败，请稍后重试。' });
+        return;
+      }
+      setState({ kind: 'connecting' });
+      setAttempt((value) => value + 1);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const message = error instanceof Error ? error.message : '启动电脑失败，请检查网络后重试。';
+      setState({ kind: 'error', message: message || '启动电脑失败，请稍后重试。' });
+    } finally {
+      if (startAbort.current === controller) {
+        startAbort.current = null;
+        setStarting(false);
+      }
+    }
+  };
 
   useEffect(() => {
+    if (starting) return;
+    const controlling = mode === 'control';
     const program = Effect.scoped(
       Effect.gen(function* () {
         const connectionHandle = yield* FiberHandle.make<void, never>();
 
-        // 单次连接循环：先加载 noVNC，再建立认证 WebSocket；ready 后移交二进制 RFB，断线按 5 秒间隔重试。
+        // 单次连接循环：先加载 noVNC，再建立带 mode 的认证 WebSocket；ready 后移交二进制 RFB。
         const runSessionLoop: Effect.Effect<void> = Effect.gen(function* () {
           while (!document.hidden) {
             if (!navigator.onLine) {
+              if (controlling) {
+                setNotice('网络已断开，已退出控制模式。');
+                setMode('view');
+                return;
+              }
               setState({ kind: 'error', message: '网络已断开，恢复网络后会重新连接。' });
               return;
             }
-            setState((current) => (current.kind === 'waiting' ? current : { kind: 'connecting' }));
+            setState((current) =>
+              current.kind === 'waiting' && !controlling ? current : { kind: 'connecting' },
+            );
 
             const loaded = yield* Effect.tryPromise(() => import('@novnc/novnc')).pipe(
               Effect.option,
             );
             if (loaded._tag === 'None') {
+              if (controlling) setMode('view');
               setState({ kind: 'error', message: '无法加载桌面查看器，请刷新页面重试。' });
               return;
             }
@@ -113,7 +188,7 @@ export function DesktopViewer({ token, onClose }: { token: string; onClose: () =
 
                 channel.addEventListener('open', () => {
                   try {
-                    channel.send(JSON.stringify({ type: 'hello', token }));
+                    channel.send(JSON.stringify({ type: 'hello', token, mode }));
                   } catch {
                     channel.close();
                   }
@@ -147,27 +222,50 @@ export function DesktopViewer({ token, onClose }: { token: string; onClose: () =
                   }
                   if (decoded.success.type === 'state') {
                     keepStatus = true;
+                    if (controlling) setMode('view');
                     setState({ kind: 'waiting', state: decoded.success.state });
                     return;
                   }
-                  // 后端也过滤 RFB 控制消息；前端只读设置用于避免捕获键盘和触屏输入。
+                  // 后端与前端双重执行模式隔离：只读时不捕获输入，接管时启用键鼠并自动聚焦画布。
                   const remote = new RFBConstructor(target, channel, { shared: true });
                   viewer = remote;
-                  remote.viewOnly = true;
-                  remote.focusOnClick = false;
+                  remote.viewOnly = !controlling;
+                  remote.focusOnClick = controlling;
                   remote.scaleViewport = true;
                   remote.resizeSession = false;
                   remote.background = '#101913';
+                  if (controlling) {
+                    remote.addEventListener('clipboard', (clipboardEvent) => {
+                      const text = (clipboardEvent as CustomEvent<{ text?: string }>).detail?.text;
+                      if (text && navigator.clipboard?.writeText) {
+                        void navigator.clipboard.writeText(text).catch(() => {});
+                      }
+                    });
+                  }
                   remote.addEventListener('connect', () => {
                     Effect.runFork(FiberHandle.clear(handshakeHandle));
                     setState({ kind: 'live' });
+                    if (controlling) {
+                      remote.focus();
+                    }
                   });
                 };
 
                 const outcome = yield* Deferred.await(closed);
                 yield* FiberHandle.clear(handshakeHandle);
                 if (outcome.code === 1008) {
+                  if (controlling) setMode('view');
                   setState({ kind: 'error', message: '登录已失效，请重新登录后查看电脑。' });
+                  return false;
+                }
+                // 控制连接任何非主动切换的断开都自动退回只读并给出原因，绝不在后台静默重抢控制锁。
+                if (controlling) {
+                  if (outcome.code === desktopControlTakenCloseCode) {
+                    setNotice('已在其他窗口接管控制，当前已切回只读。');
+                  } else if (!outcome.keepStatus) {
+                    setNotice('控制连接已断开，已切回只读。');
+                  }
+                  setMode('view');
                   return false;
                 }
                 if (!outcome.keepStatus) {
@@ -192,17 +290,31 @@ export function DesktopViewer({ token, onClose }: { token: string; onClose: () =
           setState(nextState);
         };
 
-        // 仅在页面可见时观察；返回页面后重新查询真实状态，不沿用先前的“运行中”判断。
+        // 仅在页面可见时保持连接；页面隐藏或断网时立即释放控制权并退回只读。
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             const onVisibility = () => {
-              if (document.hidden) stop({ kind: 'hidden' });
-              else start();
+              if (document.hidden) {
+                if (controlling) {
+                  setNotice('页面切到后台，已自动退出控制。');
+                  setMode('view');
+                }
+                stop({ kind: 'hidden' });
+              } else {
+                start();
+              }
             };
             const onOffline = () => {
+              if (controlling) {
+                setNotice('网络已断开，已退出控制模式。');
+                setMode('view');
+              }
               stop({ kind: 'error', message: '网络已断开，恢复网络后会重新连接。' });
             };
-            const onPageHide = () => stop({ kind: 'hidden' });
+            const onPageHide = () => {
+              if (controlling) setMode('view');
+              stop({ kind: 'hidden' });
+            };
 
             document.addEventListener('visibilitychange', onVisibility);
             window.addEventListener('offline', onOffline);
@@ -230,41 +342,105 @@ export function DesktopViewer({ token, onClose }: { token: string; onClose: () =
     return () => {
       Effect.runFork(Fiber.interrupt(fiber));
     };
-  }, [token, attempt]);
+  }, [token, mode, attempt, starting]);
+
+  const isControlling = mode === 'control';
+  const statusSubtitle = (() => {
+    if (isControlling) {
+      return state.kind === 'live' ? '控制中 · Agent 电脑操作已暂停' : '正在接管控制…';
+    }
+    if (state.kind === 'starting') return '正在启动电脑…';
+    if (state.kind === 'live') {
+      return agentThinking ? '仅查看 · 实时画面 · Agent 处理中' : '仅查看 · 实时画面';
+    }
+    return agentThinking ? '仅查看 · 等待连接 · Agent 处理中' : '仅查看 · 等待连接';
+  })();
+
+  const toggleControl = () => {
+    setNotice(null);
+    setMode((current) => (current === 'control' ? 'view' : 'control'));
+  };
 
   return (
     <ModalDialog
       closeOnBackdrop={false}
-      className={`desktop-dialog${expanded ? ' desktop-dialog-expanded' : ''}`}
+      closeOnEscape={!isControlling}
+      className={`desktop-dialog${expanded ? ' desktop-dialog-expanded' : ''}${isControlling ? ' desktop-dialog-controlling' : ''}`}
       ariaLabelledBy="desktop-viewer-title"
       onClose={onClose}
     >
       <header className="desktop-viewer-header">
         <div>
           <h2 id="desktop-viewer-title">电脑</h2>
-          <span>仅查看 · {state.kind === 'live' ? '实时画面' : '等待连接'}</span>
+          <span className={isControlling ? 'desktop-status-controlling' : undefined}>
+            {statusSubtitle}
+          </span>
         </div>
-        <button type="button" onClick={() => setExpanded((value) => !value)}>
+        {(state.kind === 'live' || isControlling) && (
+          <button
+            type="button"
+            className={
+              isControlling
+                ? 'desktop-control-btn desktop-control-btn-active'
+                : 'desktop-control-btn'
+            }
+            onClick={toggleControl}
+          >
+            {isControlling ? '退出控制' : '接管控制'}
+          </button>
+        )}
+        <button
+          type="button"
+          className="desktop-expand-btn"
+          onClick={() => setExpanded((value) => !value)}
+        >
           {expanded ? '还原窗口' : '全屏查看'}
         </button>
         <button type="button" onClick={onClose} aria-label="关闭电脑画面">
           关闭
         </button>
       </header>
+      {notice && (
+        <div className="desktop-viewer-notice" role="status">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="关闭提示">
+            知道了
+          </button>
+        </div>
+      )}
       <div className="desktop-viewer-content">
-        <div ref={screen} className="desktop-screen" aria-label="Agent 的只读桌面画面" />
+        <div
+          ref={screen}
+          className="desktop-screen"
+          aria-label={isControlling ? '可操作的云电脑桌面画面' : 'Agent 的只读桌面画面'}
+        />
         {state.kind !== 'live' && (
           <div className="desktop-viewer-status" role="status">
-            {state.kind === 'connecting' && <span className="desktop-spinner" aria-hidden="true" />}
+            {(state.kind === 'connecting' || state.kind === 'starting') && (
+              <span className="desktop-spinner" aria-hidden="true" />
+            )}
             <p>
-              {state.kind === 'waiting'
-                ? desktopStateLabels[state.state]
-                : state.kind === 'error'
-                  ? state.message
-                  : state.kind === 'hidden'
-                    ? '页面回到前台后恢复查看。'
-                    : '正在连接电脑画面…'}
+              {state.kind === 'starting'
+                ? '正在启动电脑，通常需要 15–30 秒…'
+                : state.kind === 'waiting'
+                  ? desktopStateLabels[state.state]
+                  : state.kind === 'error'
+                    ? state.message
+                    : state.kind === 'hidden'
+                      ? '页面回到前台后恢复查看。'
+                      : isControlling
+                        ? '正在切换为控制模式…'
+                        : '正在连接电脑画面…'}
             </p>
+            {state.kind === 'waiting' && canStartDesktop(state.state) && (
+              <button
+                type="button"
+                className="desktop-primary-btn"
+                onClick={() => void handleStartDesktop()}
+              >
+                启动电脑
+              </button>
+            )}
             {state.kind === 'error' && (
               <button type="button" onClick={() => setAttempt((value) => value + 1)}>
                 重新连接
@@ -274,7 +450,9 @@ export function DesktopViewer({ token, onClose }: { token: string; onClose: () =
         )}
       </div>
       <footer className="desktop-viewer-footer">
-        观看不会唤醒电脑或延长运行时间。后台命令不会自动出现在桌面中。
+        {isControlling
+          ? '你正在控制电脑（按 Esc 会传给电脑，不会关闭窗口）。退出控制或关闭窗口后恢复空闲自动释放。'
+          : '只读观看不会唤醒电脑或延长运行时间；点击「接管控制」可操作键鼠并暂时暂停 Agent 使用电脑。'}
       </footer>
     </ModalDialog>
   );
