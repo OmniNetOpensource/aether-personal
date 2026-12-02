@@ -325,7 +325,18 @@ export function QuoteSelection({
       onPointerDown={(event) => event.preventDefault()}
       onClick={openComposer}
     >
-      引用
+      <span className="quote-toolbar-edge" aria-hidden="true" />
+      <span className="quote-toolbar-face">
+        <svg
+          className="quote-toolbar-icon"
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path d="M10 5H3v7h4c0 2-1 3-3 4v3c4-1 6-4 6-8V5Zm11 0h-7v7h4c0 2-1 3-3 4v3c4-1 6-4 6-8V5Z" />
+        </svg>
+        <span>引用</span>
+      </span>
     </button>
   );
 }

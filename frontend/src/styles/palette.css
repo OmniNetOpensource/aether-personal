@@ -28,6 +28,14 @@
   --bubble-border: rgb(23 59 41 / 12%);
   --bubble-shadow: 0 1px 2px rgb(12 36 23 / 8%), 0 4px 12px rgb(12 36 23 / 7%);
   --bubble-highlight: inset 0 1px 0 rgb(255 255 255 / 75%);
+  --composer-shadow: 0 2px 8px rgb(12 36 23 / 8%), 0 10px 26px rgb(12 36 23 / 11%);
+  --composer-shadow-focus: 0 4px 12px rgb(12 36 23 / 12%), 0 14px 30px rgb(12 36 23 / 15%);
+  --popover-shadow: 0 4px 12px rgb(12 36 23 / 12%), 0 14px 32px rgb(12 36 23 / 16%);
+  --popover-shadow-focus: 0 6px 16px rgb(12 36 23 / 15%), 0 18px 38px rgb(12 36 23 / 20%);
+  --quote-keycap-edge: linear-gradient(90deg, #132c1e 0%, #1d442e 15%, #1d442e 85%, #132c1e 100%);
+  --quote-keycap-face: linear-gradient(180deg, #336d4b 0%, #245237 100%);
+  --quote-keycap-shadow: 0 5px 12px rgb(12 36 23 / 28%), 0 2px 4px rgb(12 36 23 / 22%);
+  --quote-keycap-shadow-active: 0 2px 4px rgb(12 36 23 / 24%);
   --user-bubble: #f6cf83;
   --user-bubble-border: rgb(122 86 24 / 16%);
   --user-bubble-highlight: inset 0 1px 0 rgb(255 250 234 / 62%);
@@ -90,6 +98,19 @@
     --bubble-border: rgb(236 236 222 / 10%);
     --bubble-shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 6px 16px rgb(0 0 0 / 18%);
     --bubble-highlight: inset 0 1px 0 rgb(255 255 255 / 6%);
+    --composer-shadow:
+      0 2px 8px rgb(0 0 0 / 32%), 0 12px 28px rgb(0 0 0 / 36%), inset 0 1px 0 rgb(255 255 255 / 6%);
+    --composer-shadow-focus:
+      0 4px 12px rgb(0 0 0 / 38%), 0 16px 34px rgb(0 0 0 / 44%), inset 0 1px 0 rgb(255 255 255 / 9%);
+    --popover-shadow:
+      0 4px 14px rgb(0 0 0 / 42%), 0 16px 36px rgb(0 0 0 / 48%), inset 0 1px 0 rgb(255 255 255 / 7%);
+    --popover-shadow-focus:
+      0 6px 18px rgb(0 0 0 / 48%), 0 20px 42px rgb(0 0 0 / 56%),
+      inset 0 1px 0 rgb(255 255 255 / 10%);
+    --quote-keycap-edge: linear-gradient(90deg, #09130d 0%, #152b1e 15%, #152b1e 85%, #09130d 100%);
+    --quote-keycap-face: linear-gradient(180deg, #336d4b 0%, #245237 100%);
+    --quote-keycap-shadow: 0 8px 18px rgb(0 0 0 / 58%), 0 2px 5px rgb(0 0 0 / 48%);
+    --quote-keycap-shadow-active: 0 2px 5px rgb(0 0 0 / 44%);
     --user-bubble: #514329;
     --user-bubble-border: rgb(246 207 131 / 20%);
     --user-bubble-highlight: inset 0 1px 0 rgb(246 207 131 / 11%);
