@@ -193,6 +193,7 @@ WebSocket 的每个 `messages` 帧包含 `main_thinking` 布尔快照。当前�
 - `GET /messages`：首屏取最新一页（50 条可见消息）以及当前 `change_cursor`、`main_thinking`、`main_failed`。
 - `GET /messages?before=<uuid>`：以 UUIDv7 消息 ID 为游标向前翻页，每页 50 条可见消息。
 - `GET /messages/search?q=<keyword>&before=<uuid>`：按关键词搜索当前用户可见消息。
+- `GET /messages/files?kind=all|file|image&q=<keyword>&before=<uuid>:<part_index>`：2026-12-02 新增，依托 `messages_chat_attachments_idx` 部分索引（`00077`）按 `(message_id, part_index)` 复合游标分页返回当前用户主对话中双向收发的全部文件与图片（不含模型内部视觉自检截图），现场签发 24 小时 R2 预览和原文件名下载链接，并可跳回原消息上下文。
 - `GET /messages/{id}/context?direction=around|older|newer`：按锚点加载独立历史上下文窗口。
 
 - 部分行（Main 未发消息给用户的 `assistant` 行）不产生可见消息，因此后端会继续往前查，直到凑满一页或没有更早的行。
