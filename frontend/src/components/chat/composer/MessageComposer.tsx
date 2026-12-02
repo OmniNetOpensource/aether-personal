@@ -1,11 +1,11 @@
-// 本文件组合上方独立附件托盘、正文与引用编辑器和发送工具栏：支持先占位后校验的并发上传队列与可靠发送。
+// 本文件组合上方统一附件与引用托盘、自增高纯文本输入区和发送工具栏：支持先占位后校验的并发上传队列、批注引用编辑与可靠发送。
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
 import { Exit } from 'effect';
 import { formatCauseError } from '../../../lib/errors.js';
-import { formatFileSize } from '../../../lib/messageAttachments.js';
+import { formatFileSize, nextTrayOrder } from '../../../lib/messageAttachments.js';
 import type {
   ComposerAttachment,
   MessagePart,
@@ -22,15 +22,35 @@ import {
 } from '../../../lib/runtime.js';
 import { FileTypeBadge } from '../attachments/FileAttachmentCard.js';
 import { ImagePreview } from '../attachments/ImagePreview.js';
-import { RichMessageInput } from './RichMessageInput.js';
-import type { RichMessageInputHandle } from './RichMessageInput.js';
+import { QuoteCommentPopover } from '../messages/QuoteSelection.js';
 
-// MessageComposerHandle 供消息列表把选区引用插入当前光标处。
+const maxQuotesPerMessage = 20;
+const maxMessageCharacters = 64000;
+const mainTextareaMaxHeight = 240;
+
+// MessageComposerHandle 供消息列表把带批注的选区引用插入顶部混合托盘。
 export interface MessageComposerHandle {
   insertQuote: (quote: MessageQuote) => void;
 }
 
-// AttachmentTrayCard 渲染上方单排托盘中的单张附件卡片，覆盖上传中、failed 图层重试与就绪三态。
+interface DraftQuote {
+  readonly id: string;
+  readonly order: number;
+  readonly quote: MessageQuote;
+}
+
+type TrayItem =
+  | { readonly kind: 'attachment'; readonly order: number; readonly item: ComposerAttachment }
+  | { readonly kind: 'quote'; readonly order: number; readonly item: DraftQuote };
+
+interface EditingQuoteState {
+  readonly id: string;
+  readonly comment: string;
+  readonly left: number;
+  readonly top: number;
+}
+
+// AttachmentTrayCard 渲染上方单排托盘中的单张图片或文件卡片，覆盖上传中、failed 图层重试与就绪三态。
 function AttachmentTrayCard({
   item,
   disabled,
@@ -151,7 +171,69 @@ function AttachmentTrayCard({
   );
 }
 
-// MessageComposer 管理上方独立附件托盘与下方文字/引用草稿，通过 Effect Atom 驱动并发上传与可靠发送。
+// QuoteTrayCard 渲染上方托盘中与文件卡等高（48px）的引用卡片，点击主体可重新编辑批注。
+function QuoteTrayCard({
+  draft,
+  editing,
+  disabled,
+  onEdit,
+  onRemove,
+}: {
+  draft: DraftQuote;
+  editing: boolean;
+  disabled: boolean;
+  onEdit: (draft: DraftQuote, anchor: HTMLElement) => void;
+  onRemove: (id: string) => void;
+}) {
+  const comment = draft.quote.comment ?? '';
+  const primary = comment || `“${draft.quote.text}”`;
+  const secondary = comment ? `“${draft.quote.text}”` : '引用原文 · 点击可写批注';
+  const tooltip = comment
+    ? `批注：${comment}\n原文：${draft.quote.text}`
+    : `引用原文：${draft.quote.text}（点击补充批注）`;
+
+  return (
+    <div className={`tray-card tray-card--quote${editing ? ' is-editing' : ''}`}>
+      <button
+        type="button"
+        className="tray-quote-body"
+        disabled={disabled}
+        title={tooltip}
+        aria-label={comment ? `编辑引用批注：${comment}` : `为引用补充批注：${draft.quote.text}`}
+        onClick={(event) => onEdit(draft, event.currentTarget.parentElement ?? event.currentTarget)}
+      >
+        <span className="tray-quote-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="currentColor">
+            <path d="M10 5H3v7h4c0 2-1 3-3 4v3c4-1 6-4 6-8V5Zm11 0h-7v7h4c0 2-1 3-3 4v3c4-1 6-4 6-8V5Z" />
+          </svg>
+        </span>
+        <span className="tray-file-meta">
+          <span className="tray-file-name">{primary}</span>
+          <span className="tray-file-size">{secondary}</span>
+        </span>
+      </button>
+      <button
+        type="button"
+        className="tray-remove"
+        disabled={disabled}
+        aria-label="移除引用"
+        title="移除引用"
+        onClick={() => onRemove(draft.id)}
+      >
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path
+            d="m4 4 8 8M12 4l-8 8"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+          />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
+// MessageComposer 管理上方混合托盘（图片、文件、引用）与下方自增高纯文本输入区，通过 Effect Atom 驱动并发上传与可靠发送。
 export function MessageComposer({
   composerRef,
 }: {
@@ -170,29 +252,51 @@ export function MessageComposer({
   const sendMessage = useAtomSet(sendMessageAtom, { mode: 'promiseExit' });
 
   const draftKey = `aether_draft:${email}`;
-  const [parts, setParts] = useState<readonly MessagePart[]>(() => {
+  const [text, setText] = useState(() => {
     try {
-      const text = sessionStorage.getItem(draftKey);
-      return text ? [{ type: 'text', text }] : [];
+      return sessionStorage.getItem(draftKey) ?? '';
     } catch {
-      return [];
+      return '';
     }
   });
-  const initialParts = useRef(parts);
+  const [draftQuotes, setDraftQuotes] = useState<readonly DraftQuote[]>([]);
+  const draftQuotesRef = useRef(draftQuotes);
+  const [editingQuote, setEditingQuote] = useState<EditingQuoteState | null>(null);
   const [error, setError] = useState('');
-  const input = useRef<RichMessageInputHandle | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const trayRef = useRef<HTMLDivElement>(null);
-  const prevAttachmentCount = useRef(attachments.length);
   const composerPadding = useRef<HTMLDivElement>(null);
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   // 同一份草稿重发时沿用同一个消息 ID：上次其实已保存、只是确认没送达时，服务器按 ID 去重，不会存成两条。
   const clientMessageID = useRef(crypto.randomUUID());
 
+  const trayItems: TrayItem[] = [
+    ...attachments.map((item): TrayItem => ({ kind: 'attachment', order: item.order, item })),
+    ...draftQuotes.map((item): TrayItem => ({ kind: 'quote', order: item.order, item })),
+  ].sort((a, b) => a.order - b.order);
+  const prevTrayCount = useRef(trayItems.length);
+
+  useEffect(() => {
+    draftQuotesRef.current = draftQuotes;
+  }, [draftQuotes]);
+
   useEffect(() => {
     composerRef.current = {
-      insertQuote: (quote) => input.current?.insert([{ type: 'quote', quote }]),
+      insertQuote: (quote) => {
+        if (sendingRef.current) return;
+        if (draftQuotesRef.current.length >= maxQuotesPerMessage) {
+          setError(`每条消息最多添加 ${maxQuotesPerMessage} 段引用`);
+          return;
+        }
+        clientMessageID.current = crypto.randomUUID();
+        setError('');
+        setDraftQuotes((current) => [
+          ...current,
+          { id: crypto.randomUUID(), order: nextTrayOrder(), quote },
+        ]);
+      },
     };
     return () => {
       composerRef.current = null;
@@ -200,31 +304,40 @@ export function MessageComposer({
   }, [composerRef]);
 
   useEffect(() => {
-    const text = parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('');
     try {
       if (text) sessionStorage.setItem(draftKey, text);
       else sessionStorage.removeItem(draftKey);
     } catch {
       /* 禁用存储时草稿仍保留在内存。 */
     }
-  }, [parts, draftKey]);
+  }, [text, draftKey]);
 
-  // 登录会话变更时清空上一会话残留的在途上传与预览 URL。
+  // 登录会话变更时清空上一会话残留的在途上传、预览 URL 与内存引用草稿。
   const prevToken = useRef(token);
   useEffect(() => {
     if (prevToken.current !== token) {
       prevToken.current = token;
       clearAttachments();
+      setDraftQuotes([]);
+      setEditingQuote(null);
     }
   }, [token, clearAttachments]);
 
-  // 追加新附件后将单排托盘滚到最右侧，让新插入的占位卡片立即可见。
+  // 正文内容变化时同步调整原生 textarea 高度，避免多行文本挤压或出现多余滚动条。
   useLayoutEffect(() => {
-    if (attachments.length > prevAttachmentCount.current && trayRef.current) {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(textarea.scrollHeight, mainTextareaMaxHeight)}px`;
+  }, [text]);
+
+  // 追加新附件或引用后将单排托盘滚到最右侧，让新插入的卡片立即可见。
+  useLayoutEffect(() => {
+    if (trayItems.length > prevTrayCount.current && trayRef.current) {
       trayRef.current.scrollLeft = trayRef.current.scrollWidth;
     }
-    prevAttachmentCount.current = attachments.length;
-  }, [attachments.length]);
+    prevTrayCount.current = trayItems.length;
+  }, [trayItems.length]);
 
   useLayoutEffect(() => {
     const element = composerPadding.current;
@@ -256,35 +369,76 @@ export function MessageComposer({
     removeAttachment(id);
   };
 
+  const handleEditQuote = (draft: DraftQuote, anchor: HTMLElement) => {
+    if (sendingRef.current) return;
+    const rect = anchor.getBoundingClientRect();
+    setEditingQuote({
+      id: draft.id,
+      comment: draft.quote.comment ?? '',
+      left: Math.round(rect.left + rect.width / 2),
+      top: Math.round(rect.top),
+    });
+  };
+
+  const handleSaveQuoteComment = (id: string, comment: string) => {
+    if (sendingRef.current) return;
+    clientMessageID.current = crypto.randomUUID();
+    setError('');
+    setDraftQuotes((current) =>
+      current.map((item) => {
+        if (item.id !== id) return item;
+        const { comment: _previous, ...baseQuote } = item.quote;
+        return {
+          ...item,
+          quote: comment ? { ...baseQuote, comment } : baseQuote,
+        };
+      }),
+    );
+    setEditingQuote(null);
+  };
+
+  const handleRemoveQuote = (id: string) => {
+    if (sendingRef.current) return;
+    clientMessageID.current = crypto.randomUUID();
+    setError('');
+    setDraftQuotes((current) => current.filter((item) => item.id !== id));
+    setEditingQuote((current) => (current?.id === id ? null : current));
+  };
+
   const hasPendingOrFailedAttachments = attachments.some((item) => item.status !== 'ready');
-  const hasContent =
-    attachments.length > 0 || parts.some((part) => part.type !== 'text' || part.text.trim());
+  const hasContent = trayItems.length > 0 || text.trim().length > 0;
 
   // send 在提交边界检查总长度与附件就绪状态，等服务器保存后才清空正文与托盘，失败时保留内容并显示错误。
   const send = async () => {
     if (sendingRef.current || hasPendingOrFailedAttachments || !hasContent) return;
-    if (parts.filter((part) => part.type === 'quote').length > 20) {
-      setError('每条消息最多添加 20 段引用');
+    if (draftQuotes.length > maxQuotesPerMessage) {
+      setError(`每条消息最多添加 ${maxQuotesPerMessage} 段引用`);
       return;
     }
-    const text = parts
-      .flatMap((part) =>
-        part.type === 'text' ? [part.text] : part.type === 'quote' ? [part.quote.text] : [],
-      )
-      .join('');
-    if (Array.from(text).length > 64000) {
-      setError('正文和引用合计不能超过 64,000 个字符');
+    const totalCharacters = Array.from(
+      text + draftQuotes.map((item) => item.quote.text + (item.quote.comment ?? '')).join(''),
+    ).length;
+    if (totalCharacters > maxMessageCharacters) {
+      setError('正文、引用和批注合计不能超过 64,000 个字符');
       return;
     }
-    const readyAttachmentParts: MessagePart[] = [];
-    for (const item of attachments) {
-      if (item.status !== 'ready') return;
-      readyAttachmentParts.push(item.part);
+
+    const outgoingParts: MessagePart[] = [];
+    for (const entry of trayItems) {
+      if (entry.kind === 'attachment') {
+        if (entry.item.status !== 'ready') return;
+        outgoingParts.push(entry.item.part);
+      } else {
+        outgoingParts.push({ type: 'quote', quote: entry.item.quote });
+      }
     }
-    const outgoingParts: MessagePart[] = [...readyAttachmentParts, ...parts];
+    if (text.trim()) {
+      outgoingParts.push({ type: 'text', text });
+    }
 
     sendingRef.current = true;
     setSending(true);
+    setEditingQuote(null);
     setError('');
     try {
       const exit = await sendMessage({
@@ -296,10 +450,11 @@ export function MessageComposer({
         return;
       }
       if (exit.value) {
-        input.current?.clear();
-        setParts([]);
+        setText('');
+        setDraftQuotes([]);
         clearAttachments();
         clientMessageID.current = crypto.randomUUID();
+        textareaRef.current?.focus({ preventScroll: true });
       }
     } finally {
       sendingRef.current = false;
@@ -320,6 +475,18 @@ export function MessageComposer({
         <p className="error composer-error" role="alert">
           {error}
         </p>
+      )}
+      {editingQuote && (
+        <QuoteCommentPopover
+          key={editingQuote.id}
+          left={editingQuote.left}
+          top={editingQuote.top}
+          placement="above"
+          initialValue={editingQuote.comment}
+          ariaLabel="编辑引用批注"
+          onSubmit={(comment) => handleSaveQuoteComment(editingQuote.id, comment)}
+          onClose={() => setEditingQuote(null)}
+        />
       )}
       <form
         className={`composer${sending ? ' is-sending' : ''}`}
@@ -352,29 +519,65 @@ export function MessageComposer({
             event.currentTarget.value = '';
           }}
         />
-        {attachments.length > 0 && (
-          <div className="composer-attachments" ref={trayRef} aria-label="待发送附件">
-            {attachments.map((item) => (
-              <AttachmentTrayCard
-                key={item.id}
-                item={item}
-                disabled={sending}
-                onRetry={handleRetryAttachment}
-                onRemove={handleRemoveAttachment}
-              />
-            ))}
+        {trayItems.length > 0 && (
+          <div className="composer-attachments" ref={trayRef} aria-label="待发送附件与引用">
+            {trayItems.map((entry) =>
+              entry.kind === 'attachment' ? (
+                <AttachmentTrayCard
+                  key={entry.item.id}
+                  item={entry.item}
+                  disabled={sending}
+                  onRetry={handleRetryAttachment}
+                  onRemove={handleRemoveAttachment}
+                />
+              ) : (
+                <QuoteTrayCard
+                  key={entry.item.id}
+                  draft={entry.item}
+                  editing={editingQuote?.id === entry.item.id}
+                  disabled={sending}
+                  onEdit={handleEditQuote}
+                  onRemove={handleRemoveQuote}
+                />
+              ),
+            )}
           </div>
         )}
-        <RichMessageInput
-          inputRef={input}
-          initialParts={initialParts.current}
-          onChange={(value) => {
-            setParts(value);
+        <textarea
+          ref={textareaRef}
+          id="message-input"
+          className="rich-message-input"
+          rows={1}
+          value={text}
+          aria-label="消息"
+          enterKeyHint="enter"
+          aria-keyshortcuts="Control+Enter"
+          disabled={sending}
+          onChange={(event) => {
+            setText(event.currentTarget.value);
             setError('');
             clientMessageID.current = crypto.randomUUID();
           }}
-          onFiles={addFiles}
-          onSubmit={() => void send()}
+          onKeyDown={(event) => {
+            if (
+              event.key === 'Enter' &&
+              !event.shiftKey &&
+              event.ctrlKey &&
+              !event.metaKey &&
+              !event.nativeEvent.isComposing &&
+              event.keyCode !== 229
+            ) {
+              event.preventDefault();
+              void send();
+            }
+          }}
+          onPaste={(event) => {
+            const files = Array.from(event.clipboardData?.files ?? []);
+            if (files.length) {
+              event.preventDefault();
+              addFiles(files);
+            }
+          }}
         />
         <div className="composer-tools">
           <button

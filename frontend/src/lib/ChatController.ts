@@ -644,7 +644,8 @@ export const makeChatSession: Effect.Effect<
         const trimmed = text.trim();
         if (
           (!trimmed && quotes.length === 0 && images.length === 0 && files.length === 0) ||
-          Array.from(trimmed + quotes.map((quote) => quote.text).join('')).length > 64000 ||
+          Array.from(trimmed + quotes.map((quote) => quote.text + (quote.comment ?? '')).join(''))
+            .length > 64000 ||
           !current.token
         ) {
           return false;

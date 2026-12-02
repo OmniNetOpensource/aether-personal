@@ -1,8 +1,12 @@
-// 本文件负责选中一条消息的可见正文后的引用入口，以及引用位置的记录与回看高亮；位置只依赖标成正文的文字。
+// 本文件负责选中一条消息的可见正文后的引用入口、极简批注浮层，以及引用位置的记录与回看高亮；位置只依赖标成正文的文字。
 
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { MessageQuote } from '../../../lib/messageAttachments.js';
+
+const quotePopoverMaxWidth = 380;
+const quotePopoverViewportMargin = 12;
+const quotePopoverMaxHeight = 120;
 
 // quoteTextNodes 只收集 data-quote-text 里的可见文字。用户消息里的引用卡片、图片、文件名和展开按钮没有这个标记，不能插进字符位置；代码工具栏和公式隐藏文本同样排除。
 function quoteTextNodes(root: Element): Text[] {
@@ -21,7 +25,156 @@ function quoteTextNodes(root: Element): Text[] {
   return nodes;
 }
 
-// QuoteSelection 只允许同一条消息内的选择；按钮固定在选区上边中点，不挤动消息布局。
+// clampPopoverLeft 确保居中定位的极简浮层在桌面与窄屏下都不超出视口左右安全边距。
+function clampPopoverLeft(centerX: number): number {
+  const width = Math.min(window.innerWidth - quotePopoverViewportMargin * 2, quotePopoverMaxWidth);
+  const half = width / 2;
+  return Math.round(
+    Math.min(
+      window.innerWidth - quotePopoverViewportMargin - half,
+      Math.max(quotePopoverViewportMargin + half, centerX),
+    ),
+  );
+}
+
+// QuoteCommentPopover 提供只含自增高 textarea 与提交按钮的极简浮层，供选区新建引用与点击托盘引用卡再编辑共用。
+export function QuoteCommentPopover({
+  left,
+  top,
+  placement,
+  initialValue = '',
+  ariaLabel = '输入引用批注',
+  onSubmit,
+  onClose,
+}: {
+  left: number;
+  top: number;
+  placement: 'above' | 'below';
+  initialValue?: string;
+  ariaLabel?: string;
+  onSubmit: (comment: string) => void;
+  onClose: () => void;
+}) {
+  const [value, setValue] = useState(initialValue);
+  const [clampedLeft, setClampedLeft] = useState(() => clampPopoverLeft(left));
+  const formRef = useRef<HTMLFormElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const syncPosition = () => setClampedLeft(clampPopoverLeft(left));
+    syncPosition();
+    window.addEventListener('resize', syncPosition);
+    return () => window.removeEventListener('resize', syncPosition);
+  }, [left]);
+
+  // 挂载后自动聚焦并将光标移到末尾，同时按内容撑开初始高度。
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.focus({ preventScroll: true });
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+  }, []);
+
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(textarea.scrollHeight, quotePopoverMaxHeight)}px`;
+  }, [value]);
+
+  // 点击浮层外部或按下 Escape 时直接关闭，不留额外按钮干扰视觉。
+  useEffect(() => {
+    const closeOnOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !formRef.current?.contains(event.target)) {
+        onClose();
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener('pointerdown', closeOnOutside);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutside);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [onClose]);
+
+  const submit = () => {
+    onSubmit(value.trim());
+  };
+
+  return (
+    <form
+      ref={formRef}
+      className={`quote-popover quote-popover--${placement}`}
+      style={{ left: clampedLeft, top }}
+      aria-label={ariaLabel}
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+    >
+      <textarea
+        ref={textareaRef}
+        className="quote-popover-input"
+        rows={1}
+        value={value}
+        aria-label={ariaLabel}
+        placeholder="输入对这段引文的说明…"
+        onChange={(event) => setValue(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (
+            event.key === 'Enter' &&
+            !event.shiftKey &&
+            !event.nativeEvent.isComposing &&
+            event.keyCode !== 229
+          ) {
+            event.preventDefault();
+            submit();
+          }
+        }}
+      />
+      <button
+        type="submit"
+        className="quote-popover-submit"
+        aria-label="插入引用"
+        title="插入引用（Enter）"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 19V5m-6 6 6-6 6 6" />
+        </svg>
+      </button>
+    </form>
+  );
+}
+
+interface PendingSelection {
+  readonly quote: MessageQuote;
+  readonly left: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+interface ComposingQuote {
+  readonly quote: MessageQuote;
+  readonly left: number;
+  readonly top: number;
+  readonly placement: 'above' | 'below';
+}
+
+// QuoteSelection 只允许同一条消息内的选择；点「引用」后原地展开极简批注浮层，期间临时高亮所选原文。
 export function QuoteSelection({
   container,
   onQuote,
@@ -29,12 +182,12 @@ export function QuoteSelection({
   container: RefObject<HTMLDivElement | null>;
   onQuote: (quote: MessageQuote) => void;
 }) {
-  const [selection, setSelection] = useState<{
-    quote: MessageQuote;
-    left: number;
-    top: number;
-  } | null>(null);
+  const [selection, setSelection] = useState<PendingSelection | null>(null);
+  const [composing, setComposing] = useState<ComposingQuote | null>(null);
+  const composingOpen = composing !== null;
+
   useEffect(() => {
+    if (composingOpen) return;
     const update = () => {
       const selected = window.getSelection();
       if (!selected || selected.isCollapsed || selected.rangeCount === 0) return setSelection(null);
@@ -82,19 +235,21 @@ export function QuoteSelection({
       const center = rect.left + rect.width / 2;
       const left = Math.round(Math.min(window.innerWidth - 48, Math.max(48, center)));
       const top = Math.round(Math.max(80, rect.top));
+      const bottom = Math.round(rect.bottom);
       setSelection((current) =>
         current &&
         current.left === left &&
         current.top === top &&
+        current.bottom === bottom &&
         current.quote.message_id === messageId &&
         current.quote.start === from &&
         current.quote.end === to &&
         current.quote.text === text
           ? current
-          : { quote: { text, message_id: messageId, start: from, end: to }, left, top },
+          : { quote: { text, message_id: messageId, start: from, end: to }, left, top, bottom },
       );
     };
-    // 滚动和窗口尺寸变化时重算锚点，按钮跟着选区移动；无选区时直接跳过逐帧调度。
+    // 滚动和窗口尺寸变化时重算锚点，按钮跟着选区移动；批注浮层打开后不因聚焦变化清空。
     let frame = 0;
     const reposition = () => {
       const selected = window.getSelection();
@@ -112,7 +267,55 @@ export function QuoteSelection({
       window.removeEventListener('resize', reposition);
       element?.removeEventListener('scroll', reposition);
     };
-  }, [container]);
+  }, [container, composingOpen]);
+
+  // 浮层关闭或组件卸载时清除临时选区高亮，避免页面残留底色。
+  useEffect(() => {
+    if (!composing && 'highlights' in CSS) {
+      CSS.highlights.delete('quote-draft');
+    }
+    return () => {
+      if ('highlights' in CSS) CSS.highlights.delete('quote-draft');
+    };
+  }, [composing]);
+
+  const openComposer = () => {
+    if (!selection) return;
+    const selected = window.getSelection();
+    if (
+      selected &&
+      selected.rangeCount > 0 &&
+      'highlights' in CSS &&
+      typeof Highlight !== 'undefined'
+    ) {
+      CSS.highlights.set('quote-draft', new Highlight(selected.getRangeAt(0).cloneRange()));
+    }
+    const placement = selection.top < 110 ? 'below' : 'above';
+    setComposing({
+      quote: selection.quote,
+      left: selection.left,
+      top: placement === 'below' ? selection.bottom : selection.top,
+      placement,
+    });
+    setSelection(null);
+    selected?.removeAllRanges();
+  };
+
+  if (composing) {
+    return (
+      <QuoteCommentPopover
+        left={composing.left}
+        top={composing.top}
+        placement={composing.placement}
+        onSubmit={(comment) => {
+          onQuote(comment ? { ...composing.quote, comment } : composing.quote);
+          setComposing(null);
+        }}
+        onClose={() => setComposing(null)}
+      />
+    );
+  }
+
   if (!selection) return null;
   return (
     <button
@@ -120,11 +323,7 @@ export function QuoteSelection({
       className="quote-toolbar"
       style={{ left: selection.left, top: selection.top }}
       onPointerDown={(event) => event.preventDefault()}
-      onClick={() => {
-        onQuote(selection.quote);
-        window.getSelection()?.removeAllRanges();
-        setSelection(null);
-      }}
+      onClick={openComposer}
     >
       引用
     </button>

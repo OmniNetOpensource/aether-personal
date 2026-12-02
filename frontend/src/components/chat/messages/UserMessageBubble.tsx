@@ -41,15 +41,31 @@ export function UserMessageBubble({
             <div data-quote-body data-message-id={message.id}>
               {message.parts.map((part, index) =>
                 part.type === 'quote' ? (
-                  <button
-                    type="button"
-                    className="sent-quote"
-                    key={index}
-                    onClick={() => onQuoteNavigate(part.quote)}
-                    aria-label="查看引用原文"
-                  >
-                    <blockquote>{part.quote.text}</blockquote>
-                  </button>
+                  part.quote.comment ? (
+                    <div className="sent-quote-group" key={index}>
+                      <button
+                        type="button"
+                        className="sent-quote"
+                        onClick={() => onQuoteNavigate(part.quote)}
+                        aria-label="查看引用原文"
+                      >
+                        <blockquote>{part.quote.text}</blockquote>
+                      </button>
+                      <p className="user-text sent-quote-comment" data-quote-text>
+                        {part.quote.comment}
+                      </p>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="sent-quote"
+                      key={index}
+                      onClick={() => onQuoteNavigate(part.quote)}
+                      aria-label="查看引用原文"
+                    >
+                      <blockquote>{part.quote.text}</blockquote>
+                    </button>
+                  )
                 ) : part.type === 'image' ? (
                   <div className="message-images" key={index}>
                     <ImagePreview image={part.image} />

@@ -543,7 +543,7 @@ button.link {
   }
 }
 
-/* 引用作为独立快照展示，正文选区入口与回看高亮共用消息位置。 */
+/* 引用作为独立快照展示，正文选区入口、极简批注浮层与回看高亮共用消息位置。 */
 .quote-toolbar {
   position: fixed;
   z-index: 20;
@@ -554,6 +554,70 @@ button.link {
   color: var(--text);
   white-space: nowrap;
   box-shadow: 0 2px 12px #0004;
+}
+.quote-popover {
+  position: fixed;
+  z-index: 30;
+  width: min(calc(100vw - 24px), 380px);
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px 6px 6px 14px;
+  border-radius: 20px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 8px 24px #0004;
+  pointer-events: auto;
+}
+.quote-popover:focus-within {
+  border-color: var(--forest-border);
+  box-shadow:
+    0 0 0 3px var(--shadow),
+    0 8px 24px #0004;
+}
+.quote-popover--above {
+  transform: translate(-50%, calc(-100% - 12px));
+}
+.quote-popover--below {
+  transform: translate(-50%, 12px);
+}
+.quote-popover-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 24px;
+  max-height: 120px;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow-y: auto;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  padding: 4px 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.quote-popover-input::placeholder {
+  color: var(--text-muted);
+}
+.quote-popover-submit {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: var(--gold);
+  color: var(--on-gold);
+}
+.quote-popover-submit svg {
+  width: 17px;
+  height: 17px;
+  display: block;
 }
 .sent-quote {
   display: block;
@@ -568,6 +632,27 @@ button.link {
 }
 .sent-quote:hover {
   background: var(--user-quote-surface-hover);
+}
+.sent-quote-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--user-quote-surface);
+  margin-bottom: 10px;
+}
+.sent-quote-group .sent-quote {
+  background: transparent;
+  padding: 2px 4px 2px 0;
+  border-radius: 8px;
+  margin-bottom: 0;
+}
+.sent-quote-group .sent-quote:hover {
+  background: var(--user-quote-surface-hover);
+}
+.sent-quote-comment {
+  margin: 0;
 }
 .sent-quote blockquote {
   margin: 0;
@@ -586,7 +671,8 @@ button.link {
   outline-offset: 4px;
   border-radius: 8px;
 }
-::highlight(quote-source) {
+::highlight(quote-source),
+::highlight(quote-draft) {
   background: #f4ce66;
   color: #17251b;
 }
@@ -613,8 +699,6 @@ button.link {
   }
 }
 .composer {
-  --composer-chip-size: 44px;
-  --composer-item-gap: 4px;
   background: var(--surface);
   display: flex;
   flex-direction: column;
@@ -633,17 +717,13 @@ button.link {
   margin: 0 0 8px;
   pointer-events: auto;
 }
-.rich-input-host {
-  min-width: 0;
-}
 .rich-message-input {
   position: relative;
   display: block;
   box-sizing: border-box;
-  flex: 1;
+  width: 100%;
   min-width: 0;
-  height: auto;
-  min-height: 48px;
+  min-height: 40px;
   max-height: 240px;
   border: 0;
   outline: none;
@@ -655,7 +735,7 @@ button.link {
   font-size: 18px;
   line-height: 32px;
   color: var(--text);
-  padding: 2px 4px 6px;
+  padding: 2px 4px 4px;
   background: transparent;
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
@@ -727,13 +807,6 @@ button.link {
 .attach-button svg {
   width: 22px;
   height: 22px;
-}
-.rich-message-input p {
-  min-height: 32px;
-  margin: 0;
-}
-.rich-message-input p + p {
-  margin-top: 4px;
 }
 .composer-tools {
   display: flex;
@@ -808,6 +881,47 @@ button.link {
   padding: 0 26px 0 6px;
   min-width: 132px;
   max-width: 196px;
+}
+.tray-card--quote {
+  display: inline-flex;
+  align-items: stretch;
+  min-width: 156px;
+  max-width: 244px;
+  border-color: var(--line-strong);
+}
+.tray-card--quote:hover {
+  border-color: var(--forest-border);
+}
+.tray-card--quote.is-editing {
+  border-color: var(--forest-border);
+  box-shadow: 0 0 0 2px var(--shadow);
+}
+.tray-quote-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 26px 0 6px;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.tray-quote-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--ft-default-bg);
+  color: var(--ft-default-fg);
+}
+.tray-quote-badge svg {
+  width: 15px;
+  height: 15px;
 }
 .tray-card--file.is-uploading .tray-file-meta {
   opacity: 0.72;
@@ -927,7 +1041,8 @@ button.link {
   width: 10px;
   height: 10px;
 }
-.tray-card--file .tray-remove {
+.tray-card--file .tray-remove,
+.tray-card--quote .tray-remove {
   top: 50%;
   right: 3px;
   transform: translateY(-50%);
@@ -937,7 +1052,8 @@ button.link {
   background: transparent;
   color: var(--text-muted);
 }
-.tray-card--file .tray-remove:hover:not(:disabled) {
+.tray-card--file .tray-remove:hover:not(:disabled),
+.tray-card--quote .tray-remove:hover:not(:disabled) {
   background: var(--line);
   color: var(--text);
 }
@@ -948,7 +1064,8 @@ button.link {
   background: rgb(255 255 255 / 18%);
   color: #fff;
 }
-.tray-card--file .tray-remove svg {
+.tray-card--file .tray-remove svg,
+.tray-card--quote .tray-remove svg {
   width: 12px;
   height: 12px;
 }
@@ -1018,77 +1135,10 @@ button.link {
   background: var(--tray-scrim);
 }
 
-/* 节点外壳保留真实内边距，避免浏览器把原生光标画在引用卡片边框上。 */
-.composer-node {
-  display: inline-flex;
-  max-width: min(100%, calc(320px + var(--composer-item-gap) + var(--composer-item-gap)));
-  vertical-align: middle;
-  margin-block: 2px;
-  padding-inline: var(--composer-item-gap);
-  line-height: 20px;
-}
-.composer-chip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--composer-item-gap);
-  height: var(--composer-chip-size);
-  min-width: 0;
-  max-width: 100%;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface-muted);
-  line-height: 20px;
-  user-select: all;
-}
-.composer-quote {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding-inline-start: 5px;
-  font-size: 14px;
-}
-.composer-quote-icon {
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-  color: var(--forest-border);
-}
-.composer-quote-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.chip-remove {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  height: 28px;
-  width: 28px;
-  padding: 0;
-  border-radius: 6px;
-  color: var(--text-muted);
-  background: transparent;
-}
-.chip-remove svg {
-  width: 14px;
-  height: 14px;
-}
-.chip-remove:hover {
-  background: var(--line);
-  color: var(--text);
-}
-.composer-chip button:focus-visible,
-.composer-tools button:focus-visible {
+.composer-tools button:focus-visible,
+.quote-popover-submit:focus-visible {
   outline: 2px solid var(--forest-border);
   outline-offset: 2px;
-}
-.composer-node.ProseMirror-selectednode .composer-chip {
-  outline: 2px solid var(--forest-border);
-  outline-offset: 1px;
 }
 .composer-padding .composer-error {
   margin: 0 0 8px;

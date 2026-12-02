@@ -11,9 +11,10 @@ const maxFileBytes = 50 * 1024 * 1024;
 const uploadConcurrency = 4;
 const supportedImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
-// MessageQuoteSchema 记录选区引用指向的原消息 ID、字符区间与快照文本。
+// MessageQuoteSchema 记录选区引用指向的原消息 ID、字符区间、快照文本与可选用户批注。
 export const MessageQuoteSchema = Schema.Struct({
   text: Schema.String,
+  comment: Schema.optional(Schema.String),
   message_id: Schema.String,
   start: Schema.Number,
   end: Schema.Number,
@@ -58,10 +59,19 @@ export type MessagePart = typeof MessagePartSchema.Type;
 
 export type AttachmentKind = 'image' | 'file';
 
-// ComposerAttachment 描述输入框上方附件托盘中单个附件的实时状态，与最终发送的 MessagePart 解耦。
+let traySequence = 0;
+
+// nextTrayOrder 生成单调递增序号，让顶部混合托盘里的图片、文件与引用严格按添加顺序排列。
+export function nextTrayOrder(): number {
+  traySequence += 1;
+  return traySequence;
+}
+
+// ComposerAttachment 描述输入框上方托盘中单个附件的实时状态，与最终发送的 MessagePart 解耦。
 export type ComposerAttachment =
   | {
       readonly id: string;
+      readonly order: number;
       readonly kind: AttachmentKind;
       readonly file: File;
       readonly name: string;
@@ -71,6 +81,7 @@ export type ComposerAttachment =
     }
   | {
       readonly id: string;
+      readonly order: number;
       readonly kind: AttachmentKind;
       readonly file: File;
       readonly name: string;
@@ -81,6 +92,7 @@ export type ComposerAttachment =
     }
   | {
       readonly id: string;
+      readonly order: number;
       readonly kind: 'image';
       readonly name: string;
       readonly size: number;
@@ -90,6 +102,7 @@ export type ComposerAttachment =
     }
   | {
       readonly id: string;
+      readonly order: number;
       readonly kind: 'file';
       readonly name: string;
       readonly size: number;
@@ -268,6 +281,7 @@ export const makeAttachmentUploadQueue: Effect.Effect<
                 item.id === id && item.status === 'uploading'
                   ? {
                       id: item.id,
+                      order: item.order,
                       kind: item.kind,
                       file: item.file,
                       name: item.name,
@@ -286,6 +300,7 @@ export const makeAttachmentUploadQueue: Effect.Effect<
                 if (part.type === 'image') {
                   return {
                     id: item.id,
+                    order: item.order,
                     kind: 'image' as const,
                     name: part.image.name,
                     size: part.image.size,
@@ -296,6 +311,7 @@ export const makeAttachmentUploadQueue: Effect.Effect<
                 }
                 return {
                   id: item.id,
+                  order: item.order,
                   kind: 'file' as const,
                   name: part.file.name,
                   size: part.file.size,
@@ -323,6 +339,7 @@ export const makeAttachmentUploadQueue: Effect.Effect<
             const isImage = supportedImageTypes.has(file.type) && file.size > 0;
             return {
               id: crypto.randomUUID(),
+              order: nextTrayOrder(),
               kind: isImage ? 'image' : 'file',
               file,
               name: file.name,
@@ -350,6 +367,7 @@ export const makeAttachmentUploadQueue: Effect.Effect<
             if (!verdict.ok) {
               return {
                 id: item.id,
+                order: item.order,
                 kind: item.kind,
                 file: item.file,
                 name: item.name,
@@ -370,6 +388,7 @@ export const makeAttachmentUploadQueue: Effect.Effect<
             toRun.push({ id: item.id, file: item.file, kind: verdict.kind });
             return {
               id: item.id,
+              order: item.order,
               kind: verdict.kind,
               file: item.file,
               name: item.name,
@@ -413,6 +432,7 @@ export const makeAttachmentUploadQueue: Effect.Effect<
             item.id === id
               ? {
                   id: target.id,
+                  order: target.order,
                   kind: verdict.kind,
                   file: target.file,
                   name: target.name,
