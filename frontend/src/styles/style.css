@@ -447,11 +447,6 @@ button.link {
   display: flex;
   justify-content: center;
   margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
-}
-.user-bubble .message-collapse-footer {
-  border-top-color: var(--user-quote-surface-hover);
 }
 .message-collapse-toggle {
   display: inline-flex;
