@@ -407,7 +407,7 @@ Parallel 返回非空 `full_content` 时使用全文，否则使用同一次响�
 
 2026-11-09，用户要求参考 aether-start 增加 `read_image(url)`，并明确数据库只保存图片地址，base64 只在发送时生成。
 
-工具下载一张直接的 HTTP 或 HTTPS 图片地址，不读取网页正文。地址不能带账号密码；最多跟随 3 次跳转，每一跳仍须是不带账号密码的 HTTP(S)。连接前解析域名，只拨公网地址，拒绝本机、内网和链路本地地址，也不走环境代理。单次请求 30 秒。响应不看 `Content-Type`，用现有的 `ValidateBytes` 认真实字节，只接受 PNG、JPEG、GIF 和 WebP，单张不超过 4 MB。
+工具下载一张直接的 HTTP 或 HTTPS 图片地址，不读取网页正文。地址不能带账号密码；最多跟随 3 次跳转，每一跳仍须是不带账号密码的 HTTP(S)。连接前解析域名，只拨公网地址，拒绝本机、内网和链路本地地址，也不走环境代理。单次请求 30 秒。响应不看 `Content-Type`，用现有的 `ValidateBytes` 认真实字节，只接受 PNG、JPEG、GIF 和 WebP，单张不超过 20 MiB（2026-12-02 起由 4 MiB 提升）。
 
 校验通过后写入该用户的 OSS 前缀 `aether-chat/<user_id>/`。成功回执是一条原生 `tool` 消息，`content` 为两段：一段文本记下原始网址、MIME 类型和字节数，一段 `image_url` 的 `url` 是 `oss://`。失败仍存成 `Error: ...` 字符串。其他工具的回执继续是字符串。
 

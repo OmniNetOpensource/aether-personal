@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,8 +56,8 @@ func ValidateR2Config(cfg R2Config) (bool, error) {
 	return true, nil
 }
 
-const MaxImageBytes = 4 << 20
-const MaxMessageImageBytes = 8 << 20
+// MaxImageBytes 是单张内联图片的字节上限（20 MiB）；单条消息全部附件合计上限由 MaxFileBytes 控制。
+const MaxImageBytes = 20 << 20
 
 const (
 	uploadPresignTTL    = 10 * time.Minute
@@ -158,7 +159,7 @@ func presignPutObject(ctx context.Context, client *s3.Client, bucket, key, conte
 // PresignImageUpload 为已登录用户签发视觉图片直传 R2 的预签名 PUT 地址，同时本地签发 24 小时预览链接。
 func (s *Store) PresignImageUpload(ctx context.Context, userID uuid.UUID, name, mimeType string, size int64) (PresignedUpload, error) {
 	if size <= 0 || size > MaxImageBytes {
-		return PresignedUpload{}, fmt.Errorf("图片必须非空且不超过 4 MB")
+		return PresignedUpload{}, fmt.Errorf("图片必须非空且不超过 20 MB")
 	}
 	cleanMIME := cleanMIMEType(mimeType)
 	ext, ok := ImageExtension(cleanMIME)
@@ -198,7 +199,7 @@ func (s *Store) PresignImageUpload(ctx context.Context, userID uuid.UUID, name, 
 // ValidateBytes 在图片上传和 R2 读取这两个外部边界核对真实字节，不信任浏览器的 MIME 声明。
 func ValidateBytes(data []byte) (string, error) {
 	if len(data) == 0 || len(data) > MaxImageBytes {
-		return "", fmt.Errorf("图片必须非空且不超过 4 MB")
+		return "", fmt.Errorf("图片必须非空且不超过 20 MB")
 	}
 	mime := http.DetectContentType(data)
 	switch mime {
@@ -377,11 +378,60 @@ func (s *Store) ResolveMessages(ctx context.Context, messages []json.RawMessage)
 	return resolved, nil
 }
 
-// Inspect 从 R2 读取并校验浏览器直传图片的真实字节与魔数。
+// parseContentRangeTotal 解析 S3 Range 响应中的 Content-Range 总字节数（格式如 "bytes 0-511/20971520"）。
+func parseContentRangeTotal(contentRange string) (int64, bool) {
+	if !strings.HasPrefix(contentRange, "bytes ") {
+		return 0, false
+	}
+	_, totalText, ok := strings.Cut(contentRange, "/")
+	if !ok {
+		return 0, false
+	}
+	total, err := strconv.ParseInt(strings.TrimSpace(totalText), 10, 64)
+	if err != nil || total <= 0 {
+		return 0, false
+	}
+	return total, true
+}
+
+// Inspect 通过 Range 请求仅拉取 R2 图片的前 512 字节校验魔数，并从 Content-Range 读取真实总大小，避免发消息校验时把整张大图读入内存。
 func (s *Store) Inspect(ctx context.Context, reference string) (int, string, error) {
-	data, mime, err := s.loadImageBytes(ctx, reference)
+	client, bucket, err := s.client()
 	if err != nil {
 		return 0, "", err
 	}
-	return len(data), mime, nil
+	key, err := objectKey(reference, bucket)
+	if err != nil {
+		return 0, "", err
+	}
+	result, err := client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(key),
+		Range:  aws.String("bytes=0-511"),
+	})
+	if err != nil {
+		return 0, "", fmt.Errorf("R2 图片读取失败（获取 %s）: %w", reference, err)
+	}
+	header, err := io.ReadAll(io.LimitReader(result.Body, 512))
+	if err := errors.Join(err, result.Body.Close()); err != nil {
+		return 0, "", fmt.Errorf("R2 图片读取失败（读取 %s）: %w", reference, err)
+	}
+	var total int64
+	if result.ContentRange != nil && *result.ContentRange != "" {
+		parsedTotal, ok := parseContentRangeTotal(*result.ContentRange)
+		if !ok {
+			return 0, "", fmt.Errorf("R2 图片大小元数据无效")
+		}
+		total = parsedTotal
+	} else {
+		total = aws.ToInt64(result.ContentLength)
+	}
+	if total <= 0 || total > MaxImageBytes || len(header) == 0 {
+		return 0, "", fmt.Errorf("图片必须非空且不超过 20 MB")
+	}
+	mime, err := ValidateBytes(header)
+	if err != nil {
+		return 0, "", err
+	}
+	return int(total), mime, nil
 }

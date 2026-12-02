@@ -6,8 +6,7 @@ import { ApiClient } from './api.js';
 import type { ApiError } from './api.js';
 import { AttachmentValidationError } from './errors.js';
 
-const maxImageBytes = 4 * 1024 * 1024;
-const maxMessageImageBytes = 8 * 1024 * 1024;
+const maxImageBytes = 20 * 1024 * 1024;
 const maxFileBytes = 50 * 1024 * 1024;
 const uploadConcurrency = 4;
 const supportedImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
@@ -73,10 +72,6 @@ function planUploads(
   return Effect.suspend(() => {
     let imageCount = existing.filter((part) => part.type === 'image').length;
     let fileCount = existing.filter((part) => part.type === 'file').length;
-    let imageBytes = existing.reduce(
-      (sum, part) => (part.type === 'image' ? sum + part.image.size : sum),
-      0,
-    );
     let totalBytes = existing.reduce(
       (sum, part) =>
         part.type === 'image'
@@ -95,14 +90,10 @@ function planUploads(
         );
       }
       const canBeInlineImage =
-        supportedImageTypes.has(file.type) &&
-        file.size <= maxImageBytes &&
-        imageCount < 8 &&
-        imageBytes + file.size <= maxMessageImageBytes;
+        supportedImageTypes.has(file.type) && file.size <= maxImageBytes && imageCount < 8;
 
       if (canBeInlineImage) {
         imageCount++;
-        imageBytes += file.size;
         totalBytes += file.size;
         plan.push('image');
         continue;
@@ -118,16 +109,11 @@ function planUploads(
         }
         if (file.size > maxImageBytes) {
           return Effect.fail(
-            new AttachmentValidationError({ message: `「${file.name}」不能超过 4 MB` }),
-          );
-        }
-        if (imageCount >= 8) {
-          return Effect.fail(
-            new AttachmentValidationError({ message: '每条消息最多添加 8 张图片' }),
+            new AttachmentValidationError({ message: `「${file.name}」不能超过 20 MB` }),
           );
         }
         return Effect.fail(
-          new AttachmentValidationError({ message: '每条消息的图片合计不能超过 8 MB' }),
+          new AttachmentValidationError({ message: '每条消息最多添加 8 张图片' }),
         );
       }
 
@@ -148,7 +134,11 @@ function planUploads(
 
     if (totalBytes > maxFileBytes) {
       return Effect.fail(
-        new AttachmentValidationError({ message: '单条消息的图片与文件合计不能超过 50 MB' }),
+        new AttachmentValidationError({
+          message: workspaceEnabled
+            ? '单条消息的图片与文件合计不能超过 50 MB'
+            : '每条消息的图片合计不能超过 50 MB',
+        }),
       );
     }
 
@@ -197,7 +187,7 @@ export function uploadAttachmentsEffect(
             method: 'PUT',
             headers: presigned.upload_headers,
             body: HttpBody.raw(file, { contentType }),
-            timeout: kind === 'image' ? '60 seconds' : '300 seconds',
+            timeout: '300 seconds',
             fallbackError,
           });
           return kind === 'image'

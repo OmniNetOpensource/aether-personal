@@ -1,4 +1,4 @@
-// 本文件验证部署环境变量的 R2 配置边界，以及 ResolveMessages 的去重并发拉取、非图片消息透传与非法内容拦截行为。
+// 本文件验证部署环境变量的 R2 配置边界、Inspect 的 Range 魔数与大小校验，以及 ResolveMessages 的去重并发拉取、非图片消息透传与非法内容拦截行为。
 
 package images
 
@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/gif"
 	"image/png"
@@ -194,5 +195,70 @@ func TestResolveMessagesRejectsInvalidBytes(t *testing.T) {
 	}
 	if _, err := store.ResolveMessages(t.Context(), messages); err == nil {
 		t.Fatal("expected magic-byte validation error for non-image payload")
+	}
+}
+
+// TestInspectUsesRangeAndValidatesBounds 验证 Inspect 仅通过 Range 拉取前 512 字节，并正确校验 20 MiB 上限、魔数、空对象与异常 Content-Range。
+func TestInspectUsesRangeAndValidatesBounds(t *testing.T) {
+	pngBytes := encodeTestPNG(t)
+	paddedHeader := make([]byte, 512)
+	copy(paddedHeader, pngBytes)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Range"); got != "bytes=0-511" {
+			t.Errorf("expected Range bytes=0-511, got %q", got)
+			http.Error(w, "missing range", http.StatusBadRequest)
+			return
+		}
+		switch r.URL.Path {
+		case "/bucket/aether-chat/u/small.png":
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-%d/%d", len(pngBytes)-1, len(pngBytes)))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(pngBytes)
+		case "/bucket/aether-chat/u/max.png":
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-511/%d", MaxImageBytes))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(paddedHeader)
+		case "/bucket/aether-chat/u/too-large.png":
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-511/%d", MaxImageBytes+1))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(paddedHeader)
+		case "/bucket/aether-chat/u/fake.png":
+			w.Header().Set("Content-Range", "bytes 0-511/10485760")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte("not an image"))
+		case "/bucket/aether-chat/u/empty.png":
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		case "/bucket/aether-chat/u/unknown-total.png":
+			w.Header().Set("Content-Range", "bytes 0-511/*")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(paddedHeader)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	store := testR2Store(t, server.URL, "bucket")
+
+	size, mime, err := store.Inspect(t.Context(), "oss://bucket/aether-chat/u/small.png")
+	if err != nil || size != len(pngBytes) || mime != "image/png" {
+		t.Fatalf("small.png: got size=%d mime=%q err=%v", size, mime, err)
+	}
+
+	size, mime, err = store.Inspect(t.Context(), "oss://bucket/aether-chat/u/max.png")
+	if err != nil || size != MaxImageBytes || mime != "image/png" {
+		t.Fatalf("max.png: got size=%d mime=%q err=%v", size, mime, err)
+	}
+
+	for _, ref := range []string{
+		"oss://bucket/aether-chat/u/too-large.png",
+		"oss://bucket/aether-chat/u/fake.png",
+		"oss://bucket/aether-chat/u/empty.png",
+		"oss://bucket/aether-chat/u/unknown-total.png",
+	} {
+		if _, _, err := store.Inspect(t.Context(), ref); err == nil {
+			t.Fatalf("%s: expected Inspect to reject invalid image", ref)
+		}
 	}
 }

@@ -46,7 +46,7 @@ func (s *server) presignUpload(w http.ResponseWriter, r *http.Request, userID uu
 	switch input.Kind {
 	case "image":
 		if input.Size <= 0 || input.Size > images.MaxImageBytes {
-			http.Error(w, "图片必须非空且不超过 4 MB", http.StatusBadRequest)
+			http.Error(w, "图片必须非空且不超过 20 MB", http.StatusBadRequest)
 			return
 		}
 		if _, ok := images.ImageExtension(input.MIMEType); !ok {
@@ -62,7 +62,7 @@ func (s *server) presignUpload(w http.ResponseWriter, r *http.Request, userID uu
 			return
 		}
 		if !available {
-			http.Error(w, "当前账号尚未配置长期电脑工作区，仅支持发送 4 MB 以内的图片", http.StatusForbidden)
+			http.Error(w, "当前账号尚未配置长期电脑工作区，仅支持发送 20 MB 以内的图片", http.StatusForbidden)
 			return
 		}
 		if input.Size <= 0 {
@@ -130,7 +130,6 @@ func (s *server) checkMessageAttachments(ctx context.Context, userID uuid.UUID, 
 		}
 	}
 	sizes := make([]int64, len(input.Parts))
-	imageSizes := make([]int, len(input.Parts))
 	group, checkCtx := errgroup.WithContext(ctx)
 	for index, part := range input.Parts {
 		switch {
@@ -144,7 +143,6 @@ func (s *server) checkMessageAttachments(ctx context.Context, userID uuid.UUID, 
 				// 用服务端魔数检测出的真实类型覆盖客户端声明，防止伪装文件入库并兼容后缀不符的合法图片。
 				image.MIMEType = mime
 				input.Parts[index].Image = &image
-				imageSizes[index] = size
 				sizes[index] = int64(size)
 				return nil
 			})
@@ -163,11 +161,9 @@ func (s *server) checkMessageAttachments(ctx context.Context, userID uuid.UUID, 
 	if group.Wait() != nil {
 		return false
 	}
-	imageTotal := 0
 	var total int64
-	for index, size := range sizes {
-		imageTotal += imageSizes[index]
+	for _, size := range sizes {
 		total += size
 	}
-	return imageTotal <= images.MaxMessageImageBytes && total <= images.MaxFileBytes
+	return total <= images.MaxFileBytes
 }

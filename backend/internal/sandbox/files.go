@@ -85,7 +85,7 @@ func (s *Store) ImportFile(ctx context.Context, userID uuid.UUID, rawSource, raw
 	return fmt.Sprintf("Imported %s to %s.", source, targetPath), nil
 }
 
-// SendFile 从 /mnt/workspace 读取指定文件并存入私有 OSS：4 MiB 以内支持格式图片作为预览图发送，其余作为可下载文件发送。
+// SendFile 从 /mnt/workspace 读取指定文件并存入私有 OSS：20 MiB 以内支持格式图片作为预览图发送，其余作为可下载文件发送。
 // 返回给模型的文本摘要与写入聊天记录的可见 parts 一并返回。
 func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) (summary string, chatParts json.RawMessage, err error) {
 	targetPath, err := cleanWorkspacePath(rawPath)
@@ -134,14 +134,27 @@ func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) 
 	}
 	defer stream.Close()
 
-	// 4 MiB 以内先读入内存检查是否为受支持的聊天图片：是则直接发可预览图片气泡，否则回退为普通文件卡片。
+	// 20 MiB 以内先嗅探前 512 字节确认是否为受支持的聊天图片：是则读入完整字节发预览气泡，否则保持流式发普通文件卡片，避免把大 PDF/ZIP 整块读入内存。
+	var uploadBody io.Reader = stream
+	var sniffedMIME string
 	if info.Size <= images.MaxImageBytes {
-		data, readErr := io.ReadAll(io.LimitReader(stream, images.MaxImageBytes+1))
-		if readErr != nil {
-			return "", nil, fmt.Errorf("read %s bytes: %w", targetPath, readErr)
+		var header [512]byte
+		n, readErr := io.ReadFull(stream, header[:])
+		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+			return "", nil, fmt.Errorf("read %s header: %w", targetPath, readErr)
 		}
-		if int64(len(data)) <= images.MaxImageBytes {
-			if _, validErr := images.ValidateBytes(data); validErr == nil {
+		prefix := header[:n]
+		if _, validErr := images.ValidateBytes(prefix); validErr == nil {
+			var buf bytes.Buffer
+			buf.Grow(int(info.Size))
+			buf.Write(prefix)
+			if readErr == nil {
+				if _, copyErr := io.Copy(&buf, io.LimitReader(stream, images.MaxImageBytes+1-int64(n))); copyErr != nil {
+					return "", nil, fmt.Errorf("read %s bytes: %w", targetPath, copyErr)
+				}
+			}
+			data := buf.Bytes()
+			if int64(len(data)) <= images.MaxImageBytes {
 				storedImage, putErr := s.images.Put(ctx, userID, fileName, data)
 				if putErr != nil {
 					return "", nil, putErr
@@ -153,28 +166,22 @@ func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) 
 				}
 				return fmt.Sprintf("Sent image %s (%d bytes) from %s to the user in chat.", storedImage.Name, storedImage.Size, targetPath), partsJSON, nil
 			}
-			detectedMIME := mime.TypeByExtension(strings.ToLower(filepath.Ext(fileName)))
-			if detectedMIME == "" {
-				detectedMIME = http.DetectContentType(data)
-			}
-			storedFile, putErr := s.images.PutFile(ctx, userID, fileName, detectedMIME, bytes.NewReader(data), int64(len(data)))
-			if putErr != nil {
-				return "", nil, putErr
-			}
-			storedFile.URL = ""
-			partsJSON, marshalErr := json.Marshal([]map[string]any{{"type": "file", "file": storedFile}})
-			if marshalErr != nil {
-				return "", nil, marshalErr
-			}
-			return fmt.Sprintf("Sent file %s (%d bytes) from %s to the user in chat.", storedFile.Name, storedFile.Size, targetPath), partsJSON, nil
+			uploadBody = io.MultiReader(bytes.NewReader(data), stream)
+		} else {
+			uploadBody = io.MultiReader(bytes.NewReader(prefix), stream)
+			sniffedMIME = http.DetectContentType(prefix)
 		}
 	}
 
 	detectedMIME := mime.TypeByExtension(strings.ToLower(filepath.Ext(fileName)))
 	if detectedMIME == "" {
-		detectedMIME = "application/octet-stream"
+		if sniffedMIME != "" {
+			detectedMIME = sniffedMIME
+		} else {
+			detectedMIME = "application/octet-stream"
+		}
 	}
-	storedFile, err := s.images.PutFile(ctx, userID, fileName, detectedMIME, stream, int64(info.Size))
+	storedFile, err := s.images.PutFile(ctx, userID, fileName, detectedMIME, uploadBody, int64(info.Size))
 	if err != nil {
 		return "", nil, err
 	}
@@ -219,7 +226,7 @@ func (s *Store) ReadImage(ctx context.Context, userID uuid.UUID, rawPath string)
 		return fmt.Sprintf("Error: %s is empty", targetPath), nil
 	}
 	if info.Size > images.MaxImageBytes {
-		return fmt.Sprintf("Error: %s is %d bytes, exceeding the 4 MiB image limit", targetPath, info.Size), nil
+		return fmt.Sprintf("Error: %s is %d bytes, exceeding the 20 MiB image limit", targetPath, info.Size), nil
 	}
 
 	stream, err := instance.Files.ReadStream(ctx, targetPath,
@@ -237,7 +244,7 @@ func (s *Store) ReadImage(ctx context.Context, userID uuid.UUID, rawPath string)
 		return "", fmt.Errorf("read %s bytes: %w", targetPath, readErr)
 	}
 	if int64(len(data)) > images.MaxImageBytes {
-		return fmt.Sprintf("Error: %s exceeds the 4 MiB image limit", targetPath), nil
+		return fmt.Sprintf("Error: %s exceeds the 20 MiB image limit", targetPath), nil
 	}
 	fileName := images.CleanFileName(path.Base(targetPath))
 	storedImage, putErr := s.images.Put(ctx, userID, fileName, data)

@@ -41,7 +41,7 @@ var sandboxImportFileTool = Tool{
 // sandboxReadImageTool 把 /mnt/workspace 中的图片存入私有 OSS 并返回多模态内容数组，供模型自己视觉检查（不发送给用户）。
 var sandboxReadImageTool = Tool{
 	Name:               "sandbox_read_image",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"sandbox_read_image","description":"Inspect an image file inside /mnt/workspace visually (PNG, JPEG, GIF, or WebP up to 4 MiB), returning the image itself to your vision context without sending it to chat. Runs in order with other sandbox_* and browser_* calls.","parameters":{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string","description":"Absolute path of an existing image file inside /mnt/workspace, for example /mnt/workspace/deck/thumbnails.png"}},"required":["path"]}}}`),
+	Definition:         json.RawMessage(`{"type":"function","function":{"name":"sandbox_read_image","description":"Inspect an image file inside /mnt/workspace visually (PNG, JPEG, GIF, or WebP up to 20 MiB), returning the image itself to your vision context without sending it to chat. Runs in order with other sandbox_* and browser_* calls.","parameters":{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string","description":"Absolute path of an existing image file inside /mnt/workspace, for example /mnt/workspace/deck/thumbnails.png"}},"required":["path"]}}}`),
 	OutsideTransaction: true,
 	Ordered:            true,
 	ContentArray:       true,
@@ -62,7 +62,7 @@ var sandboxReadImageTool = Tool{
 // sandboxSendFileTool 把 /mnt/workspace 中的最终文件作为独立聊天气泡发送给用户，与电脑命令共用有序队列。
 var sandboxSendFileTool = Tool{
 	Name:               "sandbox_send_file",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"sandbox_send_file","description":"Send a finished file from /mnt/workspace to the user in chat as a standalone downloadable file card (or an inline image preview when the file is a PNG, JPEG, GIF or WebP up to 4 MiB). Maximum file size is 50 MiB; archive directories first.","parameters":{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string","description":"Absolute path of an existing non-empty file inside /mnt/workspace, for example /mnt/workspace/report.pdf"}},"required":["path"]}}}`),
+	Definition:         json.RawMessage(`{"type":"function","function":{"name":"sandbox_send_file","description":"Send a finished file from /mnt/workspace to the user in chat as a standalone downloadable file card (or an inline image preview when the file is a PNG, JPEG, GIF or WebP up to 20 MiB). Maximum file size is 50 MiB; archive directories first.","parameters":{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string","description":"Absolute path of an existing non-empty file inside /mnt/workspace, for example /mnt/workspace/report.pdf"}},"required":["path"]}}}`),
 	OutsideTransaction: true,
 	Ordered:            true,
 	UserVisibleParts:   true,

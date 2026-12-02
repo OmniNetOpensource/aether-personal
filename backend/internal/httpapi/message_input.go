@@ -64,7 +64,6 @@ func validMessageInput(input sendMessageRequest, userID uuid.UUID) bool {
 	if characters > maxMessageCharacters {
 		return false
 	}
-	var imageTotal int
 	var attachmentTotal int64
 	for _, image := range input.Images {
 		if len(image.Name) > 1024 || !images.OwnedReference(image.StorageURL, userID) || image.Size <= 0 || image.Size > images.MaxImageBytes {
@@ -75,11 +74,7 @@ func validMessageInput(input sendMessageRequest, userID uuid.UUID) bool {
 		default:
 			return false
 		}
-		imageTotal += image.Size
 		attachmentTotal += int64(image.Size)
-	}
-	if imageTotal > images.MaxMessageImageBytes {
-		return false
 	}
 	for _, file := range input.Files {
 		if len(file.Name) == 0 || len(file.Name) > 1024 || !images.OwnedFileReference(file.StorageURL, userID) ||
