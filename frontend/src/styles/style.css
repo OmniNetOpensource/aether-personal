@@ -758,7 +758,267 @@ button.link {
   border-radius: 4px;
   font: inherit;
 }
-/* 节点外壳保留真实内边距，避免浏览器把原生光标画在卡片边框上。 */
+/* 上方单排独立附件托盘：固定卡片高度，超出宽度横向滚动，不挤占正文编辑区。 */
+.composer-attachments {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 2px 8px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.tray-card {
+  position: relative;
+  height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--file-surface);
+  overflow: hidden;
+  flex-shrink: 0;
+  user-select: none;
+}
+.tray-card.is-failed {
+  border-color: var(--error);
+}
+.tray-card--image {
+  width: 48px;
+  background: var(--surface);
+}
+.tray-card--image .image-thumbnail {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+.tray-card--image .image-thumbnail img,
+.tray-image-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.tray-card--file {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 26px 0 6px;
+  min-width: 132px;
+  max-width: 196px;
+}
+.tray-card--file.is-uploading .tray-file-meta {
+  opacity: 0.72;
+}
+.tray-card--file.is-failed .file-type-badge,
+.tray-card--file.is-failed .tray-file-meta {
+  opacity: 0.16;
+}
+.tray-file-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+.tray-file-name {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tray-file-size {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--text-muted);
+}
+.tray-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.tray-overlay--uploading {
+  display: grid;
+  place-items: center;
+  background: var(--tray-scrim);
+}
+.attachment-spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid rgb(255 252 244 / 32%);
+  border-top-color: #fffcf4;
+  animation: send-spin 0.75s linear infinite;
+}
+.tray-overlay--failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  width: 100%;
+  height: 100%;
+  padding: 3px 26px 3px 8px;
+  border-radius: 0;
+  background: var(--tray-failed-scrim);
+  backdrop-filter: blur(2.5px);
+  -webkit-backdrop-filter: blur(2.5px);
+  color: #fff5ef;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+.tray-card--image .tray-overlay--failed {
+  align-items: center;
+  text-align: center;
+  padding: 10px 3px 3px;
+}
+.tray-overlay--failed:hover:not(:disabled) {
+  background: var(--tray-failed-scrim-hover);
+}
+.tray-failed-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.tray-failed-row svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+.tray-failed-hint {
+  max-width: 100%;
+  font-size: 10px;
+  line-height: 1.2;
+  opacity: 0.92;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tray-remove {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+.tray-card--image .tray-remove {
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--tray-close-bg);
+  color: #fffcf4;
+}
+.tray-card--image .tray-remove:hover:not(:disabled) {
+  background: var(--tray-close-bg-hover);
+}
+.tray-card--image .tray-remove svg {
+  width: 10px;
+  height: 10px;
+}
+.tray-card--file .tray-remove {
+  top: 50%;
+  right: 3px;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+}
+.tray-card--file .tray-remove:hover:not(:disabled) {
+  background: var(--line);
+  color: var(--text);
+}
+.tray-card--file.is-failed .tray-remove {
+  color: rgb(255 245 239 / 88%);
+}
+.tray-card--file.is-failed .tray-remove:hover:not(:disabled) {
+  background: rgb(255 255 255 / 18%);
+  color: #fff;
+}
+.tray-card--file .tray-remove svg {
+  width: 12px;
+  height: 12px;
+}
+.tray-card button:focus-visible {
+  outline: 2px solid var(--forest-border);
+  outline-offset: -2px;
+}
+
+/* 文件类型识别图标块：托盘文件卡与消息气泡共用同一套类别配色和扩展名短标。 */
+.file-type-badge {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  flex-shrink: 0;
+  background: var(--ft-default-bg);
+  color: var(--ft-default-fg);
+  overflow: hidden;
+}
+.file-type-badge--pdf {
+  background: var(--ft-pdf-bg);
+  color: var(--ft-pdf-fg);
+}
+.file-type-badge--sheet {
+  background: var(--ft-sheet-bg);
+  color: var(--ft-sheet-fg);
+}
+.file-type-badge--doc {
+  background: var(--ft-doc-bg);
+  color: var(--ft-doc-fg);
+}
+.file-type-badge--code {
+  background: var(--ft-code-bg);
+  color: var(--ft-code-fg);
+}
+.file-type-badge--zip {
+  background: var(--ft-zip-bg);
+  color: var(--ft-zip-fg);
+}
+.file-type-badge--media {
+  background: var(--ft-media-bg);
+  color: var(--ft-media-fg);
+}
+.file-type-badge svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.file-type-ext {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.file-type-badge-uploading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--tray-scrim);
+}
+
+/* 节点外壳保留真实内边距，避免浏览器把原生光标画在引用卡片边框上。 */
 .composer-node {
   display: inline-flex;
   max-width: min(100%, calc(320px + var(--composer-item-gap) + var(--composer-item-gap)));
@@ -782,9 +1042,6 @@ button.link {
   line-height: 20px;
   user-select: all;
 }
-.composer-chip--image {
-  background: var(--surface);
-}
 .composer-quote {
   display: inline-flex;
   align-items: center;
@@ -804,36 +1061,6 @@ button.link {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.composer-file {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding-inline-start: 5px;
-  font-size: 14px;
-}
-.composer-file-name {
-  min-width: 0;
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.composer-file-size {
-  flex-shrink: 0;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-.composer-chip .image-thumbnail {
-  flex-shrink: 0;
-  border-radius: 6px;
-  background: var(--surface-muted);
-}
-.composer-chip .image-thumbnail img {
-  width: calc(var(--composer-chip-size) - 8px);
-  height: calc(var(--composer-chip-size) - 8px);
-  object-fit: contain;
 }
 .chip-remove {
   display: grid;
@@ -862,26 +1089,6 @@ button.link {
 .composer-node.ProseMirror-selectednode .composer-chip {
   outline: 2px solid var(--forest-border);
   outline-offset: 1px;
-}
-.upload-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 24px;
-  padding: 0 4px;
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 20px;
-}
-.upload-status::before {
-  content: '';
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  border: 2px solid var(--line-strong);
-  border-top-color: var(--accent-text);
-  animation: send-spin 0.75s linear infinite;
 }
 .composer-padding .composer-error {
   margin: 0 0 8px;
@@ -1193,14 +1400,12 @@ button.link {
 .file-card.is-unavailable {
   opacity: 0.72;
 }
-.file-card-icon,
 .file-card-download {
   width: 20px;
   height: 20px;
   flex-shrink: 0;
   color: var(--accent-text);
 }
-.user-bubble .file-card-icon,
 .user-bubble .file-card-download {
   color: var(--user-text);
   opacity: 0.85;
@@ -1263,7 +1468,7 @@ button.link {
   .thinking,
   .dot,
   .send-spinner,
-  .upload-status::before,
+  .attachment-spinner,
   .composer-padding .composer-connection-hint::before {
     animation: none;
   }
@@ -1273,6 +1478,8 @@ button.link {
   .rich-message-input,
   .sent-quote,
   .file-card,
+  .tray-overlay--failed,
+  .tray-remove,
   .message-collapse-toggle {
     transition: none;
   }

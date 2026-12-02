@@ -40,6 +40,25 @@
   --code-header: #efecdd;
   --file-surface: #f6f3e7;
   --user-file-surface: rgb(255 252 244 / 56%);
+  --tray-scrim: rgb(23 59 41 / 46%);
+  --tray-failed-scrim: rgb(138 42 26 / 84%);
+  --tray-failed-scrim-hover: rgb(138 42 26 / 94%);
+  --tray-close-bg: rgb(23 37 27 / 72%);
+  --tray-close-bg-hover: rgb(23 37 27 / 92%);
+  --ft-pdf-bg: #fae6e2;
+  --ft-pdf-fg: #b83a28;
+  --ft-sheet-bg: #e1f2e6;
+  --ft-sheet-fg: #1f7a45;
+  --ft-doc-bg: #e2ecf8;
+  --ft-doc-fg: #265ea8;
+  --ft-code-bg: #ebe6f8;
+  --ft-code-fg: #5c3da6;
+  --ft-zip-bg: #f8eed8;
+  --ft-zip-fg: #9c6214;
+  --ft-media-bg: #f6e4f0;
+  --ft-media-fg: #9e2d74;
+  --ft-default-bg: #ebe9d9;
+  --ft-default-fg: #204b32;
 }
 
 /* 系统为深色外观时切换颜色变量，首屏和已打开的页面共用同一套深色规则。 */
@@ -83,5 +102,24 @@
     --code-header: #131e17;
     --file-surface: #18251c;
     --user-file-surface: rgb(0 0 0 / 22%);
+    --tray-scrim: rgb(11 25 18 / 54%);
+    --tray-failed-scrim: rgb(126 35 22 / 86%);
+    --tray-failed-scrim-hover: rgb(148 42 26 / 94%);
+    --tray-close-bg: rgb(11 25 18 / 82%);
+    --tray-close-bg-hover: rgb(11 25 18 / 98%);
+    --ft-pdf-bg: #452420;
+    --ft-pdf-fg: #ff9c8a;
+    --ft-sheet-bg: #1c3b29;
+    --ft-sheet-fg: #7ad99f;
+    --ft-doc-bg: #1d314a;
+    --ft-doc-fg: #8ec0ff;
+    --ft-code-bg: #2e2647;
+    --ft-code-fg: #bfa6ff;
+    --ft-zip-bg: #42331a;
+    --ft-zip-fg: #f5c66b;
+    --ft-media-bg: #422238;
+    --ft-media-fg: #f59bd2;
+    --ft-default-bg: #2b3b2e;
+    --ft-default-fg: #acd5ac;
   }
 }

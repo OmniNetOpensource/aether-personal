@@ -36,11 +36,6 @@ export class StorageError extends Data.TaggedError('StorageError')<{
   readonly message: string;
 }> {}
 
-// AttachmentValidationError 表示附件在上传前未通过类型、数量或体积校验。
-export class AttachmentValidationError extends Data.TaggedError('AttachmentValidationError')<{
-  readonly message: string;
-}> {}
-
 // FrontendError 汇总前端全部可预期领域错误，便于最外层统一识别与呈现。
 export type FrontendError =
   | AuthError
@@ -48,8 +43,7 @@ export type FrontendError =
   | NetworkError
   | DecodeError
   | WsConnectionError
-  | StorageError
-  | AttachmentValidationError;
+  | StorageError;
 
 // formatUserError 从任意领域错误或普通 Error 提取适合界面直接展示的中文提示。
 export function formatUserError(error: unknown, fallback = '请求失败，请稍后重试'): string {

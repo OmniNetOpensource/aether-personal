@@ -7,8 +7,12 @@ import type { ChatSharedFileKind } from './chatApi.js';
 import { initialChatState, makeChatSession } from './ChatController.js';
 import type { ChatSession, ChatState } from './ChatController.js';
 import { fetchMemoryFileContentEffect, fetchMemoryFilesEffect } from './memories.js';
-import { uploadAttachmentsEffect } from './messageAttachments.js';
-import type { MessagePart } from './messageAttachments.js';
+import { makeAttachmentUploadQueue } from './messageAttachments.js';
+import type {
+  AttachmentUploadQueue,
+  ComposerAttachment,
+  MessagePart,
+} from './messageAttachments.js';
 import { getModelSettingsEffect, saveModelSettingsEffect } from './modelSettings.js';
 import type { ModelSelection } from './modelSettings.js';
 import {
@@ -40,6 +44,25 @@ export const chatStateAtom: Atom.Atom<ChatState> = Atom.make((get) => {
   if (!AsyncResult.isSuccess(result)) return initialChatState;
   return get(sessionStateAtom(result.value.stateRef));
 });
+
+// attachmentUploadQueueAtom 在输入框挂载期间持有并发上传队列，卸载时自动关闭 Scope 中断上传并释放预览 URL。
+const attachmentUploadQueueAtom = appRuntime.atom(makeAttachmentUploadQueue);
+
+const attachmentListAtom = Atom.family(
+  (ref: SubscriptionRef.SubscriptionRef<readonly ComposerAttachment[]>) =>
+    Atom.subscriptionRef(ref),
+);
+
+const emptyAttachments: readonly ComposerAttachment[] = [];
+
+// composerAttachmentsAtom 暴露输入框上方附件托盘的实时列表快照。
+export const composerAttachmentsAtom: Atom.Atom<readonly ComposerAttachment[]> = Atom.make(
+  (get) => {
+    const result = get(attachmentUploadQueueAtom);
+    if (!AsyncResult.isSuccess(result)) return emptyAttachments;
+    return get(attachmentListAtom(result.value.stateRef));
+  },
+);
 
 // chatBrowserLifecycleAtom 将可视视口、在线/离线、前后台切换与跨标签会话变化纳入当前页面 Scope。
 export const chatBrowserLifecycleAtom = appRuntime.atom((get) =>
@@ -150,13 +173,43 @@ export const sendMessageAtom = appRuntime.fn<{
   withChatSession(get, (session) => session.send(args.parts, args.clientMessageID)),
 );
 
-export const uploadAttachmentsAtom = appRuntime.fn<{
+// withAttachmentUploadQueue 在动作 Atom 中获取当前活跃的上传队列并执行对应 Effect。
+function withAttachmentUploadQueue<A, E>(
+  get: Atom.FnContext,
+  run: (queue: AttachmentUploadQueue) => Effect.Effect<A, E>,
+): Effect.Effect<A, E> {
+  return Effect.gen(function* () {
+    const queue = yield* get.result(attachmentUploadQueueAtom);
+    return yield* run(queue);
+  });
+}
+
+export const addAttachmentsAtom = appRuntime.fn<{
   readonly token: string;
   readonly files: readonly File[];
-  readonly existing: readonly MessagePart[];
   readonly workspaceEnabled: boolean;
-}>()((args) =>
-  uploadAttachmentsEffect(args.token, args.files, args.existing, args.workspaceEnabled),
+}>()((args, get) =>
+  withAttachmentUploadQueue(get, (queue) =>
+    queue.addFiles(args.token, args.files, args.workspaceEnabled),
+  ),
+);
+
+export const retryAttachmentAtom = appRuntime.fn<{
+  readonly id: string;
+  readonly token: string;
+  readonly workspaceEnabled: boolean;
+}>()((args, get) =>
+  withAttachmentUploadQueue(get, (queue) =>
+    queue.retry(args.id, args.token, args.workspaceEnabled),
+  ),
+);
+
+export const removeAttachmentAtom = appRuntime.fn<string>()((id, get) =>
+  withAttachmentUploadQueue(get, (queue) => queue.remove(id)),
+);
+
+export const clearAttachmentsAtom = appRuntime.fn((_arg: void, get) =>
+  withAttachmentUploadQueue(get, (queue) => queue.clear),
 );
 
 export const searchMessagesAtom = appRuntime.fn<{

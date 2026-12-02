@@ -1,15 +1,13 @@
-// 本文件是多模态编辑器：用 Tiptap 管理文字、引用和图片的光标顺序、删除与撤销，外部只读写结构化内容。
+// 本文件是多模态文本编辑器：用 Tiptap 管理正文与行内引用的光标顺序、删除与撤销，粘贴文件时交由外部托盘处理。
 
 import { Editor, Node, mergeAttributes } from '@tiptap/core';
 import type { JSONContent, NodeViewRendererProps } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
-import { FileAttachmentCard } from '../attachments/FileAttachmentCard.js';
-import { ImagePreview } from '../attachments/ImagePreview.js';
 import type { MessagePart } from '../../../lib/messageAttachments.js';
 
-// editorDocument 将结构化内容转换为编辑器节点，换行单独保留为 hardBreak。
+// editorDocument 将文字与行内引用转换为编辑器节点，换行单独保留为 hardBreak。
 function editorDocument(parts: readonly MessagePart[]): JSONContent {
   return {
     type: 'doc',
@@ -17,7 +15,8 @@ function editorDocument(parts: readonly MessagePart[]): JSONContent {
       {
         type: 'paragraph',
         content: parts.flatMap((part): JSONContent[] => {
-          if (part.type !== 'text') return [{ type: 'contentChip', attrs: { part } }];
+          if (part.type === 'quote') return [{ type: 'contentChip', attrs: { part } }];
+          if (part.type !== 'text') return [];
           return part.text
             .split('\n')
             .flatMap((text, index) => [
@@ -30,7 +29,7 @@ function editorDocument(parts: readonly MessagePart[]): JSONContent {
   };
 }
 
-// messageParts 只从编辑器的受控节点读内容；HTML 粘贴不会导入任意附件或引用。
+// messageParts 只从编辑器的受控节点读正文与引用；HTML 粘贴不会导入任意附件或引用。
 function messageParts(json: JSONContent): MessagePart[] {
   const parts: MessagePart[] = [];
   const append = (text: string) => {
@@ -49,7 +48,7 @@ function messageParts(json: JSONContent): MessagePart[] {
   return parts;
 }
 
-// chipView 用带留白的外壳包住不可编辑卡片，让原生光标落在卡片外；删除仍通过可撤销的编辑器事务工作。
+// chipView 用带留白的外壳包住不可编辑引用卡片，让原生光标落在卡片外；删除仍通过可撤销的编辑器事务工作。
 function chipView(props: NodeViewRendererProps) {
   let current = props.node;
   const dom = document.createElement('span');
@@ -60,40 +59,26 @@ function chipView(props: NodeViewRendererProps) {
   const root = createRoot(chip);
   const render = () => {
     const part = current.attrs.part as MessagePart;
-    if (part.type === 'text') return;
-    chip.className = `composer-chip composer-chip--${part.type}`;
+    if (part.type !== 'quote') return;
+    chip.className = 'composer-chip composer-chip--quote';
     root.render(
       <>
-        {part.type === 'quote' ? (
-          <span className="composer-quote" title={part.quote.text}>
-            <svg
-              className="composer-quote-icon"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <path d="M10 5H3v7h4c0 2-1 3-3 4v3c4-1 6-4 6-8V5Zm11 0h-7v7h4c0 2-1 3-3 4v3c4-1 6-4 6-8V5Z" />
-            </svg>
-            <span className="composer-quote-text">{part.quote.text}</span>
-          </span>
-        ) : part.type === 'image' ? (
-          <ImagePreview image={part.image} />
-        ) : (
-          <FileAttachmentCard file={part.file} compact />
-        )}
+        <span className="composer-quote" title={part.quote.text}>
+          <svg
+            className="composer-quote-icon"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M10 5H3v7h4c0 2-1 3-3 4v3c4-1 6-4 6-8V5Zm11 0h-7v7h4c0 2-1 3-3 4v3c4-1 6-4 6-8V5Z" />
+          </svg>
+          <span className="composer-quote-text">{part.quote.text}</span>
+        </span>
         <button
           type="button"
           className="chip-remove"
-          aria-label={
-            part.type === 'quote'
-              ? '移除引用'
-              : part.type === 'image'
-                ? `移除 ${part.image.name}`
-                : `移除 ${part.file.name}`
-          }
-          title={
-            part.type === 'quote' ? '移除引用' : part.type === 'image' ? '移除图片' : '移除文件'
-          }
+          aria-label="移除引用"
+          title="移除引用"
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             const position = props.getPos();
@@ -150,13 +135,7 @@ const ContentChip = Node.create({
   },
   renderText({ node }) {
     const part = node.attrs.part as MessagePart;
-    return part.type === 'quote'
-      ? `引用：${part.quote.text}`
-      : part.type === 'image'
-        ? `图片：${part.image.name}`
-        : part.type === 'file'
-          ? `文件：${part.file.name}`
-          : part.text;
+    return part.type === 'quote' ? `引用：${part.quote.text}` : '';
   },
   addNodeView() {
     return chipView;
@@ -170,7 +149,7 @@ export interface RichMessageInputHandle {
   focus: () => void;
 }
 
-// RichMessageInput 在同一个编辑区域内混排内容，保留 IME、Enter 换行、Ctrl+Enter 发送和粘贴图片行为。
+// RichMessageInput 在编辑区域内混排正文与引用，保留 IME、Enter 换行、Ctrl+Enter 发送和粘贴文件拦截。
 export function RichMessageInput(props: {
   inputRef: React.RefObject<RichMessageInputHandle | null>;
   initialParts: readonly MessagePart[];
