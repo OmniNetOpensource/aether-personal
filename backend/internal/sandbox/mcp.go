@@ -44,7 +44,7 @@ func (s *Store) Call(ctx context.Context, userID uuid.UUID, name, arguments stri
 	if err != nil {
 		return "", err
 	}
-	// 即使 MCP 调用超时，也把实例交回 FC 的空闲暂停策略；不取消已经落在 NAS 的文件。
+	// 即使 MCP 调用超时，也把实例交回 FC 的空闲销毁策略；不取消已经落在 NAS 的文件。
 	defer func() {
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer stop()

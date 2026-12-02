@@ -53,7 +53,7 @@ func (s *Store) ensure(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, str
 	if err != nil {
 		return nil, "", err
 	}
-	// 工具可能持续四分钟，执行期间不能按空闲策略暂停；回执处理结束后再设置空闲时长。
+	// 工具可能持续四分钟，执行期间不能按空闲策略销毁；回执处理结束后再设置空闲时长。
 	seconds := int(max(s.config.Timeout, 5*time.Minute).Seconds())
 	var instance *e2b.Sandbox
 	var token string
@@ -85,7 +85,7 @@ func (s *Store) ensure(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, str
 		}
 		public := false
 		instance, err = client.CreateSandbox(ctx, e2b.WithTemplate(s.config.Template), e2b.WithTimeout(seconds), e2b.WithSecure(true),
-			e2b.WithLifecycle(e2b.SandboxLifecycle{OnTimeout: "pause", AutoResume: false}),
+			e2b.WithLifecycle(e2b.SandboxLifecycle{OnTimeout: "kill", AutoResume: false}),
 			e2b.WithNetwork(e2b.SandboxNetworkOpts{AllowPublicTraffic: &public}),
 			e2b.WithMetadata(map[string]string{"aether.user_id": userID.String(), "aether.desktop_stream": "vnc1", "fc.sandbox.storage.agenticfs": string(storage), "fc.sandbox.network.vpc": string(network), "fc.sandbox.auth.role": workspace.RoleArn}))
 		if err != nil {

@@ -1,4 +1,4 @@
-// 本文件把登录用户连接到自己的只读桌面；认证先于云端访问，暂停或重建时主动断流。
+// 本文件把登录用户连接到自己的只读桌面；认证先于云端访问，实例退出或重建时主动断流。
 
 package httpapi
 
@@ -114,7 +114,7 @@ func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
 		}
 		return err
 	})
-	// 会话注销、实例暂停或实例 ID 更换均终止旧流；查询路径不会恢复或续期实例。
+	// 会话注销、实例退出或实例 ID 更换均终止旧流；查询路径不会恢复或续期实例。
 	group.Go(func() error {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
