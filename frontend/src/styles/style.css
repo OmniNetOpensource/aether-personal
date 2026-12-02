@@ -649,6 +649,9 @@ button.link {
 .quote-popover-input::placeholder {
   color: var(--text-muted);
 }
+.quote-popover-input:focus-visible {
+  outline: 0;
+}
 .quote-popover-submit {
   width: 32px;
   height: 32px;
