@@ -12,9 +12,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// messageQuote 保存引用文本快照与原消息位置，重新加载历史后仍可回到来源。
+// messageQuote 保存引用文本快照、可选用户批注与原消息位置，重新加载历史后仍可回到来源。
 type messageQuote struct {
 	Text      string    `json:"text"`
+	Comment   string    `json:"comment,omitempty"`
 	MessageID uuid.UUID `json:"message_id"`
 	Start     int       `json:"start"`
 	End       int       `json:"end"`
@@ -59,7 +60,7 @@ func validMessageInput(input sendMessageRequest, userID uuid.UUID) bool {
 		if strings.TrimSpace(quote.Text) == "" || quote.MessageID == uuid.Nil || quote.Start < 0 || quote.End <= quote.Start {
 			return false
 		}
-		characters += utf8.RuneCountInString(quote.Text)
+		characters += utf8.RuneCountInString(quote.Text) + utf8.RuneCountInString(quote.Comment)
 	}
 	if characters > maxMessageCharacters {
 		return false
@@ -92,7 +93,7 @@ func normalizeMessageInput(input sendMessageRequest) (sendMessageRequest, bool) 
 		input.Parts = []messagePart{{Type: "text", Text: input.Text}}
 	}
 	input.Text, input.Quotes, input.Images, input.Files = "", nil, nil, nil
-	for _, part := range input.Parts {
+	for index, part := range input.Parts {
 		switch part.Type {
 		case "text":
 			if part.Quote != nil || part.Image != nil || part.File != nil {
@@ -103,7 +104,10 @@ func normalizeMessageInput(input sendMessageRequest) (sendMessageRequest, bool) 
 			if part.Quote == nil || part.Image != nil || part.File != nil || part.Text != "" {
 				return input, false
 			}
-			input.Quotes = append(input.Quotes, *part.Quote)
+			quote := *part.Quote
+			quote.Comment = strings.TrimSpace(quote.Comment)
+			input.Parts[index].Quote = &quote
+			input.Quotes = append(input.Quotes, quote)
 		case "image":
 			if part.Image == nil || part.Quote != nil || part.File != nil || part.Text != "" {
 				return input, false
@@ -131,7 +135,11 @@ func userMessageContent(input sendMessageRequest) json.RawMessage {
 		case "text":
 			blocks = append(blocks, map[string]string{"type": "text", "text": part.Text})
 		case "quote":
-			blocks = append(blocks, map[string]string{"type": "text", "text": "引用（参考原文）：\n> " + strings.ReplaceAll(part.Quote.Text, "\n", "\n> ")})
+			quoted := "引用（参考原文）：\n> " + strings.ReplaceAll(part.Quote.Text, "\n", "\n> ")
+			if part.Quote.Comment != "" {
+				quoted += "\n批注：" + part.Quote.Comment
+			}
+			blocks = append(blocks, map[string]string{"type": "text", "text": quoted})
 		case "image":
 			image := *part.Image
 			image.URL = ""

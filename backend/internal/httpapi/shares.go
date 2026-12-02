@@ -66,6 +66,10 @@ func shareMessagePreview(message chatMessage) string {
 				if part.Quote != nil {
 					builder.WriteString(part.Quote.Text)
 					builder.WriteByte(' ')
+					if part.Quote.Comment != "" {
+						builder.WriteString(part.Quote.Comment)
+						builder.WriteByte(' ')
+					}
 				}
 			case "image":
 				if part.Image != nil {
