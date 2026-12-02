@@ -8,11 +8,18 @@
 - **凭证与配置分层**：VPC、交换机、安全组、模板与空闲超时（`SANDBOX_*`）属于部署基础设施环境变量；FC API Key 保存在管理看板「服务配置」的 `aliyun_fc` 加密记录中；每个运行实例的 AIO 令牌与流量访问令牌（`00050`）用部署主密钥 AES-GCM 加密保存在 `sandbox_workspaces`。未配置沙箱或未绑定工作区不会阻止后端或看板启动。
 - **有序执行与截图回执**：沙箱内部运行固定版本的 AIO MCP 服务（`sandbox_execute_bash`、`sandbox_execute_code`、`sandbox_file_operations`、`sandbox_str_replace_editor`、`browser_*` 等，定义见 `sandbox_tools.json`）。所有电脑工具在 `tools.Tool` 上标记 `Ordered: true`，同一轮模型回复中的多个电脑调用在同一协程内严格按模型列出的顺序串行执行，避免并发争抢桌面或终端状态；MCP 返回的截图自动存入该用户的私有 OSS，消息表只留 `oss://` 引用。2026-11-16 新增 `sandbox_read_image`（仅用于模型视觉自检 `/mnt/workspace` 中 `<= 4 MiB` 的 PNG/JPEG/GIF/WebP 图片并写入 OSS，不发送到聊天），同时在 `infra/sandbox/build.sh` 中预装 `poppler-utils`、`python3-pil`、补充中英文字体、`playwright-core`（复用系统 Chrome）与 `echarts`，并在 `/opt/aether/skills/slides/` 内置基于 Chromium 导出矢量 PDF 的幻灯片规范、DOM 越界检测脚本与缩略图拼图脚本。
 
-## 只读实时桌面（noVNC / RFB）
+## 实时桌面与接管控制（noVNC / RFB）
 
-- **按需展示入口**：聊天 WebSocket 在 `ready` 与 `authenticated` 事件中下发 `desktop_available`（2026-11-11），仅当实例已配置 `SANDBOX_*` 且当前用户在 `sandbox_workspaces` 中已有绑定记录时，聊天右上角才显示「查看电脑」按钮；未开通实例或普通未绑定账号不渲染无效按钮。
-- **被动观察，不唤醒、不续期**：点击「查看电脑」建立 `GET /sandbox/desktop` WebSocket，首帧发送 `{type: "hello", token}` 完成认证（避免令牌进 URL）。后端 `sandbox.Store.Desktop` 只调用 `GetSandboxInfo` 查询状态并解密已保存的流量令牌直连 `18092` VNC 端口，绝不调用会唤醒或延长计时的 `ConnectSandbox`。电脑休眠或未分配时直接返回状态说明；页面切到后台或关闭弹窗时立即断开流。
-- **双向双重只读**：前端 noVNC 开启 `viewOnly`，后端 `desktop_rfb.go` 按字节流解析 RFB 3.8 协议，只放行像素格式、编码声明、画面刷新请求与 fence，丢弃剪贴板写入并拒绝一切键鼠控制报文，同时每 5 秒复查登录会话与实例状态。
+- **按需展示入口**：聊天认证会话接口下发 `desktop_available`（2026-11-11），仅当实例已配置 `SANDBOX_*` 且当前用户在 `sandbox_workspaces` 中已有绑定记录时，聊天右上角才显示电脑入口按钮；未开通实例或普通未绑定账号不渲染无效按钮。
+- **默认只读不唤醒，按需手动开机（2026-12-02 确认）**：
+  - 点击入口建立 `GET /sandbox/desktop` WebSocket，首帧发送 `{type: "hello", token, mode: "view" | "control"}` 完成认证与模式声明（避免令牌进 URL）。
+  - 默认 `view` 只读模式下，后端 `sandbox.Store.Desktop` 仅调用 `GetSandboxInfo` 查询状态并直连 `18092` VNC 端口，绝不唤醒或延长实例计时；前端 noVNC 开启 `viewOnly`，后端 `desktop_rfb.go` 只放行画面协商与刷新并丢弃剪贴板、拒绝一切键鼠输入。
+  - 当电脑未运行、已释放或休眠时，弹窗提供「启动电脑」按钮，显式调用独立的 `POST /sandbox/desktop/start` 接口拉起或重建实例（`sandbox.Store.ensure` 经 Redis 互斥锁 `sandbox:ensure:<user_id>` 跨容器串行化，避免与 Agent 工具并发创建双实例），绝不由只读重连循环自动触发。
+- **显式接管控制与独占互斥（2026-12-02 确认）**：
+  - 点击「接管控制」切换至 `mode: "control"` 重新握手：`infra/sandbox/start.sh` 移除 `x11vnc -viewonly`（仍仅监听回环并受 FC 私有流量令牌保护，需重建更新 `SANDBOX_TEMPLATE` 生效），后端 `desktop_rfb.go` 按白名单放行 `KeyEvent`、`PointerEvent`（含扩展鼠标 7 字节帧）、`QEMUExtendedKeyEvent` 与 64 KiB 上限的 `ClientCutText`；前端关闭 `viewOnly`、聚焦画布并禁用 `Esc` 误关弹窗。
+  - 控制连接生命周期严格绑定一把 Redis 接管锁 `sandbox:desktop:control:<user_id>`（随机令牌、30s TTL、后台 5 秒巡检以 Lua 脚本原子续期，连接断开时 `defer` 原子释放；同用户新控制窗口直接抢占，旧窗口巡检发现令牌失效后以 `4003` 断流并退回只读；任何意外断线或切到后台均自动退回只读而不静默重抢）。
+  - 控制期间巡检按 `min(max(SANDBOX_TIMEOUT/2, 30s), 2m)` 调用 `SetSandboxTimeout` 自动保活，退出控制或关窗后恢复空闲自动销毁。
+  - 接管锁生效期间，Agent 所有沙箱工具入口（`Call`、`ImportFile`、`SendFile`、`ReadImage`）先于实例唤醒检查该锁，命中时直接返回明确提示让 Agent 暂停电脑操作并等待用户释放控制，避免双方在桌面争抢键鼠；系统提示词同步引导模型在需要登录或验证码时提示用户接管电脑完成操作。
 
 ## 聊天 ↔ `/mnt/workspace` 双向文件流转（2026-11-11）
 
