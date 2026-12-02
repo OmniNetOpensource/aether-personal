@@ -1,9 +1,10 @@
-// 本文件读取 FC 的真实状态并打开已有桌面流；观察路径不创建、恢复或续期实例。
+// 本文件读取 FC 的真实状态、打开已有桌面流并维护跨实例的桌面接管控制锁；只读观察路径不创建、恢复或续期实例。
 
 package sandbox
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -15,6 +16,76 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
+
+const desktopControlTTL = 30 * time.Second
+
+// ErrDesktopControlled 在用户主动接管桌面期间返回给 Agent，阻止模型同时操作电脑与用户争抢键鼠或工作区。
+var ErrDesktopControlled = errors.New("the user currently has control of the desktop; pause computer actions and wait until the user releases control or tells you to continue")
+
+// renewRedisLockLua 仅在值仍与本连接令牌一致时续期，避免覆盖新接管窗口的锁。
+const renewRedisLockLua = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+	return redis.call("PEXPIRE", KEYS[1], ARGV[2])
+end
+return 0
+`
+
+// releaseRedisLockLua 仅在值仍与本连接令牌一致时删锁，避免误删后来者的锁。
+const releaseRedisLockLua = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+	return redis.call("DEL", KEYS[1])
+end
+return 0
+`
+
+// desktopControlKey 生成单用户桌面接管锁的 Redis 键名。
+func desktopControlKey(userID uuid.UUID) string {
+	return "sandbox:desktop:control:" + userID.String()
+}
+
+// AcquireDesktopControl 声明当前连接接管用户桌面；同一用户的新控制连接直接抢占旧锁，避免孤儿半开连接卡死 30 秒。
+func (s *Store) AcquireDesktopControl(ctx context.Context, userID uuid.UUID) (string, error) {
+	holder := rand.Text()
+	if err := s.redisClient.Set(ctx, desktopControlKey(userID), holder, desktopControlTTL).Err(); err != nil {
+		return "", fmt.Errorf("acquire desktop control lock: %w", err)
+	}
+	return holder, nil
+}
+
+// RenewDesktopControl 续期当前连接的接管锁；返回 false 说明已被同一用户的其他窗口接管或锁已过期。
+func (s *Store) RenewDesktopControl(ctx context.Context, userID uuid.UUID, holder string) (bool, error) {
+	renewed, err := s.redisClient.Eval(ctx, renewRedisLockLua, []string{desktopControlKey(userID)}, holder, desktopControlTTL.Milliseconds()).Int64()
+	if err != nil {
+		return false, fmt.Errorf("renew desktop control lock: %w", err)
+	}
+	return renewed == 1, nil
+}
+
+// ReleaseDesktopControl 在控制连接结束时安全释放当前连接持有的接管锁。
+func (s *Store) ReleaseDesktopControl(ctx context.Context, userID uuid.UUID, holder string) error {
+	return s.redisClient.Eval(ctx, releaseRedisLockLua, []string{desktopControlKey(userID)}, holder).Err()
+}
+
+// IsDesktopControlled 判断当前用户是否正在人工接管电脑桌面。
+func (s *Store) IsDesktopControlled(ctx context.Context, userID uuid.UUID) (bool, error) {
+	count, err := s.redisClient.Exists(ctx, desktopControlKey(userID)).Result()
+	if err != nil {
+		return false, fmt.Errorf("check desktop control lock: %w", err)
+	}
+	return count > 0, nil
+}
+
+// requireNotControlled 在 Agent 执行任何沙箱电脑工具前检查接管锁，避免在用户操作期间唤醒或抢占桌面。
+func (s *Store) requireNotControlled(ctx context.Context, userID uuid.UUID) error {
+	controlled, err := s.IsDesktopControlled(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if controlled {
+		return ErrDesktopControlled
+	}
+	return nil
+}
 
 // Desktop 只公开观察到的状态和实例标识；流地址与解密后的凭证仅留在后端。
 type Desktop struct {

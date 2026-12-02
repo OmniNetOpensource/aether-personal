@@ -1,4 +1,4 @@
-// 本文件按用户恢复或创建 FC 实例，并把实例挂到已有长期工作区；只有实例确实消失时才重建。
+// 本文件按用户恢复、启动或创建 FC 实例，并把实例挂到已有长期工作区；跨实例经 Redis 锁串行化创建，防止重复建机。
 
 package sandbox
 
@@ -19,19 +19,57 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
 
-// Store 共享无状态依赖；同一用户的实例操作由现有单用户 Runner 与工具顺序保证串行。
+const (
+	ensureLockTTL           = 90 * time.Second
+	ensureLockRetryInterval = 500 * time.Millisecond
+)
+
+// Store 共享无状态依赖；跨后端容器使用 Redis 互斥锁保护实例创建和桌面接管状态。
 type Store struct {
-	queries  *database.Queries
-	services *services.Store
-	images   *images.Store
-	config   Config
+	queries     *database.Queries
+	redisClient *redis.Client
+	services    *services.Store
+	images      *images.Store
+	config      Config
 }
 
 // New 仅组装依赖，不因未开通沙箱而阻止管理看板启动。
-func New(pool *pgxpool.Pool, serviceStore *services.Store, imageStore *images.Store, config Config) *Store {
-	return &Store{queries: database.New(pool), services: serviceStore, images: imageStore, config: config}
+func New(pool *pgxpool.Pool, redisClient *redis.Client, serviceStore *services.Store, imageStore *images.Store, config Config) *Store {
+	return &Store{queries: database.New(pool), redisClient: redisClient, services: serviceStore, images: imageStore, config: config}
+}
+
+// ensureLockKey 生成单用户沙箱启动互斥锁的 Redis 键名。
+func ensureLockKey(userID uuid.UUID) string {
+	return "sandbox:ensure:" + userID.String()
+}
+
+// acquireEnsureLock 串行化同一用户的实例恢复与创建，避免用户手动启动与 Agent 工具并发创建两台云电脑。
+func (s *Store) acquireEnsureLock(ctx context.Context, userID uuid.UUID) (func(), error) {
+	key := ensureLockKey(userID)
+	holder := rand.Text()
+	for {
+		acquired, err := s.redisClient.SetNX(ctx, key, holder, ensureLockTTL).Result()
+		if err != nil {
+			return nil, fmt.Errorf("acquire sandbox startup lock: %w", err)
+		}
+		if acquired {
+			return func() {
+				releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				_ = s.redisClient.Eval(releaseCtx, releaseRedisLockLua, []string{key}, holder).Err()
+			}, nil
+		}
+		timer := time.NewTimer(ensureLockRetryInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 // ensure 先恢复现有实例，再启动挂载后的用户进程；启动失败也保留映射，下一次调用继续同一个实例。
@@ -39,6 +77,11 @@ func (s *Store) ensure(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, str
 	if err := s.config.Validate(); err != nil {
 		return nil, "", err
 	}
+	releaseLock, err := s.acquireEnsureLock(ctx, userID)
+	if err != nil {
+		return nil, "", err
+	}
+	defer releaseLock()
 	workspace, err := s.queries.GetSandboxWorkspace(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", errors.New("sandbox workspace is not configured")
@@ -119,7 +162,45 @@ func (s *Store) ensure(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, str
 	return instance, token, nil
 }
 
-// client 为工具执行和只读监控创建同地域客户端；凭证只从加密服务设置读取。
+// StartDesktop 响应用户在桌面窗口的主动开机操作：唤醒或重建实例并拉起桌面服务，随后交回配置的空闲策略。
+func (s *Store) StartDesktop(ctx context.Context, userID uuid.UUID) (Desktop, error) {
+	instance, _, err := s.ensure(ctx, userID)
+	if err != nil {
+		return Desktop{}, err
+	}
+	timeoutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if err := instance.SetTimeout(timeoutCtx, int(s.config.Timeout.Seconds())); err != nil {
+		return Desktop{}, fmt.Errorf("update sandbox idle timeout after desktop start: %w", err)
+	}
+	return s.Desktop(ctx, userID)
+}
+
+// KeepAlive 在用户接管桌面期间刷新 FC 实例的空闲超时，防止操作途中被自动销毁；仅控制连接调用。
+func (s *Store) KeepAlive(ctx context.Context, sandboxID string) error {
+	if err := s.config.Validate(); err != nil {
+		return err
+	}
+	client, err := s.client(ctx)
+	if err != nil {
+		return err
+	}
+	return client.SetSandboxTimeout(ctx, sandboxID, int(s.config.Timeout.Seconds()))
+}
+
+// KeepAliveInterval 返回控制连接刷新实例超时的周期，确保始终显著短于配置的空闲超时时间。
+func (s *Store) KeepAliveInterval() time.Duration {
+	half := s.config.Timeout / 2
+	if half < 30*time.Second {
+		return 30 * time.Second
+	}
+	if half > 2*time.Minute {
+		return 2 * time.Minute
+	}
+	return half
+}
+
+// client 为工具执行和桌面监控创建同地域客户端；凭证只从加密服务设置读取。
 func (s *Store) client(ctx context.Context) (*e2b.Client, error) {
 	settings, err := s.services.Load(ctx, services.AliyunFC)
 	if err != nil {

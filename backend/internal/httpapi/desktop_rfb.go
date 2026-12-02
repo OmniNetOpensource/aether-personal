@@ -1,4 +1,4 @@
-// 本文件解析只读 RFB 流，只允许画面协商与刷新请求通过，拒绝键鼠、剪贴板写入和远程控制。
+// 本文件解析 RFB 3.8 流：只读模式仅放行画面协商与刷新并丢弃剪贴板，控制模式按白名单放行键鼠输入与剪贴板。
 
 package httpapi
 
@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 )
+
+const maxDesktopClipboardBytes = 64 << 10
 
 // relayDesktopHandshake 协商共享的 RFB 3.8 显示连接；应用和 FC 已完成两层鉴权。
 func relayDesktopHandshake(provider, viewer io.ReadWriter) error {
@@ -92,7 +94,8 @@ func relayDesktopHandshake(provider, viewer io.ReadWriter) error {
 }
 
 // relayDesktopRequests 按字节流读取客户端消息，不能把 WebSocket 帧边界当成 RFB 消息边界。
-func relayDesktopRequests(provider io.Writer, viewer io.Reader) error {
+// allowInput 为 false 时保持严格只读；为 true 时按白名单放行键鼠（含扩展鼠标与 QEMU 扩展按键）和剪贴板。
+func relayDesktopRequests(provider io.Writer, viewer io.Reader, allowInput bool) error {
 	buffer := make([]byte, 8<<10)
 	for {
 		if _, err := io.ReadFull(viewer, buffer[:1]); err != nil {
@@ -102,6 +105,9 @@ func relayDesktopRequests(provider io.Writer, viewer io.Reader) error {
 		switch buffer[0] {
 		case 0:
 			length = 20 // SetPixelFormat
+			if _, err := io.ReadFull(viewer, buffer[1:length]); err != nil {
+				return err
+			}
 		case 2:
 			if _, err := io.ReadFull(viewer, buffer[1:4]); err != nil {
 				return err
@@ -116,6 +122,57 @@ func relayDesktopRequests(provider io.Writer, viewer io.Reader) error {
 			}
 		case 3, 150:
 			length = 10 // FramebufferUpdateRequest / EnableContinuousUpdates
+			if _, err := io.ReadFull(viewer, buffer[1:length]); err != nil {
+				return err
+			}
+		case 4:
+			if !allowInput {
+				return errors.New("desktop input is not allowed")
+			}
+			length = 8 // KeyEvent
+			if _, err := io.ReadFull(viewer, buffer[1:length]); err != nil {
+				return err
+			}
+		case 5:
+			if !allowInput {
+				return errors.New("desktop input is not allowed")
+			}
+			// 标准 PointerEvent 占 6 字节；当按键掩码最高位（0x80）置位时为扩展鼠标事件，额外多 1 字节高阶掩码。
+			if _, err := io.ReadFull(viewer, buffer[1:6]); err != nil {
+				return err
+			}
+			length = 6
+			if buffer[1]&0x80 != 0 {
+				if _, err := io.ReadFull(viewer, buffer[6:7]); err != nil {
+					return err
+				}
+				length = 7
+			}
+		case 6:
+			// ClientCutText（含负数长度的 Extended Clipboard）：只读模式消费并丢弃，控制模式校验上限后流式转发。
+			if _, err := io.ReadFull(viewer, buffer[1:8]); err != nil {
+				return err
+			}
+			payloadLength := int64(int32(binary.BigEndian.Uint32(buffer[4:8])))
+			if payloadLength < 0 {
+				payloadLength = -payloadLength
+			}
+			if payloadLength > maxDesktopClipboardBytes {
+				return errors.New("desktop clipboard exceeds limit")
+			}
+			if !allowInput {
+				if _, err := io.CopyN(io.Discard, viewer, payloadLength); err != nil {
+					return err
+				}
+				continue
+			}
+			if _, err := provider.Write(buffer[:8]); err != nil {
+				return err
+			}
+			if _, err := io.CopyN(provider, viewer, payloadLength); err != nil {
+				return err
+			}
+			continue
 		case 248:
 			if _, err := io.ReadFull(viewer, buffer[1:9]); err != nil {
 				return err
@@ -127,29 +184,23 @@ func relayDesktopRequests(provider io.Writer, viewer io.Reader) error {
 			if _, err := io.ReadFull(viewer, buffer[9:length]); err != nil {
 				return err
 			}
-		case 6:
-			// noVNC 在只读模式仍回复剪贴板能力协商；消费该消息，但绝不向桌面写入剪贴板。
-			if _, err := io.ReadFull(viewer, buffer[1:8]); err != nil {
+		case 255:
+			if !allowInput {
+				return errors.New("desktop input is not allowed")
+			}
+			// 仅放行 QEMU Extended Key Event（子类型 0，固定 12 字节），拒绝其他私有扩展指令。
+			if _, err := io.ReadFull(viewer, buffer[1:2]); err != nil {
 				return err
 			}
-			length := int64(int32(binary.BigEndian.Uint32(buffer[4:8])))
-			if length < 0 {
-				length = -length
+			if buffer[1] != 0 {
+				return errors.New("unsupported desktop extended message")
 			}
-			if length > 64<<10 {
-				return errors.New("desktop clipboard exceeds limit")
-			}
-			if _, err := io.CopyN(io.Discard, viewer, length); err != nil {
+			length = 12
+			if _, err := io.ReadFull(viewer, buffer[2:length]); err != nil {
 				return err
 			}
-			continue
 		default:
 			return errors.New("desktop input is not allowed")
-		}
-		if buffer[0] == 0 || buffer[0] == 3 || buffer[0] == 150 {
-			if _, err := io.ReadFull(viewer, buffer[1:length]); err != nil {
-				return err
-			}
 		}
 		if _, err := provider.Write(buffer[:length]); err != nil {
 			return err

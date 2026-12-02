@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 本脚本在长期工作区挂载后启动用户桌面及只读画面流；持久锁阻止两个计算实例同时写同一个浏览器配置。
+# 本脚本在长期工作区挂载后启动用户桌面及 VNC 画面流；持久锁阻止两个计算实例同时写同一个浏览器配置。
 set -euo pipefail
 
 cd /mnt/workspace
@@ -70,9 +70,9 @@ xfwm4 --replace &
 window_manager_pid=$!
 pids+=("$window_manager_pid")
 
-# VNC 观察 Agent 的同一个 X11 桌面；底层服务器和业务代理均限制为只读。
+# VNC 接入 Agent 的同一个 X11 桌面；只读与接管控制权限由后端 RFB 代理层按会话模式强制执行。
 # 原始 VNC 仅监听回环，WebSocket 入口由 FC 的私有流量令牌鉴权。
-x11vnc -display :1 -rfbport 5901 -localhost -nopw -viewonly -forever -shared -noxdamage &
+x11vnc -display :1 -rfbport 5901 -localhost -nopw -forever -shared -noxdamage &
 vnc_pid=$!
 pids+=("$vnc_pid")
 websockify --heartbeat=15 0.0.0.0:18092 127.0.0.1:5901 &

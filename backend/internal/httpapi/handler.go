@@ -50,7 +50,7 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 		services:     serviceSettings,
 		agents:       agents,
 		images:       imageStore,
-		sandbox:      sandbox.New(databasePool, serviceSettings, imageStore, appConfig.Sandbox),
+		sandbox:      sandbox.New(databasePool, redisClient, serviceSettings, imageStore, appConfig.Sandbox),
 	}
 	go s.listenForUserMessages(wsCtx)
 
@@ -113,6 +113,7 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("GET /ws", s.chatWebSocket)
 	mux.HandleFunc("GET /shares/{token}", s.getPublicShare)
 	mux.HandleFunc("GET /sandbox/desktop", s.sandboxDesktop)
+	mux.HandleFunc("POST /sandbox/desktop/start", s.requireChatUser(s.startSandboxDesktop))
 	mux.HandleFunc("POST /uploads/presign", s.requireChatUser(s.presignUpload))
 	if appConfig.FrontendDir != "" {
 		mux.HandleFunc("GET /memories", s.serveFrontendShell)

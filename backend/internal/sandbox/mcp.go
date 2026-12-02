@@ -36,8 +36,11 @@ func ConnectMCP(ctx context.Context, endpoint, token, traffic string) (*mcp.Clie
 		MaxRetries: -1, DisableStandaloneSSE: true}, nil)
 }
 
-// Call 执行登记过的工具；每个实例的工作目录和浏览器配置都位于 /mnt/workspace。
+// Call 执行登记过的工具；用户接管桌面期间直接拒接，避免与用户争抢键鼠。
 func (s *Store) Call(ctx context.Context, userID uuid.UUID, name, arguments string) (output string, err error) {
+	if err := s.requireNotControlled(ctx, userID); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	instance, token, err := s.ensure(ctx, userID)

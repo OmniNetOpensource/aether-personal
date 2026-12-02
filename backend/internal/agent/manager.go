@@ -108,7 +108,7 @@ func NewManager(pool *pgxpool.Pool, redisClient *redis.Client, settings config.C
 			Services:     serviceSettings,
 			Images:       imageStore,
 			HTTPClient:   &http.Client{Timeout: 120 * time.Second},
-			Sandbox:      sandbox.New(pool, serviceSettings, imageStore, settings.Sandbox),
+			Sandbox:      sandbox.New(pool, redisClient, serviceSettings, imageStore, settings.Sandbox),
 		},
 		slots:         make(chan struct{}, capacity),
 		subagentSlots: make(chan struct{}, capacity),
