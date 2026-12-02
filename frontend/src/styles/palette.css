@@ -47,7 +47,10 @@
   --code-surface: #f7f4e8;
   --code-header: #efecdd;
   --file-surface: #f6f3e7;
-  --user-file-surface: rgb(255 252 244 / 56%);
+  --user-file-surface: rgb(255 252 244 / 64%);
+  --user-file-surface-hover: rgb(255 252 244 / 86%);
+  --user-file-border: rgb(31 51 37 / 14%);
+  --user-file-muted: rgb(31 51 37 / 66%);
   --tray-scrim: rgb(23 59 41 / 46%);
   --tray-failed-scrim: rgb(138 42 26 / 84%);
   --tray-failed-scrim-hover: rgb(138 42 26 / 94%);
@@ -122,7 +125,10 @@
     --code-surface: #17231b;
     --code-header: #131e17;
     --file-surface: #18251c;
-    --user-file-surface: rgb(0 0 0 / 22%);
+    --user-file-surface: rgb(0 0 0 / 24%);
+    --user-file-surface-hover: rgb(0 0 0 / 34%);
+    --user-file-border: rgb(246 207 131 / 18%);
+    --user-file-muted: rgb(245 239 224 / 68%);
     --tray-scrim: rgb(11 25 18 / 54%);
     --tray-failed-scrim: rgb(126 35 22 / 86%);
     --tray-failed-scrim-hover: rgb(148 42 26 / 94%);

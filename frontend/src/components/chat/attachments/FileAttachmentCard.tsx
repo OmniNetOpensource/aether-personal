@@ -178,13 +178,22 @@ export function FileTypeBadge({
   );
 }
 
-// FileAttachmentCard 渲染消息气泡中的完整文件下载卡片，链接直达后端签名的私有下载 URL。
-export function FileAttachmentCard({ file }: { file: MessageFile }) {
+// FileAttachmentCard 渲染消息气泡中的文件下载卡片，支持助手默认样式与用户气泡大号托盘样式。
+export function FileAttachmentCard({
+  file,
+  variant = 'default',
+}: {
+  file: MessageFile;
+  variant?: 'default' | 'tray';
+}) {
   const badge = <FileTypeBadge name={file.name} mimeType={file.mime_type} />;
+  const baseClass =
+    variant === 'tray' ? 'user-attachment-card user-attachment-card--file' : 'file-card';
+  const title = `${file.name} (${formatFileSize(file.size)})`;
 
   if (!file.url) {
     return (
-      <div className="file-card is-unavailable" aria-label={`文件 ${file.name}`}>
+      <div className={`${baseClass} is-unavailable`} title={title} aria-label={`文件 ${file.name}`}>
         {badge}
         <div className="file-card-meta">
           <span className="file-card-name">{file.name}</span>
@@ -196,11 +205,12 @@ export function FileAttachmentCard({ file }: { file: MessageFile }) {
 
   return (
     <a
-      className="file-card"
+      className={baseClass}
       href={file.url}
       target="_blank"
       rel="noopener noreferrer"
       download={file.name}
+      title={title}
       aria-label={`下载 ${file.name}（${formatFileSize(file.size)}）`}
     >
       {badge}
@@ -208,15 +218,17 @@ export function FileAttachmentCard({ file }: { file: MessageFile }) {
         <span className="file-card-name">{file.name}</span>
         <span className="file-card-size">{formatFileSize(file.size)}</span>
       </div>
-      <svg className="file-card-download" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path
-          d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
+      {variant === 'default' && (
+        <svg className="file-card-download" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path
+            d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
     </a>
   );
 }
