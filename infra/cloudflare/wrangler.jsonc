@@ -10,10 +10,10 @@
     "directory": "../../frontend/build/web",
     "binding": "ASSETS",
     "run_worker_first": [
-      "/auth", "/auth/*", "/messages", "/messages/*", "/sandbox", "/sandbox/*",
-      "/ws", "/model-settings", "/memory-files", "/memory-files/*", "/memories",
+      "/api/*",
       "/.well-known/*", "/mcp/*", "/oauth/*",
-      "/healthz", "/admin", "/admin/*", "/shares", "/shares/*", "/s/*"
+      "/healthz", "/admin", "/admin/*",
+      "/memories", "/s/*"
     ]
   },
   "vars": {

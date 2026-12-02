@@ -93,7 +93,7 @@ func shareMessagePreview(message chatMessage) string {
 	return string([]rune(normalized)[:120])
 }
 
-// listShares 处理 GET /shares：返回当前用户创建的全部公开分享摘要。
+// listShares 处理 GET /api/shares：返回当前用户创建的全部公开分享摘要。
 func (s *server) listShares(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	shares, err := s.listUserMessageShares(r.Context(), userID)
 	if err != nil {
@@ -105,7 +105,7 @@ func (s *server) listShares(w http.ResponseWriter, r *http.Request, userID uuid.
 	}{Shares: shares})
 }
 
-// createShare 处理 POST /shares：将当前用户选中的若干可见消息打包成一条公开只读分享记录。
+// createShare 处理 POST /api/shares：将当前用户选中的若干可见消息打包成一条公开只读分享记录。
 func (s *server) createShare(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	var body struct {
 		MessageIDs []uuid.UUID `json:"message_ids"`
@@ -128,7 +128,7 @@ func (s *server) createShare(w http.ResponseWriter, r *http.Request, userID uuid
 	}{Share: summary})
 }
 
-// deleteShare 处理 DELETE /shares/{id}：撤销当前用户的指定分享记录。
+// deleteShare 处理 DELETE /api/shares/{id}：撤销当前用户的指定分享记录。
 func (s *server) deleteShare(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	shareID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil || shareID == uuid.Nil {

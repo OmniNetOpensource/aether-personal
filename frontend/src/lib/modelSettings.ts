@@ -33,7 +33,7 @@ export function getModelSettingsEffect(
 ): Effect.Effect<ModelSettings, ApiError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
-    return yield* api.requestJson('/model-settings', token, ModelSettingsSchema, {
+    return yield* api.requestJson('/api/model-settings', token, ModelSettingsSchema, {
       fallbackError: '模型设置暂时不可用，请稍后重试',
     });
   });
@@ -46,7 +46,7 @@ export function saveModelSettingsEffect(
 ): Effect.Effect<ModelSelection, ApiError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
-    return yield* api.requestJson('/model-settings', token, ModelSelectionSchema, {
+    return yield* api.requestJson('/api/model-settings', token, ModelSelectionSchema, {
       method: 'PUT',
       body: HttpBody.jsonUnsafe(selection),
       fallbackError: '模型设置暂时不可用，请稍后重试',

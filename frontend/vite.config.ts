@@ -21,22 +21,12 @@ export default defineConfig({
   server: {
     port: 3000,
     proxy: {
-      '/auth': { target: 'http://127.0.0.1:8080' },
-      '/messages': { target: 'http://127.0.0.1:8080' },
-      '/shares': { target: 'http://127.0.0.1:8080' },
-      '/ws': { target: 'http://127.0.0.1:8080', ws: true },
-      '/sandbox/desktop': { target: 'http://127.0.0.1:8080', ws: true },
-      '/model-settings': { target: 'http://127.0.0.1:8080' },
-      '/memory-files': { target: 'http://127.0.0.1:8080' },
+      '/api': { target: 'http://127.0.0.1:8080', ws: true },
       '/.well-known': { target: 'http://127.0.0.1:8080' },
       '/mcp': { target: 'http://127.0.0.1:8080' },
       '/oauth/register': { target: 'http://127.0.0.1:8080' },
       '/oauth/token': { target: 'http://127.0.0.1:8080' },
       '/oauth/revoke': { target: 'http://127.0.0.1:8080' },
-      '/oauth/authorize/context': { target: 'http://127.0.0.1:8080' },
-      '/oauth/authorize/decision': { target: 'http://127.0.0.1:8080' },
-      '/oauth/connections': { target: 'http://127.0.0.1:8080' },
-      '/uploads/presign': { target: 'http://127.0.0.1:8080' },
     },
   },
   fmt: {

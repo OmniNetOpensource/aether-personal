@@ -37,7 +37,7 @@ export function openServerEventConnection(
 
     const channel = yield* Effect.acquireRelease(
       Effect.try({
-        try: () => new WebSocket(`${baseURL.replace(/^http/, 'ws')}/ws`),
+        try: () => new WebSocket(`${baseURL.replace(/^http/, 'ws')}/api/ws`),
         catch: () =>
           new WsConnectionError({ reason: 'connect', message: '连接已断开，请稍后重试' }),
       }),

@@ -91,7 +91,7 @@ type PublicJsonError = HttpApiError | NetworkError | DecodeError;
 export function getAuthConfigEffect(): Effect.Effect<AuthConfig, PublicJsonError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
-    const result = yield* api.requestPublicJson('/auth/config', AuthConfigSchema, {
+    const result = yield* api.requestPublicJson('/api/auth/config', AuthConfigSchema, {
       fallbackError: '无法读取登录配置，请刷新重试',
     });
     if (!result.ok) {
@@ -110,7 +110,7 @@ export function requestLoginCodeEffect(
 ): Effect.Effect<void, HttpApiError | NetworkError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
-    yield* api.requestPublicVoid('/auth/request-code', {
+    yield* api.requestPublicVoid('/api/auth/request-code', {
       method: 'POST',
       body: HttpBody.jsonUnsafe({ email, turnstile_token: turnstileToken }),
       timeout: '30 seconds',
@@ -126,7 +126,7 @@ export function verifyLoginCodeEffect(
 ): Effect.Effect<AuthToken, PublicJsonError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
-    const result = yield* api.requestPublicJson('/auth/verify-code', AuthTokenSchema, {
+    const result = yield* api.requestPublicJson('/api/auth/verify-code', AuthTokenSchema, {
       method: 'POST',
       body: HttpBody.jsonUnsafe({ email, code }),
       fallbackError: '登录失败，请稍后重试',
@@ -144,7 +144,7 @@ export function verifyLoginCodeEffect(
 export function devLoginEffect(): Effect.Effect<AuthToken, PublicJsonError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
-    const result = yield* api.requestPublicJson('/auth/dev-login', AuthTokenSchema, {
+    const result = yield* api.requestPublicJson('/api/auth/dev-login', AuthTokenSchema, {
       method: 'POST',
       fallbackError: '开发测试登录失败，请重试',
     });
@@ -163,7 +163,7 @@ export function getAuthSessionEffect(
 ): Effect.Effect<AuthSession, ApiError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
-    return yield* api.requestJson('/auth/session', token, AuthSessionSchema, {
+    return yield* api.requestJson('/api/auth/session', token, AuthSessionSchema, {
       headers: { Accept: 'application/json' },
       fallbackError: '会话检查失败，请稍后重试',
     });
@@ -176,7 +176,7 @@ export function logoutAuthSessionEffect(
 ): Effect.Effect<void, AuthError | HttpApiError | NetworkError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
-    yield* api.requestVoid('/auth/logout', token, {
+    yield* api.requestVoid('/api/auth/logout', token, {
       method: 'POST',
       fallbackError: '退出登录失败，请稍后重试',
     });
@@ -189,7 +189,7 @@ export function fetchInitialMessagesEffect(
 ): Effect.Effect<InitialMessages, ApiError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
-    return yield* api.requestJson('/messages', token, InitialMessagesSchema, {
+    return yield* api.requestJson('/api/messages', token, InitialMessagesSchema, {
       headers: { Accept: 'application/json' },
       fallbackError: '历史消息加载失败，点击重试',
     });
@@ -204,7 +204,7 @@ export function fetchOlderMessagesEffect(
   return Effect.gen(function* () {
     const api = yield* ApiClient;
     const query = new URLSearchParams({ before });
-    return yield* api.requestJson(`/messages?${query.toString()}`, token, ChatPageSchema, {
+    return yield* api.requestJson(`/api/messages?${query.toString()}`, token, ChatPageSchema, {
       headers: { Accept: 'application/json' },
       fallbackError: '历史消息加载失败，点击重试',
     });
@@ -219,7 +219,7 @@ export function sendMessageEffect(
 ): Effect.Effect<CreateMessageResponse, ApiError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
-    return yield* api.requestJson('/messages', token, CreateMessageResponseSchema, {
+    return yield* api.requestJson('/api/messages', token, CreateMessageResponseSchema, {
       method: 'POST',
       headers: { Accept: 'application/json' },
       body: HttpBody.jsonUnsafe({ client_message_id: clientMessageID, parts }),
@@ -239,7 +239,7 @@ export function searchMessagesEffect(
     const query = new URLSearchParams({ q: keyword });
     if (before) query.set('before', before);
     return yield* api.requestJson(
-      `/messages/search?${query.toString()}`,
+      `/api/messages/search?${query.toString()}`,
       token,
       ChatSearchResultsSchema,
       {
@@ -260,7 +260,7 @@ export function fetchMessageContextEffect(
     const api = yield* ApiClient;
     const query = new URLSearchParams({ direction });
     return yield* api.requestJson(
-      `/messages/${encodeURIComponent(messageID)}/context?${query.toString()}`,
+      `/api/messages/${encodeURIComponent(messageID)}/context?${query.toString()}`,
       token,
       MessageContextSchema,
       {
@@ -286,7 +286,7 @@ export function listChatFilesEffect(
     if (options.keyword) query.set('q', options.keyword);
     if (options.before) query.set('before', options.before);
     return yield* api.requestJson(
-      `/messages/files?${query.toString()}`,
+      `/api/messages/files?${query.toString()}`,
       token,
       ChatSharedFilesSchema,
       {

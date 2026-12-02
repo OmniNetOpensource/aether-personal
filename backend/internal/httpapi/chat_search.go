@@ -37,7 +37,7 @@ type messageContextResponse struct {
 	chatMessages
 }
 
-// searchMessagesHandler 处理 GET /messages/search：按关键词与可选游标搜索当前用户的可见消息。
+// searchMessagesHandler 处理 GET /api/messages/search：按关键词与可选游标搜索当前用户的可见消息。
 func (s *server) searchMessagesHandler(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	keyword := strings.TrimSpace(r.URL.Query().Get("q"))
 	if keyword == "" || utf8.RuneCountInString(keyword) > 200 {
@@ -61,7 +61,7 @@ func (s *server) searchMessagesHandler(w http.ResponseWriter, r *http.Request, u
 	writeAdminJSON(w, result)
 }
 
-// messageContextHandler 处理 GET /messages/{id}/context：按锚点与方向读取独立的历史上下文窗口。
+// messageContextHandler 处理 GET /api/messages/{id}/context：按锚点与方向读取独立的历史上下文窗口。
 func (s *server) messageContextHandler(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	messageID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil || messageID == uuid.Nil {

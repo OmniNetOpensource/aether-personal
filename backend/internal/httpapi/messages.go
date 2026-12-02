@@ -47,7 +47,7 @@ type createMessageResponse struct {
 	ChangeCursor int64       `json:"change_cursor,string"`
 }
 
-// listMessages 处理 GET /messages：带 before 时只翻一页更早历史，不带时返回首屏历史、变更游标与 Main 运行态。
+// listMessages 处理 GET /api/messages：带 before 时只翻一页更早历史，不带时返回首屏历史、变更游标与 Main 运行态。
 func (s *server) listMessages(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	ctx := r.Context()
 	if rawBefore := strings.TrimSpace(r.URL.Query().Get("before")); rawBefore != "" {
@@ -89,7 +89,7 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request, userID uui
 	})
 }
 
-// createMessage 处理 POST /messages：校验输入与附件、在用户写入锁内落库并唤醒 Main，同时跨实例通知同账号其他连接。
+// createMessage 处理 POST /api/messages：校验输入与附件、在用户写入锁内落库并唤醒 Main，同时跨实例通知同账号其他连接。
 func (s *server) createMessage(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	ctx := r.Context()
 	var input sendMessageRequest

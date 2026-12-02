@@ -30,7 +30,7 @@ type messageFile = images.File
 // maxMessageCharacters 是单条用户消息的字符上限，发送接口的校验以此为准。
 const maxMessageCharacters = 64000
 
-// sendMessageRequest 描述 POST /messages 提交的消息载荷；Quotes/Images/Files 由 normalizeMessageInput 从 Parts 推导。
+// sendMessageRequest 描述 POST /api/messages 提交的消息载荷；Quotes/Images/Files 由 normalizeMessageInput 从 Parts 推导。
 type sendMessageRequest struct {
 	ClientMessageID uuid.UUID      `json:"client_message_id"`
 	Text            string         `json:"text"`

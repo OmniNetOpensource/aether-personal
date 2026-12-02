@@ -215,7 +215,7 @@ function uploadSingleAttachmentEffect(
 ): Effect.Effect<Extract<MessagePart, { readonly type: 'image' | 'file' }>, ApiError> {
   const fallbackError = kind === 'image' ? '图片上传失败' : '文件上传失败';
   return Effect.gen(function* () {
-    const presigned = yield* api.requestJson('/uploads/presign', token, PresignedUploadSchema, {
+    const presigned = yield* api.requestJson('/api/uploads/presign', token, PresignedUploadSchema, {
       method: 'POST',
       headers: { Accept: 'application/json' },
       body: HttpBody.jsonUnsafe({

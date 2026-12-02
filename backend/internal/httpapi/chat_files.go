@@ -68,7 +68,7 @@ func formatChatFilesCursor(messageID uuid.UUID, partIndex int32) string {
 	return fmt.Sprintf("%s:%d", messageID.String(), partIndex)
 }
 
-// listChatFilesHandler 处理 GET /messages/files：返回当前用户主对话中所有可见文件与图片的倒序分页列表。
+// listChatFilesHandler 处理 GET /api/messages/files：返回当前用户主对话中所有可见文件与图片的倒序分页列表。
 func (s *server) listChatFilesHandler(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
 	if kind == "" {

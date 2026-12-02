@@ -4,7 +4,7 @@ import { Effect, Schema } from 'effect';
 import { ApiClient } from './api.js';
 import type { ApiError } from './api.js';
 
-// MemoryFileSummarySchema 描述 /memory-files 返回的单个记忆文件元信息。
+// MemoryFileSummarySchema 描述 /api/memory-files 返回的单个记忆文件元信息。
 export const MemoryFileSummarySchema = Schema.Struct({
   path: Schema.String,
   bytes: Schema.Number,
@@ -31,7 +31,7 @@ export function fetchMemoryFilesEffect(
 ): Effect.Effect<readonly MemoryFileSummary[], ApiError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
-    const payload = yield* api.requestJson('/memory-files', token, MemoryFilesPayloadSchema, {
+    const payload = yield* api.requestJson('/api/memory-files', token, MemoryFilesPayloadSchema, {
       headers: { Accept: 'application/json' },
       fallbackError: '记忆加载失败，请稍后重试',
     });
@@ -51,7 +51,7 @@ export function fetchMemoryFileContentEffect(
   return Effect.gen(function* () {
     const api = yield* ApiClient;
     return yield* api.requestJson(
-      `/memory-files/content?path=${encodeURIComponent(path)}`,
+      `/api/memory-files/content?path=${encodeURIComponent(path)}`,
       token,
       MemoryFileDetailSchema,
       {

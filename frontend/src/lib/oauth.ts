@@ -72,7 +72,7 @@ export function fetchOAuthAuthorizeContextEffect(
   return Effect.gen(function* () {
     const api = yield* ApiClient;
     const result = yield* api.requestPublicJson(
-      `/oauth/authorize/context${search}`,
+      `/api/oauth/authorize/context${search}`,
       OAuthAuthorizeContextSchema,
       { fallbackError: '无法加载授权信息，请稍后重试' },
     );
@@ -94,7 +94,7 @@ export function submitOAuthAuthorizeDecisionEffect(
   return Effect.gen(function* () {
     const api = yield* ApiClient;
     const payload = yield* api.requestJson(
-      '/oauth/authorize/decision',
+      '/api/oauth/authorize/decision',
       token,
       OAuthDecisionPayloadSchema,
       {
@@ -114,7 +114,7 @@ export function fetchOAuthConnectionsEffect(
 ): Effect.Effect<OAuthConnectionsPayload, ApiError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
-    return yield* api.requestJson('/oauth/connections', token, OAuthConnectionsPayloadSchema, {
+    return yield* api.requestJson('/api/oauth/connections', token, OAuthConnectionsPayloadSchema, {
       headers: { Accept: 'application/json' },
       fallbackError: '无法读取已授权应用列表',
     });
@@ -128,7 +128,7 @@ export function revokeOAuthConnectionEffect(
 ): Effect.Effect<void, AuthError | HttpApiError | NetworkError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
-    yield* api.requestVoid(`/oauth/connections/${encodeURIComponent(connectionID)}`, token, {
+    yield* api.requestVoid(`/api/oauth/connections/${encodeURIComponent(connectionID)}`, token, {
       method: 'DELETE',
       fallbackError: '撤销授权失败，请稍后重试',
     });

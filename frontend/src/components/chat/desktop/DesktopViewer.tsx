@@ -88,7 +88,7 @@ export function DesktopViewer({
     setStarting(true);
     setState({ kind: 'starting' });
     try {
-      const response = await fetch('/sandbox/desktop/start', {
+      const response = await fetch('/api/sandbox/desktop/start', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
         signal: controller.signal,
@@ -164,7 +164,7 @@ export function DesktopViewer({
 
                 const channel = yield* Effect.acquireRelease(
                   Effect.sync(() => {
-                    const url = new URL('/sandbox/desktop', location.origin);
+                    const url = new URL('/api/sandbox/desktop', location.origin);
                     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
                     const ws = new WebSocket(url);
                     ws.binaryType = 'arraybuffer';
