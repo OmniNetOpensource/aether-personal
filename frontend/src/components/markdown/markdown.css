@@ -9,24 +9,25 @@
   margin: 0 0 0.75em;
 }
 .markdown :is(h1, h2, h3, h4, h5, h6) {
-  margin-block: 1.2em 0.55em;
-  font-weight: 700;
-  line-height: 1.3;
+  margin-block: 1.15em 0.5em;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
 }
 .markdown h1 {
-  font-size: 1.7em;
-}
-.markdown h2 {
   font-size: 1.45em;
 }
+.markdown h2 {
+  font-size: 1.28em;
+}
 .markdown h3 {
-  font-size: 1.2em;
+  font-size: 1.12em;
 }
 .markdown :is(h4, h5, h6) {
   font-size: 1em;
 }
 .markdown strong {
-  font-weight: 800;
+  font-weight: 650;
 }
 .markdown :is(ul, ol) {
   margin-block: 0.75em;
@@ -67,11 +68,12 @@
   text-underline-offset: 0.18em;
 }
 .markdown :not(pre) > code {
-  padding: 0.12em 0.35em;
-  border-radius: 0.3rem;
-  background: var(--surface-muted);
+  padding: 0.08em 0.36em;
+  border: 1px solid var(--line);
+  border-radius: 0.35rem;
+  background: var(--code-surface);
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 0.9em;
+  font-size: 0.87em;
 }
 .markdown img {
   display: block;
@@ -111,7 +113,7 @@
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 0.75rem;
-  background: var(--surface);
+  background: var(--code-surface);
 }
 .markdown-code > header {
   display: flex;
@@ -120,8 +122,9 @@
   justify-content: space-between;
   gap: 1rem;
   padding-inline: 0.75rem;
+  border-bottom: 1px solid var(--line);
   color: var(--text-muted);
-  background: var(--canvas);
+  background: var(--code-header);
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 0.75rem;
 }

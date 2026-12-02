@@ -22,11 +22,20 @@ export function UserMessageBubble({
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
 }) {
+  // 纯图片或纯文件气泡收紧外层留白，图文混排或含引用时沿用标准正文内边距。
+  const bubbleModifier =
+    message.parts.length > 0
+      ? message.parts.every((part) => part.type === 'image')
+        ? 'bubble--media'
+        : message.parts.every((part) => part.type === 'file')
+          ? 'bubble--file'
+          : ''
+      : '';
   return (
     <div className={`message-row user-row ${joinedWithPrevious ? 'joined' : ''}`}>
       <article className="message-column" aria-label="你">
         <div
-          className={`bubble user-bubble ${joinedWithPrevious ? 'join-top' : ''} ${endsGroup ? 'group-end' : ''}`}
+          className={`bubble user-bubble ${bubbleModifier} ${joinedWithPrevious ? 'join-top' : ''} ${endsGroup ? 'group-end' : ''}`}
         >
           <CollapsibleMessage expanded={expanded} onExpandedChange={onExpandedChange}>
             <div data-quote-body data-message-id={message.id}>

@@ -323,20 +323,21 @@ button.link {
   color: var(--on-forest-muted);
   font-size: 14px;
 }
+/* 消息气泡按说话人分组衔接：同组贴合角对称收拢，跨组拉开呼吸感，并以微描边与轻阴影建立深浅色层次。 */
 .message-row {
   display: flex;
   flex-direction: row;
-  margin-top: 12px;
+  margin-top: 14px;
 }
 .user-row {
   justify-content: flex-end;
 }
 .message-row.joined {
-  margin-top: 3px;
+  margin-top: 4px;
 }
 .message-column {
   min-width: 0;
-  max-width: min(84%, 720px);
+  max-width: min(82%, 680px);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -344,22 +345,27 @@ button.link {
 .user-row .message-column {
   align-items: flex-end;
 }
-/* 助手消息按内容收缩，最长不超过消息区域，沿用外层留白。 */
+/* 助手消息按内容收缩，宽屏限制在舒适阅读宽度内，窄屏仍占满消息区域。 */
 .assistant-column {
   width: fit-content;
-  max-width: 100%;
+  max-width: min(100%, 780px);
   align-items: stretch;
 }
 .bubble {
   --bubble-bg: var(--surface);
   min-width: 0;
   max-width: 100%;
-  padding: 10px 16px;
+  padding: 11px 18px;
   background: var(--surface);
-  border-radius: 21px;
+  border: 1px solid var(--bubble-border);
+  box-shadow: var(--bubble-shadow), var(--bubble-highlight);
+  border-radius: 20px;
+}
+.bubble:not(.group-end) {
+  border-bottom-left-radius: 7px;
 }
 .bubble.join-top {
-  border-top-left-radius: 8px;
+  border-top-left-radius: 7px;
 }
 .bubble.group-end {
   border-bottom-left-radius: 6px;
@@ -367,24 +373,57 @@ button.link {
 .user-bubble {
   --bubble-bg: var(--user-bubble);
   background: var(--user-bubble);
+  color: var(--user-text);
+  border-color: var(--user-bubble-border);
+  box-shadow: var(--bubble-shadow), var(--user-bubble-highlight);
+}
+.user-bubble:not(.group-end) {
+  border-bottom-left-radius: 20px;
+  border-bottom-right-radius: 7px;
 }
 .user-bubble.join-top {
-  border-top-left-radius: 21px;
-  border-top-right-radius: 8px;
+  border-top-left-radius: 20px;
+  border-top-right-radius: 7px;
 }
 .user-bubble.group-end {
-  border-bottom-left-radius: 21px;
+  border-bottom-left-radius: 20px;
   border-bottom-right-radius: 6px;
+}
+/* 纯图片或纯文件气泡收紧内边距，避免外层气泡框与内部媒体的双重留白和套框。 */
+.bubble--media,
+.bubble--file {
+  padding: 6px;
+}
+@media (max-width: 699px) {
+  .message-column {
+    max-width: 88%;
+  }
+  .assistant-column {
+    max-width: 100%;
+  }
+  .bubble {
+    padding: 10px 15px;
+  }
+  .bubble--media,
+  .bubble--file {
+    padding: 5px;
+  }
 }
 .user-text,
 .markdown {
   overflow-wrap: anywhere;
 }
+.user-text {
+  white-space: pre-wrap;
+}
+.user-text + .user-text {
+  margin-top: 6px;
+}
 /* 完整正文独立测量，只裁切外层；底部渐隐提示后面还有内容，不改变引用文本。 */
 .message-body {
   display: flow-root;
 }
-/* 让公式中绝对定位的辅助文本也受正文裁切；底部以气泡同色渐隐层提示后续内容，避免 mask-image 合成开销。 */
+/* 让公式中绝对定位的辅助文本也受正文裁切；底部以气泡同色多段渐隐提示后续内容，避免 mask-image 合成开销。 */
 .message-body-clip {
   position: relative;
 }
@@ -395,36 +434,54 @@ button.link {
   content: '';
   position: absolute;
   inset: auto 0 0;
-  height: 54px;
-  background: linear-gradient(to bottom, transparent, var(--bubble-bg, var(--surface)));
+  height: 64px;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--bubble-bg, var(--surface)) 72%, transparent) 58%,
+    var(--bubble-bg, var(--surface)) 100%
+  );
   pointer-events: none;
 }
 .message-collapse-footer {
   display: flex;
   justify-content: center;
-  margin-top: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+.user-bubble .message-collapse-footer {
+  border-top-color: var(--user-quote-surface-hover);
 }
 .message-collapse-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 40px;
-  padding: 8px 14px;
-  border-radius: 9px;
-  background: transparent;
+  min-height: 36px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-text) 8%, transparent);
   color: var(--accent-text);
   font:
-    500 14px/24px system-ui,
+    500 14px/22px system-ui,
     'PingFang SC',
     'Microsoft YaHei',
     sans-serif;
+  transition: background-color 140ms ease;
 }
 .message-collapse-toggle:hover {
-  background: var(--quote-surface);
+  background: color-mix(in srgb, var(--accent-text) 14%, transparent);
+}
+.user-bubble .message-collapse-toggle {
+  background: var(--user-quote-surface);
+  color: var(--user-text);
+}
+.user-bubble .message-collapse-toggle:hover {
+  background: var(--user-quote-surface-hover);
 }
 .message-collapse-toggle svg {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 .message-collapse-toggle[aria-expanded='true'] svg {
   transform: rotate(180deg);
@@ -440,12 +497,14 @@ button.link {
   align-items: center;
   align-self: flex-start;
   gap: 5px;
-  width: 60px;
-  margin-top: 12px;
+  width: 64px;
+  margin-top: 14px;
   margin-bottom: 4px;
-  padding: 14px 16px;
-  border-radius: 21px 21px 21px 6px;
+  padding: 14px 17px;
+  border: 1px solid var(--bubble-border);
+  border-radius: 20px 20px 20px 6px;
   background: var(--surface);
+  box-shadow: var(--bubble-shadow), var(--bubble-highlight);
   animation: thinking-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .thinking-dots {
@@ -505,22 +564,27 @@ button.link {
   display: block;
   width: 100%;
   text-align: left;
-  background: var(--quote-surface);
+  background: var(--user-quote-surface);
   color: inherit;
-  padding: 10px;
-  border-radius: 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
   margin-bottom: 8px;
+  transition: background-color 140ms ease;
+}
+.sent-quote:hover {
+  background: var(--user-quote-surface-hover);
 }
 .sent-quote blockquote {
   margin: 0;
   max-height: 150px;
   overflow: auto;
   padding-left: 10px;
-  border-left: 3px solid currentColor;
+  border-left: 3px solid var(--user-quote-bar);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 14px;
   line-height: 1.5;
+  opacity: 0.92;
 }
 .quote-target {
   outline: 2px solid var(--gold);
@@ -1065,10 +1129,35 @@ button.link {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  margin: 4px 0 8px;
+  margin: 6px 0;
+}
+.message-images .image-thumbnail {
+  max-width: 100%;
+  border-radius: 14px;
+  border: 1px solid var(--bubble-border);
+  background: var(--surface-muted);
+}
+.message-images .image-thumbnail img {
+  width: auto;
+  height: auto;
+  max-width: min(280px, 100%);
+  max-height: 260px;
+  object-fit: cover;
+}
+.bubble--media .message-images {
+  margin: 0;
+}
+.bubble--media .message-images + .message-images {
+  margin-top: 6px;
 }
 .message-files {
-  margin: 4px 0;
+  margin: 6px 0;
+}
+.bubble--file .message-files {
+  margin: 0;
+}
+.bubble--file .message-files + .message-files {
+  margin-top: 4px;
 }
 .file-card {
   display: inline-flex;
@@ -1078,18 +1167,30 @@ button.link {
   max-width: min(360px, 100%);
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
+  border-radius: 13px;
+  background: var(--file-surface);
   color: var(--text);
   text-decoration: none;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
 }
 .user-bubble .file-card {
-  background: #ffffff80;
+  border-color: var(--user-bubble-border);
+  background: var(--user-file-surface);
+  color: var(--user-text);
 }
-@media (prefers-color-scheme: dark) {
-  .user-bubble .file-card {
-    background: #00000033;
-  }
+.bubble--file .file-card {
+  border-color: transparent;
+  background: transparent;
+  padding: 6px 10px;
+}
+.bubble--file .file-card:hover {
+  border-color: transparent;
+  background: var(--file-surface);
+}
+.user-bubble.bubble--file .file-card:hover {
+  background: var(--user-quote-surface);
 }
 .file-card:hover {
   border-color: var(--line-strong);
@@ -1103,6 +1204,11 @@ button.link {
   height: 20px;
   flex-shrink: 0;
   color: var(--accent-text);
+}
+.user-bubble .file-card-icon,
+.user-bubble .file-card-download {
+  color: var(--user-text);
+  opacity: 0.85;
 }
 .file-card-meta {
   display: flex;
@@ -1169,7 +1275,10 @@ button.link {
   .loading-ripple {
     opacity: 0.24;
   }
-  .rich-message-input {
+  .rich-message-input,
+  .sent-quote,
+  .file-card,
+  .message-collapse-toggle {
     transition: none;
   }
 }

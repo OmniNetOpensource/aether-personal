@@ -21,11 +21,20 @@ export function AssistantMessageBubble({
   onExpandedChange: (expanded: boolean) => void;
 }) {
   const attachments = message.parts.filter((part) => part.type === 'image' || part.type === 'file');
+  // 纯图片或纯文件气泡收紧外层留白，避免媒体与文件卡片再被厚气泡框包一层。
+  const bubbleModifier =
+    !message.text && attachments.length > 0
+      ? attachments.every((part) => part.type === 'image')
+        ? 'bubble--media'
+        : attachments.every((part) => part.type === 'file')
+          ? 'bubble--file'
+          : ''
+      : '';
   return (
     <div className={`message-row ${joinedWithPrevious ? 'joined' : ''}`}>
       <article className="message-column assistant-column" aria-label="aether">
         <div
-          className={`bubble ${joinedWithPrevious ? 'join-top' : ''} ${endsGroup ? 'group-end' : ''}`}
+          className={`bubble ${bubbleModifier} ${joinedWithPrevious ? 'join-top' : ''} ${endsGroup ? 'group-end' : ''}`}
         >
           <CollapsibleMessage expanded={expanded} onExpandedChange={onExpandedChange}>
             {message.text ? (
