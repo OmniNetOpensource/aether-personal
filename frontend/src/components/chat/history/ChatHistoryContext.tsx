@@ -28,12 +28,16 @@ type ContextState =
 export function ChatHistoryContext({
   messageID,
   keyword,
+  backLabel = '返回搜索结果',
+  title,
   onBack,
   onClose,
   onLatest,
 }: {
   messageID: string;
   keyword: string;
+  backLabel?: string;
+  title?: string;
   onBack: () => void;
   onClose: () => void;
   onLatest: () => void;
@@ -197,9 +201,9 @@ export function ChatHistoryContext({
     <section className="history-context">
       <header className="history-context-header">
         <button ref={back} type="button" className="history-context-back" onClick={onBack}>
-          <span aria-hidden="true">‹</span> 返回搜索结果
+          <span aria-hidden="true">‹</span> {backLabel}
         </button>
-        <p>历史消息 · 搜索“{keyword}”</p>
+        <p>{title ?? `历史消息 · 搜索“${keyword}”`}</p>
         <button type="button" className="history-close" onClick={onClose} aria-label="关闭历史浏览">
           ×
         </button>
@@ -308,7 +312,7 @@ export function ChatHistoryContext({
 
 // highlightSearchKeyword 在已渲染的正文中建立高亮范围，不改 Markdown DOM，也不影响复制与代码按钮。
 function highlightSearchKeyword(root: HTMLElement, keyword: string) {
-  if (!('highlights' in CSS) || typeof Highlight === 'undefined') return null;
+  if (!keyword.trim() || !('highlights' in CSS) || typeof Highlight === 'undefined') return null;
   const nodes: Text[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let node = walker.nextNode();

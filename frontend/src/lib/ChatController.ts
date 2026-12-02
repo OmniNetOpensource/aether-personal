@@ -10,13 +10,20 @@ import {
   fetchOlderMessagesEffect,
   getAuthConfigEffect,
   getAuthSessionEffect,
+  listChatFilesEffect,
   logoutAuthSessionEffect,
   requestLoginCodeEffect,
   searchMessagesEffect,
   sendMessageEffect,
   verifyLoginCodeEffect,
 } from './chatApi.js';
-import type { AuthToken, ChatSearchResults, MessageContextResult } from './chatApi.js';
+import type {
+  AuthToken,
+  ChatSearchResults,
+  ChatSharedFileKind,
+  ChatSharedFilesResult,
+  MessageContextResult,
+} from './chatApi.js';
 import { AuthError, StorageError, WsConnectionError, formatUserError } from './errors.js';
 import type { MessagePart } from './messageAttachments.js';
 import { SessionStorage } from './platform.js';
@@ -108,6 +115,11 @@ export interface ChatSession {
     keyword: string,
     before?: string,
   ) => Effect.Effect<ChatSearchResults, ChatCommandError>;
+  readonly listChatFiles: (options: {
+    readonly kind: ChatSharedFileKind;
+    readonly keyword?: string;
+    readonly before?: string;
+  }) => Effect.Effect<ChatSharedFilesResult, ChatCommandError>;
   readonly loadMessageContext: (
     messageID: string,
     direction: 'around' | 'older' | 'newer',
@@ -577,6 +589,19 @@ export const makeChatSession: Effect.Effect<
           return yield* Effect.fail(new AuthError({ message: '登录已过期，请重新登录' }));
         }
         return yield* provideApi(searchMessagesEffect(current.token, keyword, before)).pipe(
+          Effect.tapError((error) =>
+            error instanceof AuthError ? handleAuthExpired('登录已过期，请重新登录') : Effect.void,
+          ),
+        );
+      }),
+
+    listChatFiles: (options) =>
+      Effect.gen(function* () {
+        const current = yield* getState;
+        if (!current.token) {
+          return yield* Effect.fail(new AuthError({ message: '登录已过期，请重新登录' }));
+        }
+        return yield* provideApi(listChatFilesEffect(current.token, options)).pipe(
           Effect.tapError((error) =>
             error instanceof AuthError ? handleAuthExpired('登录已过期，请重新登录') : Effect.void,
           ),

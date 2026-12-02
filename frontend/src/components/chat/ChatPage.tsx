@@ -1,4 +1,4 @@
-// 本文件组合聊天列表、输入框、历史搜索、实时桌面、模型设置与账号入口；状态通过 Effect Atom 细粒度订阅。
+// 本文件组合聊天列表、输入框、共享文件、历史搜索、实时桌面、模型设置与账号入口；状态通过 Effect Atom 细粒度订阅。
 
 import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -7,6 +7,7 @@ import { chatStateAtom, signOutAtom } from '../../lib/runtime.js';
 import type { MessageComposerHandle } from './composer/MessageComposer.js';
 import { ChatMessageList } from './messages/ChatMessageList.js';
 import { MessageComposer } from './composer/MessageComposer.js';
+import { ChatSharedFiles } from './files/ChatSharedFiles.js';
 import { ChatHistorySearch } from './history/ChatHistorySearch.js';
 import { DesktopViewer } from './desktop/DesktopViewer.js';
 import { ChatModelSettings } from './models/ChatModelSettings.js';
@@ -21,6 +22,7 @@ export function ChatPage() {
 
   const composer = useRef<MessageComposerHandle | null>(null);
   const accountWrap = useRef<HTMLDivElement>(null);
+  const [filesOpen, setFilesOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -75,6 +77,20 @@ export function ChatPage() {
             </svg>
           </button>
         )}
+        <button
+          type="button"
+          className="chat-action-btn"
+          aria-label="共享文件"
+          title="共享文件"
+          onClick={() => {
+            setAccountOpen(false);
+            setFilesOpen(true);
+          }}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9.5Z" />
+          </svg>
+        </button>
         <button
           type="button"
           className="chat-action-btn"
@@ -148,6 +164,15 @@ export function ChatPage() {
           onClose={() => {
             setModelsOpen(false);
             requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
+          }}
+        />
+      )}
+      {filesOpen && (
+        <ChatSharedFiles
+          onClose={() => setFilesOpen(false)}
+          onLatest={() => {
+            setFilesOpen(false);
+            setLatestRequest((value) => value + 1);
           }}
         />
       )}

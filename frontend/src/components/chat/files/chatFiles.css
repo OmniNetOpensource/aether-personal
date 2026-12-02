@@ -1,0 +1,165 @@
+/* 本文件补充共享文件浮层的分类切换、附件条目、缩略图与操作按钮样式，其余弹窗框架复用 chatSearch.css。 */
+
+.shared-files-header {
+  padding-bottom: 16px;
+}
+
+.shared-files-tabs {
+  display: inline-grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: var(--surface-muted);
+}
+
+.shared-files-tab {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  color: var(--text-secondary);
+  background: transparent;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 20px;
+}
+
+.shared-files-tab:hover {
+  color: var(--text);
+}
+
+.shared-files-tab.is-active {
+  color: var(--accent-text);
+  background: var(--surface);
+  box-shadow: 0 1px 2px var(--shadow);
+}
+
+.shared-files-list {
+  margin: 0;
+  padding: 0 10px 8px;
+  list-style: none;
+}
+
+.shared-file-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.shared-file-item:last-child {
+  border-bottom: 0;
+}
+
+.shared-file-media {
+  flex: none;
+}
+
+.shared-file-thumb,
+.shared-file-icon-box {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--file-surface);
+}
+
+.shared-file-thumb {
+  display: block;
+  padding: 0;
+}
+
+.shared-file-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.shared-file-icon-box {
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+}
+
+.shared-file-icon-box svg {
+  width: 24px;
+  height: 24px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.shared-file-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.shared-file-name {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shared-file-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+
+.shared-file-unavailable {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--error);
+}
+
+.shared-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.shared-file-action {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  color: var(--text-secondary);
+  background: transparent;
+  text-decoration: none;
+}
+
+.shared-file-action:hover,
+.shared-file-action:focus-visible {
+  color: var(--accent-text);
+  background: var(--quote-surface);
+}
+
+.shared-file-action svg {
+  width: 19px;
+  height: 19px;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

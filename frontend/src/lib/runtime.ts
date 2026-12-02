@@ -3,6 +3,7 @@
 import { Effect, Layer, SubscriptionRef } from 'effect';
 import { AsyncResult, Atom } from 'effect/reactivity';
 import { ApiClientLive } from './api.js';
+import type { ChatSharedFileKind } from './chatApi.js';
 import { initialChatState, makeChatSession } from './ChatController.js';
 import type { ChatSession, ChatState } from './ChatController.js';
 import { fetchMemoryFileContentEffect, fetchMemoryFilesEffect } from './memories.js';
@@ -164,6 +165,12 @@ export const searchMessagesAtom = appRuntime.fn<{
 }>()((args, get) =>
   withChatSession(get, (session) => session.searchMessages(args.keyword, args.before)),
 );
+
+export const listChatFilesAtom = appRuntime.fn<{
+  readonly kind: ChatSharedFileKind;
+  readonly keyword?: string;
+  readonly before?: string;
+}>()((args, get) => withChatSession(get, (session) => session.listChatFiles(args)));
 
 export const loadMessageContextAtom = appRuntime.fn<{
   readonly messageID: string;

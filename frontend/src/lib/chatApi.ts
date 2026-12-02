@@ -52,6 +52,31 @@ export const ChatSearchResultsSchema = Schema.Struct({
 });
 export type ChatSearchResults = typeof ChatSearchResultsSchema.Type;
 
+// ChatSharedFileKind 枚举聊天共享文件浮层支持的类型筛选值。
+export type ChatSharedFileKind = 'all' | 'file' | 'image';
+
+// ChatSharedFileSchema 描述对话中双方收发的单个共享文件或图片附件及其临时预览/下载链接。
+export const ChatSharedFileSchema = Schema.Struct({
+  message_id: Schema.String,
+  part_index: Schema.Number,
+  kind: Schema.Literals(['file', 'image']),
+  sender: Schema.Literals(['user', 'main']),
+  name: Schema.String,
+  size: Schema.Number,
+  mime_type: Schema.String,
+  url: Schema.String,
+  download_url: Schema.String,
+  created_at: Schema.String,
+});
+export type ChatSharedFile = typeof ChatSharedFileSchema.Type;
+
+// ChatSharedFilesSchema 描述一页共享附件列表与下一页复合游标。
+export const ChatSharedFilesSchema = Schema.Struct({
+  files: Schema.Array(ChatSharedFileSchema),
+  next_before: Schema.optional(Schema.String),
+});
+export type ChatSharedFilesResult = typeof ChatSharedFilesSchema.Type;
+
 // MessageContextSchema 描述锚点消息前后的独立历史上下文窗口。
 export const MessageContextSchema = Schema.Struct({
   messages: Schema.NullOr(Schema.Array(ChatMessageRowSchema)),
@@ -241,6 +266,32 @@ export function fetchMessageContextEffect(
       {
         headers: { Accept: 'application/json' },
         fallbackError: '历史消息加载失败，请重试',
+      },
+    );
+  });
+}
+
+// listChatFilesEffect 按类型、文件名关键词与可选复合游标读取当前用户的聊天共享文件与图片列表。
+export function listChatFilesEffect(
+  token: string,
+  options: {
+    readonly kind: ChatSharedFileKind;
+    readonly keyword?: string;
+    readonly before?: string;
+  },
+): Effect.Effect<ChatSharedFilesResult, ApiError, ApiClient> {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    const query = new URLSearchParams({ kind: options.kind });
+    if (options.keyword) query.set('q', options.keyword);
+    if (options.before) query.set('before', options.before);
+    return yield* api.requestJson(
+      `/messages/files?${query.toString()}`,
+      token,
+      ChatSharedFilesSchema,
+      {
+        headers: { Accept: 'application/json' },
+        fallbackError: '共享文件加载失败，请重试',
       },
     );
   });
