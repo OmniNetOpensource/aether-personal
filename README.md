@@ -147,4 +147,4 @@ make db-down   # 停止本地容器
 
 看板代码位于本仓库的 [`admin/`](admin/README.md)，在仓库根目录运行 `make admin`（自动安装依赖、构建并启动），打开 [管理看板](http://127.0.0.1:5174)。看板采用 Vite+ + TanStack Router + React + TypeScript 的纯静态 SPA，需要 Node.js `22.18+` / `24.11+`（建议 Node 24）；构建产物由本目录的 Node 服务托管并代理管理 API。在本仓库根目录执行 `python3 scripts/set-admin-password.py` 设置管理员密码，后端执行 `make migrate` 并重启。看板只需输入密码，聊天继续使用邮箱验证码。也可执行 `./start.sh` 统一启动聊天前后端与看板。
 
-看板合并为「运行过程」与「配置」两页：可按用户、Agent（Main 或任一后台 Subagent）、时间范围查看输入、推理、工具调用与截图、压缩摘要和单步用量；「配置」页管理主动压缩提醒线、热压缩触发线、自定义模型供应商、服务凭证和额度。部署与统计口径见 [管理看板说明](docs/wiki/08-admin-observability.md)。
+看板合并为「运行过程」与「配置」两页：可按用户、Agent（Main 或任一后台 Subagent）、时间范围查看输入、推理、工具调用与截图、压缩摘要和单步用量；「配置」页管理热压缩触发线、自定义模型供应商、服务凭证和额度。部署与统计口径见 [管理看板说明](docs/wiki/08-admin-observability.md)。

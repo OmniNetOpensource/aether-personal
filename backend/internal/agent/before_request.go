@@ -1,14 +1,12 @@
 // 本文件是 agent loop 的请求前阶段：按 Main 或 Subagent 隔离收拾上次中断残留、补跑缺回执的工具，
-// 再读对应角色模型设置、必要时压缩上下文，并组装这一次的模型请求。
+// 再读对应角色模型设置、开步骤，并组装这一次的模型请求。
 
 package agent
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
@@ -58,15 +56,22 @@ func (r *Runner) beforeRequest(ctx, budget context.Context, through *int64) (mod
 		if err := r.executeToolCalls(ctx, stepID, calls); err != nil {
 			return modelRequest{}, uuid.Nil, err
 		}
+		rows, err = queries.ListAgentContextRows(ctx, database.ListAgentContextRowsParams{UserID: r.userID, SubagentID: r.subagentID})
+		if err != nil {
+			return modelRequest{}, uuid.Nil, err
+		}
+		for _, row := range rows {
+			*through = max(*through, row.Sequence)
+		}
 	}
-	// 在开步骤前确定本轮模型，同一份选择用于步骤、压缩与普通请求。
+	// 在开步骤前确定本轮模型，同一份选择用于步骤与普通请求。
 	settings, err := modelsettings.LoadUser(budget, queries, r.userID)
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
-	model, capacity := settings.MainModel, settings.MainContextLength
+	model := settings.MainModel
 	if r.subagentID != nil && settings.SubagentModel != "" {
-		model, capacity = settings.SubagentModel, settings.SubagentContextLength
+		model = settings.SubagentModel
 	}
 	var stepID uuid.UUID
 	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
@@ -85,158 +90,9 @@ func (r *Runner) beforeRequest(ctx, budget context.Context, through *int64) (mod
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
-	request, err := r.prepareContext(budget, model, capacity)
-	if err != nil {
-		return modelRequest{}, stepID, err
-	}
+	request := r.buildAgentRequest(rows, model)
 	*through = request.InputSequence
 	return request, stepID, nil
-}
-
-// prepareContext 是每次调用模型前的上下文入口：按 Main 或 Subagent 身份选择模型与上限，读入当前世代的消息，
-// 判断要不要压缩，需要时先完成压缩，再按组装规则返回最终请求。
-func (r *Runner) prepareContext(ctx context.Context, model string, capacity int64) (modelRequest, error) {
-	queries := database.New(r.databasePool)
-	settings, err := modelsettings.LoadRuntime(ctx, queries)
-	if err != nil {
-		return modelRequest{}, err
-	}
-	rows, err := queries.ListAgentContextRows(ctx, database.ListAgentContextRowsParams{UserID: r.userID, SubagentID: r.subagentID})
-	if err != nil {
-		return modelRequest{}, err
-	}
-	// 触发只看当前 Agent 上一次同模型成功请求的官方 prompt_tokens；没有上次用量或已换模型时按 0 处理。
-	var before int64
-	usage, err := queries.GetLastContextUsage(ctx, database.GetLastContextUsageParams{UserID: r.userID, SubagentID: r.subagentID, Generation: contextGeneration(rows)})
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return modelRequest{}, err
-	}
-	if err == nil && usage.RequestedModel == model {
-		before = int64(usage.InputTokens)
-	}
-	// 容量保护优先。保留最后一条完整工具链之后的输入，沿用现有容量余量。
-	switch {
-	case capacity > 0 && before > 0 && before >= capacity-max(1024, capacity/20):
-		end := len(rows)
-		for end > 0 {
-			role := parseContextMessage(rows[end-1].Content).Role
-			if role == "assistant" || role == "tool" {
-				break
-			}
-			end--
-		}
-		if end == 0 {
-			return r.buildAgentRequest(rows, model), nil
-		}
-		if err := r.compactContext(ctx, rows[:end], rows[end-1].Sequence, model, compactPrompt, "compact", nil); err != nil {
-			return modelRequest{}, err
-		}
-	case before >= int64(settings.CompactAtTokens):
-		// 当前世代只插入一次；后续请求与压缩重放同一条不可见消息。
-		if slices.ContainsFunc(rows, func(row database.ListAgentContextRowsRow) bool {
-			return parseContextMessage(row.Content).Name == "compact_reminder"
-		}) {
-			return r.buildAgentRequest(rows, model), nil
-		}
-		err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
-			q := database.New(tx)
-			if err := r.lockAndVerifyLease(ctx, q); err != nil {
-				return err
-			}
-			return q.InsertAgentMessage(ctx, database.InsertAgentMessageParams{
-				UserID: r.userID, SubagentID: r.subagentID, Role: "user",
-				Content: runtimeMessage("compact_reminder", "当前上下文已达到压缩提醒线，请尽量在下一个适合的任务节点调用 compact(reason, focus)。"),
-			})
-		})
-		if err != nil {
-			return modelRequest{}, err
-		}
-	default:
-		return r.buildAgentRequest(rows, model), nil
-	}
-	// 重新读取事务期间到达的新消息，保留它们的原文与序号。
-	rows, err = queries.ListAgentContextRows(ctx, database.ListAgentContextRowsParams{UserID: r.userID, SubagentID: r.subagentID})
-	if err != nil {
-		return modelRequest{}, err
-	}
-	return r.buildAgentRequest(rows, model), nil
-}
-
-// compactContext 供容量保护、显式工具调用与最终回答后的热压缩共用；在当前租约保护下复用旧世代前缀生成摘要并原子提交。
-func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentContextRowsRow, through int64, model, prompt, purpose string, receipt *database.InsertAgentMessageParams) error {
-	queries := database.New(r.databasePool)
-	request := r.buildAgentRequest(rows, model)
-	request.Messages = append(request.Messages, runtimeMessage("compaction", compactInstructions+"\n\n"+prompt))
-	var compactStepID uuid.UUID
-	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
-		txQueries := database.New(tx)
-		if err := r.lockAndVerifyLease(ctx, txQueries); err != nil {
-			return err
-		}
-		var err error
-		compactStepID, err = txQueries.StartCompactStep(ctx, database.StartCompactStepParams{
-			UserID:     r.userID,
-			SubagentID: r.subagentID,
-			Model:      model,
-			Purpose:    purpose,
-		})
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	committed := false
-	defer func() {
-		if committed {
-			return
-		}
-		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		failure := "compaction did not commit; original context preserved"
-		_ = queries.FinishStep(cleanup, database.FinishStepParams{ID: compactStepID, Error: &failure})
-	}()
-	result, _, err := r.sendModelRequest(ctx, request, "compact")
-	if err != nil {
-		return fmt.Errorf("compact context: %w", err)
-	}
-	message := result.Choices[0].Message
-	summary := AssistantTextToUser(message)
-	if summary == "" || len(parseContextMessage(message).ToolCalls) > 0 {
-		return errors.New("compact response must contain summary text without tool calls")
-	}
-	summaryJSON, _ := json.Marshal(map[string]any{"role": "user", "name": "context_summary", "content": contextSummaryPrompt + summary})
-	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
-		q := database.New(tx)
-		if err := r.lockAndVerifyLease(ctx, q); err != nil {
-			return err
-		}
-		if err := q.InsertContextSummary(ctx, database.InsertContextSummaryParams{
-			UserID:                 r.userID,
-			SubagentID:             r.subagentID,
-			Content:                summaryJSON,
-			StepID:                 &compactStepID,
-			SummaryThroughSequence: &through,
-		}); err != nil {
-			return err
-		}
-		if receipt != nil {
-			if err := q.InsertAgentMessage(ctx, *receipt); err != nil {
-				return err
-			}
-		}
-		return q.FinishStep(ctx, database.FinishStepParams{
-			ID:                compactStepID,
-			InputTokens:       result.Usage.PromptTokens,
-			CachedInputTokens: result.Usage.CachedTokens,
-			OutputTokens:      result.Usage.CompletionTokens,
-			Cost:              result.Usage.Cost,
-		})
-	})
-	if err != nil {
-		return err
-	}
-	committed = true
-	return nil
 }
 
 // silentToolRoundsBeforeReminder 是从最近一条用户消息或 Main 的可见正文算起，连续多少轮只调工具后插入一次进度提醒。

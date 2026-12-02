@@ -1,4 +1,4 @@
-// 本文件是管理看板的全局运行设置，通过 Effect Atom 读写主动压缩提醒线与热压缩触发线。
+// 本文件是管理看板的全局运行设置，通过 Effect Atom 读写热压缩触发线。
 
 import { useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -56,34 +56,12 @@ export function RuntimeSettingsPage() {
     }
   }
 
-  const changed =
-    settings.compact_at_tokens !== draft.compact_at_tokens ||
-    settings.hot_compact_at_tokens !== draft.hot_compact_at_tokens;
+  const changed = settings.hot_compact_at_tokens !== draft.hot_compact_at_tokens;
 
   return (
     <form onSubmit={save} className="panel model-role-card">
       <h3>全局运行参数</h3>
       <div className="model-role-grid">
-        <label className="model-picker">
-          主动 compact 提醒线（Token）
-          <input
-            type="number"
-            min={1000}
-            max={2000000}
-            required
-            disabled={saving}
-            value={draft.compact_at_tokens || ''}
-            onChange={(event) =>
-              setEdited({
-                version: settings.version,
-                draft: {
-                  ...draft,
-                  compact_at_tokens: Number(event.target.value),
-                },
-              })
-            }
-          />
-        </label>
         <label className="model-picker">
           热压缩触发线（Token）
           <input

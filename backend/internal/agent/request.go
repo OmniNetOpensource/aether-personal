@@ -23,7 +23,7 @@ type chatResponse = llm.Response
 // modelRequest 见 chatResponse 的说明。
 type modelRequest = llm.Request
 
-// sendRequest 是请求阶段的入口：发请求前先校验租约与是否有更新的 Main 输入，随后固定输入边界并插入占位；
+// sendRequest 是请求阶段的入口：发请求前先校验租约与是否有更新的 Main 输入，再插入占位；
 // 请求一旦发出不再因新输入中途取消，期间到达的新消息排在占位之后留给下一轮处理。
 func (r *Runner) sendRequest(ctx, budget context.Context, stepID uuid.UUID, request modelRequest) (uuid.UUID, chatResponse, bool, error) {
 	var replyID uuid.UUID
@@ -40,10 +40,6 @@ func (r *Runner) sendRequest(ctx, budget context.Context, stepID uuid.UUID, requ
 			if newer {
 				return errNewInput
 			}
-		}
-		// 固定生成这条回复时模型看过的消息边界，崩溃后也能重建 compact 的输入。
-		if err := q.SetStepInputSequence(ctx, database.SetStepInputSequenceParams{ID: stepID, InputSequence: request.InputSequence}); err != nil {
-			return err
 		}
 		var err error
 		replyID, err = q.ReserveMainReply(ctx, database.ReserveMainReplyParams{

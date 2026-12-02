@@ -94,8 +94,9 @@ SELECT m.id, m.sequence, m.content, m.is_summary, m.sender, m.step_id, m.created
 WHERE m.user_id = sqlc.arg(user_id)
  AND m.subagent_id IS NOT DISTINCT FROM sqlc.narg(subagent_id)::uuid
  AND NOT m.generating
- -- 旧原型的自动根快照留作历史审计，不再进入普通请求或 compact；主动读取记忆产生的工具回执仍正常保留。
+ -- 旧原型的自动根快照与已移除的主动压缩提醒留作历史审计，不再进入普通请求或热压缩；主动读取记忆产生的工具回执仍正常保留。
  AND m.content ->> 'name' IS DISTINCT FROM 'memory_context'
+ AND m.content ->> 'name' IS DISTINCT FROM 'compact_reminder'
  AND (
   m.id = (SELECT id FROM summary)
   OR (NOT m.is_summary AND m.sequence > coalesce((SELECT summary_through_sequence FROM summary), 0))
@@ -137,30 +138,13 @@ LIMIT 50;
 -- name: GetLatestChatChange :one
 SELECT coalesce(max(coalesce(chat_updated_sequence, sequence)), 0)::bigint FROM messages WHERE user_id = $1 AND visible;
 
--- name: SetStepInputSequence :exec
-UPDATE steps SET input_sequence = $2 WHERE id = $1;
-
--- name: GetCompactToolInput :one
--- 原始批次大小在中断补跑时仍有效，即使同批其他工具已经写了回执。
-SELECT s.model, s.input_sequence, jsonb_array_length(m.content->'tool_calls')::integer AS call_count
-FROM steps s JOIN messages m ON m.step_id = s.id AND m.role = 'assistant'
-WHERE s.id = $1;
-
 -- name: StartCompactStep :one
-INSERT INTO steps (user_id, subagent_id, model, started_at, purpose)
-VALUES ($1, $2, $3, now(), $4) RETURNING id;
+INSERT INTO steps (user_id, model, started_at, purpose)
+VALUES ($1, $2, now(), 'hot_compact') RETURNING id;
 
 -- name: GetStepModel :one
 SELECT model FROM steps WHERE id = $1;
 
 -- name: InsertContextSummary :exec
-INSERT INTO messages (user_id, subagent_id, role, content, step_id, is_summary, summary_through_sequence)
-VALUES ($1, $2, 'user', $3, $4, true, $5);
-
--- name: GetLastContextUsage :one
-SELECT model AS requested_model, coalesce(input_tokens, 0)::integer AS input_tokens
-FROM steps WHERE user_id = sqlc.arg(user_id)
- AND subagent_id IS NOT DISTINCT FROM sqlc.narg(subagent_id)::uuid
- AND input_sequence >= sqlc.arg(generation)::bigint
- AND purpose = 'agent' AND finished_at IS NOT NULL AND error IS NULL AND input_tokens IS NOT NULL
-ORDER BY started_at DESC, id DESC LIMIT 1;
+INSERT INTO messages (user_id, role, content, step_id, is_summary, summary_through_sequence)
+VALUES ($1, 'user', $2, $3, true, $4);

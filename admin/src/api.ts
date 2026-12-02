@@ -197,9 +197,8 @@ export const QuotasPayloadSchema = Schema.Struct({
   items: Schema.Array(QuotaItemSchema),
 });
 
-// RuntimeSettingsSchema 是管理看板编辑的全局阈值；版本用于发现其他页面的保存。
+// RuntimeSettingsSchema 是管理看板编辑的全局热压缩阈值；版本用于发现其他页面的保存。
 export const RuntimeSettingsSchema = Schema.Struct({
-  compact_at_tokens: Schema.Number,
   hot_compact_at_tokens: Schema.Number,
   version: Schema.Number,
 });

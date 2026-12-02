@@ -49,7 +49,7 @@ import { Empty } from './ui.js';
 
 const tabs: Record<AdminTab, [string, string]> = {
   timeline: ['运行过程', '按时间查看 Main 与后台 Subagent 收到的输入、推理与工具调用。'],
-  settings: ['配置', '管理主动压缩提醒线、热压缩触发线、模型供应商和服务凭证。'],
+  settings: ['配置', '管理热压缩触发线、模型供应商和服务凭证。'],
 };
 const tabGlyphs: Record<AdminTab, string> = { timeline: '⋮', settings: '⚙' };
 

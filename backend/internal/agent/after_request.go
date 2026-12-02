@@ -169,9 +169,78 @@ func (r *Runner) maybeHotCompact(ctx, drainCtx context.Context, stepID, replyID 
 		return
 	}
 	rows = rows[:replyIndex+1]
-	if err := r.compactContext(compactCtx, rows, rows[replyIndex].Sequence, model, compactPrompt, "hot_compact", nil); err != nil && ctx.Err() == nil && !errors.Is(err, errLostLease) {
+	if err := r.compactContext(compactCtx, rows, rows[replyIndex].Sequence, model); err != nil && ctx.Err() == nil && !errors.Is(err, errLostLease) {
 		slog.Error("hot compaction failed", "user_id", r.userID, "reply_id", replyID, "error", err)
 	}
+}
+
+// compactContext 在当前 Main 租约保护下复用旧世代前缀生成热压缩摘要，并与步骤用量原子提交。
+func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentContextRowsRow, through int64, model string) error {
+	queries := database.New(r.databasePool)
+	request := r.buildAgentRequest(rows, model)
+	request.Messages = append(request.Messages, runtimeMessage("compaction", compactInstructions+"\n\n"+compactPrompt))
+	var compactStepID uuid.UUID
+	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
+		txQueries := database.New(tx)
+		if err := r.lockAndVerifyLease(ctx, txQueries); err != nil {
+			return err
+		}
+		var err error
+		compactStepID, err = txQueries.StartCompactStep(ctx, database.StartCompactStepParams{
+			UserID: r.userID,
+			Model:  model,
+		})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if committed {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		failure := "compaction did not commit; original context preserved"
+		_ = queries.FinishStep(cleanup, database.FinishStepParams{ID: compactStepID, Error: &failure})
+	}()
+	result, _, err := r.sendModelRequest(ctx, request, "compact")
+	if err != nil {
+		return fmt.Errorf("compact context: %w", err)
+	}
+	message := result.Choices[0].Message
+	summary := AssistantTextToUser(message)
+	if summary == "" || len(parseContextMessage(message).ToolCalls) > 0 {
+		return errors.New("compact response must contain summary text without tool calls")
+	}
+	summaryJSON, _ := json.Marshal(map[string]any{"role": "user", "name": "context_summary", "content": contextSummaryPrompt + summary})
+	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
+		q := database.New(tx)
+		if err := r.lockAndVerifyLease(ctx, q); err != nil {
+			return err
+		}
+		if err := q.InsertContextSummary(ctx, database.InsertContextSummaryParams{
+			UserID:                 r.userID,
+			Content:                summaryJSON,
+			StepID:                 &compactStepID,
+			SummaryThroughSequence: &through,
+		}); err != nil {
+			return err
+		}
+		return q.FinishStep(ctx, database.FinishStepParams{
+			ID:                compactStepID,
+			InputTokens:       result.Usage.PromptTokens,
+			CachedInputTokens: result.Usage.CachedTokens,
+			OutputTokens:      result.Usage.CompletionTokens,
+			Cost:              result.Usage.Cost,
+		})
+	})
+	if err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }
 
 // executeToolCalls 并行执行独立工具，Main 的电脑操作则在一个协程里按模型原始顺序执行。
@@ -179,10 +248,6 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 	toolErrors := make([]error, len(calls))
 	execute := func(index int) {
 		call := calls[index]
-		if call.Function.Name == "compact" {
-			toolErrors[index] = r.executeCompact(ctx, stepID, call)
-			return
-		}
 		if tool, ok := r.lookupTool(call.Function.Name); ok && tool.OutsideTransaction {
 			result, err := tool.Execute(ctx, r.toolDeps, nil, r.userID, call.Function.Arguments)
 			if err != nil {
@@ -229,39 +294,6 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 		}
 	}
 	return nil
-}
-
-// executeCompact 重建发起步骤看见的上下文，正常执行和崩溃后的工具补跑使用同一边界。
-func (r *Runner) executeCompact(ctx context.Context, stepID uuid.UUID, call toolCall) error {
-	q := database.New(r.databasePool)
-	input, err := q.GetCompactToolInput(ctx, stepID)
-	if err != nil {
-		return err
-	}
-	if input.CallCount != 1 {
-		return r.saveToolResult(ctx, stepID, call, "Error: call compact alone in a separate turn.")
-	}
-	var args struct {
-		Reason string `json:"reason"`
-		Focus  string `json:"focus"`
-	}
-	if json.Unmarshal([]byte(call.Function.Arguments), &args) != nil || strings.TrimSpace(args.Reason) == "" || strings.TrimSpace(args.Focus) == "" {
-		return r.saveToolResult(ctx, stepID, call, "Error: compact requires a non-empty reason and focus.")
-	}
-	// 切在原请求边界，避免把本次工具调用或随后到达的用户消息纳入摘要。
-	rows, err := q.ListAgentContextRows(ctx, database.ListAgentContextRowsParams{UserID: r.userID, SubagentID: r.subagentID})
-	if err != nil {
-		return err
-	}
-	rows = slices.DeleteFunc(rows, func(row database.ListAgentContextRowsRow) bool { return row.Sequence > input.InputSequence })
-	content, _, _, err := r.toolResultContent(call, "Context compacted. Continue from the summary.")
-	if err != nil {
-		return err
-	}
-	prompt := compactPrompt + "\n\nReason: " + args.Reason + "\nFocus: " + args.Focus
-	return r.compactContext(ctx, rows, input.InputSequence, input.Model, prompt, "compact", &database.InsertAgentMessageParams{
-		UserID: r.userID, SubagentID: r.subagentID, Role: "tool", Content: content, StepID: &stepID,
-	})
 }
 
 // toolResultContent 把一个工具调用的结果写成原生 tool 消息，靠 tool_call_id 与调用对应。

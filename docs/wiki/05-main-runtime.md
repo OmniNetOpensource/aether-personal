@@ -22,7 +22,9 @@ Main 和 Subagent 可单独调用 `compact(reason, focus)`。到达管理看板�
 
 收到非空摘要正文且没有工具调用时，后端在同一事务内保存摘要、工具回执和压缩步骤结果。下一轮从新摘要接续。进程重启时，缺回执的调用按原步骤恢复。一次回复同时调用 compact 和其他工具时，compact 返回单独调用的提示，同批其他工具照常执行。
 
-2026-11-26 更新：Main 最终回答成功落库并推送聊天后，若该轮输入 token 已达独立的热压缩触发线（默认 60,000 tokens）且进程未进入停机排空，**不再脱离租约做后台倒计时**，而是直接在请求后阶段（`after_request.go`）继续持有当前 Main 租约立即发起热压缩（迁移 `00070_drop_hot_compact_delay_seconds.sql` 移除等待秒数配置与 `hot_compaction.go`，同步移除仅用于取消等待期热压缩的 `agent:input` 广播）。理由是线上实测 Gemini 4 Neon 隐式缓存在短缓存世代约 75–120 秒即淘汰、75 秒等待叠加生成耗时仍频繁踩空，且无租约后台热压缩在快聊时容易与新 Runner 抢跑导致摘要作废并被 `FailUnfinishedSteps` 误标中断；改为在当前租约内立刻执行后，前缀缓存几乎 100% 命中、新追问在压缩落盘后由同一 Runner 无缝从新摘要接续、零作废。摘要边界固定在刚交付的这条回答，压缩期间到达的新用户消息留在摘要之后；步骤标记为 `hot_compact`，失败只记日志不影响已交付的回复；WebSocket 推送的 `MainThinking` 同步核对 `status.Thinking && HasActiveLease`，确保静默热压缩期间回复一出现思考气泡即熄灭，仅在压缩中途收到新追问时重新亮起。此前 2026-11-19 / 2026-11-25 采用的 159s / 75s 无租约后台倒计时方案就此取代。
+2026-12-02 更新：用户要求彻底删除进行中的 compact，**只保留 Main 最终回答后的热压缩（`hot_compact`）**。移除了 Main 与 Subagent 的 `compact(reason, focus)` 工具、请求前阶段的主动 compact 提醒线（`compact_reminder`）和 95% 容量保护自动压缩，以及对应的 `prepareContext`、`executeCompact`、`GetLastContextUsage`、`GetCompactToolInput`、`SetStepInputSequence` 查询；迁移 `00076_drop_in_flight_compact_columns.sql` 删除 `model_settings.compact_at_tokens` 与 `steps.input_sequence`，管理看板「全局运行参数」只保留热压缩触发线（默认 60,000 tokens）。`ListAgentContextRows` 明确排除历史上已落库的 `compact_reminder` 消息（`IS DISTINCT FROM`），`steps.purpose` 约束与看板统计仍保留历史 `compact` 步骤兼容。理由是执行中途不主动打断长任务流，常规上下文收敛全部交给回复后的热压缩复用热缓存完成，同时每轮普通请求减少 3 次读库与 1 次写库，请求前阶段回归纯组装职责。
+
+以下为 2026-11-26 确定的回复后热压缩机制（现为唯一压缩路径）：Main 最终回答成功落库并推送聊天后，若该轮输入 token 已达热压缩触发线（默认 60,000 tokens）且进程未进入停机排空，**不再脱离租约做后台倒计时**，而是直接在请求后阶段（`after_request.go`）继续持有当前 Main 租约立即发起热压缩（迁移 `00070_drop_hot_compact_delay_seconds.sql` 移除等待秒数配置与 `hot_compaction.go`，同步移除仅用于取消等待期热压缩的 `agent:input` 广播）。理由是线上实测 Gemini 4 Neon 隐式缓存在短缓存世代约 75–120 秒即淘汰、75 秒等待叠加生成耗时仍频繁踩空，且无租约后台热压缩在快聊时容易与新 Runner 抢跑导致摘要作废并被 `FailUnfinishedSteps` 误标中断；改为在当前租约内立刻执行后，前缀缓存几乎 100% 命中、新追问在压缩落盘后由同一 Runner 无缝从新摘要接续、零作废。摘要边界固定在刚交付的这条回答，压缩期间到达的新用户消息留在摘要之后；步骤标记为 `hot_compact`，失败只记日志不影响已交付的回复；WebSocket 推送的 `MainThinking` 同步核对 `status.Thinking && HasActiveLease`，确保静默热压缩期间回复一出现思考气泡即熄灭，仅在压缩中途收到新追问时重新亮起。此前 2026-11-19 / 2026-11-25 采用的 159s / 75s 无租约后台倒计时与进行中主动 compact / 容量保护方案就此取代。
 
 ## Main 的执行能力
 
@@ -259,7 +261,7 @@ Main 不做正文内容的交付检查。正文在助手消息落库时成为用
 
 未保存个人选择的账号默认使用 `openrouter/free`。OpenRouter 会根据请求需要的工具调用或图片输入能力选择免费模型。2026-11-13，用户明确免费仅是默认值。2026-11-27 起移除 `ikun` 专属配置，App 并行拉取内置 OpenRouter、管理看板已连接的 ChatGPT 订阅渠道（2026-11-28 新增，未连接时静默跳过，模型以 `chatgpt:<slug>` 编码并展示为 `模型名 · ChatGPT`）与「自定义模型供应商」列表中所有已配置端点的模型目录（统一经 `backend/internal/llm/` 拉取与调用）。OpenRouter 的目录和请求共用环境变量 `OPENROUTER_API_KEY`，ChatGPT 订阅使用看板 OAuth 连接的加密令牌（`chatgpt_oauth` 表，到期前跨实例串行刷新），自定义模型供应商使用部署者在看板加密保存的配置（`model_providers` 表），详见 [08 通用模型协议包与自定义供应商](08-admin-observability.md#通用模型协议包与自定义供应商2026-11-27)。[OpenRouter 免费模型路由](https://openrouter.ai/docs/guides/routing/routers/free-router)
 
-请求前阶段按账号读一次模型设置，用同一份选择创建执行步骤、准备压缩和组装请求。保存后下一次准备模型请求时生效。已开始的请求继续使用当时选定的模型。升级后，已有账号也从免费路由开始。管理看板保存主动压缩提醒线和热压缩触发线。见[运行参数与服务凭证](08-admin-observability.md#全局运行参数)。
+请求前阶段按账号读一次模型设置，用同一份选择创建执行步骤并组装请求。保存后下一次准备模型请求时生效。已开始的请求继续使用当时选定的模型。升级后，已有账号也从免费路由开始。管理看板保存热压缩触发线。见[运行参数与服务凭证](08-admin-observability.md#全局运行参数)。
 
 App 通过现有聊天会话访问 `GET /model-settings` 和 `PUT /model-settings`。后端从会话取得账号 ID，保存具体型号前验证所选渠道的实时目录。一个渠道失败时仍可选择其他可用渠道或免费路由。版本冲突返回 409，重新加载可取回另一台设备保存的设置。
 

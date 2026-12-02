@@ -123,7 +123,6 @@ type ModelSetting struct {
 	UpdatedAt              time.Time
 	UpdatedBy              string
 	MainModelMaxTokens     *int32
-	CompactAtTokens        int32
 	MainContextLength      *int64
 	SubagentModel          *string
 	SubagentModelMaxTokens *int32
@@ -217,7 +216,6 @@ type Step struct {
 	FinishedAt        *time.Time
 	Purpose           string
 	SubagentID        *uuid.UUID
-	InputSequence     int64
 	CachedInputTokens *int32
 }
 

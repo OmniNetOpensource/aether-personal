@@ -43,7 +43,7 @@ erDiagram
 | `oauth_authorization_codes` | 5 分钟有效、单次消费的 PKCE 授权码哈希（`00067`） | `已实现` |
 | `oauth_tokens` | 外部 MCP 客户端访问 `/mcp/memory` 的访问/刷新令牌哈希与最近使用时间（`00067`） | `已实现` |
 | `user_model_settings` | 每个账号的 Main、Subagent 和压缩模型、已知输入容量与保存版本（`00057`） | `已实现` |
-| `model_settings` | 全局主动压缩提醒线与热压缩触发线。旧版全局模型列保留供回滚 | `已实现` |
+| `model_settings` | 全局热压缩触发线（`00076` 移除 `compact_at_tokens`）。旧版全局模型列保留供回滚 | `已实现` |
 | `model_providers` | 管理看板配置的自定义模型供应商名称、协议（`openai` / `openai_responses` / `gemini` / `claude`）、Base URL 与加密 API Key（`00071`、`00072`） | `已实现` |
 | `chatgpt_oauth` | 单行部署级 Sign in with ChatGPT 凭据：持久化 `host_id`、动态签发 `client_id`、账号展示信息与 AES-GCM 加密的访问/刷新令牌（`00072`） | `已实现` |
 | `chatgpt_oauth_flows` | 15 分钟有效、单次原子消费的 ChatGPT OAuth 临时授权流（`state` 哈希、加密 PKCE `code_verifier`、`nonce`），供多容器跨实例完成回环回调（`00072`） | `已实现` |
@@ -128,7 +128,7 @@ erDiagram
 
 `memory_files` 保存当前根文档和主题正文；它们只有被 `memory` 工具读取时才通过工具回执进入 `messages`。读取或编辑结果与普通工具历史一起续接，不另建根快照、快照表或世代关联字段。
 
-旧原型可能留下 `name = memory_context` 的自动根快照。它们仅保留供历史审计，`ListAgentContextRows` 明确排除这些行，普通请求与 compact 都不再加载它们；主动读取记忆的工具回执不受此过滤影响。`00038` 是旧原型的输入通知排除迁移，不再代表会生成根快照。
+旧原型可能留下 `name = memory_context` 的自动根快照，已移除的主动压缩机制也可能留下 `name = compact_reminder` 的提醒行。它们仅保留供历史审计，`ListAgentContextRows` 明确排除这些行，普通请求与热压缩都不再加载它们；主动读取记忆的工具回执不受此过滤影响。`00038` 是旧原型的输入通知排除迁移，不再代表会生成根快照。
 
 ### `steps`
 
