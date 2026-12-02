@@ -24,7 +24,7 @@
 make edge-dry-run
 ```
 
-`frontend/build/web` 是 Vite+ + TanStack Router 纯静态构建生成的资源目录，包含入口 `index.html` 与带内容哈希的 JS/CSS/字体资源（不再生成 `frontend/build/server`）。页面固定使用当前域名访问 API，不再提供跨域 API 构建参数。Worker 只代理指定的用户 API、`/healthz`、聊天 `/ws`，不代理开发登录与管理 API。静态资源由 ASSETS 提供，缺失文件返回 404，不将脚本请求回退成 HTML。
+`frontend/build/web` 是 Vite+ + TanStack Router 纯静态构建生成的资源目录，包含入口 `index.html` 与带内容哈希的 JS/CSS/字体资源（不再生成 `frontend/build/server`）。页面固定使用当前域名访问 API，不再提供跨域 API 构建参数。2026-12-02 起，所有业务 API（认证、消息、共享文件、实时推送 `/api/ws`、沙箱桌面、预签名上传、模型设置、记忆查看与 OAuth 前端交互接口）统一收口至 `/api/*` 前缀下，Worker 按前缀整段转发 `/api/*` 至 Go 源站并由 Go `ServeMux` 做精确路径与 HTTP Method 校验（消除此前手写 20+ 条路由白名单导致新增接口易漏配的问题）；根路径仅保留必须固定的 `/healthz`、外部 OAuth 2.1 / MCP 协议端点（`/.well-known/*`、`/mcp/memory`、`/oauth/{register,token,revoke}`）与 SPA 页面外壳（`/memories`、`/oauth/authorize`、`/s/*`），`/admin/*` 在边缘与 Caddy 双层拒绝。静态资源由 ASSETS 提供，缺失文件返回 404，不将脚本请求回退成 HTML。
 
 `infra/cloudflare/pnpm-lock.yaml` 与 `infra/cloudflare/pnpm-workspace.yaml` 固定部署工具依赖与构建白名单。`infra/cloudflare/wrangler.jsonc` 配置域名和源站地址。其他人自行部署时修改这些公开配置，不能使用维护者的域名。
 
@@ -134,7 +134,7 @@ make edge-deploy
    - **不停服在线热备**：利用 PostgreSQL MVCC 一致性快照在线执行 `pg_dump -Fc` 导出至 `/opt/aether-personal/backups/pre-<12位SHA>-<UTC时间>.dump`，并用 `pg_restore --list` 校验归档可读。
    - **数据库迁移与双后端滚动切换**：执行一次性容器 `compose run --rm --pull never migrate`（`goose up`），随后依次执行 `up -d --wait --pull never redis api-1`、`up -d --wait --pull never api-2`、`up -d --wait --pull never --remove-orphans api-1 api-2 admin gateway`，最后对 `gateway` 执行 `caddy reload` 使固定路径挂载的 `Caddyfile` 热生效。滚动期间新旧容器短暂并存，数据库迁移需保持向后兼容（如删列分两步提交）；一旦开始迁移失败，保留现场与备份，不自动执行 `goose down`。
    - **状态验收与自动清理**：核对 `redis`、`api-1`、`api-2`、`admin` 全部 `healthy`、三个业务容器的 `org.opencontainers.image.revision` 等于本次提交 SHA，且数据库 `goose_db_version` 等于运行镜像内最新迁移文件编号。全部通过后自动保留 `/opt/aether-personal/backups/pre-*.dump` 最新的 **3 份**（删除更早的旧备份），并执行 `docker image prune -af` 清理未被容器引用的旧镜像。
-5. **Cloudflare 边缘原子切换与公网核验**：后端健康后运行 `wrangler deploy --no-autoconfig` 原子发布新前端静态资源与 Worker，校验最新部署 100% 流量指向本次 Version ID，并逐一核验公网 `/`（含与本次构建 `index.html` 的 SHA-256 一致性）、`/manifest.webmanifest`（含 SHA-256 一致性）、`/sw.js`（404）、`/healthz`（200）、`/admin`（404）。最后由 `if: always()` 清理 runner 临时 SSH 凭证。
+5. **Cloudflare 边缘原子切换与公网核验**：后端健康后运行 `wrangler deploy --no-autoconfig` 原子发布新前端静态资源与 Worker，校验最新部署 100% 流量指向本次 Version ID，并逐一核验公网 `/`（含与本次构建 `index.html` 的 SHA-256 一致性）、`/manifest.webmanifest`（含 SHA-256 一致性）、`/sw.js`（404）、`/healthz`（200）、`/admin`（404）。注意该顺序决定了**先滚动更新 Go 后端，随后约 10–30 秒再切流 Cloudflare Worker 与前端静态资源**：若某次改动调整了已有 API 路径且采用一步切换，该窗口期及发版前已打开页面的旧版前端在刷新前请求旧路径会短暂返回 404，刷新页面即可恢复；未来面向外部公众要求零感知切换破坏性路径变更时，需分两步先在后端兼容旧路径、待边缘切流后再清理。最后由 `if: always()` 清理 runner 临时 SSH 凭证。
 
 紧急回退应用时，若数据库仍兼容旧代码，可在生产主机修改 `/opt/aether-personal/prod/.env` 中的 `RELEASE_TAG` 为旧提交 SHA 并执行 `docker compose --project-name aether-personal-prod --env-file /opt/aether-personal/prod/.env -f /opt/aether-personal/prod/compose.yaml up -d --wait api-1 api-2 admin`。不要自动对有生产数据的库执行 `goose down`。Cloudflare 的静态资源和 Worker 一起版本化，可通过 Cloudflare 部署回退功能恢复旧 Web 版本。
 

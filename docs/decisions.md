@@ -62,6 +62,7 @@
 | 代码托管 | GitHub `OmniNetOpensource/aether-personal`，公开，Apache-2.0，提交使用 noreply 邮箱 | [01](wiki/01-overview.md#代码托管) |
 | 开发分支 | 2026-10-27 用户要求默认直接在最新 `main` 开发，不自行创建独立开发分支；公开仓库推送仍需授权 | [01](wiki/01-overview.md#代码托管) |
 | 部署方式 | 通用 Docker Compose；维护者实例使用 Cloudflare Workers Static Assets 托管 Web，阿里云新加坡单机运行两个对等无状态 Go 后端容器（`api-1`、`api-2`）、纯内存 Redis 8 与 PostgreSQL 18，由 Caddy 轮询及健康检查，零新增云服务账单 | [09](wiki/09-deployment.md) |
+| 业务 API 路由前缀 | 2026-12-02 确认将全部前端业务 API 与 WebSocket 统一收口至 `/api/*`（`/api/auth/*`、`/api/messages/*`、`/api/ws`、`/api/shares/*`、`/api/uploads/presign`、`/api/sandbox/desktop*`、`/api/model-settings`、`/api/memory-files*`、`/api/oauth/{authorize/*,connections*}`），Cloudflare Worker 与本地 Vite 代理按 `/api/*` 整段转发、不再手写逐条业务白名单；根路径仅保留 `/healthz`、外部 OAuth 2.1 / MCP 协议端点、`/admin/*`（隔离）与 SPA 外壳，并由 Go 单测守住契约一致性 | [09](wiki/09-deployment.md#本地准备) |
 | Push 自动发布 | 2026-11-30 确认彻底瘦身发布链路：统一只走 GitHub Actions（`main` push 或手动触发），移除本机 `make publish` / `scripts/publish.py`，改由 `docker/build-push-action` 推送镜像至 `ghcr.io`（`type=gha` 自动层缓存），主机侧 `scripts/deploy-host.sh` 收敛为固定目录 `/opt/aether-personal/prod/`，增量 `docker compose pull` 后执行 MVCC 在线热备、`goose up`、双后端（`api-1` → `api-2`）零停机滚动切换、`caddy reload` 及 Cloudflare 原子切流与公网核验（取代 2026-11-03 的本机直发与 `docker save`/`scp` 搬运方案） | [09](wiki/09-deployment.md#push-后自动发布ghcr--固定目录滚动更新) |
 | 发布备份与镜像清理 | 2026-11-30 确认由主机脚本在发布验收全部通过后自动保留最近 3 份 `pre-*.dump` 快照并执行 `docker image prune -af` 清理无用旧镜像，替代此前依赖本机下载异机副本触发的手工轮换，防止长期纯 CI 发布写满磁盘；发布前仍保留磁盘余量检查 | [09](wiki/09-deployment.md#push-后自动发布ghcr--固定目录滚动更新) |
 | 维护者 Web 域名 | 2026-10-26 确认 `aether.forkicks.fun`，公众开放注册 | [09](wiki/09-deployment.md) |
@@ -92,8 +93,8 @@
 
 | 事项 | 选择 | 详见 |
 | --- | --- | --- |
-| 本地开发登录 | 2026-10-28 确认 dev 默认自动使用固定 mock 用户 `dev@example.com`；2026-11-27 随认证迁回 HTTP，前端通过 `GET /auth/config` 检测 `dev_login` 后自动调用 `POST /auth/dev-login`，无需点击登录、输入邮箱或验证码；prod 拒绝 | [03](wiki/03-auth.md#本地开发登录) |
-| 登录方式 | 邮箱验证码，新邮箱验证成功后自动创建用户；2026-11-27 起认证全部走标准 HTTP（`/auth/config`、`/auth/request-code`、`/auth/verify-code`、`/auth/dev-login`、`/auth/session`、`/auth/logout`），未登录时不建立 WebSocket | [03](wiki/03-auth.md) |
+| 本地开发登录 | 2026-10-28 确认 dev 默认自动使用固定 mock 用户 `dev@example.com`；2026-11-27 随认证迁回 HTTP，前端通过 `GET /api/auth/config` 检测 `dev_login` 后自动调用 `POST /api/auth/dev-login`，无需点击登录、输入邮箱或验证码；prod 拒绝 | [03](wiki/03-auth.md#本地开发登录) |
+| 登录方式 | 邮箱验证码，新邮箱验证成功后自动创建用户；2026-11-27 起认证全部走标准 HTTP（`/api/auth/config`、`/api/auth/request-code`、`/api/auth/verify-code`、`/api/auth/dev-login`、`/api/auth/session`、`/api/auth/logout`），未登录时不建立 WebSocket | [03](wiki/03-auth.md) |
 | 首版注册范围 | 2026-10-26 确认向公众开放注册，不要求邀请码或人工审核；2026-10-30 已部署生产登录防护，并通过真实 Turnstile、收信与验证码登录验收 | [03](wiki/03-auth.md#生产注册范围)、[09](wiki/09-deployment.md) |
 | 首版使用额度 | 2026-10-30 确认先无限额度开放，不设置每日输入次数、每用户模型费用额度或全站模型费用上限；保留验证码防刷和已有运行时约束 | [03](wiki/03-auth.md#生产注册范围) |
 | 验证码防刷实现 | PostgreSQL 共享 IP、邮箱与全站固定窗口；生产发信前校验 Turnstile 的 hostname 和 action，配置或验证失败不发码；不限制已登录聊天额度 | [03](wiki/03-auth.md#生产验证码防刷) |
@@ -110,7 +111,7 @@
 | 事项 | 选择 | 详见 |
 | --- | --- | --- |
 | 整体结构 | 2026-11-11 改为对齐 LangSmith Data Plane 的对等无状态多容器架构：PostgreSQL 保存 100% 持久业务事实与单调递增栅栏代数 `users.main_lease_epoch`（`00052`），纯内存无持久化 Redis 8 负责跨实例唤醒队列、用户临时租约、思考打断广播与聊天推送广播；消除 PostgreSQL 池外 `LISTEN` 长连接（取代 2026-11-09 的单进程方案；2026-12-01 移除 Redis 图片旁路缓存） | [05](wiki/05-main-runtime.md#对等多实例调度与停机交接2026-11-11) |
-| 实时通道 | 2026-11-27 改为「HTTP 负责全部请求-响应（认证、首屏与翻页 `GET /messages`、发送 `POST /messages`、搜索与上下文、分享），WebSocket（`coder/websocket`）仅作为已登录用户的单向实时推送通道」：建连首帧 `hello` 传令牌与游标，后端以 `CloseRead` 保持控制帧并只下推 `ready` 与 `messages` 两类事件（取代 2026-10-28 的全量 WebSocket RPC 方案），消除手搓 `request_id` RPC 层、单连接队头阻塞及未登录长连接占用 | [04](wiki/04-messaging.md#websocket) |
+| 实时通道 | 2026-11-27 改为「HTTP 负责全部请求-响应（认证、首屏与翻页 `GET /api/messages`、发送 `POST /api/messages`、搜索与上下文、分享），WebSocket（`coder/websocket`，`/api/ws`）仅作为已登录用户的单向实时推送通道」：建连首帧 `hello` 传令牌与游标，后端以 `CloseRead` 保持控制帧并只下推 `ready` 与 `messages` 两类事件（取代 2026-10-28 的全量 WebSocket RPC 方案），消除手搓 `request_id` RPC 层、单连接队头阻塞及未登录长连接占用 | [04](wiki/04-messaging.md#websocket) |
 | 后台连接 | 2026-11-03：页面隐藏时保留 WebSocket 与自动重连，网络恢复时允许后台重连，返回前台时确保连接存在；离线或离开页面仍关闭。理由是普通页面切换不应中断消息接收或使发送中的请求失败；系统冻结或回收网页后靠重连与游标补齐恢复 | [04](wiki/04-messaging.md#websocket) |
 | 服务器事件中转 | 2026-10-28 确认先定义后端事件类型、再由一个文件专门中转；2026-11-27 随协议精简为纯推送通道，后端事件只保留 `ready` 与 `messages` 定义在 `events.go` 并经 `eventRelay` 写出，前端对应定义在 `frontend/src/lib/serverEvents.ts` 并经 `frontend/src/lib/ServerEventRelay.ts` 中转 | [04](wiki/04-messaging.md#websocket) |
 | Main 思考提示 | 聊天底部三点小气泡与任务胶囊呼吸绿点，只要 Main 或任意后台 Subagent 仍在运行即保持显示，全部结束、失败或断线后收起 | [04](wiki/04-messaging.md#main-思考气泡-开发中) |
@@ -120,7 +121,7 @@
 | 用户可见消息 | 2026-11-02 起由 `messages.visible` 显式记录（`00021`），聊天按它取真人消息与 Main 正文；此前是不加列、在 Go 代码中解析 Main 正文 | [04](wiki/04-messaging.md#用户能看到的消息) |
 | 消息 ID | 数据库生成；`client_message_id` 只用于识别重发 | [04](wiki/04-messaging.md#消息-id-与重发) |
 | 写入顺序 | 同一用户的插入先取 `pg_advisory_xact_lock` | [04](wiki/04-messaging.md#写入顺序) |
-| 不合规则的消息 | `POST /messages` 校验不通过直接返回 `400 Bad Request` 与错误提示，不断开 WebSocket；推送连接收到非 `hello` 首帧或非法数据帧则关闭连接 | [04](wiki/04-messaging.md#websocket) |
+| 不合规则的消息 | `POST /api/messages` 校验不通过直接返回 `400 Bad Request` 与错误提示，不断开 WebSocket；推送连接收到非 `hello` 首帧或非法数据帧则关闭连接 | [04](wiki/04-messaging.md#websocket) |
 | 单条消息长度 | 2026-11-08：正文与引用合计不超过 64,000 个字符（此前 32,000）；仍按字符计，不按模型上下文窗口折算 | [04](wiki/04-messaging.md#用户发消息) |
 | 重连位置 | 展示与历史翻页按行位置；`hello.last_change_cursor` 按变更序号恢复推送，补齐先占位后完成的旧回复 | [04](wiki/04-messaging.md#websocket) |
 

@@ -12,9 +12,9 @@
 
 - **按需展示入口**：聊天认证会话接口下发 `desktop_available`（2026-11-11），仅当实例已配置 `SANDBOX_*` 且当前用户在 `sandbox_workspaces` 中已有绑定记录时，聊天右上角才显示电脑入口按钮；未开通实例或普通未绑定账号不渲染无效按钮。
 - **默认只读不唤醒，按需手动开机（2026-12-02 确认）**：
-  - 点击入口建立 `GET /sandbox/desktop` WebSocket，首帧发送 `{type: "hello", token, mode: "view" | "control"}` 完成认证与模式声明（避免令牌进 URL）。
+  - 点击入口建立 `GET /api/sandbox/desktop` WebSocket，首帧发送 `{type: "hello", token, mode: "view" | "control"}` 完成认证与模式声明（避免令牌进 URL）。
   - 默认 `view` 只读模式下，后端 `sandbox.Store.Desktop` 仅调用 `GetSandboxInfo` 查询状态并直连 `18092` VNC 端口，绝不唤醒或延长实例计时；前端 noVNC 开启 `viewOnly`，后端 `desktop_rfb.go` 只放行画面协商与刷新并丢弃剪贴板、拒绝一切键鼠输入。
-  - 当电脑未运行、已释放或休眠时，弹窗提供「启动电脑」按钮，显式调用独立的 `POST /sandbox/desktop/start` 接口拉起或重建实例（`sandbox.Store.ensure` 经 Redis 互斥锁 `sandbox:ensure:<user_id>` 跨容器串行化，避免与 Agent 工具并发创建双实例），绝不由只读重连循环自动触发。
+  - 当电脑未运行、已释放或休眠时，弹窗提供「启动电脑」按钮，显式调用独立的 `POST /api/sandbox/desktop/start` 接口拉起或重建实例（`sandbox.Store.ensure` 经 Redis 互斥锁 `sandbox:ensure:<user_id>` 跨容器串行化，避免与 Agent 工具并发创建双实例），绝不由只读重连循环自动触发。
 - **显式接管控制与独占互斥（2026-12-02 确认）**：
   - 点击「接管控制」切换至 `mode: "control"` 重新握手：`infra/sandbox/start.sh` 移除 `x11vnc -viewonly`（仍仅监听回环并受 FC 私有流量令牌保护，需重建更新 `SANDBOX_TEMPLATE` 生效），后端 `desktop_rfb.go` 按白名单放行 `KeyEvent`、`PointerEvent`（含扩展鼠标 7 字节帧）、`QEMUExtendedKeyEvent` 与 64 KiB 上限的 `ClientCutText`；前端关闭 `viewOnly`、聚焦画布并禁用 `Esc` 误关弹窗。
   - 控制连接生命周期严格绑定一把 Redis 接管锁 `sandbox:desktop:control:<user_id>`（随机令牌、30s TTL、后台 5 秒巡检以 Lua 脚本原子续期，连接断开时 `defer` 原子释放；同用户新控制窗口直接抢占，旧窗口巡检发现令牌失效后以 `4003` 断流并退回只读；任何意外断线或切到后台均自动退回只读而不静默重抢）。
@@ -26,7 +26,7 @@
 采用**「私有 OSS 持久存储 + 对称按需工具传输（入站 `sandbox_import_file` + 出站 `sandbox_send_file` 独立气泡）」**双层结构，单文件与单条消息附件合计上限均为 **50 MiB**（远低于 Cloudflare 100 MB 请求上限，全程 `io.Reader` 流式传输，不占宿主机内存，也不要求修改已有 OSS Bucket 的私有权限或新增 `DeleteObject` 授权）。2026-11-11 稍早曾原型实现按 `sandbox_workspaces.synced_through_sequence`（`00051`）把全部聊天图片与文件自动补写进 `/mnt/workspace/uploads/`，同日确认改为显式 `sandbox_import_file` 并由 `00054` 移除同步游标列——理由是绝大多数聊天截图仅用于视觉理解、无关沙箱调用（如只用浏览器查网页）不应搬运历史附件、跨消息同名附件自动平铺会互相覆盖，且把 `oss://` 固定引用留在消息文本与 `search_text` 中后，即使对话压缩或工作区文件误删也可随时重新按需拉回原件：
 
 1. **用户发文件给 aether（浏览器 Presigned PUT 直传私有 OSS，需要时 `sandbox_import_file` 同轮按序导入）**
-   - 已绑定工作区的账号在聊天输入框可选择、粘贴或拖放任意格式文件：2026-11-28 起图片与工作区文件统一先向 `POST /uploads/presign` 申请 10 分钟一次性预签名 PUT 链接再由浏览器直传私有 OSS。2026-12-02 起单图上限由 4 MiB 提升至 20 MiB 并移除独立的 8 MiB 图片合计上限：`<= 20 MiB` 的 PNG/JPEG/GIF/WebP（单条最多 8 张）存入 `aether-chat/<user_id>/<UUID>.<扩展名>` 并在发送消息时经 Range 请求核对前 512 字节魔数与总大小；其余任意格式文件及超过 20 MiB 的大图（单条最多 10 个，全部图片与文件合计 `<= 50 MiB`）存入 `aether-chat/<user_id>/files/<UUID>`，聊天流与历史记录中立即展示可点击下载的文件卡片。
+   - 已绑定工作区的账号在聊天输入框可选择、粘贴或拖放任意格式文件：2026-11-28 起图片与工作区文件统一先向 `POST /api/uploads/presign` 申请 10 分钟一次性预签名 PUT 链接再由浏览器直传私有 OSS。2026-12-02 起单图上限由 4 MiB 提升至 20 MiB 并移除独立的 8 MiB 图片合计上限：`<= 20 MiB` 的 PNG/JPEG/GIF/WebP（单条最多 8 张）存入 `aether-chat/<user_id>/<UUID>.<扩展名>` 并在发送消息时经 Range 请求核对前 512 字节魔数与总大小；其余任意格式文件及超过 20 MiB 的大图（单条最多 10 个，全部图片与文件合计 `<= 50 MiB`）存入 `aether-chat/<user_id>/files/<UUID>`，聊天流与历史记录中立即展示可点击下载的文件卡片。
    - 下载链接在读取历史或实时推送时由后端通过 OSS `Presign` 本地签发（有效期 24 小时），附带 RFC 5987 `response-content-disposition` 响应参数，浏览器保存时自动还原原始中英文文件名。
    - 发给模型的用户消息不塞入文件字节，也不在上传或开电脑时强行唤醒沙箱写盘，只附带一行结构化说明，指明文件名、字节数、媒体类型及其不可变的 `source: oss://...` 引用（不含签名，不破坏模型前缀缓存，同时进入 `messages.search_text` 支持日后检索）。
    - 当 aether 确实需要在电脑中读取或处理某个聊天文件或图片时，显式调用 `sandbox_import_file(source="oss://...", path="/mnt/workspace/...")`：后端先在唤醒沙箱前校验当前用户对 `oss://` 对象的归属与 `/mnt/workspace` 内的目标路径，自动递归建好父目录后将 OSS 对象字节直接流式写入工作区。由于 `sandbox_import_file` 与其他电脑命令共享 `Ordered: true` 单协程串行队列，aether 可在同一轮回复内同时发出导入与脚本处理调用，无需多耗一轮模型推理，且多版同名附件可由模型指定不同目标路径共存。

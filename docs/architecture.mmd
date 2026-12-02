@@ -35,7 +35,7 @@ flowchart TD
         SUB <-->|"并行调研调用 / 结果"| WEB_TOOLS
         MAIN <-->|"有序串行调用 / 结果"| PC_TOOLS
         API <-->|"用户输入 / 历史搜索 / 对外消息与事件"| MESSAGES
-        API <-->|"POST /uploads/presign"| IMAGES
+        API <-->|"POST /api/uploads/presign"| IMAGES
         IMAGES <-->|"oss:// 键读写与容量淘汰"| REDIS
         MESSAGES <-->|"保存与读取消息"| DB
         MESSAGES <-->|"发布与订阅 chat:notify"| REDIS

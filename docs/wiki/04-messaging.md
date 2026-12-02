@@ -39,11 +39,11 @@ sequenceDiagram
     participant Runner as 执行容器：Main 运行时
     participant Model as 模型供应商
 
-    App->>API: GET /auth/session + GET /messages（并行）
+    App->>API: GET /api/auth/session + GET /api/messages（并行）
     API-->>App: 会话信息 + 首屏历史 + change_cursor + Main 状态
     App->>WS: hello {token, last_change_cursor}
     WS-->>App: ready {change_cursor} + 增量 messages
-    App->>API: POST /messages {client_message_id, parts}
+    App->>API: POST /api/messages {client_message_id, parts}
     API->>DB: 事务：按用户加写入锁，插入消息（幂等返回行）
     API->>Redis: 去重入队 agent:wake_queue + PUBLISH chat:notify
     API-->>App: 200 {message, change_cursor}（本端立即进列表并清空输入框）
@@ -63,7 +63,7 @@ sequenceDiagram
 
 ### 用户发消息
 
-1. App 调用 `POST /messages`（Bearer 鉴权），`client_message_id` 由 App 生成；消息暂不进入消息列表，输入框保留内容并显示“发送中…”。发送走独立 HTTP 请求，不再受 WS 临时断线重连阻断。
+1. App 调用 `POST /api/messages`（Bearer 鉴权），`client_message_id` 由 App 生成；消息暂不进入消息列表，输入框保留内容并显示“发送中…”。发送走独立 HTTP 请求，不再受 WS 临时断线重连阻断。
 2. 后端校验：`client_message_id` 为合法 UUID；支持文字、引用、图片与工作区文件组成的 `parts` 列表；至少一项非空，正文与引用合计不超过 64,000 个字符（防止超长消息撑爆上下文、耗费模型费用）。不合法返回 `400 Bad Request` 与错误提示，不断开 WebSocket。
 3. 存入 `messages`，`id` 与 `sequence` 都由数据库在插入时生成；同一用户下 `client_message_id` 已存在时不重复保存，直接返回已存在的原消息行。
 4. 事务提交后立刻唤醒 Main（`Manager.Wake`）并发布 Redis `chat:notify` 让同账号其他端同步，同时 HTTP `200 OK` 直接返回带预览签名的 `message` 与 `change_cursor`。App 收到 `200` 立即把消息合并进列表并清空输入框（不提前跳大 `last_change_cursor`，避免跳过此前尚未推到的助手消息）；WS 后续推回同一条消息时按 `id` 幂等去重。请求超时或失败时输入框显示错误并保留内容，再按发送仍沿用同一个 `client_message_id` 重发。
@@ -71,7 +71,7 @@ sequenceDiagram
 
 ## WebSocket
 
-使用 `coder/websocket` 库，连接地址 `GET /ws`。2026-11-27 起，WebSocket 仅用于**已登录用户**的单向实时推送（增量消息、Main 思考态与失败态），登录、首屏与历史翻页、历史搜索、消息发送及分享管理全部走标准 HTTP。
+使用 `coder/websocket` 库，连接地址 `GET /api/ws`。2026-11-27 起，WebSocket 仅用于**已登录用户**的单向实时推送（增量消息、Main 思考态与失败态），登录、首屏与历史翻页、历史搜索、消息发送及分享管理全部走标准 HTTP。
 
 - 浏览器中的 WebSocket 不能自定义 `Authorization` 请求头，因此建连后前端立刻发送唯一的上行帧 `hello`（携带 `token` 与可选 `last_change_cursor`）；5 秒内未收到合法 `hello` 即断开，令牌缺失或失效直接以 `"unauthorized"` 关闭。不把令牌放在网址中，避免被写入访问日志。
 - 鉴权靠 `hello` 中的令牌而非 Cookie，跨站页面无法冒用身份，因此不校验 Origin（Web 客户端可能部署在其他域名）。
@@ -91,7 +91,7 @@ sequenceDiagram
 | `{"type": "ready", "change_cursor": "123"}` | 鉴权通过并已注册订阅，返回本次连接的起始同步游标 |
 | `{"type": "messages", "messages": [...], "main_thinking": false, "main_failed": false, "change_cursor": "123"}` | 增量可见消息与 Main 处理、失败状态；失败时列表底部显示重试提示，新输入清除，重连或刷新从数据库恢复 |
 
-2026-11-03，助手开始输出时先占住行位置，整条回复完成后才对用户可见。一条旧行可能晚于后来的用户消息推送，因此聊天按 `position` 排序，实时同步单独用 `change_cursor`。新可见消息用写入时的序号，隐藏行转为可见时分配一个新的变更序号。首屏 `GET /messages` 先读取推送游标再取历史，期间提交的消息在 WS 续推时按 ID 去重。历史翻页 `GET /messages?before=...` 只推进历史断点。
+2026-11-03，助手开始输出时先占住行位置，整条回复完成后才对用户可见。一条旧行可能晚于后来的用户消息推送，因此聊天按 `position` 排序，实时同步单独用 `change_cursor`。新可见消息用写入时的序号，隐藏行转为可见时分配一个新的变更序号。首屏 `GET /api/messages` 先读取推送游标再取历史，期间提交的消息在 WS 续推时按 ID 去重。历史翻页 `GET /api/messages?before=...` 只推进历史断点。
 
 ### 推送的消息
 
@@ -121,7 +121,7 @@ sequenceDiagram
 
 消息的 `parts` 有四种类型：`text` 保存正文，`quote` 保存引用快照与位置，`image` 保存文件名、OSS 对象引用、字节大小和 MIME 类型，`file`（2026-11-11 新增，面向已绑定工作区的账号）保存任意格式工作区文件的文件名、OSS 持久引用、字节大小和 MIME 类型。发送、重发、历史展示与模型内容均保留这些项的先后顺序。允许只发引用、只发图片或只发文件。2026-12-02 起单图上限由 4 MiB 提升至 20 MiB 并移除独立的 8 MiB 图片合计上限：每条最多 20 段引用、8 张视觉图片（单张 `<= 20 MiB`，支持 PNG、JPEG、GIF 和 WebP）、10 个工作区文件（单个与整条消息全部图片加文件合计均 `<= 50 MiB`）。按需导入工作区（`sandbox_import_file`）与 `sandbox_send_file` 独立气泡详见 [07](07-sandbox.md#聊天--mntworkspace-双向文件流转2026-11-11)。
 
-聊天附件通过 `POST /uploads/presign` 获取 10 分钟有效的 R2 PUT 地址和 24 小时预览或下载地址。签名绑定大小、媒体类型、缓存策略与 `If-None-Match: *`。浏览器自动填写 Content-Length，图片与文件直传超时统一为 300 秒。图片提交时通过 R2 `Range: bytes=0-511` 仅拉取头部校验真实魔数并从 `Content-Range` 核对总大小（避免校验阶段把大图整块读入内存），工作区文件通过 HeadObject 核对大小。模型请求前由后端去重并并发从 R2 读取图片转换为 base64。
+聊天附件通过 `POST /api/uploads/presign` 获取 10 分钟有效的 R2 PUT 地址和 24 小时预览或下载地址。签名绑定大小、媒体类型、缓存策略与 `If-None-Match: *`。浏览器自动填写 Content-Length，图片与文件直传超时统一为 300 秒。图片提交时通过 R2 `Range: bytes=0-511` 仅拉取头部校验真实魔数并从 `Content-Range` 核对总大小（避免校验阶段把大图整块读入内存），工作区文件通过 HeadObject 核对大小。模型请求前由后端去重并并发从 R2 读取图片转换为 base64。
 
 对象存储采用私有 Cloudflare R2。沿用原 Bucket 名、对象键与 `oss://` 引用，使历史消息无需重写。2026-11-30 起，R2 的 Account ID、Bucket 与 S3 凭证统一改由部署环境变量（`R2_ACCOUNT_ID`、`R2_BUCKET`、`R2_ACCESS_KEY_ID`、`R2_ACCESS_KEY_SECRET`）提供并在后端启动时构造单一复用客户端，不再放入管理看板。2026-12-01 起移除 Redis 图片旁路缓存（不再写入 Redis 或在上下文 `compact` 后执行缓存淘汰）：理由是 R2 本身零出站流量费，去掉几 MB 级别的图片大对象后可消除单线程 Redis 的 Big Key 阻塞风险并保持架构简洁，同时在 `ResolveMessages` 中对多张唯一图片采用受限并发（上限 8）拉取以控制多图延迟。切换步骤见[部署说明](09-deployment.md#聊天附件迁移到-cloudflare-r2)。
 
@@ -162,7 +162,7 @@ sequenceDiagram
 
 - 每条 WebSocket 连接记录自己推送到的消息位置。同一用户可有多条连接（多设备或连在不同后端容器），因此不能在消息上标记“已发送”。
 - 收到 Redis `chat:notify` 频道中该用户的广播后，持有其连接的容器唤醒本地连接，从 `messages` 查出变更序号大于该连接断点的可见消息，连同 Main 处理状态推送给 App。
-- 前端首屏通过 `GET /messages` 拿到最新一页历史、`change_cursor` 与 Main 状态，随后在 `hello` 中带上该游标建立推送连接；断线重连时同样在 `hello` 中带上最后收到的变更序号补齐增量；向前翻页通过 `GET /messages?before=<id>` 拉取。
+- 前端首屏通过 `GET /api/messages` 拿到最新一页历史、`change_cursor` 与 Main 状态，随后在 `hello` 中带上该游标建立推送连接；断线重连时同样在 `hello` 中带上最后收到的变更序号补齐增量；向前翻页通过 `GET /api/messages?before=<id>` 拉取。
 - 每个后端容器用 `ChannelWithSubscriptions` 订阅 Redis `chat:notify`，首次连接与断线重连收到 `subscribe` 确认后自动触发 `wakeAll()` 让本机所有聊天连接补查，避免断连窗口漏推。
 
 ## 助手消息宽度
@@ -190,11 +190,11 @@ WebSocket 的每个 `messages` 帧包含 `main_thinking` 布尔快照。当前�
 
 历史消息与搜索均走标准 HTTP（Bearer 鉴权）：
 
-- `GET /messages`：首屏取最新一页（50 条可见消息）以及当前 `change_cursor`、`main_thinking`、`main_failed`。
-- `GET /messages?before=<uuid>`：以 UUIDv7 消息 ID 为游标向前翻页，每页 50 条可见消息。
-- `GET /messages/search?q=<keyword>&before=<uuid>`：按关键词搜索当前用户可见消息。
-- `GET /messages/files?kind=all|file|image&q=<keyword>&before=<uuid>:<part_index>`：2026-12-02 新增，依托 `messages_chat_attachments_idx` 部分索引（`00077`）按 `(message_id, part_index)` 复合游标分页返回当前用户主对话中双向收发的全部文件与图片（不含模型内部视觉自检截图），现场签发 24 小时 R2 预览和原文件名下载链接，并可跳回原消息上下文。
-- `GET /messages/{id}/context?direction=around|older|newer`：按锚点加载独立历史上下文窗口。
+- `GET /api/messages`：首屏取最新一页（50 条可见消息）以及当前 `change_cursor`、`main_thinking`、`main_failed`。
+- `GET /api/messages?before=<uuid>`：以 UUIDv7 消息 ID 为游标向前翻页，每页 50 条可见消息。
+- `GET /api/messages/search?q=<keyword>&before=<uuid>`：按关键词搜索当前用户可见消息。
+- `GET /api/messages/files?kind=all|file|image&q=<keyword>&before=<uuid>:<part_index>`：2026-12-02 新增，依托 `messages_chat_attachments_idx` 部分索引（`00077`）按 `(message_id, part_index)` 复合游标分页返回当前用户主对话中双向收发的全部文件与图片（不含模型内部视觉自检截图），现场签发 24 小时 R2 预览和原文件名下载链接，并可跳回原消息上下文。
+- `GET /api/messages/{id}/context?direction=around|older|newer`：按锚点加载独立历史上下文窗口。
 
 - 部分行（Main 未发消息给用户的 `assistant` 行）不产生可见消息，因此后端会继续往前查，直到凑满一页或没有更早的行。
 

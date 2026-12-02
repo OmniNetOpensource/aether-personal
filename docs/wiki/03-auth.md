@@ -1,6 +1,6 @@
 # 03 认证 `已实现`
 
-终端用户用邮箱验证码登录，新邮箱验证成功后自动创建用户。2026-11-27 起，认证与所有聊天读写统一迁回标准 HTTP（`GET /auth/config`、`POST /auth/request-code`、`POST /auth/verify-code`、`POST /auth/dev-login`、`GET /auth/session`、`POST /auth/logout`），未登录时不建立聊天 WebSocket，登录拿到 Bearer 令牌后才连接 `/ws` 接收实时推送（见 [04 消息与实时通信](04-messaging.md#websocket)）。管理看板使用独立的密码登录和会话，见 [08](08-admin-observability.md#权限与-api)。
+终端用户用邮箱验证码登录，新邮箱验证成功后自动创建用户。2026-11-27 起，认证与所有聊天读写统一迁回标准 HTTP（`GET /api/auth/config`、`POST /api/auth/request-code`、`POST /api/auth/verify-code`、`POST /api/auth/dev-login`、`GET /api/auth/session`、`POST /api/auth/logout`），未登录时不建立聊天 WebSocket，登录拿到 Bearer 令牌后才连接 `/api/ws` 接收实时推送（见 [04 消息与实时通信](04-messaging.md#websocket)）。管理看板使用独立的密码登录和会话，见 [08](08-admin-observability.md#权限与-api)。
 
 ## 生产注册范围
 
@@ -12,9 +12,9 @@
 
 ## 本地开发登录
 
-2026-10-28，用户确认本地 dev 默认无需登录，直接使用 mock 邮箱。`APP_ENV=dev` 时后端在 `GET /auth/config` 中标记 `dev_login: true`，前端未登录时自动调用 `POST /auth/dev-login`，创建或复用 `dev@example.com` 并签发普通聊天会话。无需点击按钮、输入邮箱或验证码；自动登录失败时保留「开发测试登录」按钮供重试。选择理由是打开本地页面即可开始调试，同时复用真实会话、用户数据和聊天链路。所有开发测试登录共享这一用户的聊天记录。
+2026-10-28，用户确认本地 dev 默认无需登录，直接使用 mock 邮箱。`APP_ENV=dev` 时后端在 `GET /api/auth/config` 中标记 `dev_login: true`，前端未登录时自动调用 `POST /api/auth/dev-login`，创建或复用 `dev@example.com` 并签发普通聊天会话。无需点击按钮、输入邮箱或验证码；自动登录失败时保留「开发测试登录」按钮供重试。选择理由是打开本地页面即可开始调试，同时复用真实会话、用户数据和聊天链路。所有开发测试登录共享这一用户的聊天记录。
 
-`prod` 的 `GET /auth/config` 返回 `dev_login: false` 及 Turnstile 公开站点密钥，且后端 `POST /auth/dev-login` 返回 403；生产继续使用邮箱验证码。开发登录只模拟身份，模型请求和其他服务仍按当前配置真实调用。
+`prod` 的 `GET /api/auth/config` 返回 `dev_login: false` 及 Turnstile 公开站点密钥，且后端 `POST /api/auth/dev-login` 返回 403；生产继续使用邮箱验证码。开发登录只模拟身份，模型请求和其他服务仍按当前配置真实调用。
 
 ## 流程
 
@@ -25,9 +25,9 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant Resend
 
-    App->>API: GET /auth/config
+    App->>API: GET /api/auth/config
     API-->>App: {dev_login, turnstile_site_key}
-    App->>API: POST /auth/request-code {email, turnstile_token}
+    App->>API: POST /api/auth/request-code {email, turnstile_token}
     API->>DB: 覆盖该邮箱的 login_codes 行（只存哈希）
     alt prod
         API->>Resend: 发送验证码邮件
@@ -36,7 +36,7 @@ sequenceDiagram
     end
     API-->>App: 204 No Content
 
-    App->>API: POST /auth/verify-code {email, code}
+    App->>API: POST /api/auth/verify-code {email, code}
     API->>DB: 原子地占用一次尝试机会，再比对哈希
     API->>DB: 新邮箱则创建 users；删除 login_codes；新增 sessions
     API-->>App: 200 {"token": "...", "email": "..."}
@@ -49,12 +49,12 @@ sequenceDiagram
 
 | 接口 | 成功响应 | 失败响应 |
 | --- | --- | --- |
-| `GET /auth/config` | `200 {dev_login, turnstile_site_key?}` | 公开接口，无需令牌 |
-| `POST /auth/dev-login` | `200 {token, email}`，仅 dev | prod 返回 `403` |
-| `POST /auth/request-code` | `204 No Content` | 60 秒冷却或窗口超限返回 `429`，校验失败返回 `400`，发信不可用返回 `503` |
-| `POST /auth/verify-code` | `200 {token, email}` | 邮箱无效或验证码错误/过期返回 `400` |
-| `GET /auth/session` | `200 {email, desktop_available}` | 令牌缺失或失效返回 `401` |
-| `POST /auth/logout` | `204 No Content`，只退出当前设备 | 令牌缺失或失效返回 `401` |
+| `GET /api/auth/config` | `200 {dev_login, turnstile_site_key?}` | 公开接口，无需令牌 |
+| `POST /api/auth/dev-login` | `200 {token, email}`，仅 dev | prod 返回 `403` |
+| `POST /api/auth/request-code` | `204 No Content` | 60 秒冷却或窗口超限返回 `429`，校验失败返回 `400`，发信不可用返回 `503` |
+| `POST /api/auth/verify-code` | `200 {token, email}` | 邮箱无效或验证码错误/过期返回 `400` |
+| `GET /api/auth/session` | `200 {email, desktop_available}` | 令牌缺失或失效返回 `401` |
+| `POST /api/auth/logout` | `204 No Content`，只退出当前设备 | 令牌缺失或失效返回 `401` |
 
 - 邮箱去除首尾空格并转为小写后再使用。
 - 未携带或携带无效、过期令牌的请求返回 401。
@@ -67,7 +67,7 @@ sequenceDiagram
 - 使用随机令牌 + 数据库记录（`sessions` 表），不使用 JWT：退出登录或管理员删除用户时删除记录，令牌立即失效；删除用户时经级联删除自动清除。JWT 签发后在过期前无法收回。
 - 令牌在 HTTP 请求中通过 `Authorization: Bearer` 传递，在 WebSocket 建连后的首帧 `hello` 中传递，不使用 Cookie，也不放在网址里。
 - 允许多设备同时登录，每次登录新增一条 `sessions` 记录。
-- `POST /auth/logout` 只退出当前设备（删除当前令牌的记录），前端随即断开推送 WebSocket；“退出所有设备”暂不提供。
+- `POST /api/auth/logout` 只退出当前设备（删除当前令牌的记录），前端随即断开推送 WebSocket；“退出所有设备”暂不提供。
 - 滑动过期：连续 30 天不活跃才失效。中间件在距上次延期超过一天时将过期时间推迟到 30 天后，避免每次请求都写库。过期令牌按未登录处理，返回 401；过期记录暂留表中，以后再加定期清理。
 
 ### 验证码
@@ -80,7 +80,7 @@ sequenceDiagram
 
 ### 生产验证码防刷
 
-生产 `POST /auth/request-code` 携带 Turnstile 的一次性令牌。公开 site key 随 `GET /auth/config` 下发，秘密 Key 只在后端；后端调用 Cloudflare Siteverify，要求成功、hostname 与部署配置完全一致，且 action 为 `request_code`。缺少配置、验证服务不可用或验证失败均不发信，dev 不加载挑战。
+生产 `POST /api/auth/request-code` 携带 Turnstile 的一次性令牌。公开 site key 随 `GET /api/auth/config` 下发，秘密 Key 只在后端；后端调用 Cloudflare Siteverify，要求成功、hostname 与部署配置完全一致，且 action 为 `request_code`。缺少配置、验证服务不可用或验证失败均不发信，dev 不加载挑战。
 
 IP 只取 Worker 覆盖写入的 `X-Aether-Client-IP`，不信任浏览器传来的同名头或任意 `X-Forwarded-For`。Caddy 的源站凭证和不公开的 API 容器共同构成信任边界。IPv4 归一化，IPv6 按 /64 计数。数据库计数只存地址或邮箱的 SHA-256 哈希，哈希不是匿名化；超过两天的旧窗口记录会清理。
 
