@@ -177,6 +177,15 @@
 .markdown .katex {
   font-size: 1.1em;
 }
+/* 含行内或单行公式的文本块在气泡内局部横向滚动，保留 .katex 原生基线与自然折行，同时避免直接对 li 裁切列表标记。 */
+.markdown :is(p, h1, h2, h3, h4, h5, h6):has(.katex),
+.markdown > :is(ul, ol):has(.katex),
+.markdown blockquote > :is(ul, ol):has(.katex) {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.1em;
+}
 .markdown > :first-child,
 .markdown blockquote > :first-child {
   margin-top: 0;
