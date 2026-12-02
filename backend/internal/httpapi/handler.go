@@ -106,6 +106,7 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("GET /messages", s.requireChatUser(s.listMessages))
 	mux.HandleFunc("POST /messages", s.requireChatUser(s.createMessage))
 	mux.HandleFunc("GET /messages/search", s.requireChatUser(s.searchMessagesHandler))
+	mux.HandleFunc("GET /messages/files", s.requireChatUser(s.listChatFilesHandler))
 	mux.HandleFunc("GET /messages/{id}/context", s.requireChatUser(s.messageContextHandler))
 	mux.HandleFunc("GET /shares", s.requireChatUser(s.listShares))
 	mux.HandleFunc("POST /shares", s.requireChatUser(s.createShare))

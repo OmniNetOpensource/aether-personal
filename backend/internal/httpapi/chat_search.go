@@ -87,7 +87,7 @@ func (s *server) messageContextHandler(w http.ResponseWriter, r *http.Request, u
 
 // searchChatMessages 转义 LIKE 元字符，使百分号、下划线和反斜线也按用户输入的原文匹配。
 func (s *server) searchChatMessages(ctx context.Context, userID uuid.UUID, keyword string, before uuid.UUID) (chatSearchResponse, error) {
-	pattern := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(keyword) + "%"
+	pattern := escapeLikePattern(keyword)
 	rows, err := s.queries.SearchChatMessages(ctx, database.SearchChatMessagesParams{UserID: userID, BeforeID: before, Keyword: keyword, Pattern: pattern})
 	if err != nil {
 		return chatSearchResponse{}, err

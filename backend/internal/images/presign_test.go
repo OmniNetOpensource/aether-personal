@@ -32,3 +32,25 @@ func TestPresignedBrowserUpload(t *testing.T) {
 		t.Errorf("browser headers %v", headers)
 	}
 }
+
+// TestDownloadImageURL 验证图片下载链接带有 RFC 5987 attachment 文件名响应参数，且仅接受当前 Bucket 的内部对象。
+func TestDownloadImageURL(t *testing.T) {
+	client := s3.NewFromConfig(aws.Config{Region: "auto", Credentials: credentials.NewStaticCredentialsProvider("example", "test", ""), BaseEndpoint: aws.String("https://example.r2.cloudflarestorage.com")}, func(o *s3.Options) { o.UsePathStyle = true })
+	store := &Store{r2Client: client, r2Bucket: "bucket"}
+
+	raw, err := store.DownloadImageURL(t.Context(), "oss://bucket/aether-chat/u1/pic.png", "设计稿 01.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disposition := u.Query().Get("response-content-disposition")
+	if !strings.HasPrefix(disposition, "attachment; filename*=UTF-8''") || !strings.Contains(disposition, ".png") {
+		t.Errorf("unexpected response-content-disposition: %q", disposition)
+	}
+	if _, err := store.DownloadImageURL(t.Context(), "oss://other-bucket/aether-chat/u1/pic.png", "pic.png"); err == nil {
+		t.Error("expected cross-bucket reference to fail")
+	}
+}

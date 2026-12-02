@@ -87,21 +87,16 @@ func (s *Store) PresignFileUpload(ctx context.Context, userID uuid.UUID, name, m
 	if err != nil {
 		return PresignedUpload{}, err
 	}
-	disposition := "attachment; filename*=UTF-8''" + url.PathEscape(cleanName)
-	download, err := s3.NewPresignClient(client).PresignGetObject(ctx, &s3.GetObjectInput{
-		Bucket:                     aws.String(bucket),
-		Key:                        aws.String(key),
-		ResponseContentDisposition: aws.String(disposition),
-	}, func(o *s3.PresignOptions) { o.Expires = 24 * time.Hour })
+	downloadURL, err := presignDownload(ctx, client, bucket, key, cleanName)
 	if err != nil {
-		return PresignedUpload{}, fmt.Errorf("R2 文件下载链接生成失败")
+		return PresignedUpload{}, err
 	}
 	return PresignedUpload{
 		UploadURL:     uploadURL,
 		UploadHeaders: uploadHeaders,
 		Attachment: File{
 			Name:       cleanName,
-			URL:        download.URL,
+			URL:        downloadURL,
 			StorageURL: "oss://" + bucket + "/" + key,
 			Size:       size,
 			MIMEType:   cleanMIME,
@@ -162,16 +157,8 @@ func fileObjectKey(reference, bucket string) (string, error) {
 	return strings.TrimPrefix(parsed.Path, "/"), nil
 }
 
-// DownloadURL 签发一天有效的私有文件下载链接，并通过 RFC 5987 Content-Disposition 还原原始中英文文件名。
-func (s *Store) DownloadURL(ctx context.Context, reference, fileName string) (string, error) {
-	client, bucket, err := s.client()
-	if err != nil {
-		return "", err
-	}
-	key, err := fileObjectKey(reference, bucket)
-	if err != nil {
-		return "", err
-	}
+// presignDownload 统一签发带 RFC 5987 原始文件名的 24 小时私有附件下载链接。
+func presignDownload(ctx context.Context, client *s3.Client, bucket, key, fileName string) (string, error) {
 	cleanName := CleanFileName(fileName)
 	disposition := "attachment; filename*=UTF-8''" + url.PathEscape(cleanName)
 	result, err := s3.NewPresignClient(client).PresignGetObject(ctx, &s3.GetObjectInput{
@@ -183,6 +170,32 @@ func (s *Store) DownloadURL(ctx context.Context, reference, fileName string) (st
 		return "", fmt.Errorf("R2 文件下载链接生成失败")
 	}
 	return result.URL, nil
+}
+
+// DownloadURL 签发一天有效的私有文件下载链接，并通过 RFC 5987 Content-Disposition 还原原始中英文文件名。
+func (s *Store) DownloadURL(ctx context.Context, reference, fileName string) (string, error) {
+	client, bucket, err := s.client()
+	if err != nil {
+		return "", err
+	}
+	key, err := fileObjectKey(reference, bucket)
+	if err != nil {
+		return "", err
+	}
+	return presignDownload(ctx, client, bucket, key, fileName)
+}
+
+// DownloadImageURL 签发一天有效的私有图片下载链接，强制浏览器按原文件名下载而非跨域预览打开。
+func (s *Store) DownloadImageURL(ctx context.Context, reference, fileName string) (string, error) {
+	client, bucket, err := s.client()
+	if err != nil {
+		return "", err
+	}
+	key, err := objectKey(reference, bucket)
+	if err != nil {
+		return "", err
+	}
+	return presignDownload(ctx, client, bucket, key, fileName)
 }
 
 // InspectFile 向 R2 读取文件真实大小与媒体类型，发消息入口据此校验总体积。
