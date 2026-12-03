@@ -1,4 +1,4 @@
-// 本文件负责聊天与沙箱 /mnt/workspace 的双向文件流转：按需把用户的聊天附件流式导入工作区，并把工作区产物发回聊天。
+// 本文件负责聊天与沙箱 /mnt/workspace 的双向文件流转：经以 UID 1000 运行的 aiod /v2/fs/* 接口流式导入与导出，避免 E2B envd (root) 触发 NFS root_squash 权限报错。
 
 package sandbox
 
@@ -10,18 +10,22 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
-	e2b "github.com/aliyun-fc/e2b-go-sdk"
 	"github.com/google/uuid"
 )
 
-const workspaceRoot = "/mnt/workspace"
+const (
+	workspaceRoot     = "/mnt/workspace"
+	maxAIOErrorBytes  = 4096
+)
 
 // cleanWorkspacePath 校验模型给出的工作区绝对路径，拒绝跳出 /mnt/workspace 的路径穿越。
 func cleanWorkspacePath(raw string) (string, error) {
@@ -34,6 +38,136 @@ func cleanWorkspacePath(raw string) (string, error) {
 		return "", fmt.Errorf("path must point to a file inside /mnt/workspace")
 	}
 	return cleaned, nil
+}
+
+// aioFileClient 复用 authenticatedTransport 携带 FC 流量令牌与 AIO 令牌，并禁止重定向防止凭证泄露。
+func aioFileClient(token, traffic string) *http.Client {
+	return &http.Client{
+		Transport:     authenticatedTransport{token: token, traffic: traffic},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// readAIOErrorDetail 有限度地读取 aiod 错误响应并优先提取 JSON 错误文案，避免异常长响应占满内存或上下文。
+func readAIOErrorDetail(body io.Reader, statusCode int) string {
+	raw, _ := io.ReadAll(io.LimitReader(body, maxAIOErrorBytes))
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return fmt.Sprintf("HTTP %d", statusCode)
+	}
+	var envelope struct {
+		Message string `json:"message"`
+		Error   string `json:"error"`
+		Detail  string `json:"detail"`
+	}
+	if json.Unmarshal(raw, &envelope) == nil {
+		for _, candidate := range []string{envelope.Message, envelope.Error, envelope.Detail} {
+			if text := strings.TrimSpace(candidate); text != "" {
+				return text
+			}
+		}
+	}
+	return trimmed
+}
+
+// aioMakeDir 经 aiod 创建缺失的父目录（mkdir -p 语义），目录已存在时幂等成功。
+func aioMakeDir(ctx context.Context, client *http.Client, baseURL, dirPath string) error {
+	payload, err := json.Marshal(map[string]any{"path": dirPath, "parents": true})
+	if err != nil {
+		return err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v2/fs/mkdir", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return fmt.Errorf("HTTP %d: %s", response.StatusCode, readAIOErrorDetail(response.Body, response.StatusCode))
+	}
+	return nil
+}
+
+// aioUploadStream 用零缓冲 io.Pipe 将输入流打包成 multipart/form-data 边读边发给 aiod，保持 O(1) 内存占用且退出时绝不泄漏生产者协程。
+func aioUploadStream(ctx context.Context, client *http.Client, baseURL, targetPath string, body io.Reader) error {
+	pipeReader, pipeWriter := io.Pipe()
+	writer := multipart.NewWriter(pipeWriter)
+	contentType := writer.FormDataContentType()
+
+	done := make(chan error, 1)
+	go func() {
+		var writeErr error
+		defer func() {
+			_ = pipeWriter.CloseWithError(writeErr)
+			done <- writeErr
+		}()
+		// 先写入 path 字段再流式写入 file 字段，使 aiod 在落盘 .part 临时文件前即可确定目标目录。
+		if writeErr = writer.WriteField("path", targetPath); writeErr != nil {
+			return
+		}
+		part, err := writer.CreateFormFile("file", path.Base(targetPath))
+		if err != nil {
+			writeErr = err
+			return
+		}
+		if _, writeErr = io.Copy(part, body); writeErr != nil {
+			return
+		}
+		writeErr = writer.Close()
+	}()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v2/fs/upload", pipeReader)
+	if err != nil {
+		_ = pipeReader.Close()
+		<-done
+		return err
+	}
+	request.Header.Set("Content-Type", contentType)
+
+	response, reqErr := client.Do(request)
+	// 无论 HTTP 请求正常结束还是提前失败，都立即关闭读端以唤醒可能阻塞在 pipeWriter.Write 的生产者。
+	_ = pipeReader.Close()
+	copyErr := <-done
+	if reqErr != nil {
+		if copyErr != nil && !errors.Is(copyErr, io.ErrClosedPipe) {
+			return errors.Join(reqErr, copyErr)
+		}
+		return reqErr
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return fmt.Errorf("HTTP %d: %s", response.StatusCode, readAIOErrorDetail(response.Body, response.StatusCode))
+	}
+	if copyErr != nil {
+		return copyErr
+	}
+	return nil
+}
+
+// aioDownloadStream 经 aiod 打开工作区文件的只读字节流：4xx 转为模型可读的工具错误，5xx 与网络故障作为系统错误向上抛出。
+func aioDownloadStream(ctx context.Context, client *http.Client, baseURL, targetPath string) (io.ReadCloser, int64, string, error) {
+	endpoint := baseURL + "/v2/fs/download?path=" + url.QueryEscape(targetPath)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	if response.StatusCode != http.StatusOK {
+		detail := readAIOErrorDetail(response.Body, response.StatusCode)
+		_ = response.Body.Close()
+		if response.StatusCode >= 400 && response.StatusCode < 500 {
+			return nil, 0, fmt.Sprintf("Error: cannot read %s: %s", targetPath, detail), nil
+		}
+		return nil, 0, "", fmt.Errorf("download %s: HTTP %d: %s", targetPath, response.StatusCode, detail)
+	}
+	return response.Body, response.ContentLength, "", nil
 }
 
 // ImportFile 将当前用户的聊天图片或文件从私有 OSS 流式写入 /mnt/workspace 下的指定路径，路径与归属校验先于实例唤醒。
@@ -51,7 +185,7 @@ func (s *Store) ImportFile(ctx context.Context, userID uuid.UUID, rawSource, raw
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	instance, _, err := s.ensure(ctx, userID)
+	instance, token, err := s.ensure(ctx, userID)
 	if err != nil {
 		return "", err
 	}
@@ -62,9 +196,11 @@ func (s *Store) ImportFile(ctx context.Context, userID uuid.UUID, rawSource, raw
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after importing file: %w", timeoutErr))
 		}
 	}()
+	baseURL := "https://" + instance.GetHost(18091)
+	client := aioFileClient(token, instance.TrafficAccessToken())
 	// 若目标位于子目录，先按 mkdir -p 语义确保父目录存在，模型无需提前单独建目录。
 	if parentDir := path.Dir(targetPath); parentDir != workspaceRoot {
-		if _, err := instance.Files.MakeDir(ctx, parentDir, e2b.WithFileUser("user"), e2b.WithFileRequestTimeout(30*time.Second)); err != nil {
+		if err := aioMakeDir(ctx, client, baseURL, parentDir); err != nil {
 			return "", fmt.Errorf("create workspace directory %s: %w", parentDir, err)
 		}
 	}
@@ -74,12 +210,7 @@ func (s *Store) ImportFile(ctx context.Context, userID uuid.UUID, rawSource, raw
 		return "", err
 	}
 	defer stream.Close()
-	if _, err := instance.Files.Write(ctx, targetPath, stream,
-		e2b.WithFileUser("user"),
-		e2b.WithOctetStreamUpload(true),
-		e2b.WithFileRequestTimeout(4*time.Minute),
-		e2b.WithFileStreamIdleTimeout(60*time.Second),
-	); err != nil {
+	if err := aioUploadStream(ctx, client, baseURL, targetPath, stream); err != nil {
 		return "", fmt.Errorf("write %s to %s: %w", source, targetPath, err)
 	}
 	return fmt.Sprintf("Imported %s to %s.", source, targetPath), nil
@@ -97,7 +228,7 @@ func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	instance, _, err := s.ensure(ctx, userID)
+	instance, token, err := s.ensure(ctx, userID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -108,36 +239,30 @@ func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) 
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after sending file: %w", timeoutErr))
 		}
 	}()
-	info, err := instance.Files.GetInfo(ctx, targetPath, e2b.WithFileUser("user"), e2b.WithFileRequestTimeout(30*time.Second))
-	if err != nil {
-		return fmt.Sprintf("Error: cannot inspect %s: %v", targetPath, err), nil, nil
-	}
-	// Unix S_IFDIR 位（0040000）表示目录，不能直接当作单个文件发送。
-	if info.Mode&0o040000 != 0 {
-		return fmt.Sprintf("Error: %s is a directory; archive it (for example as .zip) before sending", targetPath), nil, nil
-	}
-	if info.Size <= 0 {
-		return fmt.Sprintf("Error: %s is empty", targetPath), nil, nil
-	}
-	if info.Size > images.MaxFileBytes {
-		return fmt.Sprintf("Error: %s is %d bytes, exceeding the 50 MiB limit", targetPath, info.Size), nil, nil
-	}
 
-	fileName := images.CleanFileName(path.Base(targetPath))
-	stream, err := instance.Files.ReadStream(ctx, targetPath,
-		e2b.WithFileUser("user"),
-		e2b.WithFileRequestTimeout(4*time.Minute),
-		e2b.WithFileStreamIdleTimeout(60*time.Second),
-	)
-	if err != nil {
-		return "", nil, fmt.Errorf("read %s from workspace: %w", targetPath, err)
+	baseURL := "https://" + instance.GetHost(18091)
+	client := aioFileClient(token, instance.TrafficAccessToken())
+	stream, contentLength, toolErr, err := aioDownloadStream(ctx, client, baseURL, targetPath)
+	if err != nil || toolErr != "" {
+		return toolErr, nil, err
 	}
 	defer stream.Close()
 
+	if contentLength == 0 {
+		return fmt.Sprintf("Error: %s is empty", targetPath), nil, nil
+	}
+	if contentLength < 0 {
+		return "", nil, fmt.Errorf("download %s: missing Content-Length header", targetPath)
+	}
+	if contentLength > images.MaxFileBytes {
+		return fmt.Sprintf("Error: %s is %d bytes, exceeding the 50 MiB limit", targetPath, contentLength), nil, nil
+	}
+
+	fileName := images.CleanFileName(path.Base(targetPath))
 	// 20 MiB 以内先嗅探前 512 字节确认是否为受支持的聊天图片：是则读入完整字节发预览气泡，否则保持流式发普通文件卡片，避免把大 PDF/ZIP 整块读入内存。
 	var uploadBody io.Reader = stream
 	var sniffedMIME string
-	if info.Size <= images.MaxImageBytes {
+	if contentLength <= images.MaxImageBytes {
 		var header [512]byte
 		n, readErr := io.ReadFull(stream, header[:])
 		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
@@ -146,7 +271,7 @@ func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) 
 		prefix := header[:n]
 		if _, validErr := images.ValidateBytes(prefix); validErr == nil {
 			var buf bytes.Buffer
-			buf.Grow(int(info.Size))
+			buf.Grow(int(contentLength))
 			buf.Write(prefix)
 			if readErr == nil {
 				if _, copyErr := io.Copy(&buf, io.LimitReader(stream, images.MaxImageBytes+1-int64(n))); copyErr != nil {
@@ -181,7 +306,7 @@ func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) 
 			detectedMIME = "application/octet-stream"
 		}
 	}
-	storedFile, err := s.images.PutFile(ctx, userID, fileName, detectedMIME, uploadBody, int64(info.Size))
+	storedFile, err := s.images.PutFile(ctx, userID, fileName, detectedMIME, uploadBody, contentLength)
 	if err != nil {
 		return "", nil, err
 	}
@@ -204,7 +329,7 @@ func (s *Store) ReadImage(ctx context.Context, userID uuid.UUID, rawPath string)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	instance, _, err := s.ensure(ctx, userID)
+	instance, token, err := s.ensure(ctx, userID)
 	if err != nil {
 		return "", err
 	}
@@ -215,33 +340,28 @@ func (s *Store) ReadImage(ctx context.Context, userID uuid.UUID, rawPath string)
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after reading image: %w", timeoutErr))
 		}
 	}()
-	info, err := instance.Files.GetInfo(ctx, targetPath, e2b.WithFileUser("user"), e2b.WithFileRequestTimeout(30*time.Second))
-	if err != nil {
-		return fmt.Sprintf("Error: cannot inspect %s: %v", targetPath, err), nil
-	}
-	if info.Mode&0o040000 != 0 {
-		return fmt.Sprintf("Error: %s is a directory", targetPath), nil
-	}
-	if info.Size <= 0 {
-		return fmt.Sprintf("Error: %s is empty", targetPath), nil
-	}
-	if info.Size > images.MaxImageBytes {
-		return fmt.Sprintf("Error: %s is %d bytes, exceeding the 20 MiB image limit", targetPath, info.Size), nil
-	}
 
-	stream, err := instance.Files.ReadStream(ctx, targetPath,
-		e2b.WithFileUser("user"),
-		e2b.WithFileRequestTimeout(4*time.Minute),
-		e2b.WithFileStreamIdleTimeout(60*time.Second),
-	)
-	if err != nil {
-		return "", fmt.Errorf("read %s from workspace: %w", targetPath, err)
+	baseURL := "https://" + instance.GetHost(18091)
+	client := aioFileClient(token, instance.TrafficAccessToken())
+	stream, contentLength, toolErr, err := aioDownloadStream(ctx, client, baseURL, targetPath)
+	if err != nil || toolErr != "" {
+		return toolErr, err
 	}
 	defer stream.Close()
+
+	if contentLength == 0 {
+		return fmt.Sprintf("Error: %s is empty", targetPath), nil
+	}
+	if contentLength > images.MaxImageBytes {
+		return fmt.Sprintf("Error: %s is %d bytes, exceeding the 20 MiB image limit", targetPath, contentLength), nil
+	}
 
 	data, readErr := io.ReadAll(io.LimitReader(stream, images.MaxImageBytes+1))
 	if readErr != nil {
 		return "", fmt.Errorf("read %s bytes: %w", targetPath, readErr)
+	}
+	if len(data) == 0 {
+		return fmt.Sprintf("Error: %s is empty", targetPath), nil
 	}
 	if int64(len(data)) > images.MaxImageBytes {
 		return fmt.Sprintf("Error: %s exceeds the 20 MiB image limit", targetPath), nil
