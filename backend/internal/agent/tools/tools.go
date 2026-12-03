@@ -60,6 +60,7 @@ var searchableDeferredTools = []Tool{
 	listSubagentsTool,
 	scheduleTool,
 	searchTwitterTool,
+	searchCollectorEventsTool,
 }
 
 // sandboxDeferredTools 是由 launch_sandbox 启动成功后一次性下发 Schema、再经 call_tool 调用的电脑与浏览器工具集合。
@@ -72,6 +73,7 @@ var all = append(append(append([]Tool{}, eagerMainTools...), searchableDeferredT
 var subagentAll = []Tool{
 	searchMessageTool,
 	readMessageTool,
+	searchCollectorEventsTool,
 	subagentMemoryTool,
 	searchTool,
 	searchTwitterTool,

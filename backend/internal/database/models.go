@@ -46,6 +46,32 @@ type ChatgptOauthFlow struct {
 	CreatedAt              time.Time
 }
 
+type CollectorEvent struct {
+	ID              uuid.UUID
+	UserID          uuid.UUID
+	Source          string
+	App             string
+	Channel         string
+	Sender          string
+	Body            string
+	Metadata        []byte
+	ExternalID      string
+	OccurredAt      time.Time
+	ReceivedAt      time.Time
+	Status          string
+	DeliveredAt     *time.Time
+	TriggerSequence *int64
+}
+
+type CollectorToken struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	Name       string
+	TokenHash  []byte
+	LastUsedAt *time.Time
+	CreatedAt  time.Time
+}
+
 type LoginCode struct {
 	Email     string
 	CodeHash  []byte
