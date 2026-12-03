@@ -1,4 +1,4 @@
-// 本文件实现采集事件的每日定时汇总投递：每天 10:00（Asia/Shanghai）将各用户截止该时刻尚未处理的外部事件打包成一条不可见系统触发消息并唤醒 Main。
+// 本文件实现采集事件的定时汇总投递：每天早晚 10:00（Asia/Shanghai 10:00 与 22:00）将各用户截止该时刻尚未处理的外部事件打包成一条不可见系统触发消息并唤醒 Main。
 
 package scheduler
 
@@ -18,10 +18,8 @@ import (
 )
 
 const (
-	// collectorDigestInterval 是扫描到期外部消息汇总的周期；触发时间固定为每日 10:00，30 秒精度足够且对库压力极小。
+	// collectorDigestInterval 是扫描到期外部消息汇总的周期；触发时间固定为每日 10:00 与 22:00，30 秒精度足够且对库压力极小。
 	collectorDigestInterval = 30 * time.Second
-	// collectorDigestHour 是每日固定汇总时刻（Asia/Shanghai 10:00）。
-	collectorDigestHour = 10
 	// maxDigestInlineEvents 限制单条汇总触发消息内联展示的最大事件条数，超量部分仍可通过 search_collector_events 检索。
 	maxDigestInlineEvents = 200
 	// maxDigestInlineRunes 限制单条汇总触发消息内联事件的总字符预算，避免超长群聊刷屏塞满主对话上下文。
@@ -30,7 +28,10 @@ const (
 	maxDigestItemBodyRunes = 600
 )
 
-// collectorDigestLocation 固定为东八区上海时区，与用户约定的「每天早上 10 点」保持一致。
+// collectorDigestHours 是每日固定汇总时刻列表（Asia/Shanghai 10:00 与 22:00），按升序排列。
+var collectorDigestHours = [...]int{10, 22}
+
+// collectorDigestLocation 固定为东八区上海时区，与用户约定的「每天早晚 10 点」保持一致。
 var collectorDigestLocation = mustLoadShanghaiLocation()
 
 // collectorDigestItem 是写入触发消息 JSON 的单条外部事件摘要。
@@ -52,18 +53,22 @@ func mustLoadShanghaiLocation() *time.Location {
 	return loc
 }
 
-// latestCollectorDigestCutoff 计算当前时刻之前最近一个「东八区 10:00:00」截点（返回 UTC）。
-// 任何 received_at <= 该截点的 pending 事件都会在当天 10:00 批次内被一次性打包投递，之后入库的自动归入次日 10:00。
+// latestCollectorDigestCutoff 计算当前时刻之前最近一个「东八区 10:00:00 或 22:00:00」截点（返回 UTC）。
+// 任何 received_at <= 该截点的 pending 事件都会在对应批次内一次性打包投递，之后入库的自动归入下一个早晚 10 点批次。
 func latestCollectorDigestCutoff(now time.Time) time.Time {
 	localNow := now.In(collectorDigestLocation)
-	todayCutoff := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), collectorDigestHour, 0, 0, 0, collectorDigestLocation)
-	if localNow.Before(todayCutoff) {
-		return todayCutoff.AddDate(0, 0, -1).UTC()
+	for i := len(collectorDigestHours) - 1; i >= 0; i-- {
+		candidate := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), collectorDigestHours[i], 0, 0, 0, collectorDigestLocation)
+		if !localNow.Before(candidate) {
+			return candidate.UTC()
+		}
 	}
-	return todayCutoff.UTC()
+	yesterdayLastHour := collectorDigestHours[len(collectorDigestHours)-1]
+	yesterdayCutoff := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), yesterdayLastHour, 0, 0, 0, collectorDigestLocation).AddDate(0, 0, -1)
+	return yesterdayCutoff.UTC()
 }
 
-// scanCollectorDigests 查找所有在最近一次 10:00 截点前存在未处理采集事件的用户并逐个投递。
+// scanCollectorDigests 查找所有在最近一次 10:00/22:00 截点前存在未处理采集事件的用户并逐个投递。
 func scanCollectorDigests(ctx context.Context, pool *pgxpool.Pool, manager *agent.Manager, now time.Time) {
 	cutoff := latestCollectorDigestCutoff(now)
 	queries := database.New(pool)

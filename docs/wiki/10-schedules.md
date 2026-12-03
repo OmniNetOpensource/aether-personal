@@ -45,11 +45,11 @@
 
 ## 外部消息采集与每日汇总（2026-12-03）
 
-用户确认需要一个通用的外部采集器（不限于微信、钉钉、QQ），把采集到的外部消息持续保存到后端数据库，并固定每天早上 **10:00（Asia/Shanghai，不可调）** 触发一次 Main 模型调用来消化这批新消息；有重要事项只发到 aether 聊天界面（不额外发邮件或系统通知），全是闲聊则静默结束。
+用户确认需要一个通用的外部采集器（不限于微信、钉钉、QQ），把采集到的外部消息持续保存到后端数据库，并固定每天早晚 **10:00 与 22:00（Asia/Shanghai，不可调）** 各触发一次 Main 模型调用来消化这段时间的新消息；有重要事项只发到 aether 聊天界面（不额外发邮件或系统通知），全是闲聊则静默结束。
 
 - **端侧隔离**：本地采集端位于仓库根目录独立 Go 模块 `collector/`（含 macOS 通知中心只读采集器、本地 `state.json` 断点与 `.app`/`launchd` 打包脚本），不进入 `backend/cmd/`、后端 `go.mod` 或 Docker 镜像。
 - **鉴权与幂等入库（`00079_add_collector_events.sql`）**：用户在聊天右上角账号菜单「消息采集」弹层签发/撤销采集令牌（`collector_tokens` 仅存 SHA-256 哈希，明文仅展示一次）。采集端凭 `Authorization: Bearer <token>` 批量调用 `POST /api/collector/events`，后端按 `(user_id, source, external_id)` 幂等写入 `collector_events`（初始 `status = 'pending'`）。
-- **每日 10:00 汇总投递（`backend/internal/scheduler/collector_digest.go`）**：调度循环每 30 秒计算当前时刻之前最近一个 `10:00 Asia/Shanghai` 截点 `windowCutoff`，查找存在 `status = 'pending' AND received_at <= windowCutoff` 的用户；在单事务内先取 `LockUserMessages` 再 `FOR UPDATE` 锁定这批行，组装有界 JSON（上限 200 条 / 24,000 字符，超量保留最新并标明省略数）作为 `role = user, sender = system, visible = false, name = collector_digest` 写入 `messages`，同时把锁定行更新为 `delivered` 并记 `trigger_sequence`，提交后 `Manager.Wake` 唤醒 Main。多容器并发由 `LockUserMessages` 串行去重，停机错过的批次自动补发一次，无新消息则零调用，agent loop 无需任何改动。
+- **每日早晚 10:00 汇总投递（`backend/internal/scheduler/collector_digest.go`）**：调度循环每 30 秒计算当前时刻之前最近一个 `10:00` 或 `22:00 Asia/Shanghai` 截点 `windowCutoff`，查找存在 `status = 'pending' AND received_at <= windowCutoff` 的用户；在单事务内先取 `LockUserMessages` 再 `FOR UPDATE` 锁定这批行，组装有界 JSON（上限 200 条 / 24,000 字符，超量保留最新并标明省略数）作为 `role = user, sender = system, visible = false, name = collector_digest` 写入 `messages`，同时把锁定行更新为 `delivered` 并记 `trigger_sequence`，提交后 `Manager.Wake` 唤醒 Main。多容器并发由 `LockUserMessages` 串行去重，停机错过的批次自动补发一次，无新消息则零调用，agent loop 无需任何改动。
 - **按需查库工具**：新增只读延迟工具 `search_collector_events`（Main 经 `tool_search` 按需加载，Subagent 直接可用），支持按来源、应用、群名、关键词和时间范围随时回查已采集事件；提示词明确将外部正文视为不可信数据以防提示词注入。管理看板时间线将 `collector_digest` 映射为「外部消息汇总触发」。
 
 ### 闲置后台反思（已于 2026-11-26 移除，历史记录）

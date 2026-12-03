@@ -20,7 +20,7 @@ import (
 // scanInterval 是扫描间隔，定时安排的触发精度就在这个量级。
 const scanInterval = 5 * time.Second
 
-// Run 每隔 scanInterval 扫一次到期安排并逐条投递，同时定期触发每日 10:00 的采集事件汇总，直到进程退出。
+// Run 每隔 scanInterval 扫一次到期安排并逐条投递，同时定期触发每日 10:00 / 22:00 的采集事件汇总，直到进程退出。
 // 它是调度器的最外层：失败在这里记录，没投递成功的安排或汇总批次下一次扫描会再试。
 func Run(ctx context.Context, pool *pgxpool.Pool, manager *agent.Manager) {
 	ticker := time.NewTicker(scanInterval)
