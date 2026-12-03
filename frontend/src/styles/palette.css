@@ -70,6 +70,13 @@
   --ft-media-fg: #9e2d74;
   --ft-default-bg: #ebe9d9;
   --ft-default-fg: #204b32;
+  --speech-surface: #f4f1e4;
+  --speech-surface-hover: #eae6d5;
+  --speech-border: rgb(32 75 50 / 10%);
+  --speech-wave-idle: rgb(32 75 50 / 19%);
+  --speech-wave-played: #204b32;
+  --speech-play-bg: #204b32;
+  --speech-play-fg: #fffcf4;
 }
 
 /* 系统为深色外观时切换颜色变量，首屏和已打开的页面共用同一套深色规则。 */
@@ -148,5 +155,12 @@
     --ft-media-fg: #f59bd2;
     --ft-default-bg: #2b3b2e;
     --ft-default-fg: #acd5ac;
+    --speech-surface: #19261d;
+    --speech-surface-hover: #26362b;
+    --speech-border: rgb(236 236 222 / 9%);
+    --speech-wave-idle: rgb(172 213 172 / 22%);
+    --speech-wave-played: #f6cf83;
+    --speech-play-bg: #f6cf83;
+    --speech-play-fg: #173b29;
   }
 }

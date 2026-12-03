@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
 import { Link } from '@tanstack/react-router';
-import { chatStateAtom, signOutAtom } from '../../lib/runtime.js';
+import { chatStateAtom, signOutAtom, speechPlayerStateAtom } from '../../lib/runtime.js';
 import type { MessageComposerHandle } from './composer/MessageComposer.js';
 import { ChatMessageList } from './messages/ChatMessageList.js';
 import { MessageComposer } from './composer/MessageComposer.js';
@@ -19,6 +19,7 @@ export function ChatPage() {
   const mainThinking = useAtomValue(chatStateAtom, (state) => state.mainThinking);
   const email = useAtomValue(chatStateAtom, (state) => state.email);
   const token = useAtomValue(chatStateAtom, (state) => state.token);
+  const speechStatus = useAtomValue(speechPlayerStateAtom, (state) => state.status);
   const signOut = useAtomSet(signOutAtom, { mode: 'promiseExit' });
 
   const composer = useRef<MessageComposerHandle | null>(null);
@@ -32,6 +33,8 @@ export function ChatPage() {
   const accountButton = useRef<HTMLButtonElement>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [latestRequest, setLatestRequest] = useState(0);
+  const [speechOffscreen, setSpeechOffscreen] = useState(false);
+  const [focusSpeechRequest, setFocusSpeechRequest] = useState(0);
 
   // 点击账号浮层外部或按下 Escape 时收起菜单，避免遮挡消息阅读。
   useEffect(() => {
@@ -56,12 +59,42 @@ export function ChatPage() {
     <main className="chat-page">
       <ChatMessageList
         latestRequest={latestRequest}
+        focusSpeechRequest={focusSpeechRequest}
+        onSpeechOffscreenChange={setSpeechOffscreen}
         onQuote={(quote) => {
           composer.current?.insertQuote(quote);
         }}
       />
       <MessageComposer composerRef={composer} />
       <div className="chat-floating-actions">
+        {speechOffscreen &&
+          (speechStatus === 'loading' ||
+            speechStatus === 'playing' ||
+            speechStatus === 'paused') && (
+            <button
+              type="button"
+              className={`chat-speech-jump-btn ${speechStatus === 'playing' ? 'is-playing' : ''}`}
+              aria-label="回到正在朗读的消息"
+              title="回到正在朗读的消息"
+              onClick={() => {
+                setAccountOpen(false);
+                setFocusSpeechRequest((value) => value + 1);
+              }}
+            >
+              <span className="speech-eq-mini" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+              <span>
+                {speechStatus === 'loading'
+                  ? '生成中'
+                  : speechStatus === 'paused'
+                    ? '已暂停'
+                    : '朗读中'}
+              </span>
+            </button>
+          )}
         {desktopAvailable && (
           <button
             type="button"

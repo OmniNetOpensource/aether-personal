@@ -5,20 +5,23 @@ import { Markdown } from '../../markdown/Markdown.js';
 import { CollapsibleMessage } from './CollapsibleMessage.js';
 import { FileAttachmentCard } from '../attachments/FileAttachmentCard.js';
 import { ImagePreview } from '../attachments/ImagePreview.js';
+import { InlineSpeechPlayer } from './InlineSpeechPlayer.js';
 
-// AssistantMessageBubble 把折叠按钮放在引用正文之外，Markdown 标成可引用正文，确保引用位置只计算原文；文件与图片附件独立渲染。
+// AssistantMessageBubble 把折叠按钮与内联朗读播放器放在引用正文之外，Markdown 标成可引用正文，确保引用位置只计算原文；文件与图片附件独立渲染。
 export function AssistantMessageBubble({
   message,
   joinedWithPrevious,
   endsGroup,
   expanded,
   onExpandedChange,
+  enableSpeech = false,
 }: {
   message: ChatMessage;
   joinedWithPrevious: boolean;
   endsGroup: boolean;
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
+  enableSpeech?: boolean;
 }) {
   const attachments = message.parts.filter((part) => part.type === 'image' || part.type === 'file');
   // 纯图片或纯文件气泡收紧外层留白，避免媒体与文件卡片再被厚气泡框包一层。
@@ -54,6 +57,9 @@ export function AssistantMessageBubble({
               ),
             )}
           </CollapsibleMessage>
+          {enableSpeech && message.text.trim() !== '' ? (
+            <InlineSpeechPlayer messageID={message.id} />
+          ) : null}
         </div>
       </article>
     </div>

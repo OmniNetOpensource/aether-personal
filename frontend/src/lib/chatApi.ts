@@ -85,6 +85,13 @@ export const MessageContextSchema = Schema.Struct({
 });
 export type MessageContextResult = typeof MessageContextSchema.Type;
 
+// MessageSpeechSchema 描述后端返回的私有 R2 朗读音频播放地址与是否命中缓存。
+export const MessageSpeechSchema = Schema.Struct({
+  url: Schema.String,
+  cached: Schema.Boolean,
+});
+export type MessageSpeechResult = typeof MessageSpeechSchema.Type;
+
 type PublicJsonError = HttpApiError | NetworkError | DecodeError;
 
 // getAuthConfigEffect 获取当前环境的登录方式配置，无需登录态。
@@ -292,6 +299,27 @@ export function listChatFilesEffect(
       {
         headers: { Accept: 'application/json' },
         fallbackError: '共享文件加载失败，请重试',
+      },
+    );
+  });
+}
+
+// fetchMessageSpeechEffect 请求单条助手消息的朗读 WAV 预签名链接；首次生成耗时较长，放宽超时覆盖后端 90 秒合成窗口。
+export function fetchMessageSpeechEffect(
+  token: string,
+  messageID: string,
+): Effect.Effect<MessageSpeechResult, ApiError, ApiClient> {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    return yield* api.requestJson(
+      `/api/messages/${encodeURIComponent(messageID)}/speech`,
+      token,
+      MessageSpeechSchema,
+      {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+        timeout: '100 seconds',
+        fallbackError: '朗读语音生成失败，请稍后重试',
       },
     );
   });

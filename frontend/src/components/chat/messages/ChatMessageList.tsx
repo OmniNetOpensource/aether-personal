@@ -11,6 +11,7 @@ import {
   chatSessionAtom,
   chatStateAtom,
   loadHistoryAtom,
+  speechPlayerStateAtom,
   trimOlderMessagesAtom,
 } from '../../../lib/runtime.js';
 import { ChatMessageEntry, getMessageGroupState } from './ChatMessageEntry.js';
@@ -25,9 +26,13 @@ const pinnedBottomThreshold = 4;
 export function ChatMessageList({
   onQuote,
   latestRequest,
+  focusSpeechRequest = 0,
+  onSpeechOffscreenChange,
 }: {
   onQuote: (quote: MessageQuote) => void;
   latestRequest: number;
+  focusSpeechRequest?: number;
+  onSpeechOffscreenChange?: (offscreen: boolean) => void;
 }) {
   const sessionResult = useAtomValue(chatSessionAtom);
   const messages = useAtomValue(chatStateAtom, (state) => state.messages);
@@ -37,12 +42,19 @@ export function ChatMessageList({
   const loadingHistory = useAtomValue(chatStateAtom, (state) => state.loadingHistory);
   const hasMoreHistory = useAtomValue(chatStateAtom, (state) => state.hasMoreHistory);
   const chatError = useAtomValue(chatStateAtom, (state) => state.error);
+  const activeSpeechMessageID = useAtomValue(speechPlayerStateAtom, (state) =>
+    state.status === 'loading' || state.status === 'playing' || state.status === 'paused'
+      ? state.messageID
+      : null,
+  );
   const loadHistory = useAtomSet(loadHistoryAtom, { mode: 'promiseExit' });
   const trimOlderMessages = useAtomSet(trimOlderMessagesAtom, { mode: 'promiseExit' });
 
   const viewport = useRef<HTMLDivElement | null>(null);
   const viewportObserver = useRef<ResizeObserver | null>(null);
   const lastLatestRequest = useRef(latestRequest);
+  const lastFocusSpeechRequest = useRef(focusSpeechRequest);
+  const lastSpeechOffscreen = useRef(false);
   const initialPositioned = useRef(false);
   const browsingHistory = useRef(false);
   const atBottomRef = useRef(true);
@@ -67,6 +79,8 @@ export function ChatMessageList({
   messagesRef.current = messages;
   const loadingHistoryRef = useRef(loadingHistory);
   loadingHistoryRef.current = loadingHistory;
+  const activeSpeechMessageIDRef = useRef(activeSpeechMessageID);
+  activeSpeechMessageIDRef.current = activeSpeechMessageID;
 
   // anchorTo: 'end' 自动按消息 key 保持头部翻页与头部回收的阅读位置；
   // directDomUpdates 在 ResizeObserver 同帧直接更新容器高度与各行 top，避免展开时和下一条消息重叠一帧；
@@ -186,15 +200,23 @@ export function ChatMessageList({
     viewportObserver.current = observer;
   }, []);
 
-  // 停在最新底部且滚动静止后，延后回收头部超出窗口的旧历史及对应展开记录。
+  // 停在最新底部且滚动静止后，延后回收头部超出窗口的旧历史及对应展开记录；若正在朗读较早消息则暂缓回收以便随时回跳。
   const scheduleTrim = useCallback(() => {
     clearTimeout(trimTimer.current);
+    const activeSpeechInTrimmedTail = () => {
+      const speechID = activeSpeechMessageIDRef.current;
+      if (!speechID) return false;
+      const list = messagesRef.current;
+      const index = list.findIndex((message) => message.id === speechID);
+      return index >= 0 && index < list.length - latestMessageWindow;
+    };
     const canTrim = () =>
       atBottomRef.current &&
       !isScrollingRef.current &&
       !navigatingQuote &&
       !pinOlderHistory &&
       !loadingHistoryRef.current &&
+      !activeSpeechInTrimmedTail() &&
       messagesRef.current.length > latestMessageWindow;
     if (!canTrim()) return;
     trimTimer.current = setTimeout(() => {
@@ -400,6 +422,41 @@ export function ChatMessageList({
 
   const hasMessages = messages.length > 0;
 
+  // 检测正在朗读的消息气泡是否滚出当前可视区，仅滚出视口时通知右上角显示回跳小胶囊。
+  const speechIndex = activeSpeechMessageID
+    ? messages.findIndex((message) => message.id === activeSpeechMessageID)
+    : -1;
+  const speechVirtualItem =
+    speechIndex >= 0 ? virtualItems.find((item) => item.index === speechIndex) : undefined;
+  const scrollerEl = viewport.current;
+  const speechOffscreen = Boolean(
+    activeSpeechMessageID &&
+    speechIndex >= 0 &&
+    (!speechVirtualItem ||
+      !scrollerEl ||
+      speechVirtualItem.end <= scrollerEl.scrollTop ||
+      speechVirtualItem.start >= scrollerEl.scrollTop + scrollerEl.clientHeight),
+  );
+
+  useEffect(() => {
+    if (!onSpeechOffscreenChange) return;
+    if (lastSpeechOffscreen.current === speechOffscreen) return;
+    lastSpeechOffscreen.current = speechOffscreen;
+    onSpeechOffscreenChange(speechOffscreen);
+  }, [onSpeechOffscreenChange, speechOffscreen]);
+
+  // 点击右上角回跳小胶囊时平滑滚回正在朗读的气泡所在位置。
+  useEffect(() => {
+    if (focusSpeechRequest === lastFocusSpeechRequest.current) return;
+    lastFocusSpeechRequest.current = focusSpeechRequest;
+    const speechID = activeSpeechMessageIDRef.current;
+    if (!speechID) return;
+    const index = messagesRef.current.findIndex((message) => message.id === speechID);
+    if (index < 0) return;
+    browsingHistory.current = true;
+    virtualizer.scrollToIndex(index, { align: 'center', behavior: 'smooth' });
+  }, [focusSpeechRequest, virtualizer]);
+
   return (
     <>
       <div
@@ -469,6 +526,7 @@ export function ChatMessageList({
                     expanded={expandedMessages.has(message.id)}
                     onExpandedChange={handleExpandedChange}
                     onQuoteNavigate={handleQuoteNavigate}
+                    enableSpeech
                   />
                 </div>
               </div>

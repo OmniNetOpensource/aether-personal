@@ -28,6 +28,8 @@ import {
 } from './oauth.js';
 import type { OAuthAuthorizeParams } from './oauth.js';
 import { SessionStorage, SessionStorageLive } from './platform.js';
+import { initialSpeechPlayerState, makeSpeechPlayer } from './speechPlayer.js';
+import type { SpeechPlayer, SpeechPlayerState } from './speechPlayer.js';
 
 // AppLive 汇总前端运行所需的全部基础设施服务层，不依赖任何 React 概念。
 export const AppLive = Layer.mergeAll(ApiClientLive, SessionStorageLive);
@@ -68,6 +70,20 @@ export const composerAttachmentsAtom: Atom.Atom<readonly ComposerAttachment[]> =
     return get(attachmentListAtom(result.value.stateRef));
   },
 );
+
+// speechPlayerAtom 托管聊天页全局单例朗读播放器，离开聊天页时自动停止音频并清理监听。
+const speechPlayerAtom = appRuntime.atom(makeSpeechPlayer);
+
+const speechStateRefAtom = Atom.family((ref: SubscriptionRef.SubscriptionRef<SpeechPlayerState>) =>
+  Atom.subscriptionRef(ref),
+);
+
+// speechPlayerStateAtom 暴露当前全局朗读状态快照，供气泡内联播放器按 messageID 细粒度订阅。
+export const speechPlayerStateAtom: Atom.Atom<SpeechPlayerState> = Atom.make((get) => {
+  const result = get(speechPlayerAtom);
+  if (!AsyncResult.isSuccess(result)) return initialSpeechPlayerState;
+  return get(speechStateRefAtom(result.value.stateRef));
+});
 
 // chatBrowserLifecycleAtom 将可视视口、在线/离线、前后台切换与跨标签会话变化纳入当前页面 Scope。
 export const chatBrowserLifecycleAtom = appRuntime.atom((get) =>
@@ -160,7 +176,11 @@ export const devSignInAtom = appRuntime.fn((_arg: void, get) =>
 );
 
 export const signOutAtom = appRuntime.fn((_arg: void, get) =>
-  withChatSession(get, (session) => session.signOut),
+  Effect.gen(function* () {
+    const player = yield* get.result(speechPlayerAtom);
+    yield* player.stop;
+    return yield* withChatSession(get, (session) => session.signOut);
+  }),
 );
 
 export const loadHistoryAtom = appRuntime.fn<boolean>()((older, get) =>
@@ -235,6 +255,38 @@ export const loadMessageContextAtom = appRuntime.fn<{
   readonly direction: 'around' | 'older' | 'newer';
 }>()((args, get) =>
   withChatSession(get, (session) => session.loadMessageContext(args.messageID, args.direction)),
+);
+
+// withSpeechPlayer 在动作 Atom 中获取当前活跃的朗读播放器并执行对应 Effect。
+function withSpeechPlayer<A, E>(
+  get: Atom.FnContext,
+  run: (player: SpeechPlayer) => Effect.Effect<A, E>,
+): Effect.Effect<A, E> {
+  return Effect.gen(function* () {
+    const player = yield* get.result(speechPlayerAtom);
+    return yield* run(player);
+  });
+}
+
+export const playMessageSpeechAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly messageID: string;
+}>()((args, get) => withSpeechPlayer(get, (player) => player.play(args.token, args.messageID)));
+
+export const toggleMessageSpeechAtom = appRuntime.fn((_arg: void, get) =>
+  withSpeechPlayer(get, (player) => player.togglePause),
+);
+
+export const stopMessageSpeechAtom = appRuntime.fn((_arg: void, get) =>
+  withSpeechPlayer(get, (player) => player.stop),
+);
+
+export const seekMessageSpeechAtom = appRuntime.fn<number>()((seconds, get) =>
+  withSpeechPlayer(get, (player) => player.seek(seconds)),
+);
+
+export const cycleSpeechSpeedAtom = appRuntime.fn((_arg: void, get) =>
+  withSpeechPlayer(get, (player) => player.cycleSpeed),
 );
 
 // ---- 模型设置 Atom ----

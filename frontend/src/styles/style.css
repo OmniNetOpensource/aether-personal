@@ -1657,6 +1657,302 @@ button.link {
   color: inherit;
 }
 
+/* 助手气泡内联语音朗读入口与细微声波播放器：待机带顶部虚线并左对齐，展开后呈纸面内嵌胶囊。 */
+.speech-idle-bar {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+.speech-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px 0 7px;
+  margin-left: -7px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+.speech-trigger-btn:hover {
+  background: var(--speech-surface);
+  color: var(--accent-text);
+}
+.speech-trigger-btn svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.speech-inline-dock {
+  margin-top: 11px;
+  padding: 5px 7px 5px 5px;
+  min-width: min(360px, 100%);
+  border-radius: 999px;
+  background: var(--speech-surface);
+  border: 1px solid var(--speech-border);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.speech-inline-dock.is-error {
+  border-radius: 12px;
+  background: var(--error-soft);
+  border-color: color-mix(in srgb, var(--error) 22%, transparent);
+  color: var(--error);
+  padding: 7px 10px;
+}
+.speech-play-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--speech-play-bg);
+  color: var(--speech-play-fg);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: transform 120ms ease;
+}
+.speech-play-btn:active {
+  transform: scale(0.94);
+}
+.speech-play-btn svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+.speech-spinner {
+  width: 13px;
+  height: 13px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: send-spin 0.75s linear infinite;
+}
+.speech-loading-track {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-right: 4px;
+}
+.speech-loading-label {
+  font-size: 12.5px;
+  line-height: 1.2;
+  color: var(--text-muted);
+}
+.speech-loading-rail {
+  height: 3px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--speech-wave-idle);
+  overflow: hidden;
+}
+.speech-loading-bar {
+  width: 36%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--speech-wave-played);
+  animation: speech-loading-slide 1.3s ease-in-out infinite;
+}
+@keyframes speech-loading-slide {
+  0% {
+    transform: translateX(-90%);
+  }
+  100% {
+    transform: translateX(290%);
+  }
+}
+.speech-waveform {
+  flex: 1;
+  min-width: 96px;
+  height: 24px;
+  padding: 0 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+.speech-waveform span {
+  width: 2.5px;
+  border-radius: 99px;
+  background: var(--speech-wave-idle);
+  transition:
+    background-color 120ms ease,
+    transform 160ms ease;
+}
+.speech-waveform span.is-played,
+.speech-waveform span.is-live {
+  background: var(--speech-wave-played);
+}
+.speech-waveform span.is-live {
+  animation: speech-bar-pulse 0.85s ease-in-out infinite;
+}
+@keyframes speech-bar-pulse {
+  0%,
+  100% {
+    transform: scaleY(0.84);
+  }
+  50% {
+    transform: scaleY(1.18);
+  }
+}
+.speech-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.speech-time {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.speech-speed-btn {
+  border: 0;
+  border-radius: 999px;
+  height: 22px;
+  padding: 0 7px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+}
+.speech-speed-btn:hover {
+  background: var(--speech-surface-hover);
+}
+.speech-dismiss-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+}
+.speech-dismiss-btn:hover {
+  background: var(--speech-surface-hover);
+  color: var(--text);
+}
+.speech-inline-dock.is-error .speech-dismiss-btn {
+  color: inherit;
+}
+.speech-dismiss-btn svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.speech-error-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.speech-retry-btn {
+  border: 0;
+  border-radius: 999px;
+  height: 24px;
+  padding: 0 10px;
+  background: var(--error);
+  color: var(--surface);
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+/* 正在朗读的气泡滚出视野时，右上角浮现同材质深林磨砂小胶囊，点击平滑回跳原消息。 */
+.chat-speech-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 44px;
+  padding: 0 14px 0 12px;
+  border: 1px solid rgb(246 207 131 / 42%);
+  border-radius: 999px;
+  background: var(--forest-hover);
+  color: var(--gold);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 3px 12px var(--shadow);
+}
+.speech-eq-mini {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+.speech-eq-mini span {
+  width: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.speech-eq-mini span:nth-child(1) {
+  height: 5px;
+}
+.speech-eq-mini span:nth-child(2) {
+  height: 11px;
+}
+.speech-eq-mini span:nth-child(3) {
+  height: 7px;
+}
+.chat-speech-jump-btn.is-playing .speech-eq-mini span {
+  animation: speech-eq-bounce 0.85s ease-in-out infinite;
+}
+.chat-speech-jump-btn.is-playing .speech-eq-mini span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.chat-speech-jump-btn.is-playing .speech-eq-mini span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes speech-eq-bounce {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+@media (max-width: 699px) {
+  .speech-inline-dock {
+    min-width: min(260px, 100%);
+    gap: 8px;
+  }
+  .speech-waveform span:nth-child(even) {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .speech-trigger-btn {
+    min-height: 36px;
+  }
+}
+
 /* 尊重系统减弱动态效果偏好，关闭加载、思考与状态脉冲动画并保留清晰静态提示。 */
 @media (prefers-reduced-motion: reduce) {
   .loading-ripple,
@@ -1668,6 +1964,10 @@ button.link {
   .dot,
   .send-spinner,
   .attachment-spinner,
+  .speech-spinner,
+  .speech-loading-bar,
+  .speech-waveform span.is-live,
+  .chat-speech-jump-btn.is-playing .speech-eq-mini span,
   .composer-padding .composer-connection-hint::before {
     animation: none;
   }
