@@ -1,6 +1,6 @@
 # 05 Main 运行时
 
-每个用户拥有一个长期主对话 Main，并可按需并发派生多个独立上下文的异步后台 Subagent（2026-11-12 重新设计引入，见下文「异步后台 Subagent 与零损耗直通转发（2026-11-12）」）。Main 与用户之间是一条永不重置的长期对话，使用同一份 `messageList`。Main 与 Subagent 均为逻辑概念：平时不占任何进程，有活时由任意空闲的对等后端容器通过 Redis 抢占对应执行租约并启动 Runner 协程运行，处理完即释放。代码在 `backend/internal/agent/`。此前曾实验的持久化需求队列已于 2026-11-13 整体移除，见 [11 需求队列](11-tasks.md)。
+每个用户拥有一个长期主对话 Main，并可通过同步只读调研工具 `delegate_research` 原地并发委派多个独立上下文的只读子助手（2026-12-03 由异步后台 Subagent 演进改造，见下文）。Main 与用户之间是一条永不重置的长期对话，使用同一份 `messageList`。Main 为逻辑概念：平时不占任何进程，有活时由任意空闲的对等后端容器通过 Redis 抢占执行租约并启动 Runner 协程运行，处理完即释放；`delegate_research` 随 Main 在同一进程内同步执行，并支持重启或切换实例后的断点续跑。代码在 `backend/internal/agent/`。此前曾实验的持久化需求队列已于 2026-11-13 整体移除，见 [11 需求队列](11-tasks.md)。
 
 ## 实现顺序
 
@@ -188,12 +188,10 @@ Runner 被唤醒后按下面的规则把消息展开成请求；固定指令、�
 2. **PostgreSQL 栅栏代数（Fencing Token）与三阶段边界**
    - 仅靠 Redis 临时锁不足以防范极端 GC/IO 停顿后的脑裂覆盖。迁移 `00052_add_user_lease_epoch` 在 `users` 表新增单调递增的 `main_lease_epoch`：容器抢到 Redis 租约后，在 `LockUserMessages` 锁内确认待办并原子 `+1` 取得本轮代数。
    - 遵循三阶段规定并经用户确认修改 `runner.go`：`Runner` 持有本轮 `leaseEpoch` 并提供固定锁序的 `lockAndVerifyLease`（永远先拿 `LockUserMessages` 再核对 `main_lease_epoch`，消除死锁可能）；请求前阶段（清理上次中断残留、开步骤、开压缩步骤与保存摘要）、请求阶段（首段输出占位 `reserve`）和请求后阶段（放弃尝试、保存回复、保存工具回执与失败收尾）的所有写库事务均核对该代数，步骤结束查询同步限定 `finished_at IS NULL`。一旦发现代数已被新实例推进，旧 Runner 立即返回 `errLostLease` 静默退出，不覆盖新实例数据，也不写入 `main_failed_through_sequence`。
-3. **滚动停机单步优雅交棒（2026-11-16 更新）**
-   - 2026-11-16，用户确认将「信号一到立即取消」升级为**单步边界优雅排空（Cooperative Drain）**，避免发版重启打断正在进行的模型流式请求或工具执行（尤其是长耗时工具与沙盒操作）。
-   - 容器收到首次 `SIGINT` / `SIGTERM` 后：
-     - `drainCtx` 取消，`/healthz` 立刻返回 `503 draining`；生产环境等待 `8s`（覆盖 Caddy 的 `5s` 探活间隔与 `3s` 超时）让网关摘除本实例，随后发送 `1001 Going Away` 断开已建 WebSocket（触发前端立即重连至存活实例并按游标补齐）并调用 `http.Server.Shutdown`（最多等 5 秒关闭普通 HTTP 请求）；定时调度器随 `drainCtx` 停止。
-     - `Manager` 停止从 `agent:wake_queue` / `agent:subagent_wake_queue` 拉取新任务与周期补偿（若恰好在信号瞬间出队尚未抢锁，立即放回队列）；已在运行的 Main 与 Subagent `Runner` 继续持有 `runCtx`（最长兜底 `11m`，略小于生产 Compose `stop_grace_period: 12m`），租约续期与跨实例打断/取消信号保持有效，直到当前这一轮（`beforeRequest -> sendRequest -> afterRequest`）完整跑完并落库。
-     - 本轮结束进入下一轮前（或在重试退避等待中）检测到 `drainCtx` 已取消时，`Runner` 静默返回，随后 `Manager` 主动删除 Redis 租约并复查 `HasMainWork` / `HasSubagentWork` 将剩余待办推回唤醒队列，由存活容器接力跑下一轮；若超出 `11m` 硬排空上限或收到第二次信号，再取消 `runCtx` 并靠断点机制兜底恢复。
+3. **滚动停机立刻打断与秒级交棒（2026-12-03 更新；取代 2026-11-16 单步排空）**
+   - 2026-12-03，伴随 `delegate_research` 改为同步执行且支持断点续跑，用户确认发版/重启时改为**全部立刻掐断**：收到首次 `SIGINT` / `SIGTERM` 后，`stopCtx` 立刻取消所有正在运行的 Main 与 `delegate_research` 在途请求，不把子助手标为 `failed`、不写半截工具结果，Main 立刻退出、释放 Redis 租约并复查 `HasMainWork` 重新推入 `agent:wake_queue`，由存活容器在 1 秒内接手重发当前单步或从子助手上一轮已落盘进度续跑，尽快接上模型热缓存。
+   - 与此同时（并行进行），`/healthz` 立刻返回 `503`，生产环境仍等待 `8s`（`caddyDrainDelay`，覆盖 Caddy 主动健康检查）摘流后再关闭 WebSocket 与 HTTP（最多 5 秒），容器约 8–13 秒即可干净重启（生产 Compose `stop_grace_period` 从 `12m` 收紧为 `30s`，本地开发 1 秒内退出）。经用户确认，同步移除 `runner.go`、`after_request.go` 与 `manager.go` 中冗余的 `drainCtx` 参数。
+   - 以下为 2026-11-16 曾采用的单步排空历史记录：当时曾将「信号一到立即取消」改为单步边界优雅排空（最长兜底 `11m` 与 Compose `stop_grace_period: 12m`）。
 
 ### 停机与开机（2026-11-09，单进程阶段历史记录）
 
@@ -313,9 +311,18 @@ App 通过现有聊天会话访问 `GET /api/model-settings` 和 `PUT /api/model
 - 临时性错误（网络错误、超时、限流 429、服务端 5xx）最多重试 3 次，间隔为 1、2、4 秒。每轮模型调用从上下文准备开始计时，包含可能触发的压缩、全部尝试和退避，共用 10 分钟总预算；重试不重置截止时间。预算耗尽即取消请求并结束本轮，数据库收尾使用独立于该预算的上下文；模型请求日志保留实际耗时并记为传输失败。若进程退出先发生，仍按外部中断处理。独立发起的压缩请求同样使用模型客户端的 10 分钟单次上限。
 - 失败收尾时若已有请求未覆盖的新输入，则继续调度；否则记下当时的最大序号，Main 停住不再重试；失败前的消息留在上下文中，用户下次发消息时，Main 会一并看到之前未回复的消息。
 
-## 异步后台 Subagent 与零损耗直通转发（2026-11-12；2026-12-03 恢复并引入延迟工具加载）
+## 同步只读调研 `delegate_research` 与延迟工具加载（2026-12-03 更新）
 
-2026-12-03，为隔离重检索网页输出、降低主模型冷启动底噪并保住前缀缓存，恢复 Main 的 Subagent 工具，并同步为 Main 引入跨协议通用的「常驻核心工具 + `launch_sandbox` + `tool_search` + `call_tool`」按需工具加载架构：顶层 `tools` 前缀常驻 11 个工具（`spawn_subagent`、`forward_subagent`、`search_message`、`read_message`、`memory`、`search`、`fetch_url`、`read_image`、`launch_sandbox`、`tool_search`、`call_tool`）；其中非电脑低频工具（`cancel_subagent`、`list_subagents`、`schedule`、`search_twitter`）经 `tool_search` 按需检索并追加到对话尾部，5 个零重叠沙箱/桌面核心工具（`sandbox_execute_bash`、`sandbox_edit_file`、`computer_use`、`sandbox_import_file`、`sandbox_send_file`）则改为由 `launch_sandbox` 在校验桌面接管锁并成功启动电脑后一次性返回完整 Schema 与操作守则（未配置或启动失败时不注入任何电脑 Schema，热压缩后可幂等重调恢复），随后统一经 `call_tool` 调用并在请求后阶段解包继承原工具的 `OutsideTransaction`、`ContentArray`、`UserVisibleParts` 属性与 `onToolCommitted` 信号广播（替代 2026-11-14 临时禁用状态）。同日确认移除 `Tool.Ordered` 串行特例，全部工具默认无序并发执行（有先后依赖的操作由模型分轮调用或在单条 `bash` 内用 `&&` 串联），并将 `sandbox_read_image` 并入常驻 `read_image` 对 Main 与 Subagent 无差别开放。以下为 2026-11-12 引入时的设计记录。
+2026-12-03 稍晚，用户指出既然 Subagent 严格只读且 Main 只需要调研结论，异步派发/回报/转发/取消四件套增加了模型编排负担和大量后台调度代码，决定将异步后台 Subagent 彻底收拢为单个同步只读常驻工具 **`delegate_research(question)`**（迁移 `00080_subagent_sync_delegate.sql`）：
+
+- **工具收拢（常驻 10 工具 + 可检索延迟 3 工具）**：删除 `spawn_subagent`、`forward_subagent`、`cancel_subagent`、`list_subagents` 与 `subagent_event` 事件投递；顶层 `tools` 前缀改为常驻 10 个核心工具（`delegate_research`、`search_message`、`read_message`、`memory`、`search`、`fetch_url`、`read_image`、`launch_sandbox`、`tool_search`、`call_tool`），`tool_search` 延迟检索保留 `schedule`、`search_twitter`、`search_collector_events` 3 个非电脑低频工具，5 个正交沙箱/桌面核心工具仍由 `launch_sandbox` 启动后一次性下发并经 `call_tool` 调用。
+- **同步并行、两级排队与 5 分钟超时**：`delegate_research` 标记 `OutsideTransaction: true`，在请求后阶段 `executeToolCalls` 中分发到 `executeDelegateResearch` 原地执行。同轮可并行调用多个 `delegate_research`，先经单用户 5 并发排队，再经容器独立 `helperSlots`（与 Main `slots` 分离防死锁）；子助手沿用 8 个只读工具（`search`、`search_twitter`、`fetch_url`、`read_image`、`search_message`、`read_message`、`search_collector_events` 与只读 `memory`），从最初创建时间起限时 **5 分钟**，完成后直接返回 `{"subagent_id","answer"}`（超时或重试耗尽返回 `{"subagent_id","error"}`，不拖垮 Main 整轮），看板短标题自动截取 `question` 首行。
+- **按 `(parent_step_id, tool_call_id)` 断点续跑与孤儿清理**：迁移 `00080` 为 `subagents` 新增可空关联列与部分唯一索引。发版重启、失租约或进程崩溃时，旧实例不把子助手标为 `failed`、不写 Main 工具回执，直接停手交棒；接管实例在 `beforeRequest` 补跑缺回执的 `delegate_research` 时，于 1ms 短事务内按固定锁序（先 `LockUserMessages` 验 Main 代数，再 `LockSubagent`）查表——已 `completed`/`failed` 直接复用存盘结果，仍 `running` 则原子递增 `subagents.lease_epoch` 挡掉旧机并从上次已查到的资料继续跑；不属于本轮待补跑列表的孤儿 `running` 记录（含升级前遗留的后台任务）由 `FailOrphanRunningSubagents` 统一标为 `failed`。
+- **移除异步调度基础设施与多余思考态检查**：删除 Redis 子任务唤醒队列、Subagent 取消广播频道、Subagent 租约 Lua 脚本与周期补偿扫描；同步模式下子助手运行时 Main 自身处于 `main_work`，`GetMainStatus`、`GetAdminAgentStatus` 与 `loadMainStatus` 移除对 `subagents.status = 'running'` 的额外检查，避免残留行导致思考气泡卡亮。历史 `subagents` 表结构、App 独立 Subagent 模型设置与看板时间线全部保留兼容。
+
+以下为 2026-11-12 至 2026-12-03 早期的异步后台 Subagent 历史记录。
+
+2026-12-03 早期，曾短暂恢复异步 `spawn_subagent` 并同步为 Main 引入跨协议通用的「常驻核心工具 + `launch_sandbox` + `tool_search` + `call_tool`」按需工具加载架构，同时移除 `Tool.Ordered` 串行特例并将 `sandbox_read_image` 并入常驻 `read_image` 对 Main 与 Subagent 无差别开放。以下为 2026-11-12 引入时的设计记录。
 
 2026-11-12，用户要求在一次性收到多条可并行任务时让 aether 具备并行处理能力以提高吞吐量，并在审阅工业界实践（Anthropic Research、Claude Code、OpenAI Agents SDK、Cognition「并行贡献智力、单线程执行写入」、OpenClaw 异步完成投递与 LangChain `forward_message` 防转述损耗实验）后逐项确认以下设计，取代 2026-11-02 删除 Subagent 的状态（迁移 `00055_add_subagents`）：
 

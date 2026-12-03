@@ -33,7 +33,7 @@ erDiagram
 | 表 | 用途 | 状态 |
 | --- | --- | --- |
 | `users` | 用户；每个用户即一个长期 Main | `已实现` |
-| `subagents` | 异步后台只读调研与独立任务 Subagent：标题、状态、栅栏代数、最终输出或错误、起止时间（`00055`） | `已实现` |
+| `subagents` | 同步只读调研子助手（`delegate_research`）记录：关联的 Main 步骤与调用 ID、标题、状态、栅栏代数、最终输出或错误、起止时间（`00055`、`00080`） | `已实现` |
 | `messages` | Main 与各 Subagent 的上下文列表（`subagent_id` 为空即 Main，非空受约束必为 `visible = false`） | `已实现` |
 | `memory_files` | 用户私有 `/memories` 文本文件，包含 `memory.md` 根和详细主题 | `开发中` |
 | `schedules` | 定时任务：标题、到点交给 Main 的上下文、可空的 `cron` 与 `timezone`（同时为空即一次性）和下次触发时间，见 [10](10-schedules.md) | `开发中` |
@@ -73,17 +73,19 @@ erDiagram
 
 ### `subagents`
 
-2026-11-02 曾由 `00025` 删除早期原型；2026-11-12 由 `00055_add_subagents` 重新设计引入，用于支撑多任务异步后台并行与 `forward_subagent` 零损耗直通转发（见 [05](05-main-runtime.md#异步后台-subagent-与零损耗直通转发2026-11-12)）：
+2026-11-02 曾由 `00025` 删除早期原型；2026-11-12 由 `00055_add_subagents` 重新设计引入；2026-12-03 由 `00080_subagent_sync_delegate` 演进为同步只读调研工具 `delegate_research` 的持久化与断点续跑载体（见 [05](05-main-runtime.md#同步只读调研-delegate_research-与延迟工具加载2026-12-03-更新)）：
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | 主键，默认 `uuidv7()` |
 | `user_id` | uuid | 所属用户，级联删除 |
-| `title` | text | 子任务简短标题（1–200 字符） |
-| `status` | text | `running`、`completed`、`failed`、`cancelled`；与 `finished_at IS NULL` 一致 |
-| `lease_epoch` | bigint | 单调递增的 Subagent 执行代数，防止跨实例超时或取消后旧实例覆盖状态 |
-| `output` | text | 正常完成时保存的最终完整正文，供 `forward_subagent` 原样直发 |
-| `error` | text | 失败或 15 分钟超时原因 |
+| `parent_step_id` | uuid | 发起本次 `delegate_research` 的 Main `steps.id`（`00080`，级联删除，老历史记录为空） |
+| `tool_call_id` | text | 该次工具调用编号（`00080`，与 `parent_step_id` 同为空或同为非空并建部分唯一索引，用于崩溃/切机后断点续跑与结果复用） |
+| `title` | text | 看板展示短标题（1–200 字符，由 `question` 首行自动截取） |
+| `status` | text | `running`、`completed`、`failed`（`cancelled` 保留兼容历史记录）；与 `finished_at IS NULL` 一致 |
+| `lease_epoch` | bigint | 单调递增的子助手执行代数，续跑时递增以挡掉未退出旧实例的写入 |
+| `output` | text | 正常完成时保存的最终调研答案，直接作为工具结果返给 Main |
+| `error` | text | 失败或 5 分钟超时原因 |
 | `started_at`、`finished_at` | timestamptz | 创建启动时间与结束时间 |
 
 `messages` 与 `steps` 均包含可空外键 `subagent_id`（为空归属 Main，非空归属对应 Subagent）；`messages` 带 `CHECK (subagent_id IS NULL OR NOT visible)` 约束确保子代理内部消息不进入聊天流。
