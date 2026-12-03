@@ -13,6 +13,11 @@ import type {
   ComposerAttachment,
   MessagePart,
 } from './messageAttachments.js';
+import {
+  createCollectorTokenEffect,
+  deleteCollectorTokenEffect,
+  fetchCollectorTokensEffect,
+} from './collector.js';
 import { getModelSettingsEffect, saveModelSettingsEffect } from './modelSettings.js';
 import type { ModelSelection } from './modelSettings.js';
 import {
@@ -290,3 +295,19 @@ export const revokeOAuthConnectionAtom = appRuntime.fn<{
   readonly token: string;
   readonly connectionID: string;
 }>()((args) => revokeOAuthConnectionEffect(args.token, args.connectionID));
+
+// ---- 外部消息采集令牌 Atom ----
+
+export const collectorTokensAtom = Atom.family((token: string) =>
+  appRuntime.atom(fetchCollectorTokensEffect(token)),
+);
+
+export const createCollectorTokenAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly name: string;
+}>()((args) => createCollectorTokenEffect(args.token, args.name));
+
+export const deleteCollectorTokenAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly tokenID: string;
+}>()((args) => deleteCollectorTokenEffect(args.token, args.tokenID));

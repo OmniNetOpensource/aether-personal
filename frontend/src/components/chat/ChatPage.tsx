@@ -10,6 +10,7 @@ import { MessageComposer } from './composer/MessageComposer.js';
 import { ChatSharedFiles } from './files/ChatSharedFiles.js';
 import { ChatHistorySearch } from './history/ChatHistorySearch.js';
 import { DesktopViewer } from './desktop/DesktopViewer.js';
+import { ChatCollectorTokens } from './collector/ChatCollectorTokens.js';
 import { ChatModelSettings } from './models/ChatModelSettings.js';
 
 // ChatPage 承载登录后的全屏对话界面与右上角悬浮操作入口。
@@ -27,6 +28,7 @@ export function ChatPage() {
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
+  const [collectorOpen, setCollectorOpen] = useState(false);
   const accountButton = useRef<HTMLButtonElement>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [latestRequest, setLatestRequest] = useState(0);
@@ -145,6 +147,16 @@ export function ChatPage() {
               </Link>
               <button
                 type="button"
+                className="chat-account-models"
+                onClick={() => {
+                  setAccountOpen(false);
+                  setCollectorOpen(true);
+                }}
+              >
+                消息采集
+              </button>
+              <button
+                type="button"
                 className="chat-account-logout"
                 disabled={signingOut}
                 onClick={async () => {
@@ -163,6 +175,15 @@ export function ChatPage() {
           token={token}
           onClose={() => {
             setModelsOpen(false);
+            requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
+          }}
+        />
+      )}
+      {collectorOpen && token && (
+        <ChatCollectorTokens
+          token={token}
+          onClose={() => {
+            setCollectorOpen(false);
             requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
           }}
         />

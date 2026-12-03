@@ -1,0 +1,167 @@
+/* 本文件为聊天账号菜单内的「消息采集」令牌管理弹层提供响应式样式，沿用现有模态框与亮暗主题变量。 */
+
+.chat-collector-dialog {
+  width: min(500px, calc(100vw - 32px));
+  max-height: min(720px, calc(var(--app-height, 100dvh) - 32px));
+  margin: auto;
+  padding: 20px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 18px 56px var(--shadow);
+}
+
+.chat-collector-dialog::backdrop {
+  background: rgb(0 0 0 / 36%);
+}
+
+.chat-collector-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.chat-collector-header h2 {
+  margin: 0;
+  font-size: 19px;
+}
+
+.chat-collector-dialog button {
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--surface-muted);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.chat-collector-dialog button[type='submit'] {
+  background: var(--forest);
+  color: var(--on-forest);
+}
+
+.chat-collector-dialog button:disabled {
+  opacity: 0.55;
+}
+
+.chat-collector-dialog :is(button, input):focus-visible {
+  outline: 2px solid var(--forest-border);
+  outline-offset: 2px;
+}
+
+.chat-collector-hint {
+  margin: 0 0 14px;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.chat-collector-box {
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-muted);
+}
+
+.chat-collector-box-secret {
+  border-color: var(--forest-border);
+}
+
+.chat-collector-label {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.chat-collector-copy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-collector-code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.chat-collector-secret-warn {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.chat-collector-form {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.chat-collector-form input {
+  flex: 1;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+}
+
+.chat-collector-error {
+  margin: 0 0 12px;
+  color: var(--error);
+  font-size: 14px;
+}
+
+.chat-collector-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-collector-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.chat-collector-item-info {
+  min-width: 0;
+}
+
+.chat-collector-item-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.chat-collector-item-meta {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.chat-collector-empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 14px;
+}
