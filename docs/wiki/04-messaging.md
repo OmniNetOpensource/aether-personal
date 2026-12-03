@@ -195,6 +195,14 @@ WebSocket 的每个 `messages` 帧包含 `main_thinking` 布尔快照。当前�
 - `GET /api/messages/search?q=<keyword>&before=<uuid>`：按关键词搜索当前用户可见消息。
 - `GET /api/messages/files?kind=all|file|image&q=<keyword>&before=<uuid>:<part_index>`：2026-12-02 新增，依托 `messages_chat_attachments_idx` 部分索引（`00077`）按 `(message_id, part_index)` 复合游标分页返回当前用户主对话中双向收发的全部文件与图片（不含模型内部视觉自检截图），现场签发 24 小时 R2 预览和原文件名下载链接，并可跳回原消息上下文。
 - `GET /api/messages/{id}/context?direction=around|older|newer`：按锚点加载独立历史上下文窗口。
+- `POST /api/messages/{id}/speech`：2026-12-03 新增，按当前用户校验助手消息归属，返回私有 R2 的 24 小时可拖动 WAV 预签名播放链接。
+
+## 助手消息朗读（Read Aloud，2026-12-03）
+
+- **语音合成与凭证**：复用管理看板已配置的官方 Google Gemini 服务凭证（`services.Gemini`），固定使用低延迟模型 `gemini-3.8-flash-lite-tts` 与默认音色 `Kore`，不新增第三方服务或前端音色配置项。
+- **轻量 Markdown 清洗与长文分段**：后端在调用 TTS 前剥离代码块（有正文时替换为「代码略」，纯代码块返回 400）、图片、链接地址、表格分隔符与粗体/标题符号，超过 1,500 字符的长文按段落与句末标点切块顺序合成，将 24 kHz 16-bit 单声道 PCM 直接拼接并补写 44 字节标准 WAV 头（纯 Go 零外部依赖）。
+- **一次性生成 + R2 唯一事实缓存 + Redis 跨容器去重**：不在 PostgreSQL 建表或持久化每条消息的音频生成状态，避免多份事实不同步与进程重启后的僵尸 `generating` 状态；直接以私有 R2 确定性路径 `aether-chat/<user_id>/speech/<message_id>/<model>_<voice>_<hash>.wav` 为唯一事实，首次未命中时通过纯内存 Redis 短锁（90s TTL）+ Pub/Sub 跨 `api-1` / `api-2` 去重生成（脱离客户端取消完成落盘，仍遵守停机排空），再次重听经 `HeadObject` 命中后直接签发 24 小时 R2 预签名链接供浏览器原生 `<audio>` 秒播与拖动进度。
+- **前端气泡内联声波 UI**：仅在已登录聊天主列表的有正文助手气泡底部呈现（公开分享页与历史搜索窗口保持纯净）；待机时顶部带虚线、左对齐「朗读」按钮，点开后原地展开纸面内嵌胶囊（播放/暂停、56 根均匀细圆头声波支持点击/拖拽定位、时长、1×–2× 倍速与收起），复用单一 `<audio>` 元素在点击同步调用栈解锁以兼容 iOS Safari / PWA，并接入 `MediaSession` 锁屏控制；仅当正在朗读的气泡滚出当前视口时，右上角浮现同材质回跳小胶囊，点击平滑滚回原消息。
 
 - 部分行（Main 未发消息给用户的 `assistant` 行）不产生可见消息，因此后端会继续往前查，直到凑满一页或没有更早的行。
 

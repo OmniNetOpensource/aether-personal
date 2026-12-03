@@ -124,6 +124,7 @@
 | 不合规则的消息 | `POST /api/messages` 校验不通过直接返回 `400 Bad Request` 与错误提示，不断开 WebSocket；推送连接收到非 `hello` 首帧或非法数据帧则关闭连接 | [04](wiki/04-messaging.md#websocket) |
 | 单条消息长度 | 2026-11-08：正文与引用合计不超过 64,000 个字符（此前 32,000）；仍按字符计，不按模型上下文窗口折算 | [04](wiki/04-messaging.md#用户发消息) |
 | 重连位置 | 展示与历史翻页按行位置；`hello.last_change_cursor` 按变更序号恢复推送，补齐先占位后完成的旧回复 | [04](wiki/04-messaging.md#websocket) |
+| 助手消息朗读（Read Aloud） | 2026-12-03 确认：复用现有官方 Google Gemini 渠道（固定 `gemini-3.8-flash-lite-tts` 与默认音色 `Kore`），经 `POST /api/messages/{id}/speech` 对助手可见正文做轻量 Markdown 清洗后一次性合成 24 kHz 16-bit WAV；不在 PostgreSQL 持久化音频生成状态，以私有 R2 确定性对象为唯一事实 + Redis 短锁与 Pub/Sub 跨容器去重，命中后签发 24 小时预签名 URL 供原生 `<audio>` 秒播与拖动；前端采用气泡内联细微声波胶囊（待机带顶部虚线、按钮左对齐；滚出视野时右上角出现回跳小胶囊），兼顾极简 IM 质感与 iOS PWA 自动播放 | [04](wiki/04-messaging.md#助手消息朗读read-aloud2026-12-03) |
 
 ### Main 运行时
 
