@@ -21,6 +21,8 @@ erDiagram
     users ||--o{ messages : "拥有"
     users ||--o{ memory_files : "记忆根文档与主题文件"
     users ||--o{ schedules : "定时任务"
+    users ||--o{ collector_tokens : "采集令牌"
+    users ||--o{ collector_events : "外部采集事件"
     users ||--o{ steps : "产生"
     steps ||--o{ messages : "step_id：模型输出"
     login_codes
@@ -35,6 +37,8 @@ erDiagram
 | `messages` | Main 与各 Subagent 的上下文列表（`subagent_id` 为空即 Main，非空受约束必为 `visible = false`） | `已实现` |
 | `memory_files` | 用户私有 `/memories` 文本文件，包含 `memory.md` 根和详细主题 | `开发中` |
 | `schedules` | 定时任务：标题、到点交给 Main 的上下文、可空的 `cron` 与 `timezone`（同时为空即一次性）和下次触发时间，见 [10](10-schedules.md) | `开发中` |
+| `collector_tokens` | 外部消息采集器专用的 Bearer 令牌 SHA-256 哈希、名称与最后上报时间（`00079`），见 [10](10-schedules.md#外部消息采集与每日汇总2026-12-03) | `开发中` |
+| `collector_events` | 通用多源外部采集事件流（来源、应用、群/会话、正文、时间与 `pending`/`delivered` 状态，按 `(user_id, source, external_id)` 幂等去重，`00079`），见 [10](10-schedules.md#外部消息采集与每日汇总2026-12-03) | `开发中` |
 | `sandbox_workspaces` | 用户与独立 AgenticFS 工作区的绑定及加密的当前实例令牌/流量令牌，见 [07](07-sandbox.md) | `已实现` |
 | `steps` | 逻辑执行步骤，包含模型回复与工具执行 | `已实现` |
 | `login_codes` | 待验证的登录验证码，见 [03 认证](03-auth.md#表结构) | `已实现` |
