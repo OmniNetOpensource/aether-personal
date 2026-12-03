@@ -43,7 +43,7 @@ EOF
   (cd "$ROOT_DIR" && go build -o "$APP_PATH/Contents/MacOS/collector" .)
   codesign --force --deep --sign "$CODESIGN_IDENTITY" "$APP_PATH"
   codesign --verify --verbose=1 "$APP_PATH"
-  echo "已构建并签名: $APP_PATH（签名标识: $CODESIGN_IDENTITY）"
+  echo "已构建并签名: ${APP_PATH}（签名标识: ${CODESIGN_IDENTITY}）"
 }
 
 stop_app() {
