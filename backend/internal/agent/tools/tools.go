@@ -39,17 +39,30 @@ type Tool struct {
 	Execute          func(ctx context.Context, deps Dependencies, queries *database.Queries, userID uuid.UUID, arguments string) (string, error)
 }
 
-// all 是 Main 的完整工具登记表，顺序即发给 Main 模型的顺序（Subagent 编排工具暂时禁用，待恢复时重新登记）。
-var all = append([]Tool{
+// eagerMainTools 是每次发给 Main 模型的常驻核心工具定义，顺序固定以保住前缀缓存。
+var eagerMainTools = []Tool{
+	spawnSubagentTool,
+	forwardSubagentTool,
 	searchMessageTool,
 	readMessageTool,
 	memoryTool,
-	scheduleTool,
 	searchTool,
-	searchTwitterTool,
 	fetchURLTool,
 	readImageTool,
+	toolSearchTool,
+	callTool,
+}
+
+// deferredMainTools 是按需加载的延迟工具集合：不进入顶层 tools 前缀，由模型经 tool_search 查 Schema 后通过 call_tool 调用。
+var deferredMainTools = append([]Tool{
+	cancelSubagentTool,
+	listSubagentsTool,
+	scheduleTool,
+	searchTwitterTool,
 }, sandboxTools()...)
+
+// all 是 Main 可执行的完整工具登记表（常驻 + 延迟），供按名查找与调用日志归类使用。
+var all = append(append([]Tool{}, eagerMainTools...), deferredMainTools...)
 
 // subagentAll 是 Subagent 的只读调研工具登记表：禁止电脑操作、写记忆、改日程及继续派生子代理。
 var subagentAll = []Tool{
@@ -62,10 +75,10 @@ var subagentAll = []Tool{
 	readImageTool,
 }
 
-// Definitions 返回 Main 全部工具的定义，顺序与登记表一致。
+// Definitions 返回 Main 常驻核心工具的定义，顺序与 eagerMainTools 一致；延迟工具经 tool_search 按需提供。
 func Definitions() []json.RawMessage {
-	definitions := make([]json.RawMessage, 0, len(all))
-	for _, tool := range all {
+	definitions := make([]json.RawMessage, 0, len(eagerMainTools))
+	for _, tool := range eagerMainTools {
 		definitions = append(definitions, tool.Definition)
 	}
 	return definitions

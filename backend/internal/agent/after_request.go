@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/llm"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
@@ -243,13 +244,46 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 	return nil
 }
 
-// executeToolCalls 并行执行独立工具，Main 的电脑操作则在一个协程里按模型原始顺序执行。
+// resolvedToolCall 描述一条工具调用解包后的真实目标；当 Main 经 call_tool 调用延迟工具时，
+// 保留外层 call.ID 关联回执，但沿用目标工具的事务、串行顺序、多模态图文与聊天可见气泡属性。
+type resolvedToolCall struct {
+	tool      tools.Tool
+	name      string
+	arguments string
+	errText   string
+	ok        bool
+}
+
+// resolveToolCall 解析一条模型工具调用；Main 经 call_tool 发起的延迟调用会在此解包成真实目标工具。
+func (r *Runner) resolveToolCall(call toolCall) resolvedToolCall {
+	name := call.Function.Name
+	arguments := call.Function.Arguments
+	if r.subagentID == nil && name == tools.CallToolName {
+		targetName, targetArgs, err := tools.ParseDeferredCall(arguments)
+		if err != nil {
+			return resolvedToolCall{name: name, errText: "Error: " + err.Error()}
+		}
+		name, arguments = targetName, targetArgs
+	}
+	tool, ok := r.lookupTool(name)
+	if !ok {
+		return resolvedToolCall{name: name, errText: "Error: tool not available: " + name}
+	}
+	return resolvedToolCall{tool: tool, name: name, arguments: arguments, ok: true}
+}
+
+// executeToolCalls 并行执行独立工具，Main 的电脑操作（含经 call_tool 代理调用的）则在一个协程里按模型原始顺序执行。
 func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls []toolCall) error {
+	resolvedCalls := make([]resolvedToolCall, len(calls))
+	for index, call := range calls {
+		resolvedCalls[index] = r.resolveToolCall(call)
+	}
 	toolErrors := make([]error, len(calls))
 	execute := func(index int) {
 		call := calls[index]
-		if tool, ok := r.lookupTool(call.Function.Name); ok && tool.OutsideTransaction {
-			result, err := tool.Execute(ctx, r.toolDeps, nil, r.userID, call.Function.Arguments)
+		resolved := resolvedCalls[index]
+		if resolved.ok && resolved.tool.OutsideTransaction {
+			result, err := resolved.tool.Execute(ctx, r.toolDeps, nil, r.userID, resolved.arguments)
 			if err != nil {
 				if ctx.Err() != nil {
 					toolErrors[index] = err
@@ -257,15 +291,15 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 				}
 				result = "Error: " + err.Error()
 			}
-			toolErrors[index] = r.saveToolResult(ctx, stepID, call, result)
+			toolErrors[index] = r.saveToolResult(ctx, stepID, call, resolved, result)
 			return
 		}
-		toolErrors[index] = r.executeDatabaseToolAndSaveResult(ctx, stepID, call)
+		toolErrors[index] = r.executeDatabaseToolAndSaveResult(ctx, stepID, call, resolved)
 	}
 	var waitGroup sync.WaitGroup
 	ordered := make([]int, 0, len(calls))
-	for index, call := range calls {
-		if tool, ok := r.lookupTool(call.Function.Name); ok && tool.Ordered {
+	for index, resolved := range resolvedCalls {
+		if resolved.ok && resolved.tool.Ordered {
 			ordered = append(ordered, index)
 			continue
 		}
@@ -298,11 +332,10 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 
 // toolResultContent 把一个工具调用的结果写成原生 tool 消息，靠 tool_call_id 与调用对应。
 // Main 的 UserVisibleParts 工具（sandbox_send_file 与 forward_subagent）成功时附带展示用的 parts 并标为对聊天可见。
-func (r *Runner) toolResultContent(call toolCall, result string) ([]byte, *string, bool, error) {
+func (r *Runner) toolResultContent(call toolCall, resolved resolvedToolCall, result string) ([]byte, *string, bool, error) {
 	var content any = result
 	trimmed := strings.TrimSpace(result)
-	tool, ok := r.lookupTool(call.Function.Name)
-	if r.subagentID == nil && ok && tool.UserVisibleParts && strings.HasPrefix(trimmed, "{") {
+	if r.subagentID == nil && resolved.ok && resolved.tool.UserVisibleParts && strings.HasPrefix(trimmed, "{") {
 		var visible struct {
 			Content string          `json:"content"`
 			Parts   json.RawMessage `json:"parts"`
@@ -313,7 +346,7 @@ func (r *Runner) toolResultContent(call toolCall, result string) ([]byte, *strin
 			return encoded, &sender, true, err
 		}
 	}
-	if ok && tool.ContentArray && strings.HasPrefix(trimmed, "[") {
+	if resolved.ok && resolved.tool.ContentArray && strings.HasPrefix(trimmed, "[") {
 		content = json.RawMessage(trimmed)
 	}
 	encoded, err := json.Marshal(map[string]any{"role": "tool", "tool_call_id": call.ID, "content": content})
@@ -321,8 +354,8 @@ func (r *Runner) toolResultContent(call toolCall, result string) ([]byte, *strin
 }
 
 // saveToolResult 在校验租约后保存单个工具的回执；Subagent 只锁自身记录，不阻塞用户的主聊天写入。
-func (r *Runner) saveToolResult(ctx context.Context, stepID uuid.UUID, call toolCall, result string) error {
-	content, sender, visible, err := r.toolResultContent(call, result)
+func (r *Runner) saveToolResult(ctx context.Context, stepID uuid.UUID, call toolCall, resolved resolvedToolCall, result string) error {
+	content, sender, visible, err := r.toolResultContent(call, resolved, result)
 	if err != nil {
 		return err
 	}
@@ -350,17 +383,16 @@ func (r *Runner) saveToolResult(ctx context.Context, stepID uuid.UUID, call tool
 	return nil
 }
 
-// executeDatabaseTool 执行与回执同一事务的工具；未登记或当前角色无权使用的名字返回工具错误，让模型可以改口。
-func (r *Runner) executeDatabaseTool(ctx context.Context, queries *database.Queries, call toolCall) (string, error) {
-	tool, ok := r.lookupTool(call.Function.Name)
-	if !ok {
-		return "Error: tool not available: " + call.Function.Name, nil
+// executeDatabaseTool 执行与回执同一事务的工具；未登记、参数非法或当前角色无权使用的调用返回工具错误，让模型可以改口。
+func (r *Runner) executeDatabaseTool(ctx context.Context, queries *database.Queries, resolved resolvedToolCall) (string, error) {
+	if !resolved.ok {
+		return resolved.errText, nil
 	}
-	return tool.Execute(ctx, r.toolDeps, queries, r.userID, call.Function.Arguments)
+	return resolved.tool.Execute(ctx, r.toolDeps, queries, r.userID, resolved.arguments)
 }
 
 // executeDatabaseToolAndSaveResult 在一个校验租约的事务里执行单个数据库工具并保存它的回执，提交后发出必要的 Subagent 信号与聊天通知。
-func (r *Runner) executeDatabaseToolAndSaveResult(ctx context.Context, stepID uuid.UUID, call toolCall) error {
+func (r *Runner) executeDatabaseToolAndSaveResult(ctx context.Context, stepID uuid.UUID, call toolCall, resolved resolvedToolCall) error {
 	var result string
 	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
@@ -368,11 +400,11 @@ func (r *Runner) executeDatabaseToolAndSaveResult(ctx context.Context, stepID uu
 			return err
 		}
 		var err error
-		result, err = r.executeDatabaseTool(ctx, queries, call)
+		result, err = r.executeDatabaseTool(ctx, queries, resolved)
 		if err != nil {
 			return err
 		}
-		content, sender, visible, err := r.toolResultContent(call, result)
+		content, sender, visible, err := r.toolResultContent(call, resolved, result)
 		if err != nil {
 			return err
 		}
@@ -390,7 +422,9 @@ func (r *Runner) executeDatabaseToolAndSaveResult(ctx context.Context, stepID uu
 		return err
 	}
 	if r.subagentID == nil {
-		r.onToolCommitted(call.Function.Name, result)
+		if resolved.ok {
+			r.onToolCommitted(resolved.name, result)
+		}
 		r.notifyChat()
 	}
 	return nil
@@ -423,7 +457,7 @@ func (r *Runner) failRun(ctx context.Context, through int64, cause error) (round
 		}
 		calls, stepID := pendingToolCalls(rows)
 		for _, call := range calls {
-			content, _, _, err := r.toolResultContent(call, "Error: execution was interrupted before this tool call completed.")
+			content, _, _, err := r.toolResultContent(call, r.resolveToolCall(call), "Error: execution was interrupted before this tool call completed.")
 			if err != nil {
 				return err
 			}

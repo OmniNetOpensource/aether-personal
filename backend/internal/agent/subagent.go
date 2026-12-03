@@ -189,7 +189,7 @@ func (r *Runner) failSubagentAndAnnounce(cause error) (roundEnd, error) {
 		}
 		calls, stepID := pendingToolCalls(rows)
 		for _, call := range calls {
-			content, _, _, err := r.toolResultContent(call, "Error: execution was interrupted before this tool call completed.")
+			content, _, _, err := r.toolResultContent(call, r.resolveToolCall(call), "Error: execution was interrupted before this tool call completed.")
 			if err != nil {
 				return err
 			}
