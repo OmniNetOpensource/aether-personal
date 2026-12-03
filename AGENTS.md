@@ -25,6 +25,12 @@
 - 完整状态机：在提出修改方案前，改动涉及状态流转、生命周期或并发流程时，先画出完整状态机（覆盖全部状态、触发事件、迁移条件、终态，以及并发／中断／重试／失败等异常路径），并据此检查是否存在遗漏状态、非法迁移或竞态边界。
 - 回归测试与本地验证边界：修复 bug 时，优先将复现条件与背后的不变量沉淀为对应模块的单元测试或属性测试（property test），并运行对应测试（如 `go test`）确认通过；仍不做临时验证脚本或端到端验证，也不为验证起临时数据库或后端进程。编译与静态检查（`go build`、`go vet`、前端类型检查）照常运行。
 
+## 界面与视觉设计
+
+- 根目录 `DESIGN.md` 是本项目前端（`frontend/`）与管理看板（`admin/`）的统一视觉设计单一真相源，遵循 Google Labs `DESIGN.md` 规范（本地参考见 `docs/design-md/spec.md` 与 `docs/design-md/PHILOSOPHY.md`）。
+- 凡涉及页面视觉设计、布局调整、新增或重构组件、配色、排版、圆角、阴影、动效或界面文案改动，动手前必须先读 `DESIGN.md`，严格遵守其中的设计理念、深浅色 token、对比度要求与 Do's and Don'ts；不要在组件中硬编码脱离配色变量的色值或引入违背设计语言的装饰样式。
+- 调整全局视觉 token、新增跨页面共享视觉模式或重设界面视觉方向时，同步更新 `DESIGN.md` 使其与 `frontend/src/styles/palette.css`、`frontend/src/styles/style.css` 及 `admin/src/style.css` 保持一致；修改 `DESIGN.md` 后运行 `npx -y @google/design.md lint DESIGN.md` 确认校验通过。
+
 ## Agent loop 三阶段
 
 核心是 `backend/internal/agent/` 的 agent loop，每一轮依次走三个阶段，说明见 `docs/wiki/05-main-runtime.md` 的「Agent loop 三阶段」：
