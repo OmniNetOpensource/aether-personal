@@ -162,6 +162,27 @@ func (s *Store) ensure(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, str
 	return instance, token, nil
 }
 
+// Launch 在 Agent 需要操作个人电脑时校验桌面接管状态并启动工作区实例，完成后归还配置的空闲超时策略。
+func (s *Store) Launch(ctx context.Context, userID uuid.UUID) (err error) {
+	if err := s.requireNotControlled(ctx, userID); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer cancel()
+	instance, _, err := s.ensure(ctx, userID)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer stop()
+		if timeoutErr := instance.SetTimeout(cleanup, int(s.config.Timeout.Seconds())); timeoutErr != nil {
+			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after launch: %w", timeoutErr))
+		}
+	}()
+	return nil
+}
+
 // StartDesktop 响应用户在桌面窗口的主动开机操作：唤醒或重建实例并拉起桌面服务，随后交回配置的空闲策略。
 func (s *Store) StartDesktop(ctx context.Context, userID uuid.UUID) (Desktop, error) {
 	instance, _, err := s.ensure(ctx, userID)

@@ -39,17 +39,21 @@ func TestCompactToolRemoved(t *testing.T) {
 	}
 }
 
-// TestEagerAndDeferredMainTools 确认常驻前缀只含核心工具与 tool_search/call_tool，低频及沙箱工具走延迟加载但仍可按名执行。
+// TestEagerAndDeferredMainTools 确认常驻前缀含核心工具、launch_sandbox 与 tool_search/call_tool，低频及沙箱工具走延迟加载但仍可按名执行，冗余探测工具已移除。
 func TestEagerAndDeferredMainTools(t *testing.T) {
 	eagerNames := map[string]bool{}
 	for _, raw := range Definitions() {
 		meta := extractToolMeta(raw)
 		eagerNames[meta.Name] = true
 	}
-	for _, wantEager := range []string{"spawn_subagent", "forward_subagent", "memory", "search", "fetch_url", ToolSearchName, CallToolName} {
+	for _, wantEager := range []string{"spawn_subagent", "forward_subagent", "memory", "search", "fetch_url", LaunchSandboxName, ToolSearchName, CallToolName} {
 		if !eagerNames[wantEager] {
 			t.Fatalf("expected %q in eager Definitions()", wantEager)
 		}
+	}
+	launchTool, ok := ByName(LaunchSandboxName)
+	if !ok || !launchTool.OutsideTransaction || !launchTool.Ordered {
+		t.Fatalf("expected %q to be OutsideTransaction and Ordered, got ok=%v tool=%+v", LaunchSandboxName, ok, launchTool)
 	}
 	for _, wantDeferred := range []string{"schedule", "search_twitter", "cancel_subagent", "list_subagents", "sandbox_execute_bash", "sandbox_send_file", "browser_gui_screenshot"} {
 		if eagerNames[wantDeferred] {
@@ -59,22 +63,32 @@ func TestEagerAndDeferredMainTools(t *testing.T) {
 			t.Fatalf("expected deferred tool %q to remain resolvable via ByName()", wantDeferred)
 		}
 	}
-	if _, ok := SubagentByName(ToolSearchName); ok {
-		t.Fatal("expected Subagent tools to exclude tool_search")
+	for _, removed := range []string{"sandbox_get_packages", "sandbox_get_context"} {
+		if eagerNames[removed] {
+			t.Fatalf("expected removed tool %q absent from Definitions()", removed)
+		}
+		if _, ok := ByName(removed); ok {
+			t.Fatalf("expected removed tool %q absent from ByName()", removed)
+		}
+		if got := RecordedName(removed); got != "other" {
+			t.Fatalf("RecordedName(%q) = %q, want %q", removed, got, "other")
+		}
 	}
-	if _, ok := SubagentByName(CallToolName); ok {
-		t.Fatal("expected Subagent tools to exclude call_tool")
+	for _, forbiddenSubagent := range []string{LaunchSandboxName, ToolSearchName, CallToolName} {
+		if _, ok := SubagentByName(forbiddenSubagent); ok {
+			t.Fatalf("expected Subagent tools to exclude %q", forbiddenSubagent)
+		}
 	}
 }
 
-// TestToolSearchReturnsSchemasAndGuidelines 确认 tool_search 返回延迟工具完整参数 Schema，并在命中沙箱/日程工具时附带对应操作规范。
-func TestToolSearchReturnsSchemasAndGuidelines(t *testing.T) {
-	out, err := toolSearchTool.Execute(context.Background(), Dependencies{}, nil, uuid.Nil, `{"query":"sandbox bash"}`)
+// TestToolSearchExcludesSandboxAndGuidesLaunch 确认 tool_search 仅检索非电脑低频工具，遇到电脑关键词时明确引导调用 launch_sandbox。
+func TestToolSearchExcludesSandboxAndGuidesLaunch(t *testing.T) {
+	sandboxOut, err := toolSearchTool.Execute(context.Background(), Dependencies{}, nil, uuid.Nil, `{"query":"sandbox bash"}`)
 	if err != nil {
-		t.Fatalf("tool_search error = %v", err)
+		t.Fatalf("tool_search sandbox error = %v", err)
 	}
-	if !strings.Contains(out, `"sandbox_execute_bash"`) || !strings.Contains(out, `/mnt/workspace`) {
-		t.Fatalf("expected sandbox schema and guidelines in output, got: %s", out)
+	if strings.Contains(sandboxOut, `"sandbox_execute_bash"`) || !strings.Contains(sandboxOut, LaunchSandboxName) {
+		t.Fatalf("expected launch_sandbox guidance without sandbox schemas, got: %s", sandboxOut)
 	}
 
 	schedOut, err := toolSearchTool.Execute(context.Background(), Dependencies{}, nil, uuid.Nil, `{"query":"schedule"}`)
@@ -89,8 +103,46 @@ func TestToolSearchReturnsSchemasAndGuidelines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tool_search * error = %v", err)
 	}
-	if !strings.Contains(allOut, `"deferred_tools"`) || !strings.Contains(allOut, `"cancel_subagent"`) {
-		t.Fatalf("expected catalog summary in output, got: %s", allOut)
+	if !strings.Contains(allOut, `"deferred_tools"`) || !strings.Contains(allOut, `"cancel_subagent"`) || strings.Contains(allOut, `"sandbox_execute_bash"`) || !strings.Contains(allOut, LaunchSandboxName) {
+		t.Fatalf("expected non-sandbox catalog summary with launch_sandbox hint, got: %s", allOut)
+	}
+}
+
+// TestLaunchSandboxPayload 确认 launch_sandbox 就绪载荷包含全部保留沙箱/浏览器工具 Schema 与操作守则，不含已移除工具。
+func TestLaunchSandboxPayload(t *testing.T) {
+	raw := launchSandboxPayload()
+	var parsed struct {
+		Status     string             `json:"status"`
+		Workspace  string             `json:"workspace"`
+		Usage      string             `json:"usage"`
+		Tools      []deferredToolMeta `json:"tools"`
+		Guidelines string             `json:"guidelines"`
+	}
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		t.Fatalf("unmarshal launchSandboxPayload: %v", err)
+	}
+	if parsed.Status != "ready" || parsed.Workspace != "/mnt/workspace" {
+		t.Fatalf("unexpected status/workspace: %+v", parsed)
+	}
+	if !strings.Contains(parsed.Guidelines, "/mnt/workspace") || !strings.Contains(parsed.Usage, CallToolName) {
+		t.Fatalf("expected sandbox guidelines and call_tool usage, got: %+v", parsed)
+	}
+	if len(parsed.Tools) != len(sandboxDeferredTools) {
+		t.Fatalf("payload tool count = %d, want %d", len(parsed.Tools), len(sandboxDeferredTools))
+	}
+	names := map[string]bool{}
+	for _, tool := range parsed.Tools {
+		names[tool.Name] = true
+	}
+	for _, want := range []string{"sandbox_execute_bash", "sandbox_import_file", "sandbox_read_image", "sandbox_send_file", "browser_gui_screenshot"} {
+		if !names[want] {
+			t.Fatalf("expected %q in launch_sandbox payload", want)
+		}
+	}
+	for _, unwanted := range []string{"sandbox_get_packages", "sandbox_get_context"} {
+		if names[unwanted] {
+			t.Fatalf("unexpected removed tool %q in launch_sandbox payload", unwanted)
+		}
 	}
 }
 

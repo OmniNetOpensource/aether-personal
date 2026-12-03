@@ -224,7 +224,8 @@ Runner 被唤醒后按下面的规则把消息展开成请求；固定指令、�
 | --- | --- | --- |
 | `spawn_subagent` | 在独立干净上下文中异步启动后台只读调研/分析 Subagent，同轮可并发启动多个；跑完后由运行时自动向 Main 投递 `subagent_event`（常驻） | `已实现` |
 | `forward_subagent` | 将已完成独立任务 Subagent 的完整原文零改写直通推送为聊天助手气泡，不经 Main 重新流式生成，也不在 Main 上下文重复存储（常驻） | `已实现` |
-| `tool_search`、`call_tool` | Main 延迟工具加载入口（常驻）：`tool_search` 按关键词返回延迟工具的完整参数 Schema 与类别操作守则，`call_tool` 代理执行并在请求后阶段解包继承目标工具的事务、串行、图文与可见气泡属性 | `已实现` |
+| `launch_sandbox` | 启动或重连用户的个人 Linux 电脑与浏览器（仅 Main 常驻，事务外串行）：先校验桌面接管锁并经分布式锁唤醒实例，仅在就绪后返回 `/mnt/workspace` 状态以及全部 `sandbox_*`/`browser_*` 工具的完整参数 Schema 与操作守则（经 `call_tool` 执行），见 [07](07-sandbox.md) | `已实现` |
+| `tool_search`、`call_tool` | Main 延迟工具加载入口（常驻）：`tool_search` 按关键词返回非电脑低频延迟工具（`schedule`、`search_twitter`、`cancel_subagent`、`list_subagents`）的完整参数 Schema 与操作守则，`call_tool` 代理执行所有延迟与沙箱工具并在请求后阶段解包继承目标工具的事务、串行、图文与可见气泡属性 | `已实现` |
 | `cancel_subagent` | 用户取消或更改方向时立即中止仍在后台运行的 Subagent（延迟加载） | `已实现` |
 | `list_subagents` | 查看当前用户近期的后台 Subagent 状态摘要（延迟加载） | `已实现` |
 | `read_message` | 按 ID 读取主对话完整消息，受用户权限与消息归属限制（Main 与 Subagent 共用） | `已实现` |
@@ -233,9 +234,9 @@ Runner 被唤醒后按下面的规则把消息展开成请求；固定指令、�
 | `schedule` | 创建、列出、修改、删除一次性或周期定时任务（仅 Main，延迟加载）；到期内容以不可见 `schedule_event` 消息投给 Main，见 [10](10-schedules.md) | `已实现` |
 | `search`、`fetch_url`、`search_twitter` | 联网搜索与网页读取工具（Main 中 `search`/`fetch_url` 常驻、`search_twitter` 延迟加载；Subagent 全量可用） | `已实现` |
 | `read_image` | 读取一张 JPEG、PNG、GIF 或 WebP 的直接地址；字节写入该用户的 OSS，回执只留 `oss://`，发送前再转 base64（Main 与 Subagent 共用） | `已实现` |
-| `sandbox_*` / `browser_*` | 阿里云 FC + AgenticFS 个人 Linux 电脑的命令、代码、文件与 GUI 浏览器工具（仅 Main 单线程串行执行，延迟加载），见 [07](07-sandbox.md) | `已实现` |
-| `sandbox_import_file` | 按需将当前用户的聊天附件（`oss://` 图片或文件）流式写入 `/mnt/workspace` 指定路径（仅 Main，延迟加载），见 [07](07-sandbox.md) | `已实现` |
-| `sandbox_send_file` | 将 `/mnt/workspace` 中的最终产物（`<= 50 MiB`）存入私有 OSS 并以独立气泡发给用户（仅 Main，延迟加载），见 [07](07-sandbox.md) | `已实现` |
+| `sandbox_*` / `browser_*` | 阿里云 FC + AgenticFS 个人 Linux 电脑的命令、代码、文件与 GUI 浏览器工具（仅 Main 单线程串行执行，经 `launch_sandbox` 启动后解锁并由 `call_tool` 调用；已移除冗余的 `sandbox_get_packages`、`sandbox_get_context`），见 [07](07-sandbox.md) | `已实现` |
+| `sandbox_import_file` | 按需将当前用户的聊天附件（`oss://` 图片或文件）流式写入 `/mnt/workspace` 指定路径（仅 Main，经 `launch_sandbox` 解锁），见 [07](07-sandbox.md) | `已实现` |
+| `sandbox_send_file` | 将 `/mnt/workspace` 中的最终产物（`<= 50 MiB`）存入私有 OSS 并以独立气泡发给用户（仅 Main，经 `launch_sandbox` 解锁），见 [07](07-sandbox.md) | `已实现` |
 
 工具参数写在工具描述中。每次请求注入的不可见指令明确 Main 的正文就是给用户的消息、且与工具同批的正文也会展示，要求正文只写用户该读的内容、不暴露内部推理与编排。参数无效时返回工具错误，模型可修正。
 
@@ -314,7 +315,7 @@ App 通过现有聊天会话访问 `GET /api/model-settings` 和 `PUT /api/model
 
 ## 异步后台 Subagent 与零损耗直通转发（2026-11-12；2026-12-03 恢复并引入延迟工具加载）
 
-2026-12-03，为隔离重检索网页输出、降低主模型冷启动底噪并保住前缀缓存，恢复 Main 的 Subagent 工具，并同步为 Main 引入跨协议通用的「常驻核心工具 + `tool_search` + `call_tool`」延迟工具加载架构：顶层 `tools` 前缀仅常驻 10 个高频工具（`spawn_subagent`、`forward_subagent`、`search_message`、`read_message`、`memory`、`search`、`fetch_url`、`read_image`、`tool_search`、`call_tool`），其余 17 个低频及沙箱/浏览器工具（`cancel_subagent`、`list_subagents`、`schedule`、`search_twitter` 与 13 个 `sandbox_*`/`browser_*` 工具）不进初始前缀，由模型先调 `tool_search` 将匹配 Schema 与操作守则追加到对话尾部，再经 `call_tool` 调用；请求后阶段解包 `call_tool` 继承原工具的 `Ordered`、`OutsideTransaction`、`ContentArray`、`UserVisibleParts` 属性与 `onToolCommitted` 信号广播（替代 2026-11-14 临时禁用状态）。以下为 2026-11-12 引入时的设计记录。
+2026-12-03，为隔离重检索网页输出、降低主模型冷启动底噪并保住前缀缓存，恢复 Main 的 Subagent 工具，并同步为 Main 引入跨协议通用的「常驻核心工具 + `launch_sandbox` + `tool_search` + `call_tool`」按需工具加载架构：顶层 `tools` 前缀常驻 11 个工具（`spawn_subagent`、`forward_subagent`、`search_message`、`read_message`、`memory`、`search`、`fetch_url`、`read_image`、`launch_sandbox`、`tool_search`、`call_tool`）；其中非电脑低频工具（`cancel_subagent`、`list_subagents`、`schedule`、`search_twitter`）经 `tool_search` 按需检索并追加到对话尾部，11 个沙箱/浏览器工具（已移除冗余的 `sandbox_get_packages`、`sandbox_get_context`）则改为由 `launch_sandbox` 在校验桌面接管锁并成功启动电脑后一次性返回完整 Schema 与操作守则（未配置或启动失败时不注入任何电脑 Schema，热压缩后可幂等重调恢复），随后统一经 `call_tool` 调用并在请求后阶段解包继承原工具的 `Ordered`、`OutsideTransaction`、`ContentArray`、`UserVisibleParts` 属性与 `onToolCommitted` 信号广播（替代 2026-11-14 临时禁用状态）。以下为 2026-11-12 引入时的设计记录。
 
 2026-11-12，用户要求在一次性收到多条可并行任务时让 aether 具备并行处理能力以提高吞吐量，并在审阅工业界实践（Anthropic Research、Claude Code、OpenAI Agents SDK、Cognition「并行贡献智力、单线程执行写入」、OpenClaw 异步完成投递与 LangChain `forward_message` 防转述损耗实验）后逐项确认以下设计，取代 2026-11-02 删除 Subagent 的状态（迁移 `00055_add_subagents`）：
 

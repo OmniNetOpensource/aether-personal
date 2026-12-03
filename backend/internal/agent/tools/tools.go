@@ -49,20 +49,24 @@ var eagerMainTools = []Tool{
 	searchTool,
 	fetchURLTool,
 	readImageTool,
+	launchSandboxTool,
 	toolSearchTool,
 	callTool,
 }
 
-// deferredMainTools 是按需加载的延迟工具集合：不进入顶层 tools 前缀，由模型经 tool_search 查 Schema 后通过 call_tool 调用。
-var deferredMainTools = append([]Tool{
+// searchableDeferredTools 是通过 tool_search 按需检索、再经 call_tool 调用的非电脑低频工具集合。
+var searchableDeferredTools = []Tool{
 	cancelSubagentTool,
 	listSubagentsTool,
 	scheduleTool,
 	searchTwitterTool,
-}, sandboxTools()...)
+}
 
-// all 是 Main 可执行的完整工具登记表（常驻 + 延迟），供按名查找与调用日志归类使用。
-var all = append(append([]Tool{}, eagerMainTools...), deferredMainTools...)
+// sandboxDeferredTools 是由 launch_sandbox 启动成功后一次性下发 Schema、再经 call_tool 调用的电脑与浏览器工具集合。
+var sandboxDeferredTools = sandboxTools()
+
+// all 是 Main 可执行的完整工具登记表（常驻 + 可检索延迟 + 沙箱延迟），供按名查找与调用日志归类使用。
+var all = append(append(append([]Tool{}, eagerMainTools...), searchableDeferredTools...), sandboxDeferredTools...)
 
 // subagentAll 是 Subagent 的只读调研工具登记表：禁止电脑操作、写记忆、改日程及继续派生子代理。
 var subagentAll = []Tool{

@@ -156,7 +156,7 @@ func userMessageContent(input sendMessageRequest) json.RawMessage {
 			persisted[index].File = &file
 			blocks = append(blocks, map[string]string{
 				"type": "text",
-				"text": fmt.Sprintf("[Attached file: %s (%d bytes, %s, source: %s) — call sandbox_import_file to copy it into /mnt/workspace before reading it on the computer]", file.Name, file.Size, file.MIMEType, file.StorageURL),
+				"text": fmt.Sprintf("[Attached file: %s (%d bytes, %s, source: %s) — call launch_sandbox if needed, then sandbox_import_file via call_tool to copy it into /mnt/workspace before reading it on the computer]", file.Name, file.Size, file.MIMEType, file.StorageURL),
 			})
 		}
 	}

@@ -218,29 +218,6 @@
     "name": "sandbox_str_replace_editor"
   },
   {
-    "description": "Get sandbox environment information, version and home directory.",
-    "inputSchema": {
-      "properties": {},
-      "required": [],
-      "type": "object"
-    },
-    "name": "sandbox_get_context"
-  },
-  {
-    "description": "Get installed packages by language.",
-    "inputSchema": {
-      "properties": {
-        "language": {
-          "description": "python | nodejs; omit for python",
-          "type": "string"
-        }
-      },
-      "required": [],
-      "type": "object"
-    },
-    "name": "sandbox_get_packages"
-  },
-  {
     "description": "Load a skill by name, or list all available skills when name is omitted.",
     "inputSchema": {
       "properties": {
