@@ -28,8 +28,9 @@ type server struct {
 	redisClient  *redis.Client
 	queries      *database.Queries
 	appConfig    config.Config
-	httpClient   *http.Client
-	connections  *chatConnections
+	httpClient       *http.Client
+	speechHTTPClient *http.Client
+	connections      *chatConnections
 	services     *services.Store
 	agents       *agent.Manager
 	images       *images.Store
@@ -45,8 +46,11 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 		redisClient:  redisClient,
 		queries:      database.New(databasePool),
 		appConfig:    appConfig,
-		httpClient:   &http.Client{Timeout: 10 * time.Second},
-		connections:  newChatConnections(),
+		httpClient: &http.Client{Timeout: 10 * time.Second},
+		speechHTTPClient: &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		connections: newChatConnections(),
 		services:     serviceSettings,
 		agents:       agents,
 		images:       imageStore,
@@ -112,6 +116,7 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("GET /api/messages/search", s.requireChatUser(s.searchMessagesHandler))
 	mux.HandleFunc("GET /api/messages/files", s.requireChatUser(s.listChatFilesHandler))
 	mux.HandleFunc("GET /api/messages/{id}/context", s.requireChatUser(s.messageContextHandler))
+	mux.HandleFunc("POST /api/messages/{id}/speech", s.requireChatUser(s.messageSpeechHandler))
 	mux.HandleFunc("GET /api/shares", s.requireChatUser(s.listShares))
 	mux.HandleFunc("POST /api/shares", s.requireChatUser(s.createShare))
 	mux.HandleFunc("DELETE /api/shares/{id}", s.requireChatUser(s.deleteShare))
