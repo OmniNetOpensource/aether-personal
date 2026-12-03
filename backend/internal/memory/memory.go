@@ -20,22 +20,25 @@ import (
 )
 
 // 根目录与根文件是固定逻辑名称，路径只映射数据库记录，不访问宿主机文件系统。
+// maxMemoryFileCharacters 限制单个记忆文件的最大字符数，避免单次读取撑爆上下文；warnMemoryFileCharacters 为 80% 软提醒线。
 const (
-	memoryDirectory      = "/memories"
-	memoryRootPath       = "/memories/memory.md"
-	memoryViewCharacters = 16000
+	memoryDirectory          = "/memories"
+	memoryRootPath           = "/memories/memory.md"
+	memoryViewCharacters     = 16000
+	maxMemoryFileCharacters  = 8000
+	warnMemoryFileCharacters = 6400
 )
 
 // ToolName 与 ToolDescription 定义单一 memory 工具的协议名称和面向模型的调用说明。
 const (
 	ToolName        = "memory"
-	ToolDescription = "Maintain persistent text files in this user's private /memories namespace. Commands: view lists a directory up to two levels deep or reads a file with 1-based line numbers and optional view_range [start,end] (-1 means to the end); create writes a new file and refuses an existing path; str_replace replaces exactly one occurrence of old_str (omit new_str to remove it); insert inserts insert_text after insert_line (0 means before the first line); delete removes a file or directory recursively; rename moves a file or directory without overwriting. Directories are implicit. /memories/memory.md is the editable permanent root containing concise core agreements and topic links; keep details in files such as /memories/topics/development.md. No root or topic content is loaded automatically. When stored preferences, prior agreements or project context would help, view /memories/memory.md first, then read only the relevant linked topics. Skip unnecessary memory reads. View returns the current file. Read before editing and maintain root links yourself when creating, renaming or deleting topics. The root directory and root file cannot be deleted or renamed. All paths must stay within /memories. Files are text, backed by PostgreSQL, not the host filesystem. No versions, source IDs or coupled root-content parameters are needed."
+	ToolDescription = "Maintain persistent text files in this user's private /memories namespace. Commands: view lists a directory up to two levels deep or reads a file with 1-based line numbers and optional view_range [start,end] (-1 means to the end); create writes a new file and refuses an existing path; str_replace replaces exactly one occurrence of old_str (omit new_str to remove it); insert inserts insert_text after insert_line (0 means before the first line); delete removes a file or directory recursively; rename moves a file or directory without overwriting. Directories are implicit. /memories/memory.md is the editable permanent root containing concise core agreements and topic links. Keep every file focused and within 8,000 characters; when a topic grows large, split it into finer subtopic files (e.g. /memories/topics/personal-life/health.md) and update links in /memories/memory.md. No root or topic content is loaded automatically. When stored preferences, prior agreements or project context would help, view /memories/memory.md first, then read only the relevant linked topics. Skip unnecessary memory reads. Read before editing and maintain root links yourself when creating, renaming or deleting topics. The root directory and root file cannot be deleted or renamed. All paths must stay within /memories. Files are text, backed by PostgreSQL, not the host filesystem."
 )
 
 // MCPInstructions 在外部 MCP 客户端握手时下发记忆行为契约，使 ChatGPT、Gemini 等外部模型沿用同一套渐进加载与维护约定。
 const MCPInstructions = `This server provides access to the user's shared long-term memory from their aether personal agent. Changes made here are immediately shared with aether and any other connected client.
 
-All memory files live under /memories. /memories/memory.md is the persistent editable root containing concise core agreements and topic links; keep detailed notes in files such as /memories/topics/development.md and personal facts or life details in /memories/topics/personal-life.md (creating and linking it from the root when needed).
+All memory files live under /memories. /memories/memory.md is the persistent editable root containing concise core agreements and topic links. Keep detailed notes split into focused topic files (such as /memories/topics/development.md or subtopics like /memories/topics/personal-life/health.md, relationships.md, work.md) rather than piling everything into one catch-all file. Every memory file must stay within 8,000 characters; when a file approaches or exceeds that limit, split it into focused subtopic files and update the links in /memories/memory.md.
 
 Load memory progressively: nothing is injected automatically. When a request depends on stored preferences, prior agreements, project context, or touches the user themselves, people around them or events in their life, call memory with command=view on /memories/memory.md first, then read only the linked topics you need. Skip unnecessary memory reads.
 
@@ -146,16 +149,21 @@ func executeParsedInTx(ctx context.Context, queries *database.Queries, userID uu
 		if hasFileParent(files, input.Path) {
 			return "Error: a parent path is a file", true, nil
 		}
+		errMsg, note := validateFileSize(input.Path, "", *input.FileText, true)
+		if errMsg != "" {
+			return errMsg, true, nil
+		}
 		err := queries.CreateMemoryFile(ctx, database.CreateMemoryFileParams{UserID: userID, Path: input.Path, Content: *input.FileText})
-		return "File created successfully at: " + input.Path, false, err
+		return "File created successfully at: " + input.Path + note, false, err
 	case "str_replace", "insert":
 		if !isFile {
 			return "Error: memory file does not exist", true, nil
 		}
-		content, err := queries.GetMemoryFile(ctx, database.GetMemoryFileParams{UserID: userID, Path: input.Path})
+		oldContent, err := queries.GetMemoryFile(ctx, database.GetMemoryFileParams{UserID: userID, Path: input.Path})
 		if err != nil {
 			return "", false, err
 		}
+		content := oldContent
 		// 精确替换拒绝未匹配和重复匹配，插入按刚读到的行号进行；不裁剪 Markdown 正文。
 		if input.Command == "str_replace" {
 			if input.OldStr == nil || *input.OldStr == "" {
@@ -182,8 +190,12 @@ func executeParsedInTx(ctx context.Context, queries *database.Queries, userID uu
 				content = before + inserted + after
 			}
 		}
+		errMsg, note := validateFileSize(input.Path, oldContent, content, false)
+		if errMsg != "" {
+			return errMsg, true, nil
+		}
 		err = queries.UpdateMemoryFile(ctx, database.UpdateMemoryFileParams{UserID: userID, Path: input.Path, Content: content})
-		return "The memory file has been edited: " + input.Path, false, err
+		return "The memory file has been edited: " + input.Path + note, false, err
 	case "delete":
 		if input.Path == memoryDirectory || input.Path == memoryRootPath {
 			return "Error: edit the permanent memory.md root instead of deleting it", true, nil
@@ -212,6 +224,26 @@ func executeParsedInTx(ctx context.Context, queries *database.Queries, userID uu
 		return fmt.Sprintf("Successfully renamed %s to %s", input.OldPath, input.NewPath), false, err
 	}
 	return "", false, nil
+}
+
+// validateFileSize 校验单个记忆文件是否超过字符上限：新建超限或使已有超限文件继续增大/不变时拒绝，
+// 允许缩减存量超大文件以便逐步拆分；达到 80% 软提醒线或仍超限时返回提示。
+func validateFileSize(filePath, oldContent, newContent string, isCreate bool) (string, string) {
+	newRunes := utf8.RuneCountInString(newContent)
+	oldRunes := utf8.RuneCountInString(oldContent)
+	if newRunes > maxMemoryFileCharacters {
+		if isCreate {
+			return fmt.Sprintf("Error: %s would be %d characters, exceeding the %d-character per-file limit. Split into smaller focused topic files (e.g. under /memories/topics/...) and link them from /memories/memory.md.", filePath, newRunes, maxMemoryFileCharacters), ""
+		}
+		if newRunes >= oldRunes {
+			return fmt.Sprintf("Error: %s would be %d characters (previously %d), exceeding the %d-character per-file limit. Move content into focused subtopic files first, then trim %s and update links in /memories/memory.md.", filePath, newRunes, oldRunes, maxMemoryFileCharacters, filePath), ""
+		}
+		return "", fmt.Sprintf(" Note: %s is now %d/%d characters; continue splitting until it is under the limit.", filePath, newRunes, maxMemoryFileCharacters)
+	}
+	if newRunes >= warnMemoryFileCharacters {
+		return "", fmt.Sprintf(" Note: %s is now %d/%d characters; consider splitting into focused subtopic files before it reaches the limit.", filePath, newRunes, maxMemoryFileCharacters)
+	}
+	return "", ""
 }
 
 // normalizePath 归一用户私有逻辑路径，拒绝父目录跳转、反斜杠及编码后的跳转写法。

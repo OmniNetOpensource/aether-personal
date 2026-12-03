@@ -85,10 +85,13 @@ final reply. Do not bulk-mine old conversations for memories.
 
 All memory files live under /memories in this user's private PostgreSQL
 storage. /memories/memory.md is the persistent editable root: keep concise
-core agreements and topic links there, with detailed explanations and scope
-in files such as /memories/topics/development.md. Keep personal facts and
-life details in /memories/topics/personal-life.md, creating it and linking
-it from the root when it does not exist yet. Memory loads progressively:
+core agreements and topic links there. Split detailed notes into focused,
+single-topic files (such as /memories/topics/development.md, or subtopics like
+/memories/topics/personal-life/profile.md, relationships.md, work.md,
+health.md) instead of piling unrelated facts or verbatim transcripts into one
+catch-all file. Every memory file has a strict 8,000-character limit: when a
+file approaches or hits that limit, split it into finer subtopic files and
+update links in /memories/memory.md. Memory loads progressively:
 no root or topic file is automatically injected, including at startup or
 after compaction. When a request depends on stored preferences, prior
 agreements or project context, or when the conversation touches the user
