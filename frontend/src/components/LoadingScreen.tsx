@@ -1,7 +1,13 @@
 // 本文件是首屏连接加载组件：在 HTML 预渲染外壳与 WebSocket 握手期间展示 aether 角色唤醒动画，零外部图片请求。
 
-// LoadingScreen 在应用初始化与异步页面加载期间渲染，保持唤醒阶段视觉稳定不闪屏。
-export function LoadingScreen() {
+// LoadingScreen 在应用初始化与异步页面加载期间渲染，保持唤醒阶段视觉稳定不闪屏；连接受阻时展示失败原因与手动重试入口。
+export function LoadingScreen({
+  error,
+  onRetry,
+}: {
+  readonly error?: string | null;
+  readonly onRetry?: () => void;
+} = {}) {
   return (
     <main className="loading" aria-busy="true">
       <div className="loading-stage" role="status" aria-live="polite" aria-label="正在连接 aether">
@@ -52,6 +58,18 @@ export function LoadingScreen() {
             <span>.</span>
           </span>
         </p>
+        {error && (
+          <div className="loading-feedback">
+            <p className="loading-error" role="alert">
+              {error}
+            </p>
+            {onRetry && (
+              <button type="button" className="loading-retry" onClick={onRetry}>
+                立即重试
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </main>
   );

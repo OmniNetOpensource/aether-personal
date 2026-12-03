@@ -152,6 +152,33 @@ button.link {
   line-height: 24px;
   letter-spacing: 0.02em;
 }
+.loading-feedback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 320px;
+  padding: 0 24px;
+  text-align: center;
+}
+.loading-error {
+  color: var(--on-forest-error);
+  font-size: 14px;
+  line-height: 20px;
+}
+.loading-retry {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--forest-border);
+  background: transparent;
+  color: var(--on-forest);
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.loading-retry:hover {
+  background: var(--forest-hover);
+}
 .loading-ellipsis > span {
   display: inline-block;
   width: 0.32em;

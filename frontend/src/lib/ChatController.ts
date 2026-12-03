@@ -83,6 +83,8 @@ export const latestMessageWindow = 30;
 // 断线自动重连退避阶梯（秒），推送连接完成 ready 握手后重置为首项。
 const reconnectDelaysSeconds = [1, 2, 4, 8, 15] as const;
 
+const offlineConnectError = '当前处于离线状态，恢复网络后将自动连接';
+
 // chatMessageFromRow 在服务器消息进入界面时统一转换时间和多段内容，正常聊天与历史窗口共用。
 export function chatMessageFromRow(row: ChatMessageRow): ChatMessage {
   return {
@@ -102,6 +104,7 @@ export interface ChatSession {
   readonly stateRef: SubscriptionRef.SubscriptionRef<ChatState>;
   readonly getState: Effect.Effect<ChatState>;
   readonly reconnect: Effect.Effect<void>;
+  readonly retryConnect: Effect.Effect<void>;
   readonly suspend: Effect.Effect<void>;
   readonly requestCode: (
     email: string,
@@ -241,9 +244,9 @@ export const makeChatSession: Effect.Effect<
             lastChangeCursor = event.change_cursor;
           }
           yield* updateState((state) =>
-            state.connected && state.error === null
+            state.connected && state.error === null && !state.initializing
               ? state
-              : { ...state, connected: true, error: null },
+              : { ...state, connected: true, error: null, initializing: false },
           );
           return;
         }
@@ -298,7 +301,10 @@ export const makeChatSession: Effect.Effect<
         initializing: shouldDevLogin ? state.initializing : false,
       }));
       if (shouldDevLogin) {
-        const loginResult = yield* completeLogin(devLoginEffect()).pipe(Effect.result);
+        const loginResult = yield* Effect.gen(function* () {
+          const auth = yield* provideApi(devLoginEffect());
+          yield* beginAuthenticatedSession(auth, false);
+        }).pipe(Effect.result);
         if (loginResult._tag === 'Failure') {
           yield* updateState((state) => ({
             ...state,
@@ -321,12 +327,15 @@ export const makeChatSession: Effect.Effect<
       yield* loadAuthConfig(true);
     });
 
-  // runConnectionLoop 仅在已登录且联网时维持单向推送 WebSocket，并在断线后按退避阶梯自动重连。
+  // runConnectionLoop 仅在已登录且联网时维持单向推送 WebSocket，并在断线或首次握手失败后按退避阶梯自动重连。
   const runConnectionLoop: Effect.Effect<void> = Effect.gen(function* () {
     while (!suspended && navigator.onLine) {
       const current = yield* getState;
       const token = current.token;
       if (!token) return;
+
+      let readyTimedOut = false;
+      let receivedReady = false;
 
       const closeReason = yield* Effect.scoped(
         Effect.gen(function* () {
@@ -340,13 +349,21 @@ export const makeChatSession: Effect.Effect<
           activeConnection = connection.value;
           yield* FiberHandle.run(
             readyTimeoutHandle,
-            Effect.sleep('10 seconds').pipe(Effect.andThen(connection.value.close)),
+            Effect.sleep('10 seconds').pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  readyTimedOut = true;
+                }),
+              ),
+              Effect.andThen(connection.value.close),
+            ),
           );
 
           return yield* Effect.gen(function* () {
             while (true) {
               const signal = yield* Queue.take(connection.value.signals);
               if (signal._tag === 'Closed') return signal.reason;
+              if (signal.event.type === 'ready') receivedReady = true;
               yield* handleServerEvent(signal.event);
             }
           }).pipe(
@@ -369,10 +386,24 @@ export const makeChatSession: Effect.Effect<
         yield* handleAuthExpired('登录已过期，请重新登录');
         return;
       }
-      if (suspended || !navigator.onLine) return;
+      if (suspended || !navigator.onLine) {
+        if (!navigator.onLine) {
+          yield* updateState((state) =>
+            state.initializing && state.token ? { ...state, error: offlineConnectError } : state,
+          );
+        }
+        return;
+      }
 
       const latest = yield* getState;
       if (!latest.token) return;
+
+      if (latest.initializing && !receivedReady) {
+        const failureMessage = readyTimedOut ? '连接超时，正在重试…' : '实时连接失败，正在重试…';
+        yield* updateState((state) =>
+          state.initializing ? { ...state, error: failureMessage } : state,
+        );
+      }
 
       const delaySeconds =
         reconnectDelaysSeconds[Math.min(reconnectAttempt++, reconnectDelaysSeconds.length - 1)] ??
@@ -391,60 +422,113 @@ export const makeChatSession: Effect.Effect<
       });
     });
 
-  // bootstrapAuthenticated 并行拉取会话信息与首屏历史，完成后立刻渲染聊天界面并启动 WS 实时推送。
+  // bootstrapAuthenticated 并行拉取会话信息与首屏历史并按退避自动重试；成功后启动 WS，待 ready 握手完成再放行进入聊天页。
   const bootstrapAuthenticated = (token: string, fallbackEmail?: string): Effect.Effect<void> =>
     Effect.gen(function* () {
-      const result = yield* Effect.all(
-        [provideApi(getAuthSessionEffect(token)), provideApi(fetchInitialMessagesEffect(token))],
-        { concurrency: 'unbounded' },
-      ).pipe(Effect.result);
+      let attempt = 0;
+      while (!suspended) {
+        if (!navigator.onLine) {
+          yield* updateState((state) => ({
+            ...state,
+            token,
+            email: fallbackEmail ?? state.email,
+            error: offlineConnectError,
+          }));
+          return;
+        }
 
-      if (result._tag === 'Failure') {
+        const result = yield* Effect.all(
+          [provideApi(getAuthSessionEffect(token)), provideApi(fetchInitialMessagesEffect(token))],
+          { concurrency: 'unbounded' },
+        ).pipe(Effect.result);
+
+        if (result._tag === 'Success') {
+          const [session, initial] = result.success;
+          lastChangeCursor = initial.change_cursor;
+          yield* updateState((state) =>
+            applyHistory(
+              {
+                ...state,
+                token,
+                email: session.email,
+                desktopAvailable: session.desktop_available,
+                mainThinking: initial.main_thinking,
+                mainFailed: initial.main_failed,
+                error: null,
+              },
+              initial,
+            ),
+          );
+          if (!navigator.onLine) {
+            yield* updateState((state) =>
+              state.initializing ? { ...state, error: offlineConnectError } : state,
+            );
+            return;
+          }
+          yield* startConnectionLoop(true);
+          return;
+        }
+
         if (result.failure instanceof AuthError) {
           yield* handleAuthExpired(null);
           return;
         }
+
+        if (!navigator.onLine) {
+          yield* updateState((state) => ({
+            ...state,
+            token,
+            email: fallbackEmail ?? state.email,
+            error: offlineConnectError,
+          }));
+          return;
+        }
+
         yield* updateState((state) => ({
           ...state,
           token,
           email: fallbackEmail ?? state.email,
-          error: formatUserError(result.failure, '历史消息加载失败，点击重试'),
-          initializing: false,
+          error: formatUserError(result.failure, '连接服务器失败，正在重试…'),
         }));
-        return;
+        const delaySeconds =
+          reconnectDelaysSeconds[Math.min(attempt++, reconnectDelaysSeconds.length - 1)] ?? 15;
+        yield* Effect.sleep(`${delaySeconds} seconds`);
       }
-
-      const [session, initial] = result.success;
-      lastChangeCursor = initial.change_cursor;
-      yield* updateState((state) =>
-        applyHistory(
-          {
-            ...state,
-            token,
-            email: session.email,
-            desktopAvailable: session.desktop_available,
-            mainThinking: initial.main_thinking,
-            mainFailed: initial.main_failed,
-            error: null,
-            initializing: false,
-          },
-          initial,
-        ),
-      );
-      yield* startConnectionLoop(true);
     });
 
-  // completeLogin 统一处理验证码登录与开发登录：先持久化令牌，再拉齐首屏历史并建立推送通道。
+  // beginAuthenticatedSession 持久化新令牌并保持 initializing=true，待首屏历史与 WS ready 就绪后再进入聊天页。
+  const beginAuthenticatedSession = (
+    auth: AuthToken,
+    runInBootstrapHandle: boolean,
+  ): Effect.Effect<void, StorageError> =>
+    Effect.gen(function* () {
+      yield* storage.saveSession(auth.token, auth.email);
+      historyLoaded = false;
+      lastChangeCursor = undefined;
+      oldestHistoryPosition = undefined;
+      reconnectAttempt = 0;
+      yield* updateState((state) => ({
+        ...state,
+        token: auth.token,
+        email: auth.email,
+        error: null,
+        initializing: true,
+      }));
+      const task = bootstrapAuthenticated(auth.token, auth.email);
+      if (runInBootstrapHandle) {
+        yield* FiberHandle.run(bootstrapHandle, task);
+      } else {
+        yield* task;
+      }
+    });
+
+  // completeLogin 统一处理手动验证码登录与开发登录：先换取令牌，再进入首屏与 WS 建连门控。
   const completeLogin = (
     loginEffect: Effect.Effect<AuthToken, ApiError, ApiClient>,
   ): Effect.Effect<void, ChatCommandError> =>
     Effect.gen(function* () {
       const auth = yield* provideApi(loginEffect);
-      yield* storage.saveSession(auth.token, auth.email);
-      historyLoaded = false;
-      lastChangeCursor = undefined;
-      oldestHistoryPosition = undefined;
-      yield* bootstrapAuthenticated(auth.token, auth.email);
+      yield* beginAuthenticatedSession(auth, true);
     });
 
   const reconnect = Effect.gen(function* () {
@@ -452,6 +536,9 @@ export const makeChatSession: Effect.Effect<
     if (!navigator.onLine) return;
     const current = yield* getState;
     if (current.token) {
+      if (current.initializing && current.error !== null) {
+        yield* updateState((state) => (state.initializing ? { ...state, error: null } : state));
+      }
       if (!historyLoaded) {
         yield* FiberHandle.run(bootstrapHandle, bootstrapAuthenticated(current.token), {
           onlyIfMissing: true,
@@ -466,23 +553,54 @@ export const makeChatSession: Effect.Effect<
     }
   });
 
-  const suspend = Effect.gen(function* () {
-    suspended = true;
-    yield* FiberHandle.clear(connectionHandle);
-    yield* FiberHandle.clear(readyTimeoutHandle);
+  // retryConnect 供首屏连接失败提示页立即触发重连，跳过当前退避等待。
+  const retryConnect = Effect.gen(function* () {
+    suspended = false;
+    const current = yield* getState;
+    if (!current.token) return;
+    if (!navigator.onLine) {
+      yield* updateState((state) =>
+        state.initializing ? { ...state, error: offlineConnectError } : state,
+      );
+      return;
+    }
+    reconnectAttempt = 0;
+    yield* updateState((state) => (state.error !== null ? { ...state, error: null } : state));
+    if (!historyLoaded) {
+      yield* FiberHandle.run(bootstrapHandle, bootstrapAuthenticated(current.token));
+    } else {
+      yield* startConnectionLoop(true);
+    }
   });
 
-  // 初始化：已登录时通过 HTTP 并行拉取会话与首屏后再建 WS；未登录只拉取 HTTP 登录配置。
+  const suspend = Effect.gen(function* () {
+    suspended = true;
+    yield* FiberHandle.clear(bootstrapHandle);
+    yield* FiberHandle.clear(connectionHandle);
+    yield* FiberHandle.clear(readyTimeoutHandle);
+    if (!navigator.onLine) {
+      yield* updateState((state) =>
+        state.initializing && state.token ? { ...state, error: offlineConnectError } : state,
+      );
+    }
+  });
+
+  // 初始化：已登录时先拉首屏并完成 WS ready 握手再进入聊天页，离线则留在加载页提示等待联网；未登录只拉取 HTTP 登录配置。
   if (navigator.onLine) {
     if (saved.token) {
       yield* FiberHandle.run(bootstrapHandle, bootstrapAuthenticated(saved.token));
     } else {
       yield* FiberHandle.run(bootstrapHandle, loadAuthConfig(true));
     }
+  } else if (saved.token) {
+    yield* updateState((state) => ({
+      ...state,
+      error: offlineConnectError,
+    }));
   } else {
     yield* updateState((state) => ({
       ...state,
-      error: state.token ? state.error : '当前处于离线状态，恢复网络后即可登录',
+      error: '当前处于离线状态，恢复网络后即可登录',
       initializing: false,
     }));
   }
@@ -501,6 +619,7 @@ export const makeChatSession: Effect.Effect<
     stateRef,
     getState,
     reconnect,
+    retryConnect,
     suspend,
 
     requestCode: (email, turnstileToken) =>
@@ -532,10 +651,6 @@ export const makeChatSession: Effect.Effect<
         yield* updateState((state) => ({ ...state, loadingHistory: true }));
 
         const task = Effect.gen(function* () {
-          if (!older && !historyLoaded) {
-            yield* bootstrapAuthenticated(token);
-            return;
-          }
           if (older && oldestHistoryPosition) {
             const page = yield* provideApi(fetchOlderMessagesEffect(token, oldestHistoryPosition));
             yield* updateState((state) =>

@@ -175,6 +175,10 @@ export const devSignInAtom = appRuntime.fn((_arg: void, get) =>
   withChatSession(get, (session) => session.devSignIn),
 );
 
+export const retryConnectAtom = appRuntime.fn((_arg: void, get) =>
+  withChatSession(get, (session) => session.retryConnect),
+);
+
 export const signOutAtom = appRuntime.fn((_arg: void, get) =>
   Effect.gen(function* () {
     const player = yield* get.result(speechPlayerAtom);
