@@ -69,11 +69,8 @@ WHERE user_id = sqlc.arg(user_id)
 SELECT EXISTS (SELECT 1 FROM main_work WHERE user_id = sqlc.arg(user_id)::uuid);
 
 -- name: GetMainStatus :one
--- 只要 Main 或任意后台 Subagent 仍在运行，聊天界面的处理中提示保持亮起；失败判断只对照 Main 自己的消息序号。
-SELECT (
-    EXISTS (SELECT 1 FROM main_work WHERE user_id = sqlc.arg(user_id)::uuid)
-    OR EXISTS (SELECT 1 FROM subagents WHERE user_id = sqlc.arg(user_id)::uuid AND status = 'running')
-)::boolean AS thinking,
+-- 同步模式下子助手随 Main 一起运行，聊天界面的处理中提示只需判断 Main 待办；失败判断同样只对照 Main 自己的消息序号。
+SELECT EXISTS (SELECT 1 FROM main_work WHERE user_id = sqlc.arg(user_id)::uuid)::boolean AS thinking,
     EXISTS (SELECT 1 FROM users WHERE id = sqlc.arg(user_id)::uuid
         AND main_failed_through_sequence >= (SELECT max(sequence) FROM messages WHERE user_id = sqlc.arg(user_id)::uuid AND subagent_id IS NULL)) AS failed;
 

@@ -47,6 +47,11 @@ func (r *Runner) beforeRequest(ctx, budget context.Context, through *int64) (mod
 		*through = max(*through, row.Sequence)
 	}
 	if calls, stepID := pendingToolCalls(rows); len(calls) > 0 {
+		if r.subagentID == nil {
+			if err := r.cleanupOrphanSubagents(ctx, stepID, calls); err != nil {
+				return modelRequest{}, uuid.Nil, err
+			}
+		}
 		for _, row := range rows {
 			if row.StepID != nil && *row.StepID == stepID && parseContextMessage(row.Content).Role == "assistant" {
 				*through = row.Sequence
@@ -62,6 +67,10 @@ func (r *Runner) beforeRequest(ctx, budget context.Context, through *int64) (mod
 		}
 		for _, row := range rows {
 			*through = max(*through, row.Sequence)
+		}
+	} else if r.subagentID == nil {
+		if err := r.cleanupOrphanSubagents(ctx, uuid.Nil, nil); err != nil {
+			return modelRequest{}, uuid.Nil, err
 		}
 	}
 	// 在开步骤前确定本轮模型，同一份选择用于步骤与普通请求。

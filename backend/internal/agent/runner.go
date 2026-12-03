@@ -1,4 +1,4 @@
-// 本文件是 Main 与后台 Subagent 共用的 agent loop 主体：每一轮依次走请求前、请求、请求后三个阶段，主体自己只判断还有没有活。
+// 本文件是 Main 与同步只读子助手共用的 agent loop 主体：每一轮依次走请求前、请求、请求后三个阶段，主体自己只判断还有没有活。
 // 三个阶段分别在 before_request.go、request.go、after_request.go，阶段之间只通过 modelRequest 与 chatResponse 交接。
 
 package agent
@@ -28,8 +28,8 @@ var errModelRetryTimeout = errors.New("model request and retries exceeded 10 min
 // errLostLease 表示当前 Agent 的执行租约已被新实例接管或已被取消，本 Runner 应立即静默停止且不记为运行失败。
 var errLostLease = errors.New("agent execution lease was superseded")
 
-// Runner 是单个 Main（subagentID == nil）或单个后台 Subagent（subagentID != nil）在本进程内的一次执行者：
-// 有活时由 Manager 抢占对应租约后创建并独占一条协程，每次写库校验各自的 leaseEpoch 防止跨实例覆盖。
+// Runner 是单个 Main（subagentID == nil）或单个同步只读子助手（subagentID != nil）在本进程内的一次执行者：
+// 每次写库校验各自的 leaseEpoch 防止跨实例覆盖。
 type Runner struct {
 	manager      *Manager
 	databasePool *pgxpool.Pool
@@ -120,10 +120,10 @@ const (
 	roundStop
 )
 
-// run 是 agent loop：在独占协程里一轮轮执行三个阶段，直到当前 Agent 没有活或实例进入排空交棒。
-// 每一步的结果都先落库，下一轮再从数据库读，所以进程中断或排空交棒后从任何一步都能接着走。
-// 启动与结束时的聊天通知由 Manager 调度层在租约生效后与释放后统一触发。
-func (r *Runner) run(parent, drainCtx context.Context) error {
+// run 是 agent loop：一轮轮执行三个阶段，直到当前 Agent 没有活、租约失效或进程收到停机取消信号。
+// 每一步的结果都先落库，下一轮再从数据库读，所以进程中断或重启交棒后从任何一步都能接着走。
+// Main 启动与结束时的聊天通知由 Manager 调度层在租约生效后与释放后统一触发。
+func (r *Runner) run(parent context.Context) error {
 	hasWork, err := r.hasWork(parent)
 	if err != nil {
 		return fmt.Errorf("check agent work: %w", err)
@@ -146,7 +146,7 @@ func (r *Runner) run(parent, drainCtx context.Context) error {
 		}
 	}()
 	for {
-		if drainCtx.Err() != nil {
+		if runCtx.Err() != nil {
 			return nil
 		}
 		if retry.budget == nil {
@@ -159,7 +159,7 @@ func (r *Runner) run(parent, drainCtx context.Context) error {
 		if err == nil {
 			replyID, response, retryable, err = r.sendRequest(runCtx, retry.budget, stepID, request)
 		}
-		end, err := r.afterRequest(runCtx, drainCtx, &retry, through, stepID, replyID, response, retryable, err)
+		end, err := r.afterRequest(runCtx, &retry, through, stepID, replyID, response, retryable, err)
 		if err != nil {
 			return err
 		}
@@ -169,7 +169,7 @@ func (r *Runner) run(parent, drainCtx context.Context) error {
 		if end == roundRetry {
 			continue
 		}
-		if drainCtx.Err() != nil {
+		if runCtx.Err() != nil {
 			return nil
 		}
 		hasWork, err := r.hasWork(runCtx)

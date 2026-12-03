@@ -1,5 +1,5 @@
 // 本文件是 agent loop 的请求后阶段：处理本轮的结局。成功就保存回复、必要时在当前租约内立刻执行热压缩并执行工具
-// （Subagent 无工具收尾时原子完成并向 Main 投递结果）；被新输入取代或遇到临时故障就安排下一轮；其余失败在这里统一收尾。
+// （子助手无工具收尾时落库完成状态供 Main 直接读取）；被新输入取代或遇到临时故障就安排下一轮；其余失败在这里统一收尾。
 
 package agent
 
@@ -24,14 +24,14 @@ import (
 
 // afterRequest 是请求后阶段的入口：err 是本轮在请求前或请求阶段遇到的错误，为空表示拿到了完整回复。
 // 返回值告诉循环主体下一步：本轮完成、原样重来一轮，或结束本次运行；只有失败收尾本身出错才返回错误。
-func (r *Runner) afterRequest(ctx, drainCtx context.Context, retry *modelRetry, through int64, stepID, replyID uuid.UUID, response chatResponse, retryable bool, err error) (roundEnd, error) {
+func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through int64, stepID, replyID uuid.UUID, response chatResponse, retryable bool, err error) (roundEnd, error) {
 	if err == nil {
 		retry.reset()
 		var message assistantMessage
 		_ = json.Unmarshal(response.Choices[0].Message, &message)
-		// Subagent 在没有后续工具调用时即完成本职工作：原子保存最终正文并向 Main 投递 subagent_event。
+		// 子助手在没有后续工具调用时即完成本职工作：保存最终正文并标为 completed。
 		if r.subagentID != nil && len(message.ToolCalls) == 0 {
-			if err := r.completeSubagentAndAnnounce(ctx, stepID, replyID, response, AssistantTextToUser(response.Choices[0].Message)); err != nil {
+			if err := r.completeSubagent(ctx, stepID, replyID, response, AssistantTextToUser(response.Choices[0].Message)); err != nil {
 				return r.failRun(ctx, through, err)
 			}
 			return roundStop, nil
@@ -41,14 +41,14 @@ func (r *Runner) afterRequest(ctx, drainCtx context.Context, retry *modelRetry, 
 		}
 		// 最终回复已落库并推送聊天；达到热压缩阈值时直接在当前租约内立刻收尾压缩，避免缓存过期或与下轮抢跑。
 		if r.subagentID == nil && len(message.ToolCalls) == 0 && response.Usage.PromptTokens != nil && AssistantTextToUser(response.Choices[0].Message) != "" {
-			r.maybeHotCompact(ctx, drainCtx, stepID, replyID, *response.Usage.PromptTokens)
+			r.maybeHotCompact(ctx, stepID, replyID, *response.Usage.PromptTokens)
 		}
 		if err := r.executeToolCalls(ctx, stepID, message.ToolCalls); err != nil {
 			return r.failRun(ctx, through, err)
 		}
 		return roundDone, nil
 	}
-	// Subagent 达到 15 分钟上限属于业务超时而非容器停机，需落库 failed 并通知 Main。
+	// 子助手达到 5 分钟上限属于业务超时而非容器停机，需落库 failed 供 Main 读取。
 	if r.subagentID != nil && errors.Is(context.Cause(ctx), errSubagentRunTimeout) {
 		return r.failRun(ctx, through, errSubagentRunTimeout)
 	}
@@ -80,7 +80,10 @@ func (r *Runner) afterRequest(ctx, drainCtx context.Context, retry *modelRetry, 
 	delay := time.Second << retry.retries
 	retry.retries++
 	select {
-	case <-drainCtx.Done():
+	case <-ctx.Done():
+		if r.subagentID != nil && errors.Is(context.Cause(ctx), errSubagentRunTimeout) {
+			return r.failRun(ctx, through, errSubagentRunTimeout)
+		}
 		return roundStop, nil
 	case <-retry.budget.Done():
 		return r.failRun(ctx, through, context.Cause(retry.budget))
@@ -131,10 +134,10 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 	return nil
 }
 
-// maybeHotCompact 在 Main 交付最终回答后检查是否达到热压缩阈值；未进入停机排空时直接在当前租约内复用热前缀生成摘要。
+// maybeHotCompact 在 Main 交付最终回答后检查是否达到热压缩阈值；未收到取消信号时直接在当前租约内复用热前缀生成摘要。
 // 失败只记日志，不影响已交付的回复与后续新消息。
-func (r *Runner) maybeHotCompact(ctx, drainCtx context.Context, stepID, replyID uuid.UUID, inputTokens int32) {
-	if drainCtx.Err() != nil {
+func (r *Runner) maybeHotCompact(ctx context.Context, stepID, replyID uuid.UUID, inputTokens int32) {
+	if ctx.Err() != nil {
 		return
 	}
 	compactCtx, cancel := context.WithTimeout(ctx, modelRequestTimeout)
@@ -278,10 +281,26 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 	for index, call := range calls {
 		resolvedCalls[index] = r.resolveToolCall(call)
 	}
+	var userHelperSlots chan struct{}
+	if r.subagentID == nil {
+		userHelperSlots = make(chan struct{}, maxConcurrentSubagentsPerUser)
+	}
 	toolErrors := make([]error, len(calls))
 	execute := func(index int) {
 		call := calls[index]
 		resolved := resolvedCalls[index]
+		if r.subagentID == nil && resolved.ok && resolved.name == tools.DelegateResearchName {
+			result, err := r.executeDelegateResearch(ctx, stepID, call.ID, resolved.arguments, userHelperSlots)
+			if err != nil {
+				if ctx.Err() != nil || errors.Is(err, errLostLease) {
+					toolErrors[index] = err
+					return
+				}
+				result = "Error: " + err.Error()
+			}
+			toolErrors[index] = r.saveToolResult(ctx, stepID, call, resolved, result)
+			return
+		}
 		if resolved.ok && resolved.tool.OutsideTransaction {
 			result, err := resolved.tool.Execute(ctx, r.toolDeps, nil, r.userID, resolved.arguments)
 			if err != nil {
@@ -313,7 +332,7 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 }
 
 // toolResultContent 把一个工具调用的结果写成原生 tool 消息，靠 tool_call_id 与调用对应。
-// Main 的 UserVisibleParts 工具（sandbox_send_file 与 forward_subagent）成功时附带展示用的 parts 并标为对聊天可见。
+// Main 的 UserVisibleParts 工具（如 sandbox_send_file）成功时附带展示用的 parts 并标为对聊天可见。
 func (r *Runner) toolResultContent(call toolCall, resolved resolvedToolCall, result string) ([]byte, *string, bool, error) {
 	var content any = result
 	trimmed := strings.TrimSpace(result)
@@ -373,7 +392,7 @@ func (r *Runner) executeDatabaseTool(ctx context.Context, queries *database.Quer
 	return resolved.tool.Execute(ctx, r.toolDeps, queries, r.userID, resolved.arguments)
 }
 
-// executeDatabaseToolAndSaveResult 在一个校验租约的事务里执行单个数据库工具并保存它的回执，提交后发出必要的 Subagent 信号与聊天通知。
+// executeDatabaseToolAndSaveResult 在一个校验租约的事务里执行单个数据库工具并保存它的回执，提交后发出聊天通知。
 func (r *Runner) executeDatabaseToolAndSaveResult(ctx context.Context, stepID uuid.UUID, call toolCall, resolved resolvedToolCall) error {
 	var result string
 	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
@@ -404,21 +423,18 @@ func (r *Runner) executeDatabaseToolAndSaveResult(ctx context.Context, stepID uu
 		return err
 	}
 	if r.subagentID == nil {
-		if resolved.ok {
-			r.onToolCommitted(resolved.name, result)
-		}
 		r.notifyChat()
 	}
 	return nil
 }
 
-// failRun 是失败的统一出口：Subagent 走 failSubagentAndAnnounce 向 Main 汇报错误；Main 则在没有更新输入时记下失败边界停住重试。
+// failRun 是失败的统一出口：子助手落库失败原因供 Main 读取；Main 则在没有更新输入时记下失败边界停住重试。
 func (r *Runner) failRun(ctx context.Context, through int64, cause error) (roundEnd, error) {
 	if r.subagentID != nil {
 		if errors.Is(cause, errLostLease) || (ctx.Err() != nil && !errors.Is(context.Cause(ctx), errSubagentRunTimeout)) {
 			return roundStop, nil
 		}
-		return r.failSubagentAndAnnounce(cause)
+		return r.failSubagent(cause)
 	}
 	if ctx.Err() != nil || errors.Is(cause, errLostLease) {
 		return roundStop, nil

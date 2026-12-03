@@ -30,11 +30,10 @@ ORDER BY u.created_at DESC, u.id DESC
 LIMIT 200;
 
 -- name: GetAdminAgentStatus :one
--- 返回选中用户 Main 的当前运行状态（含后台 Subagent 运行中）。
+-- 返回选中用户 Main 的当前运行状态（同步子助手运行期间 Main 自身处于处理中）。
 SELECT u.id AS user_id, u.email,
 	CASE
-		WHEN EXISTS (SELECT 1 FROM main_work w WHERE w.user_id = u.id)
-		  OR EXISTS (SELECT 1 FROM subagents sa WHERE sa.user_id = u.id AND sa.status = 'running') THEN 'processing'
+		WHEN EXISTS (SELECT 1 FROM main_work w WHERE w.user_id = u.id) THEN 'processing'
 		WHEN u.main_failed_through_sequence >= (SELECT max(m.sequence) FROM messages m WHERE m.user_id = u.id AND m.subagent_id IS NULL) THEN 'failed'
 		ELSE 'idle'
 	END::text AS status

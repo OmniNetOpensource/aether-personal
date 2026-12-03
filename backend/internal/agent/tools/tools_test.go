@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -46,16 +47,20 @@ func TestEagerAndDeferredMainTools(t *testing.T) {
 		meta := extractToolMeta(raw)
 		eagerNames[meta.Name] = true
 	}
-	for _, wantEager := range []string{"spawn_subagent", "forward_subagent", "memory", "search", "fetch_url", "read_image", LaunchSandboxName, ToolSearchName, CallToolName} {
+	for _, wantEager := range []string{DelegateResearchName, "memory", "search", "fetch_url", "read_image", LaunchSandboxName, ToolSearchName, CallToolName} {
 		if !eagerNames[wantEager] {
 			t.Fatalf("expected %q in eager Definitions()", wantEager)
 		}
+	}
+	delegateTool, ok := ByName(DelegateResearchName)
+	if !ok || !delegateTool.OutsideTransaction {
+		t.Fatalf("expected %q to be OutsideTransaction, got ok=%v tool=%+v", DelegateResearchName, ok, delegateTool)
 	}
 	launchTool, ok := ByName(LaunchSandboxName)
 	if !ok || !launchTool.OutsideTransaction {
 		t.Fatalf("expected %q to be OutsideTransaction, got ok=%v tool=%+v", LaunchSandboxName, ok, launchTool)
 	}
-	for _, wantDeferred := range []string{"schedule", "search_twitter", "cancel_subagent", "list_subagents", "sandbox_execute_bash", "sandbox_edit_file", ComputerUseName, "sandbox_import_file", "sandbox_send_file"} {
+	for _, wantDeferred := range []string{"schedule", "search_twitter", "search_collector_events", "sandbox_execute_bash", "sandbox_edit_file", ComputerUseName, "sandbox_import_file", "sandbox_send_file"} {
 		if eagerNames[wantDeferred] {
 			t.Fatalf("expected %q to be deferred, not in eager Definitions()", wantDeferred)
 		}
@@ -64,6 +69,10 @@ func TestEagerAndDeferredMainTools(t *testing.T) {
 		}
 	}
 	for _, removed := range []string{
+		"spawn_subagent",
+		"forward_subagent",
+		"cancel_subagent",
+		"list_subagents",
 		"sandbox_get_packages",
 		"sandbox_get_context",
 		"sandbox_load_skill",
@@ -88,7 +97,7 @@ func TestEagerAndDeferredMainTools(t *testing.T) {
 	if _, ok := SubagentByName("read_image"); !ok {
 		t.Fatal("expected Subagent to share unified read_image")
 	}
-	for _, forbiddenSubagent := range []string{LaunchSandboxName, ToolSearchName, CallToolName, ComputerUseName, "sandbox_edit_file"} {
+	for _, forbiddenSubagent := range []string{DelegateResearchName, LaunchSandboxName, ToolSearchName, CallToolName, ComputerUseName, "sandbox_edit_file"} {
 		if _, ok := SubagentByName(forbiddenSubagent); ok {
 			t.Fatalf("expected Subagent tools to exclude %q", forbiddenSubagent)
 		}
@@ -119,7 +128,7 @@ func TestToolSearchExcludesSandboxAndGuidesLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tool_search * error = %v", err)
 	}
-	if !strings.Contains(allOut, `"deferred_tools"`) || !strings.Contains(allOut, `"cancel_subagent"`) || strings.Contains(allOut, `"sandbox_execute_bash"`) || !strings.Contains(allOut, LaunchSandboxName) {
+	if !strings.Contains(allOut, `"deferred_tools"`) || !strings.Contains(allOut, `"search_twitter"`) || strings.Contains(allOut, `"cancel_subagent"`) || strings.Contains(allOut, `"sandbox_execute_bash"`) || !strings.Contains(allOut, LaunchSandboxName) {
 		t.Fatalf("expected non-sandbox catalog summary with launch_sandbox hint, got: %s", allOut)
 	}
 }
@@ -212,17 +221,52 @@ func TestParseDeferredCall(t *testing.T) {
 		t.Fatalf("object args: got (%q, %q, %v)", name, args, err)
 	}
 
-	name, args, err = ParseDeferredCall(`{"name":"list_subagents","arguments":"{}"}`)
-	if err != nil || name != "list_subagents" || args != `{}` {
+	name, args, err = ParseDeferredCall(`{"name":"search_twitter","arguments":"{}"}`)
+	if err != nil || name != "search_twitter" || args != `{}` {
 		t.Fatalf("string args: got (%q, %q, %v)", name, args, err)
 	}
 
-	name, args, err = ParseDeferredCall(`{"name":"list_subagents"}`)
-	if err != nil || name != "list_subagents" || args != `{}` {
+	name, args, err = ParseDeferredCall(`{"name":"search_twitter"}`)
+	if err != nil || name != "search_twitter" || args != `{}` {
 		t.Fatalf("omitted args: got (%q, %q, %v)", name, args, err)
 	}
 
 	if _, _, err := ParseDeferredCall(`{"name":"call_tool","arguments":{}}`); err == nil {
 		t.Fatal("expected recursive call_tool to fail")
+	}
+}
+
+// TestParseDelegateResearch 确认 delegate_research 参数校验、首行标题提取与超长截断均满足数据库约束。
+func TestParseDelegateResearch(t *testing.T) {
+	question, title, err := ParseDelegateResearch(`{"question":"\n  对比 Go 1.27 与   1.26 的主要变化 \n补充性能数据"}`)
+	if err != nil {
+		t.Fatalf("ParseDelegateResearch error = %v", err)
+	}
+	if question != "对比 Go 1.27 与   1.26 的主要变化 \n补充性能数据" {
+		t.Fatalf("unexpected question = %q", question)
+	}
+	if title != "对比 Go 1.27 与 1.26 的主要变化" {
+		t.Fatalf("title = %q, want collapsed first line", title)
+	}
+
+	longQuestion := strings.Repeat("调", 150)
+	_, longTitle, err := ParseDelegateResearch(`{"question":"` + longQuestion + `"}`)
+	if err != nil {
+		t.Fatalf("long question error = %v", err)
+	}
+	if utf8.RuneCountInString(longTitle) != maxDelegateResearchTitleRunes || !strings.HasSuffix(longTitle, "…") {
+		t.Fatalf("longTitle = %q (runes=%d), want %d runes ending with ellipsis", longTitle, utf8.RuneCountInString(longTitle), maxDelegateResearchTitleRunes)
+	}
+
+	tooLong := strings.Repeat("a", maxDelegateResearchQuestionRunes+1)
+	for _, bad := range []string{
+		`not json`,
+		`{}`,
+		`{"question":"   \n\t  "}`,
+		`{"question":"` + tooLong + `"}`,
+	} {
+		if _, _, err := ParseDelegateResearch(bad); err == nil {
+			t.Fatalf("expected error for invalid input len=%d", len(bad))
+		}
 	}
 }

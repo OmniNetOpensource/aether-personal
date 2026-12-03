@@ -1,10 +1,14 @@
-// 本文件验证请求后阶段的延迟工具解包与回执编码：Main 经 call_tool 调用延迟工具时保留其事务外、多模态与聊天可见属性，Subagent 无法越权调用。
+// 本文件验证请求后阶段的延迟工具解包、回执编码与 delegate_research 并发排队、参数校验及越权隔离。
 
 package agent
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -58,5 +62,61 @@ func TestSubagentCannotInvokeCallTool(t *testing.T) {
 	resolved := subagentRunner.resolveToolCall(call)
 	if resolved.ok {
 		t.Fatal("expected subagent call_tool to be rejected")
+	}
+
+	recursive := toolCall{ID: "call_sub_2"}
+	recursive.Function.Name = "delegate_research"
+	recursive.Function.Arguments = `{"question":"nested"}`
+	if subagentRunner.resolveToolCall(recursive).ok {
+		t.Fatal("expected subagent delegate_research to be rejected")
+	}
+}
+
+// TestDelegateResearchInvalidArgumentsReturnToolError 确认参数非法时直接返回工具错误且不触碰数据库。
+func TestDelegateResearchInvalidArgumentsReturnToolError(t *testing.T) {
+	mainRunner := &Runner{}
+	result, err := mainRunner.executeDelegateResearch(context.Background(), uuid.New(), "call_1", `{"question":"   "}`, make(chan struct{}, maxConcurrentSubagentsPerUser))
+	if err != nil {
+		t.Fatalf("expected nil error for invalid args, got %v", err)
+	}
+	if !strings.HasPrefix(result, "Error:") {
+		t.Fatalf("result = %q, want Error: prefix", result)
+	}
+}
+
+// TestAcquireSlotQueuesAndRespectsCancel 确认超出单用户并发上限时进入排队并在空位释放后继续，外层取消时立刻退出。
+func TestAcquireSlotQueuesAndRespectsCancel(t *testing.T) {
+	slots := make(chan struct{}, maxConcurrentSubagentsPerUser)
+	for range maxConcurrentSubagentsPerUser {
+		if err := acquireSlot(context.Background(), slots); err != nil {
+			t.Fatalf("initial acquire failed: %v", err)
+		}
+	}
+
+	acquired := make(chan error, 1)
+	go func() {
+		acquired <- acquireSlot(context.Background(), slots)
+	}()
+
+	select {
+	case err := <-acquired:
+		t.Fatalf("6th caller should queue while 5 slots are full, got early return %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	releaseSlot(slots)
+	select {
+	case err := <-acquired:
+		if err != nil {
+			t.Fatalf("queued caller should succeed after release, got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("queued caller did not wake after slot release")
+	}
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(errLostLease)
+	if err := acquireSlot(ctx, slots); !errors.Is(err, errLostLease) {
+		t.Fatalf("cancelled acquire got %v, want errLostLease", err)
 	}
 }

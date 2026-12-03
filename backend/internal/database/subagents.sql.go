@@ -12,44 +12,23 @@ import (
 	"github.com/google/uuid"
 )
 
-const cancelSubagent = `-- name: CancelSubagent :execrows
-UPDATE subagents
-SET status = 'cancelled', lease_epoch = lease_epoch + 1, finished_at = now()
-WHERE id = $1::uuid AND user_id = $2::uuid AND status = 'running'
-`
-
-type CancelSubagentParams struct {
-	SubagentID uuid.UUID
-	UserID     uuid.UUID
-}
-
-// 取消时同步递增代数，确保正在跑该 Subagent 的实例即使尚未收到 Redis 取消广播也无法再提交旧结果。
-func (q *Queries) CancelSubagent(ctx context.Context, arg CancelSubagentParams) (int64, error) {
-	result, err := q.db.Exec(ctx, cancelSubagent, arg.SubagentID, arg.UserID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const claimSubagentLeaseEpoch = `-- name: ClaimSubagentLeaseEpoch :one
 UPDATE subagents
 SET lease_epoch = lease_epoch + 1
 WHERE id = $1::uuid AND status = 'running'
-RETURNING user_id, lease_epoch, started_at
+RETURNING lease_epoch, started_at
 `
 
 type ClaimSubagentLeaseEpochRow struct {
-	UserID     uuid.UUID
 	LeaseEpoch int64
 	StartedAt  time.Time
 }
 
-// 实例抢到 Subagent 临时租约后原子递增代数，使此前任何超时残留实例的写库事务失效。
+// 续跑已有 running 子助手时原子递增代数，使此前任何未退出旧实例的写库事务立即失效。
 func (q *Queries) ClaimSubagentLeaseEpoch(ctx context.Context, subagentID uuid.UUID) (ClaimSubagentLeaseEpochRow, error) {
 	row := q.db.QueryRow(ctx, claimSubagentLeaseEpoch, subagentID)
 	var i ClaimSubagentLeaseEpochRow
-	err := row.Scan(&i.UserID, &i.LeaseEpoch, &i.StartedAt)
+	err := row.Scan(&i.LeaseEpoch, &i.StartedAt)
 	return i, err
 }
 
@@ -73,26 +52,86 @@ func (q *Queries) CompleteSubagent(ctx context.Context, arg CompleteSubagentPara
 }
 
 const createSubagent = `-- name: CreateSubagent :one
-INSERT INTO subagents (user_id, title)
-VALUES ($1, $2)
-RETURNING id, started_at
+INSERT INTO subagents (user_id, title, parent_step_id, tool_call_id, lease_epoch)
+VALUES ($1, $2, $3, $4, 1)
+RETURNING id, lease_epoch, started_at
 `
 
 type CreateSubagentParams struct {
-	UserID uuid.UUID
-	Title  string
+	UserID       uuid.UUID
+	Title        string
+	ParentStepID *uuid.UUID
+	ToolCallID   *string
 }
 
 type CreateSubagentRow struct {
-	ID        uuid.UUID
-	StartedAt time.Time
+	ID         uuid.UUID
+	LeaseEpoch int64
+	StartedAt  time.Time
 }
 
+// 为 Main 的某次 delegate_research 调用创建子助手记录，初始执行代数记为 1。
 func (q *Queries) CreateSubagent(ctx context.Context, arg CreateSubagentParams) (CreateSubagentRow, error) {
-	row := q.db.QueryRow(ctx, createSubagent, arg.UserID, arg.Title)
+	row := q.db.QueryRow(ctx, createSubagent,
+		arg.UserID,
+		arg.Title,
+		arg.ParentStepID,
+		arg.ToolCallID,
+	)
 	var i CreateSubagentRow
-	err := row.Scan(&i.ID, &i.StartedAt)
+	err := row.Scan(&i.ID, &i.LeaseEpoch, &i.StartedAt)
 	return i, err
+}
+
+const failOrphanRunningSubagents = `-- name: FailOrphanRunningSubagents :many
+UPDATE subagents
+SET status = 'failed',
+    error = $1::text,
+    lease_epoch = lease_epoch + 1,
+    finished_at = now()
+WHERE user_id = $2::uuid
+  AND status = 'running'
+  AND NOT (
+      $3::uuid IS NOT NULL
+      AND parent_step_id IS NOT NULL
+      AND parent_step_id = $3::uuid
+      AND tool_call_id IS NOT NULL
+      AND tool_call_id = ANY($4::text[])
+  )
+RETURNING id
+`
+
+type FailOrphanRunningSubagentsParams struct {
+	Error           string
+	UserID          uuid.UUID
+	KeepStepID      *uuid.UUID
+	KeepToolCallIds []string
+}
+
+// 清理不再属于本轮待补跑列表的残留 running 子助手（含升级前遗留的后台任务），递增代数阻止旧实例继续写入。
+func (q *Queries) FailOrphanRunningSubagents(ctx context.Context, arg FailOrphanRunningSubagentsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, failOrphanRunningSubagents,
+		arg.Error,
+		arg.UserID,
+		arg.KeepStepID,
+		arg.KeepToolCallIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const failSubagent = `-- name: FailSubagent :execrows
@@ -114,8 +153,50 @@ func (q *Queries) FailSubagent(ctx context.Context, arg FailSubagentParams) (int
 	return result.RowsAffected(), nil
 }
 
+const getSubagentByToolCall = `-- name: GetSubagentByToolCall :one
+SELECT id, user_id, title, status, lease_epoch, output, error, started_at, finished_at
+FROM subagents
+WHERE user_id = $1 AND parent_step_id = $2 AND tool_call_id = $3
+`
+
+type GetSubagentByToolCallParams struct {
+	UserID       uuid.UUID
+	ParentStepID *uuid.UUID
+	ToolCallID   *string
+}
+
+type GetSubagentByToolCallRow struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	Title      string
+	Status     string
+	LeaseEpoch int64
+	Output     *string
+	Error      *string
+	StartedAt  time.Time
+	FinishedAt *time.Time
+}
+
+// 按 Main 的步骤 ID 与工具调用 ID 查找已关联的子助手记录，支持崩溃或切机后的断点续跑与结果复用。
+func (q *Queries) GetSubagentByToolCall(ctx context.Context, arg GetSubagentByToolCallParams) (GetSubagentByToolCallRow, error) {
+	row := q.db.QueryRow(ctx, getSubagentByToolCall, arg.UserID, arg.ParentStepID, arg.ToolCallID)
+	var i GetSubagentByToolCallRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Title,
+		&i.Status,
+		&i.LeaseEpoch,
+		&i.Output,
+		&i.Error,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const getSubagentForUser = `-- name: GetSubagentForUser :one
-SELECT id, user_id, title, status, lease_epoch, output, error, started_at, finished_at FROM subagents WHERE user_id = $1 AND id = $2
+SELECT id, user_id, title, status, lease_epoch, output, error, started_at, finished_at, parent_step_id, tool_call_id FROM subagents WHERE user_id = $1 AND id = $2
 `
 
 type GetSubagentForUserParams struct {
@@ -136,6 +217,8 @@ func (q *Queries) GetSubagentForUser(ctx context.Context, arg GetSubagentForUser
 		&i.Error,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.ParentStepID,
+		&i.ToolCallID,
 	)
 	return i, err
 }
@@ -156,17 +239,6 @@ func (q *Queries) GetSubagentLeaseState(ctx context.Context, subagentID uuid.UUI
 	return i, err
 }
 
-const hasRunningSubagents = `-- name: HasRunningSubagents :one
-SELECT EXISTS (SELECT 1 FROM subagents WHERE user_id = $1 AND status = 'running')
-`
-
-func (q *Queries) HasRunningSubagents(ctx context.Context, userID uuid.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, hasRunningSubagents, userID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const hasSubagentWork = `-- name: HasSubagentWork :one
 SELECT EXISTS (SELECT 1 FROM subagents WHERE id = $1::uuid AND status = 'running')
 `
@@ -178,89 +250,13 @@ func (q *Queries) HasSubagentWork(ctx context.Context, subagentID uuid.UUID) (bo
 	return exists, err
 }
 
-const listRunningSubagents = `-- name: ListRunningSubagents :many
-SELECT id, user_id, started_at FROM subagents WHERE status = 'running' ORDER BY id
-`
-
-type ListRunningSubagentsRow struct {
-	ID        uuid.UUID
-	UserID    uuid.UUID
-	StartedAt time.Time
-}
-
-func (q *Queries) ListRunningSubagents(ctx context.Context) ([]ListRunningSubagentsRow, error) {
-	rows, err := q.db.Query(ctx, listRunningSubagents)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListRunningSubagentsRow
-	for rows.Next() {
-		var i ListRunningSubagentsRow
-		if err := rows.Scan(&i.ID, &i.UserID, &i.StartedAt); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listUserSubagents = `-- name: ListUserSubagents :many
-SELECT id, user_id, title, status, error, started_at, finished_at
-FROM subagents
-WHERE user_id = $1
-ORDER BY id DESC
-LIMIT 100
-`
-
-type ListUserSubagentsRow struct {
-	ID         uuid.UUID
-	UserID     uuid.UUID
-	Title      string
-	Status     string
-	Error      *string
-	StartedAt  time.Time
-	FinishedAt *time.Time
-}
-
-func (q *Queries) ListUserSubagents(ctx context.Context, userID uuid.UUID) ([]ListUserSubagentsRow, error) {
-	rows, err := q.db.Query(ctx, listUserSubagents, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListUserSubagentsRow
-	for rows.Next() {
-		var i ListUserSubagentsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.UserID,
-			&i.Title,
-			&i.Status,
-			&i.Error,
-			&i.StartedAt,
-			&i.FinishedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const lockSubagent = `-- name: LockSubagent :exec
 
 SELECT pg_advisory_xact_lock(hashtextextended('subagent:' || $1::uuid::text, 0))
 `
 
-// 本文件提供后台 Subagent 的创建、细粒度事务锁、执行代数抢占、运行状态流转与列表查询。
-// 与用户消息锁分离：Subagent 常规步骤只锁自己，需同时拿两把锁时必须先拿 LockUserMessages 再拿本锁。
+// 本文件提供同步只读子助手（delegate_research）的创建、按调用查找续跑、细粒度事务锁、执行代数抢占与孤儿清理查询。
+// 与用户消息锁分离：子助手常规步骤只锁自己，需同时拿两把锁时必须先拿 LockUserMessages 再拿本锁。
 func (q *Queries) LockSubagent(ctx context.Context, subagentID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, lockSubagent, subagentID)
 	return err

@@ -137,7 +137,7 @@ func (s *server) createMessage(w http.ResponseWriter, r *http.Request, userID uu
 	})
 }
 
-// loadMainStatus 综合数据库待办、Redis 执行租约与后台 Subagent 状态，供首屏接口与 WS 推送共用。
+// loadMainStatus 综合数据库待办与 Redis 执行租约判断思考中与失败状态，供首屏接口与 WS 推送共用。
 func (s *server) loadMainStatus(ctx context.Context, userID uuid.UUID) (thinking bool, failed bool, err error) {
 	status, err := s.queries.GetMainStatus(ctx, userID)
 	if err != nil {
@@ -145,13 +145,6 @@ func (s *server) loadMainStatus(ctx context.Context, userID uuid.UUID) (thinking
 	}
 	// 最终回复落库后的静默热压缩仍持有 Main 租约，此时无待办不亮气泡；压缩中途收到新输入后 main_work 变真立刻亮起。
 	thinking = status.Thinking && s.agents != nil && s.agents.HasActiveLease(ctx, userID)
-	if !thinking {
-		subagentsRunning, err := s.queries.HasRunningSubagents(ctx, userID)
-		if err != nil {
-			return false, false, err
-		}
-		thinking = subagentsRunning
-	}
 	return thinking, status.Failed, nil
 }
 

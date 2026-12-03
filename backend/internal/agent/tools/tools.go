@@ -39,8 +39,7 @@ type Tool struct {
 
 // eagerMainTools 是每次发给 Main 模型的常驻核心工具定义，顺序固定以保住前缀缓存。
 var eagerMainTools = []Tool{
-	spawnSubagentTool,
-	forwardSubagentTool,
+	delegateResearchTool,
 	searchMessageTool,
 	readMessageTool,
 	memoryTool,
@@ -54,8 +53,6 @@ var eagerMainTools = []Tool{
 
 // searchableDeferredTools 是通过 tool_search 按需检索、再经 call_tool 调用的非电脑低频工具集合。
 var searchableDeferredTools = []Tool{
-	cancelSubagentTool,
-	listSubagentsTool,
 	scheduleTool,
 	searchTwitterTool,
 	searchCollectorEventsTool,

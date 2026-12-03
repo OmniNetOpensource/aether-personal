@@ -246,15 +246,17 @@ type Step struct {
 }
 
 type Subagent struct {
-	ID         uuid.UUID
-	UserID     uuid.UUID
-	Title      string
-	Status     string
-	LeaseEpoch int64
-	Output     *string
-	Error      *string
-	StartedAt  time.Time
-	FinishedAt *time.Time
+	ID           uuid.UUID
+	UserID       uuid.UUID
+	Title        string
+	Status       string
+	LeaseEpoch   int64
+	Output       *string
+	Error        *string
+	StartedAt    time.Time
+	FinishedAt   *time.Time
+	ParentStepID *uuid.UUID
+	ToolCallID   *string
 }
 
 type User struct {

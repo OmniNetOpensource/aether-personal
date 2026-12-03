@@ -11,7 +11,7 @@ x-api: &api-service
   image: ${IMAGE_REGISTRY:-ghcr.io/omninetopensource/aether-personal}/backend:${RELEASE_TAG:-local}
   restart: unless-stopped
   init: true
-  stop_grace_period: 12m
+  stop_grace_period: 30s
   environment:
     APP_ENV: prod
     PORT: '8080'
