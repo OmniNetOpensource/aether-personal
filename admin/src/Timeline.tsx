@@ -30,7 +30,7 @@ export interface TimelineViewProps {
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// extractSubagentID 从派发回执、转发/取消参数或 subagent_event 文本中提取关联的 Subagent UUID，供一键跳转查看内部轨迹。
+// extractSubagentID 从调研工具回执、历史派发/转发/取消参数或 subagent_event 文本中提取关联的 Subagent UUID，供一键跳转查看内部轨迹。
 function extractSubagentID(raw: string | undefined): string | null {
   if (!raw) return null;
   const match = /"subagent_id"\s*:\s*"([0-9a-f-]{36})"/i.exec(raw);
@@ -90,7 +90,7 @@ export function TimelinePage(props: TimelineViewProps) {
         <UsageSummary usage={snapshot.usage} />
         <Empty
           title="选择一个用户"
-          description="在上方选择用户并点击查询，查看该用户 Main 与后台 Subagent 的运行过程。"
+          description="在上方选择用户并点击查询，查看该用户 Main 与只读调研子助手的运行过程。"
         />
       </>
     );
@@ -120,8 +120,8 @@ export function TimelinePage(props: TimelineViewProps) {
     ? `Subagent · ${activeSubagent?.title || subagent.slice(0, 8)} (${email})`
     : `Main · ${email}`;
   const panelDescription = subagent
-    ? `独立后台轨迹（ID: ${subagent}）；最新在上，完成后向 Main 投递 subagent_event。`
-    : '最新在上；按时间范围显示消息、推理与工具调用，点击 Subagent 相关卡片可深入查看子代理轨迹。';
+    ? `独立只读调研轨迹（ID: ${subagent}）；最新在上，完成后将答案直接返给 Main。`
+    : '最新在上；按时间范围显示消息、推理与工具调用，点击 delegate_research 或历史 Subagent 卡片可深入查看子助手轨迹。';
 
   return (
     <>
@@ -396,7 +396,10 @@ function ToolCard({
   const view = result ? fullView(result, props.fullItems) : null;
   const linkedSubagentID =
     !props.subagent &&
-    (name === 'spawn_subagent' || name === 'forward_subagent' || name === 'cancel_subagent')
+    (name === 'delegate_research' ||
+      name === 'spawn_subagent' ||
+      name === 'forward_subagent' ||
+      name === 'cancel_subagent')
       ? (extractSubagentID(view?.text) ?? extractSubagentID(args))
       : null;
 
