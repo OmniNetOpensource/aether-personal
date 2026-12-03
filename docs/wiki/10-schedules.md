@@ -45,7 +45,7 @@
 
 ## 外部消息采集与每日汇总（2026-12-03）
 
-用户确认需要一个通用的外部采集器（不限于微信、钉钉、QQ），把采集到的外部消息持续保存到后端数据库，并固定每天早晚 **10:00 与 22:00（Asia/Shanghai，不可调）** 各触发一次 Main 模型调用来消化这段时间的新消息；有重要事项只发到 aether 聊天界面（不额外发邮件或系统通知），全是闲聊则静默结束。
+用户确认需要一个通用的外部采集器（不限于微信、钉钉、QQ），把采集到的外部消息持续保存到后端数据库，并固定每天早晚 **10:00 与 22:00（Asia/Shanghai，不可调）** 各触发一次 Main 模型调用来消化这段时间的新消息；每次有新消息触发均在 aether 聊天界面发出一段简短汇总（重要事项优先列出，纯闲聊也两三行概括并说明暂无待办，不额外发邮件或系统通知）。
 
 - **端侧隔离**：本地采集端位于仓库根目录独立 Go 模块 `collector/`（含 macOS 通知中心只读采集器、本地 `state.json` 断点与 `.app`/`launchd` 打包脚本），不进入 `backend/cmd/`、后端 `go.mod` 或 Docker 镜像。
 - **鉴权与幂等入库（`00079_add_collector_events.sql`）**：用户在聊天右上角账号菜单「消息采集」弹层签发/撤销采集令牌（`collector_tokens` 仅存 SHA-256 哈希，明文仅展示一次）。采集端凭 `Authorization: Bearer <token>` 批量调用 `POST /api/collector/events`，后端按 `(user_id, source, external_id)` 幂等写入 `collector_events`（初始 `status = 'pending'`）。
