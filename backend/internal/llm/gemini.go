@@ -145,8 +145,8 @@ func geminiRequestBody(prepared Request) ([]byte, error) {
 			// 同一 Gemini 模型的输出原样续接；切换模型时只转换共用文本和工具轨迹。
 			if message.Role == "assistant" && message.GeminiContent != nil && message.GeminiModel == prepared.Model {
 				content = *message.GeminiContent
-				// 存量原生内容里可能有只有签名、没有数据的空段，回传前并掉，否则会被拒绝。
-				content.Parts = sanitizeGeminiParts(nil, content.Parts)
+				// 存量原生内容里可能有只有签名、没有数据的空段，回传前先并掉再剔除思考摘要，避免重复计费且不丢签名。
+				content.Parts = stripGeminiThoughtParts(sanitizeGeminiParts(nil, content.Parts))
 				index := 0
 				for _, rawPart := range content.Parts {
 					var part struct {
@@ -233,7 +233,7 @@ func geminiRequestBody(prepared Request) ([]byte, error) {
 	generation := map[string]any{}
 	model := prepared.Model
 	if strings.HasPrefix(model, "gemini-3") || strings.HasPrefix(model, "gemini-4") {
-		level := "HIGH"
+		level := "MEDIUM"
 		if prepared.Reasoning["effort"] == "low" {
 			level = "LOW"
 		}
@@ -404,6 +404,53 @@ func sanitizeGeminiParts(accumulated, incoming []json.RawMessage) []json.RawMess
 		accumulated[len(accumulated)-1] = merged
 	}
 	return accumulated
+}
+
+// stripGeminiThoughtParts 在回传历史给 Gemini 前剔除 thought: true 的思考摘要分片，避免重复计费并挤占上下文；
+// 若被剔除的分片附带 thoughtSignature，则迁移到相邻非思考分片上以保住多轮签名校验。
+func stripGeminiThoughtParts(parts []json.RawMessage) []json.RawMessage {
+	cleaned := make([]json.RawMessage, 0, len(parts))
+	var pendingSignature json.RawMessage
+	attachSignature := func(raw, signature json.RawMessage) json.RawMessage {
+		var part map[string]json.RawMessage
+		if json.Unmarshal(raw, &part) != nil {
+			return raw
+		}
+		if _, exists := part["thoughtSignature"]; exists {
+			return raw
+		}
+		part["thoughtSignature"] = signature
+		merged, err := json.Marshal(part)
+		if err != nil {
+			return raw
+		}
+		return merged
+	}
+	for _, raw := range parts {
+		var meta struct {
+			Thought          bool            `json:"thought"`
+			ThoughtSignature json.RawMessage `json:"thoughtSignature"`
+		}
+		if json.Unmarshal(raw, &meta) != nil {
+			cleaned = append(cleaned, raw)
+			continue
+		}
+		if meta.Thought {
+			if len(meta.ThoughtSignature) > 0 {
+				pendingSignature = meta.ThoughtSignature
+			}
+			continue
+		}
+		if len(pendingSignature) > 0 {
+			raw = attachSignature(raw, pendingSignature)
+			pendingSignature = nil
+		}
+		cleaned = append(cleaned, raw)
+	}
+	if len(pendingSignature) > 0 && len(cleaned) > 0 {
+		cleaned[len(cleaned)-1] = attachSignature(cleaned[len(cleaned)-1], pendingSignature)
+	}
+	return cleaned
 }
 
 // decodeGeminiStream 把 Gemini 的流式分片合并成一条完整的原生响应，再交给完整响应解析。
