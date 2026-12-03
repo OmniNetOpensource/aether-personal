@@ -74,89 +74,115 @@ export function ChatModelSettings({ token, onClose }: { token: string; onClose: 
     <ModalDialog
       canClose={!saving}
       closeOnBackdrop={false}
-      className="chat-model-dialog"
+      className="aether-dialog chat-model-dialog"
       ariaLabelledBy="chat-model-title"
       onClose={onClose}
     >
       <header className="chat-model-header">
-        <h2 id="chat-model-title">模型设置</h2>
-        <button type="button" disabled={saving} onClick={onClose}>
-          关闭
+        <div>
+          <h2 id="chat-model-title">模型设置</h2>
+          <p className="chat-model-subtitle">个人主对话与后台助手模型</p>
+        </div>
+        <button
+          type="button"
+          className="aether-dialog-close"
+          aria-label="关闭"
+          disabled={saving}
+          onClick={onClose}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 6l12 12M18 6 6 18" />
+          </svg>
         </button>
       </header>
-      {settings && draft ? (
-        <form className="chat-model-form" onSubmit={save}>
-          <label>
-            搜索模型
-            <input
-              type="search"
-              value={search}
-              placeholder="输入模型名称或 ID"
-              disabled={saving}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </label>
-          {modelRoles.map(({ field, label, inherited }) => {
-            const value = draft[field];
-            const listed = settings.models.some((model) => model.id === value);
-            const options = settings.models.filter(
-              (model) =>
-                model.id === value || `${model.name} ${model.id}`.toLowerCase().includes(query),
-            );
-            return (
-              <label key={field}>
-                {label}
-                <select
-                  value={value}
-                  disabled={saving}
-                  onChange={(event) =>
-                    setEdited({
-                      base: settings.selection,
-                      draft: { ...draft, [field]: event.target.value },
-                    })
-                  }
-                >
-                  {inherited && <option value="">{inherited}</option>}
-                  {value && !listed && <option value={value}>{value}（当前不可选）</option>}
-                  {options.map((model) => (
-                    <option key={model.id} value={model.id}>
-                      {model.name || model.id}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            );
-          })}
-          {settings.catalog_notice && (
-            <p className="chat-model-notice" role="status">
-              {settings.catalog_notice}
-            </p>
-          )}
-          <div className="chat-model-actions">
-            {(error || settings.catalog_notice) && (
-              <button type="button" disabled={saving} onClick={reloadSettings}>
-                重新加载
-              </button>
+      <div className="chat-model-body">
+        {settings && draft ? (
+          <form className="chat-model-form" onSubmit={save}>
+            <label>
+              搜索模型
+              <input
+                type="search"
+                value={search}
+                placeholder="输入模型名称或 ID"
+                disabled={saving}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </label>
+            {modelRoles.map(({ field, label, inherited }) => {
+              const value = draft[field];
+              const listed = settings.models.some((model) => model.id === value);
+              const options = settings.models.filter(
+                (model) =>
+                  model.id === value || `${model.name} ${model.id}`.toLowerCase().includes(query),
+              );
+              return (
+                <label key={field}>
+                  {label}
+                  <select
+                    value={value}
+                    disabled={saving}
+                    onChange={(event) =>
+                      setEdited({
+                        base: settings.selection,
+                        draft: { ...draft, [field]: event.target.value },
+                      })
+                    }
+                  >
+                    {inherited && <option value="">{inherited}</option>}
+                    {value && !listed && <option value={value}>{value}（当前不可选）</option>}
+                    {options.map((model) => (
+                      <option key={model.id} value={model.id}>
+                        {model.name || model.id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              );
+            })}
+            {settings.catalog_notice && (
+              <p className="chat-model-notice" role="status">
+                {settings.catalog_notice}
+              </p>
             )}
-            <button type="submit" disabled={saving || !changed}>
-              {saving ? '正在保存…' : '保存模型'}
-            </button>
-          </div>
-        </form>
-      ) : error ? (
-        <button type="button" onClick={reloadSettings}>
-          重新加载
-        </button>
-      ) : (
-        <p className="chat-model-notice" role="status">
-          正在读取模型设置…
-        </p>
-      )}
-      {error && (
-        <p className="chat-model-error" role="alert">
-          {error}
-        </p>
-      )}
+            <div className="chat-model-actions">
+              {(error || settings.catalog_notice) && (
+                <button
+                  type="button"
+                  className="aether-btn-secondary"
+                  disabled={saving}
+                  onClick={reloadSettings}
+                >
+                  重新加载
+                </button>
+              )}
+              <button
+                type="button"
+                className="aether-btn-secondary"
+                disabled={saving}
+                onClick={onClose}
+              >
+                取消
+              </button>
+              <button type="submit" className="aether-btn-primary" disabled={saving || !changed}>
+                {saving ? '正在保存…' : '保存模型'}
+              </button>
+            </div>
+          </form>
+        ) : error ? (
+          <button type="button" className="aether-btn-secondary" onClick={reloadSettings}>
+            重新加载
+          </button>
+        ) : (
+          <p className="chat-model-notice" role="status">
+            正在读取模型设置…
+          </p>
+        )}
+        {error && (
+          <p className="chat-model-error" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
     </ModalDialog>
   );
 }

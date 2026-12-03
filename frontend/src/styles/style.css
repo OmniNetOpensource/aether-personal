@@ -3,7 +3,7 @@
 
 /* 页面外壳跟随可视视口，并给按钮、输入和焦点一个统一的起点。 */
 :root {
-  font-family: system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: var(--font-sans);
   color: var(--text);
   font-size: 17px;
 }
@@ -23,7 +23,7 @@ body {
   background: var(--forest);
 }
 body {
-  font-family: system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: var(--font-sans);
   font-size: 18px;
   line-height: 28px;
   color: var(--text);
@@ -77,7 +77,8 @@ button.link {
 .loading {
   flex: 1;
   min-height: 0;
-  background: var(--forest);
+  background-color: var(--forest);
+  background-image: var(--forest-glow);
   width: 100%;
   height: 100%;
   display: flex;
@@ -253,7 +254,7 @@ button.link {
   }
 }
 
-/* 消息列表在输入框背后滚动，底部留白等于输入框实测高度。 */
+/* 消息列表在输入框背后滚动，底部留白等于输入框实测高度；上下边缘柔和渐隐避免正文与悬浮控件打架。 */
 .chat-page {
   position: relative;
   width: 100%;
@@ -261,7 +262,26 @@ button.link {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--forest);
+  background-color: var(--forest);
+  background-image: var(--forest-glow);
+}
+.chat-edge-top,
+.chat-edge-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.chat-edge-top {
+  top: 0;
+  height: calc(76px + env(safe-area-inset-top));
+  background: var(--fade-top);
+}
+.chat-edge-bottom {
+  bottom: 0;
+  height: calc(var(--composer-height, 96px) + 56px);
+  background: var(--fade-bottom);
 }
 .messages {
   flex: 1;
@@ -275,26 +295,29 @@ button.link {
 /* 回底入口悬浮在输入框上方，沿用输入框实测高度，随滚动位置直接显隐。 */
 .scroll-to-bottom {
   position: absolute;
-  z-index: 2;
+  z-index: 3;
   left: 50%;
   bottom: calc(var(--composer-height, 90px) + 12px);
   transform: translateX(-50%);
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   padding: 0;
-  border: 1px solid var(--line-strong);
-  border-radius: 50%;
+  border: 1px solid var(--bubble-border);
+  border-radius: var(--radius-full);
   background: var(--surface);
   color: var(--accent-text);
-  box-shadow: 0 3px 12px var(--shadow);
+  box-shadow: var(--bubble-shadow), var(--bubble-highlight);
+  transition:
+    background-color var(--motion-state),
+    transform var(--motion-press);
 }
 .scroll-to-bottom:hover {
   background: var(--surface-muted);
 }
 .scroll-to-bottom:active {
-  background: var(--quote-surface);
+  transform: translateX(-50%) scale(0.95);
 }
 .scroll-to-bottom svg {
   width: 24px;
@@ -311,10 +334,10 @@ button.link {
   padding-inline: 32px;
 }
 .chat-list-header {
-  padding-top: 16px;
+  padding-top: 64px;
 }
 .chat-list-footer {
-  padding-bottom: calc(22px + var(--composer-height, 90px));
+  padding-bottom: calc(24px + var(--composer-height, 90px));
 }
 @media (max-width: 699px) {
   .chat-list-row,
@@ -324,15 +347,23 @@ button.link {
   }
 }
 .date {
-  font-size: 13px;
+  font-size: 12.5px;
   line-height: 20px;
   color: var(--text-muted);
   text-align: center;
-  margin-top: 12px;
-  margin-bottom: 24px;
+  margin-top: 14px;
+  margin-bottom: 20px;
 }
 .chat-page .date {
   color: var(--on-forest-muted);
+}
+.chat-page .date time {
+  display: inline-block;
+  padding: 2px 12px;
+  border-radius: var(--radius-full);
+  background: var(--dock-bg);
+  border: 1px solid var(--dock-border);
+  letter-spacing: 0.01em;
 }
 .error {
   color: var(--error);
@@ -765,6 +796,7 @@ button.link {
   bottom: 0;
   left: 0;
   right: 0;
+  z-index: 3;
   width: 100%;
   max-width: 1040px;
   margin: 0 auto;
@@ -788,13 +820,16 @@ button.link {
   gap: 8px;
   pointer-events: auto;
   padding: 12px;
-  border: 0;
-  border-radius: 24px;
-  box-shadow: var(--composer-shadow);
-  transition: box-shadow 140ms ease;
+  border: 1px solid var(--bubble-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--composer-shadow), var(--bubble-highlight);
+  transition:
+    box-shadow var(--motion-state),
+    border-color var(--motion-state);
 }
 .composer:focus-within {
-  box-shadow: var(--composer-shadow-focus);
+  border-color: var(--line-strong);
+  box-shadow: var(--composer-shadow-focus), var(--bubble-highlight);
 }
 .composer-error {
   margin: 0 0 8px;
@@ -835,27 +870,38 @@ button.link {
   width: 40px;
   height: 40px;
   flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--gold);
+  border-radius: var(--radius-full);
+  background: var(--primary-action-bg);
   display: flex;
   align-items: center;
   justify-content: center;
+  box-shadow: 0 2px 6px rgb(12 36 23 / 20%);
+  transition:
+    background-color var(--motion-state),
+    transform var(--motion-press);
+}
+.send-button:hover:not(:disabled) {
+  background: var(--primary-action-hover);
+}
+.send-button:active:not(:disabled) {
+  transform: scale(0.94);
 }
 .send-arrow {
   width: 22px;
   height: 22px;
   display: block;
-  color: var(--on-gold);
+  color: var(--primary-action-fg);
 }
 .send-button:disabled {
   background: var(--surface-muted);
+  box-shadow: none;
   opacity: 1;
 }
 .send-button:disabled .send-arrow {
   color: var(--text-muted);
 }
 .send-button.is-sending:disabled {
-  background: var(--gold);
+  background: var(--primary-action-bg);
   opacity: 1;
   cursor: progress;
 }
@@ -864,8 +910,8 @@ button.link {
   height: 22px;
   flex-shrink: 0;
   border-radius: 50%;
-  border: 2.5px solid rgb(23 59 41 / 25%);
-  border-top-color: var(--on-gold);
+  border: 2.5px solid rgb(255 244 214 / 28%);
+  border-top-color: var(--primary-action-fg);
   animation: send-spin 0.7s linear infinite;
 }
 @keyframes send-spin {
@@ -1272,34 +1318,63 @@ button.link {
   }
 }
 
-/* 右上角悬浮按钮组统一排列，桌面按钮隐藏时其余入口自动贴齐。 */
+/* 右上角悬浮深林磨砂胶囊工具坞与分层账号菜单，桌面按钮隐藏时其余入口自动贴齐。 */
 .chat-floating-actions {
   position: absolute;
-  top: max(16px, env(safe-area-inset-top));
-  right: max(20px, env(safe-area-inset-right));
-  z-index: 3;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(18px, env(safe-area-inset-right));
+  z-index: 4;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 .chat-account-wrap {
   position: relative;
 }
+.chat-action-dock {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--dock-border);
+  border-radius: var(--radius-full);
+  background: var(--dock-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--dock-shadow), var(--dock-highlight);
+}
+.chat-dock-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--dock-border);
+}
 .chat-action-btn {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  padding: 10px;
-  border: 1px solid var(--forest-border);
-  border-radius: 50%;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
   color: var(--on-forest);
-  background: var(--forest-hover);
-  box-shadow: 0 3px 12px var(--shadow);
+  background: transparent;
+  transition:
+    background-color var(--motion-state),
+    color var(--motion-state),
+    transform var(--motion-press);
+}
+.chat-action-btn:hover,
+.chat-action-btn.is-active {
+  background: var(--dock-hover);
+  color: var(--gold);
+}
+.chat-action-btn:active {
+  transform: scale(0.93);
 }
 .chat-action-btn svg {
-  width: 22px;
-  height: 22px;
+  width: 19px;
+  height: 19px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
@@ -1310,32 +1385,179 @@ button.link {
   position: absolute;
   top: calc(100% + 10px);
   right: 0;
-  width: min(260px, calc(100vw - 40px));
-  padding: 14px;
+  width: min(244px, calc(100vw - 32px));
+  padding: 6px;
   border: 1px solid var(--line);
   border-radius: 16px;
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 12px 36px var(--shadow);
+  box-shadow: var(--dialog-shadow), var(--bubble-highlight);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: surface-pop var(--motion-enter) both;
+}
+.chat-account-head {
+  padding: 8px 10px 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.chat-account-label {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--text-muted);
+  margin-bottom: 2px;
 }
 .chat-account-email {
-  margin-bottom: 10px;
-  color: var(--text-muted);
+  color: var(--text);
   font-size: 14px;
+  font-weight: 600;
   line-height: 20px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chat-account-logout {
+.chat-account-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   width: 100%;
-  padding: 8px 12px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 0;
   border-radius: 10px;
-  background: var(--error-soft);
-  color: var(--error);
-  font-size: 15px;
-  line-height: 22px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14.5px;
   font-weight: 500;
+  line-height: 20px;
+  text-align: left;
+  text-decoration: none;
+  transition: background-color var(--motion-state);
+}
+.chat-account-item:hover {
+  background: var(--surface-muted);
+}
+.chat-account-item:focus-visible {
+  outline: 2px solid var(--forest-border);
+  outline-offset: -2px;
+}
+.chat-account-item svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  fill: none;
+  stroke: var(--text-secondary);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.chat-account-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+.chat-account-logout {
+  color: var(--error);
+}
+.chat-account-logout svg {
+  stroke: var(--error);
+}
+.chat-account-logout:hover {
+  background: var(--error-soft);
+}
+@keyframes surface-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* 共享模态卡基础样式：模型设置、消息采集、记忆 MCP 与抽屉共用同一套纸面外壳、顶栏与操作按钮。 */
+.aether-dialog {
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--dialog-shadow), var(--bubble-highlight);
+}
+.aether-dialog::backdrop {
+  background: var(--dialog-backdrop);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+.aether-dialog-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+  transition:
+    background-color var(--motion-state),
+    color var(--motion-state);
+}
+.aether-dialog-close:hover:not(:disabled) {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+.aether-dialog-close svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.aether-btn-primary,
+.aether-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-state),
+    border-color var(--motion-state),
+    transform var(--motion-press);
+}
+.aether-btn-primary {
+  border: 0;
+  background: var(--primary-action-bg);
+  color: var(--primary-action-fg);
+}
+.aether-btn-primary:hover:not(:disabled) {
+  background: var(--primary-action-hover);
+}
+.aether-btn-secondary {
+  border: 1px solid var(--line-strong);
+  background: var(--surface-muted);
+  color: var(--text);
+}
+.aether-btn-secondary:hover:not(:disabled) {
+  background: var(--canvas);
+}
+.aether-btn-primary:active:not(:disabled),
+.aether-btn-secondary:active:not(:disabled) {
+  transform: scale(0.98);
 }
 @media (pointer: coarse) {
   .composer-tools .attach-button,
@@ -1352,14 +1574,15 @@ button.link {
   }
 }
 
-/* 登录卡片在森林绿页面里居中，窄屏只减小卡片和外边的留白。 */
+/* 登录卡片在森林绿微光页面里居中，窄屏只减小卡片和外边的留白。 */
 .login-page {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   width: 100%;
   height: 100%;
-  background: var(--forest);
+  background-color: var(--forest);
+  background-image: var(--forest-glow);
 }
 .login-center {
   min-height: 100%;
@@ -1369,12 +1592,13 @@ button.link {
   padding: 24px;
 }
 .login-card {
-  width: 430px;
+  width: 420px;
   max-width: 100%;
-  padding: 36px;
-  border-radius: 28px;
+  padding: 34px 32px;
+  border: 1px solid var(--bubble-border);
+  border-radius: var(--radius-xl);
   background: var(--surface);
-  box-shadow: 0 14px 40px var(--shadow);
+  box-shadow: var(--dialog-shadow), var(--bubble-highlight);
   display: flex;
   flex-direction: column;
 }
@@ -1383,63 +1607,77 @@ button.link {
     padding: 18px;
   }
   .login-card {
-    padding: 28px;
+    padding: 26px 24px;
   }
 }
 .mark {
-  width: 56px;
-  height: 56px;
+  width: 52px;
+  height: 52px;
   border-radius: 14px;
   overflow: hidden;
+  box-shadow: 0 4px 12px rgb(12 36 23 / 22%);
 }
 .login-title {
-  font-size: 30px;
-  line-height: 45px;
-  font-weight: 600;
-  letter-spacing: -0.8px;
-  margin-top: 28px;
+  font-size: 28px;
+  line-height: 38px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  margin-top: 22px;
 }
 .login-subtitle {
   color: var(--text-muted);
-  font-size: 17px;
-  line-height: 28px;
-  margin-top: 10px;
-  margin-bottom: 30px;
+  font-size: 16px;
+  line-height: 25px;
+  margin-top: 8px;
+  margin-bottom: 24px;
 }
 .login-input {
   width: 100%;
-  height: 60px;
+  height: 50px;
   background: var(--canvas);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 18px;
-  margin-bottom: 16px;
-  font-size: 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  padding: 0 16px;
+  margin-bottom: 14px;
+  font-size: 16px;
+  transition:
+    border-color var(--motion-state),
+    box-shadow var(--motion-state);
 }
 .login-input:focus {
   border-color: var(--forest-border);
+  box-shadow: 0 0 0 3px var(--input-focus-ring);
 }
 .login-input:focus-visible {
-  outline-color: var(--accent-text);
+  outline: 0;
 }
 .login-input::placeholder {
   color: var(--text-muted);
 }
 .login-error {
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 .login-button {
   width: 100%;
-  height: 50px;
-  margin-top: 8px;
-  background: var(--forest);
-  border-radius: 14px;
+  height: 48px;
+  margin-top: 6px;
+  background: var(--primary-action-bg);
+  border-radius: var(--radius-md);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--on-forest);
-  font-size: 17px;
+  color: var(--primary-action-fg);
+  font-size: 16px;
   font-weight: 600;
+  transition:
+    background-color var(--motion-state),
+    transform var(--motion-press);
+}
+.login-button:hover:not(:disabled) {
+  background: var(--primary-action-hover);
+}
+.login-button:active:not(:disabled) {
+  transform: scale(0.98);
 }
 .link {
   color: var(--accent-text);
@@ -1917,21 +2155,33 @@ button.link {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 44px;
-  padding: 0 14px 0 12px;
-  border: 1px solid rgb(246 207 131 / 42%);
-  border-radius: 999px;
-  background: var(--forest-hover);
-  color: var(--gold);
+  height: 46px;
+  padding: 0 14px 0 13px;
+  border: 1px solid var(--dock-border);
+  border-radius: var(--radius-full);
+  background: var(--dock-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--on-forest);
   font-size: 13px;
-  font-weight: 500;
-  box-shadow: 0 3px 12px var(--shadow);
+  font-weight: 550;
+  box-shadow: var(--dock-shadow), var(--dock-highlight);
+  transition:
+    background-color var(--motion-state),
+    transform var(--motion-press);
+}
+.chat-speech-jump-btn:hover {
+  background: var(--dock-hover);
+}
+.chat-speech-jump-btn:active {
+  transform: scale(0.96);
 }
 .speech-eq-mini {
   display: inline-flex;
   align-items: flex-end;
   gap: 2px;
   height: 12px;
+  color: var(--gold);
 }
 .speech-eq-mini span {
   width: 2px;
@@ -1994,6 +2244,7 @@ button.link {
   .speech-spinner,
   .speech-loading-bar,
   .speech-waveform span.is-live,
+  .chat-account-popover,
   .chat-speech-jump-btn.is-playing .speech-eq-mini span,
   .composer-padding .composer-connection-hint::before {
     animation: none;
@@ -2011,7 +2262,17 @@ button.link {
   .file-card,
   .tray-overlay--failed,
   .tray-remove,
-  .message-collapse-toggle {
+  .message-collapse-toggle,
+  .chat-action-btn,
+  .chat-speech-jump-btn,
+  .chat-account-item,
+  .scroll-to-bottom,
+  .send-button,
+  .login-input,
+  .login-button,
+  .aether-dialog-close,
+  .aether-btn-primary,
+  .aether-btn-secondary {
     transition: none;
   }
 }

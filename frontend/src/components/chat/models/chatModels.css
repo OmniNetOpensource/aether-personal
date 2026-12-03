@@ -1,120 +1,102 @@
-/* 本文件为聊天账号菜单的模型入口和个人模型设置浮层提供响应式样式。 */
+/* 本文件为个人模型设置模态卡提供布局与表单样式，外壳与按钮沿用 style.css 的共享弹窗基元。 */
 
-/* 账号菜单内的普通操作与退出按钮使用相同触控尺寸。 */
-.chat-account-models {
-  display: block;
-  width: 100%;
-  margin-bottom: 8px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: var(--surface-muted);
-  color: var(--text);
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 22px;
-  text-align: center;
-  text-decoration: none;
-}
-
-/* 原生模态窗口在桌面居中，窄屏可滚动，适配亮暗主题。 */
 .chat-model-dialog {
-  width: min(440px, calc(100vw - 32px));
+  width: min(460px, calc(100vw - 32px));
   max-height: min(680px, calc(var(--app-height, 100dvh) - 32px));
-  margin: auto;
-  padding: 20px;
   overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 18px 56px var(--shadow);
-}
-
-.chat-model-dialog::backdrop {
-  background: rgb(0 0 0 / 36%);
-}
-
-/* 标题、关闭按钮和保存操作沿用聊天界面的圆角及语义色。 */
-.chat-model-header,
-.chat-model-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .chat-model-header {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
-  margin-bottom: 16px;
+  gap: 12px;
+  padding: 18px 20px 15px;
+  border-bottom: 1px solid var(--line);
 }
 
 .chat-model-header h2 {
   margin: 0;
-  font-size: 19px;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
 }
 
-.chat-model-actions {
-  justify-content: flex-end;
+.chat-model-subtitle {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--text-muted);
 }
 
-.chat-model-dialog button {
-  min-height: 42px;
-  padding: 8px 14px;
-  border-radius: 10px;
-  background: var(--surface-muted);
-  color: var(--text);
+.chat-model-body {
+  padding: 18px 20px 20px;
 }
 
-.chat-model-dialog button[type='submit'] {
-  background: var(--forest);
-  color: var(--on-forest);
-}
-
-.chat-model-dialog button:disabled {
-  opacity: 0.55;
-}
-
-/* 选择器用原生表单控件，支持键盘操作和移动端系统选单。 */
 .chat-model-form,
 .chat-model-form label {
   display: grid;
-  gap: 12px;
+  gap: 14px;
 }
 
 .chat-model-form label {
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
-  font-size: 14px;
-  font-weight: 500;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
 .chat-model-form :is(input, select) {
   width: 100%;
   min-width: 0;
   min-height: 44px;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background: var(--surface);
+  border-radius: var(--radius-md);
+  background: var(--canvas);
   color: var(--text);
   font: inherit;
-  font-size: 16px;
+  font-size: 15px;
+  font-weight: 400;
+  transition:
+    border-color var(--motion-state),
+    box-shadow var(--motion-state);
 }
 
-.chat-model-dialog :is(button, input, select):focus-visible,
-.chat-account-models:focus-visible {
-  outline: 2px solid var(--forest-border);
-  outline-offset: 2px;
+.chat-model-form :is(input, select):focus {
+  border-color: var(--forest-border);
+  box-shadow: 0 0 0 3px var(--input-focus-ring);
 }
 
-/* 目录状态与提交错误紧邻表单，便于找到重载入口。 */
+.chat-model-form :is(input, select):focus-visible {
+  outline: 0;
+}
+
+.chat-model-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 .chat-model-notice,
 .chat-model-error {
   margin: 0;
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.chat-model-notice {
   color: var(--text-muted);
-  font-size: 14px;
 }
 
 .chat-model-error {
-  margin-top: 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--error-soft);
   color: var(--error);
 }

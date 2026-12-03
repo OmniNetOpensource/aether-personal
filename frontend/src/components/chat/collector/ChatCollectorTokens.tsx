@@ -106,85 +106,112 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
     <ModalDialog
       canClose={!busy}
       closeOnBackdrop={!busy}
-      className="chat-collector-dialog"
+      className="aether-dialog chat-collector-dialog"
       ariaLabelledBy="chat-collector-title"
       onClose={onClose}
     >
       <header className="chat-collector-header">
-        <h2 id="chat-collector-title">消息采集</h2>
-        <button type="button" disabled={busy} onClick={onClose}>
-          关闭
+        <div>
+          <h2 id="chat-collector-title">消息采集</h2>
+          <p className="chat-collector-subtitle">外部通知静默上报与每日 10:00 汇总</p>
+        </div>
+        <button
+          type="button"
+          className="aether-dialog-close"
+          aria-label="关闭"
+          disabled={busy}
+          onClick={onClose}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 6l12 12M18 6 6 18" />
+          </svg>
         </button>
       </header>
-      <p className="chat-collector-hint">
-        外部采集器将通知/消息静默上报到数据库，每天早上 10:00 自动汇总唤醒 aether
-        一次；平时也可随时在对话里查询历史采集记录。
-      </p>
+      <div className="chat-collector-body">
+        <p className="chat-collector-hint">
+          外部采集器将通知/消息静默上报到数据库，每天早上 10:00 自动汇总唤醒 aether
+          一次；平时也可随时在对话里查询历史采集记录。
+        </p>
 
-      <div className="chat-collector-box">
-        <p className="chat-collector-label">事件上报地址（POST）</p>
-        <div className="chat-collector-copy-row">
-          <code className="chat-collector-code">{ingestURL}</code>
-          <button type="button" onClick={() => void copyText('url', ingestURL)}>
-            {copiedField === 'url' ? '已复制' : '复制'}
-          </button>
-        </div>
-      </div>
-
-      {createdToken && (
-        <div className="chat-collector-box chat-collector-box-secret">
-          <p className="chat-collector-label">新采集令牌（仅显示这一次）</p>
+        <div className="chat-collector-box">
+          <p className="chat-collector-label">事件上报地址（POST）</p>
           <div className="chat-collector-copy-row">
-            <code className="chat-collector-code">{createdToken}</code>
-            <button type="button" onClick={() => void copyText('token', createdToken)}>
-              {copiedField === 'token' ? '已复制' : '复制'}
+            <code className="chat-collector-code">{ingestURL}</code>
+            <button
+              type="button"
+              className="aether-btn-secondary chat-collector-btn-sm"
+              onClick={() => void copyText('url', ingestURL)}
+            >
+              {copiedField === 'url' ? '已复制' : '复制'}
             </button>
           </div>
-          <p className="chat-collector-secret-warn">
-            关闭弹层后无法再次查看明文，请立刻填入本地采集器的 config.json。
-          </p>
         </div>
-      )}
 
-      <form className="chat-collector-form" onSubmit={handleCreate}>
-        <input
-          type="text"
-          value={name}
-          maxLength={80}
-          placeholder="输入采集器名称，如 MacBook 通知中心"
-          disabled={busy}
-          onChange={(event) => setName(event.target.value)}
-        />
-        <button type="submit" disabled={busy || !name.trim()}>
-          {creating ? '生成中…' : '生成令牌'}
-        </button>
-      </form>
+        {createdToken && (
+          <div className="chat-collector-box chat-collector-box-secret">
+            <p className="chat-collector-label">新采集令牌（仅显示这一次）</p>
+            <div className="chat-collector-copy-row">
+              <code className="chat-collector-code">{createdToken}</code>
+              <button
+                type="button"
+                className="aether-btn-secondary chat-collector-btn-sm"
+                onClick={() => void copyText('token', createdToken)}
+              >
+                {copiedField === 'token' ? '已复制' : '复制'}
+              </button>
+            </div>
+            <p className="chat-collector-secret-warn">
+              关闭弹层后无法再次查看明文，请立刻填入本地采集器的 config.json。
+            </p>
+          </div>
+        )}
 
-      {error && <p className="chat-collector-error">{error}</p>}
+        <form className="chat-collector-form" onSubmit={handleCreate}>
+          <input
+            type="text"
+            value={name}
+            maxLength={80}
+            placeholder="输入采集器名称，如 MacBook 通知中心"
+            disabled={busy}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <button type="submit" className="aether-btn-primary" disabled={busy || !name.trim()}>
+            {creating ? '生成中…' : '生成令牌'}
+          </button>
+        </form>
 
-      {payload ? (
-        payload.tokens.length > 0 ? (
-          <ul className="chat-collector-list">
-            {payload.tokens.map((item) => (
-              <li key={item.id} className="chat-collector-item">
-                <div className="chat-collector-item-info">
-                  <p className="chat-collector-item-name">{item.name}</p>
-                  <p className="chat-collector-item-meta">
-                    创建于 {formatTime(item.created_at)} · 最后上报 {formatTime(item.last_used_at)}
-                  </p>
-                </div>
-                <button type="button" disabled={busy} onClick={() => void handleRevoke(item.id)}>
-                  {revokingID === item.id ? '撤销中…' : '撤销'}
-                </button>
-              </li>
-            ))}
-          </ul>
+        {error && <p className="chat-collector-error">{error}</p>}
+
+        {payload ? (
+          payload.tokens.length > 0 ? (
+            <ul className="chat-collector-list">
+              {payload.tokens.map((item) => (
+                <li key={item.id} className="chat-collector-item">
+                  <div className="chat-collector-item-info">
+                    <p className="chat-collector-item-name">{item.name}</p>
+                    <p className="chat-collector-item-meta">
+                      创建于 {formatTime(item.created_at)} · 最后上报{' '}
+                      {formatTime(item.last_used_at)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="aether-btn-secondary chat-collector-btn-sm"
+                    disabled={busy}
+                    onClick={() => void handleRevoke(item.id)}
+                  >
+                    {revokingID === item.id ? '撤销中…' : '撤销'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="chat-collector-empty">还没有创建采集令牌。</p>
+          )
         ) : (
-          <p className="chat-collector-empty">还没有创建采集令牌。</p>
-        )
-      ) : (
-        !loadError && <p className="chat-collector-empty">正在读取…</p>
-      )}
+          !loadError && <p className="chat-collector-empty">正在读取…</p>
+        )}
+      </div>
     </ModalDialog>
   );
 }

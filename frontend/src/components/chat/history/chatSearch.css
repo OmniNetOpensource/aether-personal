@@ -17,14 +17,16 @@
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 22px;
+  border-radius: var(--radius-lg);
   color: var(--text);
   background: var(--surface);
-  box-shadow: 0 16px 52px #081a184d;
-  font-size: 18px;
+  box-shadow: var(--dialog-shadow), var(--bubble-highlight);
+  font-size: 16px;
 }
 .history-search-dialog::backdrop {
-  background: #0c211833;
+  background: var(--dialog-backdrop);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
 }
 .history-search-dialog button {
   font: inherit;
@@ -59,28 +61,33 @@
   margin-bottom: 14px;
 }
 .history-search-title h2 {
-  font-size: 20px;
-  line-height: 32px;
+  font-size: 18px;
+  line-height: 26px;
   margin: 0;
   font-weight: 650;
+  letter-spacing: -0.01em;
 }
 .history-close {
   display: grid;
   place-items: center;
   flex: none;
-  min-width: 44px;
-  height: 44px;
-  padding: 0 9px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
   border: 0;
-  border-radius: 12px;
+  border-radius: 10px;
   color: var(--text-muted);
   background: transparent;
+  transition:
+    background-color var(--motion-state),
+    color var(--motion-state);
 }
 .history-search-dialog .history-close {
-  font-size: 27px;
+  font-size: 22px;
 }
 .history-close:hover {
-  background: var(--quote-surface);
+  background: var(--surface-muted);
+  color: var(--text);
 }
 .history-mobile-close {
   display: none;
@@ -89,16 +96,19 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 48px;
+  min-height: 44px;
   padding: 0 12px;
   border: 1px solid var(--line-strong);
-  border-radius: 13px;
+  border-radius: var(--radius-md);
   color: var(--text-muted);
-  background: var(--surface);
+  background: var(--canvas);
+  transition:
+    border-color var(--motion-state),
+    box-shadow var(--motion-state);
 }
 .history-search-input:focus-within {
   border-color: var(--forest-border);
-  box-shadow: 0 0 0 3px var(--quote-surface);
+  box-shadow: 0 0 0 3px var(--input-focus-ring);
 }
 .history-search-input svg {
   flex: none;
@@ -171,18 +181,19 @@
 .history-search-hit {
   display: block;
   width: 100%;
-  padding: 16px 12px;
+  padding: 14px 12px;
   border: 0;
   border-bottom: 1px solid var(--line);
   border-radius: 0;
   text-align: left;
   color: var(--text);
   background: transparent;
+  transition: background-color var(--motion-state);
 }
 .history-search-hit:hover,
 .history-search-hit:focus-visible {
   background: var(--surface-muted);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
 }
 .history-hit-meta {
   display: flex;

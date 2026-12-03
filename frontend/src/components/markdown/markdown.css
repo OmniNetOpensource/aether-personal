@@ -70,9 +70,9 @@
 .markdown :not(pre) > code {
   padding: 0.08em 0.36em;
   border: 1px solid var(--line);
-  border-radius: 0.35rem;
+  border-radius: 6px;
   background: var(--code-surface);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.87em;
 }
 .markdown img {
@@ -80,7 +80,7 @@
   max-width: 100%;
   height: auto;
   margin-block: 1em;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-sm);
 }
 .markdown hr {
   margin: 1.5em 0;

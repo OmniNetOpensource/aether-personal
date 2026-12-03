@@ -12,10 +12,10 @@
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: var(--radius-lg);
   color: var(--text);
   background: var(--surface);
-  box-shadow: 0 16px 52px #081a184d;
+  box-shadow: var(--dialog-shadow), var(--bubble-highlight);
 }
 .desktop-dialog-controlling {
   border-color: var(--gold);
@@ -24,7 +24,9 @@
   display: none;
 }
 .desktop-dialog::backdrop {
-  background: #0c211855;
+  background: var(--dialog-backdrop);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
 }
 .desktop-viewer-header {
   display: flex;
@@ -51,19 +53,27 @@
   font-weight: 600;
 }
 .desktop-dialog button {
-  min-height: 40px;
-  padding: 8px 12px;
-  border: 1px solid var(--line);
+  min-height: 38px;
+  padding: 7px 13px;
+  border: 1px solid var(--line-strong);
   border-radius: 10px;
-  color: var(--accent-text);
-  background: var(--surface);
+  color: var(--text);
+  background: var(--surface-muted);
   font: inherit;
-  font-size: 14px;
+  font-size: 13.5px;
+  font-weight: 550;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background-color var(--motion-state),
+    border-color var(--motion-state),
+    transform var(--motion-press);
 }
 .desktop-dialog button:hover {
-  background: var(--surface-muted);
+  background: var(--canvas);
+}
+.desktop-dialog button:active {
+  transform: scale(0.98);
 }
 .desktop-dialog .desktop-control-btn-active,
 .desktop-dialog .desktop-primary-btn {
@@ -97,7 +107,7 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  background: #101913;
+  background: var(--desktop-canvas);
 }
 .desktop-screen {
   width: 100%;
@@ -114,7 +124,7 @@
   gap: 16px;
   padding: 24px;
   color: var(--on-forest);
-  background: #101913;
+  background: var(--desktop-canvas);
   text-align: center;
 }
 .desktop-viewer-status p {

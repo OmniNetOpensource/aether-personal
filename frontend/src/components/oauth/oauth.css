@@ -1,4 +1,4 @@
-/* 本文件定义 /oauth/authorize 授权确认页的居中卡片布局样式，复用全局主题配色变量。 */
+/* 本文件定义 /oauth/authorize 授权确认页的森林书房纸面卡片样式，与登录页及弹窗体系保持完全一致。 */
 
 .oauth-page {
   flex: 1;
@@ -8,19 +8,20 @@
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
-  background: var(--canvas);
+  background-color: var(--forest);
+  background-image: var(--forest-glow);
   color: var(--text);
-  font-size: 14px;
+  font-size: 14.5px;
   line-height: 22px;
 }
 
 .oauth-card {
   width: min(460px, 100%);
-  padding: 28px 24px;
-  border: 1px solid var(--line);
-  border-radius: 20px;
+  padding: 30px 28px;
+  border: 1px solid var(--bubble-border);
+  border-radius: var(--radius-xl);
   background: var(--surface);
-  box-shadow: 0 16px 48px var(--shadow);
+  box-shadow: var(--dialog-shadow), var(--bubble-highlight);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -34,17 +35,19 @@
 
 .oauth-badge {
   align-self: flex-start;
-  padding: 2px 10px;
-  border-radius: 999px;
+  padding: 3px 11px;
+  border-radius: var(--radius-full);
   background: var(--gold-soft);
-  color: var(--text);
+  color: var(--warning);
   font-size: 12px;
   font-weight: 600;
 }
 
 .oauth-header h1 {
-  font-size: 20px;
-  line-height: 28px;
+  font-size: 21px;
+  line-height: 29px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
 }
 
 .oauth-header p {
@@ -54,8 +57,8 @@
 .oauth-client-box {
   padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface-muted);
+  border-radius: var(--radius-md);
+  background: var(--canvas);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -69,6 +72,7 @@
 }
 
 .oauth-client-host {
+  font-family: var(--font-mono);
   font-size: 12px;
   color: var(--text-muted);
   overflow-wrap: anywhere;
@@ -95,10 +99,10 @@
 
 .oauth-error {
   padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--surface-muted);
+  border-radius: var(--radius-sm);
+  background: var(--error-soft);
   color: var(--error);
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 .oauth-actions {
@@ -113,12 +117,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 40px;
-  padding: 8px 16px;
-  border-radius: 10px;
+  min-height: 42px;
+  padding: 8px 18px;
+  border-radius: var(--radius-md);
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 600;
   text-decoration: none;
+  transition:
+    background-color var(--motion-state),
+    transform var(--motion-press);
 }
 
 .oauth-btn-secondary {
@@ -127,7 +134,21 @@
   color: var(--text);
 }
 
+.oauth-btn-secondary:hover:not(:disabled) {
+  background: var(--canvas);
+}
+
 .oauth-btn-primary {
-  background: var(--forest);
-  color: var(--on-forest);
+  border: 0;
+  background: var(--primary-action-bg);
+  color: var(--primary-action-fg);
+}
+
+.oauth-btn-primary:hover:not(:disabled) {
+  background: var(--primary-action-hover);
+}
+
+.oauth-btn-secondary:active:not(:disabled),
+.oauth-btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
 }

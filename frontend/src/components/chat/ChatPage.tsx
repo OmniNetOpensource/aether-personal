@@ -57,6 +57,8 @@ export function ChatPage() {
 
   return (
     <main className="chat-page">
+      <div className="chat-edge-top" aria-hidden="true" />
+      <div className="chat-edge-bottom" aria-hidden="true" />
       <ChatMessageList
         latestRequest={latestRequest}
         focusSpeechRequest={focusSpeechRequest}
@@ -95,109 +97,131 @@ export function ChatPage() {
               </span>
             </button>
           )}
-        {desktopAvailable && (
-          <button
-            type="button"
-            className="chat-action-btn"
-            aria-label="查看电脑"
-            title="查看电脑"
-            onClick={() => {
-              setAccountOpen(false);
-              setDesktopOpen(true);
-            }}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="3" y="4" width="18" height="13" rx="2" />
-              <path d="M8 21h8m-4-4v4" />
-            </svg>
-          </button>
-        )}
-        <button
-          type="button"
-          className="chat-action-btn"
-          aria-label="共享文件"
-          title="共享文件"
-          onClick={() => {
-            setAccountOpen(false);
-            setFilesOpen(true);
-          }}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9.5Z" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          className="chat-action-btn"
-          aria-label="搜索历史聊天"
-          title="搜索历史聊天"
-          onClick={() => {
-            setAccountOpen(false);
-            setSearchOpen(true);
-          }}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="10.5" cy="10.5" r="6.5" />
-            <path d="m16 16 4 4" />
-          </svg>
-        </button>
         <div className="chat-account-wrap" ref={accountWrap}>
-          <button
-            type="button"
-            className="chat-action-btn"
-            ref={accountButton}
-            aria-label="账号"
-            aria-expanded={accountOpen}
-            title="账号"
-            onClick={() => setAccountOpen((open) => !open)}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="8.5" r="3.5" />
-              <path d="M5.5 19.5a6.5 6.5 0 0 1 13 0" />
-            </svg>
-          </button>
-          {accountOpen && (
-            <div className="chat-account-popover" role="dialog" aria-label="当前账号">
-              <p className="chat-account-email" title={email}>
-                {email || '已登录账号'}
-              </p>
+          <div className="chat-action-dock" role="toolbar" aria-label="快捷工具">
+            {desktopAvailable && (
               <button
                 type="button"
-                className="chat-account-models"
+                className="chat-action-btn"
+                aria-label="查看电脑"
+                title="查看电脑"
+                onClick={() => {
+                  setAccountOpen(false);
+                  setDesktopOpen(true);
+                }}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="13" rx="2" />
+                  <path d="M8 21h8m-4-4v4" />
+                </svg>
+              </button>
+            )}
+            <button
+              type="button"
+              className="chat-action-btn"
+              aria-label="共享文件"
+              title="共享文件"
+              onClick={() => {
+                setAccountOpen(false);
+                setFilesOpen(true);
+              }}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9.5Z" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="chat-action-btn"
+              aria-label="搜索历史聊天"
+              title="搜索历史聊天"
+              onClick={() => {
+                setAccountOpen(false);
+                setSearchOpen(true);
+              }}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="6.5" />
+                <path d="m16 16 4 4" />
+              </svg>
+            </button>
+            <span className="chat-dock-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className={`chat-action-btn${accountOpen ? ' is-active' : ''}`}
+              ref={accountButton}
+              aria-label="账号"
+              aria-expanded={accountOpen}
+              title="账号"
+              onClick={() => setAccountOpen((open) => !open)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="8.5" r="3.5" />
+                <path d="M5.5 19.5a6.5 6.5 0 0 1 13 0" />
+              </svg>
+            </button>
+          </div>
+          {accountOpen && (
+            <div className="chat-account-popover" role="dialog" aria-label="当前账号">
+              <div className="chat-account-head">
+                <p className="chat-account-label">当前账号</p>
+                <p className="chat-account-email" title={email}>
+                  {email || '已登录账号'}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="chat-account-item"
                 onClick={() => {
                   setAccountOpen(false);
                   setModelsOpen(true);
                 }}
               >
-                模型设置
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 3v3m0 12v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M3 12h3m12 0h3M4.9 19.1 7 17m10-10 2.1-2.1" />
+                  <circle cx="12" cy="12" r="3.5" />
+                </svg>
+                <span>模型设置</span>
               </button>
               <Link
                 to="/memories"
-                className="chat-account-models"
+                className="chat-account-item"
                 onClick={() => setAccountOpen(false)}
               >
-                查看记忆
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5v-13Z" />
+                  <path d="M8 7h8M8 11h6" />
+                </svg>
+                <span>查看记忆</span>
               </Link>
               <button
                 type="button"
-                className="chat-account-models"
+                className="chat-account-item"
                 onClick={() => {
                   setAccountOpen(false);
                   setCollectorOpen(true);
                 }}
               >
-                消息采集
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="8" />
+                  <path d="M12 8v4l2.5 2.5" />
+                </svg>
+                <span>消息采集</span>
               </button>
+              <div className="chat-account-divider" aria-hidden="true" />
               <button
                 type="button"
-                className="chat-account-logout"
+                className="chat-account-item chat-account-logout"
                 disabled={signingOut}
                 onClick={async () => {
                   setSigningOut(true);
                   await signOut(undefined);
                 }}
               >
-                {signingOut ? '正在退出…' : '退出登录'}
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" />
+                </svg>
+                <span>{signingOut ? '正在退出…' : '退出登录'}</span>
               </button>
             </div>
           )}

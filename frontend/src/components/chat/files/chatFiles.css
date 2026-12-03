@@ -1,4 +1,4 @@
-/* 本文件补充共享文件浮层的分类切换、附件条目、缩略图与操作按钮样式，其余弹窗框架复用 chatSearch.css。 */
+/* 本文件定义共享文件抽屉的胶囊分段器、附件卡片条目与操作按钮样式，抽屉外壳复用 chatSearch.css 与全局设计令牌。 */
 
 .shared-files-header {
   padding-bottom: 16px;
@@ -8,23 +8,27 @@
   display: inline-grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   width: 100%;
-  gap: 4px;
-  padding: 4px;
+  gap: 3px;
+  padding: 3px;
   margin-bottom: 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-muted);
 }
 
 .shared-files-tab {
-  min-height: 36px;
-  padding: 6px 10px;
+  min-height: 34px;
+  padding: 5px 10px;
   border: 0;
   border-radius: 9px;
   color: var(--text-secondary);
   background: transparent;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 550;
   line-height: 20px;
+  transition:
+    background-color var(--motion-state),
+    color var(--motion-state),
+    box-shadow var(--motion-state);
 }
 
 .shared-files-tab:hover {
@@ -38,8 +42,11 @@
 }
 
 .shared-files-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   margin: 0;
-  padding: 0 10px 8px;
+  padding: 4px 16px 14px;
   list-style: none;
 }
 
@@ -47,12 +54,18 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px;
-  border-bottom: 1px solid var(--line);
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--canvas);
+  transition:
+    border-color var(--motion-state),
+    background-color var(--motion-state);
 }
 
-.shared-file-item:last-child {
-  border-bottom: 0;
+.shared-file-item:hover {
+  border-color: var(--line-strong);
+  background: var(--surface);
 }
 
 .shared-file-media {
@@ -61,9 +74,9 @@
 
 .shared-file-thumb,
 .shared-file-icon-box {
-  width: 52px;
-  height: 52px;
-  border-radius: 12px;
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
   overflow: hidden;
   border: 1px solid var(--line);
   background: var(--file-surface);
@@ -88,8 +101,8 @@
 }
 
 .shared-file-icon-box svg {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   stroke: currentColor;
   stroke-width: 1.7;
   stroke-linecap: round;
@@ -102,9 +115,9 @@
 }
 
 .shared-file-name {
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
-  line-height: 22px;
+  line-height: 20px;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -139,25 +152,28 @@
 .shared-file-action {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border: 0;
   border-radius: 10px;
   color: var(--text-secondary);
   background: transparent;
   text-decoration: none;
+  transition:
+    background-color var(--motion-state),
+    color var(--motion-state);
 }
 
 .shared-file-action:hover,
 .shared-file-action:focus-visible {
   color: var(--accent-text);
-  background: var(--quote-surface);
+  background: var(--surface-muted);
 }
 
 .shared-file-action svg {
-  width: 19px;
-  height: 19px;
+  width: 18px;
+  height: 18px;
   stroke: currentColor;
   stroke-width: 1.8;
   stroke-linecap: round;

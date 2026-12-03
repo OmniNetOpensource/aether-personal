@@ -1,14 +1,21 @@
-/* 本文件集中定义前端配色变量：森林绿主题的深浅色与阴影统一在此声明，默认随系统外观自动切换。 */
+/* 本文件集中定义前端全部设计令牌：森林绿主题的深浅色板、表面阴影、胶囊坞材质、圆角阶梯与动效时序统一在此声明，默认随系统外观自动切换。 */
 :root {
   color-scheme: light;
+  /* 品牌与核心色板 */
   --forest: #204b32;
   --forest-deep: #173b29;
   --forest-hover: #2f5b3d;
   --forest-border: #527457;
+  --forest-glow: radial-gradient(
+    90% 55% at 50% 0%,
+    rgb(246 207 131 / 8%) 0%,
+    rgb(246 207 131 / 0%) 70%
+  );
   --on-forest: #fff4d6;
   --on-forest-muted: #c4d1b7;
   --gold: #f6cf83;
   --gold-soft: #fff0c9;
+  --on-gold: #173b29;
   --canvas: #f4f1e5;
   --surface: #fffcf4;
   --surface-muted: #ebe9d9;
@@ -24,21 +31,44 @@
   --warning: #806020;
   --shadow: #173b2920;
   --accent-text: #204b32;
-  --on-gold: #173b29;
+  --primary-action-bg: #204b32;
+  --primary-action-hover: #2f5b3d;
+  --primary-action-fg: #fff4d6;
+
+  /* 磨砂工具坞、遮罩与上下边缘渐隐 */
+  --dock-bg: rgb(23 59 41 / 74%);
+  --dock-hover: rgb(47 91 61 / 86%);
+  --dock-border: rgb(255 244 214 / 18%);
+  --dock-highlight: inset 0 1px 0 rgb(255 244 214 / 16%);
+  --dock-shadow: 0 4px 16px rgb(10 28 18 / 26%), 0 1px 3px rgb(10 28 18 / 18%);
+  --dialog-backdrop: rgb(16 36 24 / 38%);
+  --dialog-shadow: 0 18px 48px rgb(10 28 18 / 28%), 0 2px 6px rgb(10 28 18 / 12%);
+  --input-focus-ring: rgb(32 75 50 / 15%);
+  --fade-top: linear-gradient(180deg, #204b32 0%, rgb(32 75 50 / 82%) 48%, rgb(32 75 50 / 0%) 100%);
+  --fade-bottom: linear-gradient(
+    0deg,
+    #204b32 0%,
+    rgb(32 75 50 / 86%) 54%,
+    rgb(32 75 50 / 0%) 100%
+  );
+
+  /* 气泡、输入框与浮层阴影层次 */
   --bubble-border: rgb(23 59 41 / 12%);
-  --bubble-shadow: 0 1px 2px rgb(12 36 23 / 8%), 0 4px 12px rgb(12 36 23 / 7%);
-  --bubble-highlight: inset 0 1px 0 rgb(255 255 255 / 75%);
-  --composer-shadow: 0 2px 8px rgb(12 36 23 / 8%), 0 10px 26px rgb(12 36 23 / 11%);
-  --composer-shadow-focus: 0 4px 12px rgb(12 36 23 / 12%), 0 14px 30px rgb(12 36 23 / 15%);
-  --popover-shadow: 0 4px 12px rgb(12 36 23 / 12%), 0 14px 32px rgb(12 36 23 / 16%);
-  --popover-shadow-focus: 0 6px 16px rgb(12 36 23 / 15%), 0 18px 38px rgb(12 36 23 / 20%);
+  --bubble-shadow: 0 1px 2px rgb(12 36 23 / 8%), 0 4px 14px rgb(12 36 23 / 8%);
+  --bubble-highlight: inset 0 1px 0 rgb(255 255 255 / 78%);
+  --composer-shadow: 0 2px 10px rgb(12 36 23 / 10%), 0 12px 28px rgb(12 36 23 / 14%);
+  --composer-shadow-focus: 0 4px 14px rgb(12 36 23 / 13%), 0 16px 34px rgb(12 36 23 / 18%);
+  --popover-shadow: 0 6px 18px rgb(10 28 18 / 16%), 0 18px 42px rgb(10 28 18 / 22%);
+  --popover-shadow-focus: 0 8px 22px rgb(10 28 18 / 20%), 0 22px 46px rgb(10 28 18 / 26%);
+
+  /* 引用键帽与对话元素材质 */
   --quote-keycap-edge: linear-gradient(90deg, #132c1e 0%, #1d442e 15%, #1d442e 85%, #132c1e 100%);
   --quote-keycap-face: linear-gradient(180deg, #336d4b 0%, #245237 100%);
   --quote-keycap-shadow: 0 5px 12px rgb(12 36 23 / 28%), 0 2px 4px rgb(12 36 23 / 22%);
   --quote-keycap-shadow-active: 0 2px 4px rgb(12 36 23 / 24%);
   --user-bubble: #f6cf83;
   --user-bubble-border: rgb(122 86 24 / 16%);
-  --user-bubble-highlight: inset 0 1px 0 rgb(255 250 234 / 62%);
+  --user-bubble-highlight: inset 0 1px 0 rgb(255 250 234 / 65%);
   --user-text: #1f3325;
   --quote-surface: #0001;
   --user-quote-surface: rgb(31 51 37 / 7.5%);
@@ -56,6 +86,10 @@
   --tray-failed-scrim-hover: rgb(138 42 26 / 94%);
   --tray-close-bg: rgb(23 37 27 / 72%);
   --tray-close-bg-hover: rgb(23 37 27 / 92%);
+  --desktop-canvas: #101913;
+  --lightbox-scrim: rgb(9 20 14 / 82%);
+
+  /* 文件类型色标 */
   --ft-pdf-bg: #fae6e2;
   --ft-pdf-fg: #b83a28;
   --ft-sheet-bg: #e1f2e6;
@@ -70,13 +104,28 @@
   --ft-media-fg: #9e2d74;
   --ft-default-bg: #ebe9d9;
   --ft-default-fg: #204b32;
+
+  /* 语音朗读波形播放器 */
   --speech-surface: #f4f1e4;
   --speech-surface-hover: #eae6d5;
-  --speech-border: rgb(32 75 50 / 10%);
-  --speech-wave-idle: rgb(32 75 50 / 19%);
+  --speech-border: rgb(32 75 50 / 12%);
+  --speech-wave-idle: rgb(32 75 50 / 20%);
   --speech-wave-played: #204b32;
   --speech-play-bg: #204b32;
   --speech-play-fg: #fffcf4;
+
+  /* 字体、圆角阶梯与动效时序（与 DESIGN.md 对齐） */
+  --font-sans: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-xl: 24px;
+  --radius-full: 9999px;
+  --motion-press: 100ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --motion-state: 140ms ease;
+  --motion-enter: 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* 系统为深色外观时切换颜色变量，首屏和已打开的页面共用同一套深色规则。 */
@@ -85,8 +134,13 @@
     color-scheme: dark;
     --forest: #11251c;
     --forest-deep: #0b1912;
-    --forest-hover: #284535;
+    --forest-hover: #213d2e;
     --forest-border: #6d8e76;
+    --forest-glow: radial-gradient(
+      90% 55% at 50% 0%,
+      rgb(246 207 131 / 5.5%) 0%,
+      rgb(246 207 131 / 0%) 70%
+    );
     --on-forest: #f1efdf;
     --on-forest-muted: #b4c7b6;
     --gold-soft: #393323;
@@ -97,7 +151,7 @@
     --text-secondary: #c5d0bf;
     --text-muted: #a7b79e;
     --line: #3c4d3e;
-    --line-strong: #63765d;
+    --line-strong: #5c715c;
     --error: #ffb49d;
     --on-forest-error: #ffb49d;
     --error-soft: #452a23;
@@ -105,25 +159,52 @@
     --warning: #edce8b;
     --shadow: #0006;
     --accent-text: #acd5ac;
+    --primary-action-bg: #f6cf83;
+    --primary-action-hover: #ecc16e;
+    --primary-action-fg: #173b29;
+
+    --dock-bg: rgb(11 25 18 / 78%);
+    --dock-hover: rgb(33 61 46 / 90%);
+    --dock-border: rgb(172 213 172 / 16%);
+    --dock-highlight: inset 0 1px 0 rgb(241 239 223 / 10%);
+    --dock-shadow: 0 6px 20px rgb(0 0 0 / 42%), 0 1px 3px rgb(0 0 0 / 32%);
+    --dialog-backdrop: rgb(7 16 11 / 58%);
+    --dialog-shadow: 0 20px 56px rgb(0 0 0 / 56%), 0 2px 6px rgb(0 0 0 / 32%);
+    --input-focus-ring: rgb(246 207 131 / 16%);
+    --fade-top: linear-gradient(
+      180deg,
+      #11251c 0%,
+      rgb(17 37 28 / 86%) 48%,
+      rgb(17 37 28 / 0%) 100%
+    );
+    --fade-bottom: linear-gradient(
+      0deg,
+      #11251c 0%,
+      rgb(17 37 28 / 90%) 54%,
+      rgb(17 37 28 / 0%) 100%
+    );
+
     --bubble-border: rgb(236 236 222 / 10%);
-    --bubble-shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 6px 16px rgb(0 0 0 / 18%);
+    --bubble-shadow: 0 2px 4px rgb(0 0 0 / 32%), 0 8px 18px rgb(0 0 0 / 20%);
     --bubble-highlight: inset 0 1px 0 rgb(255 255 255 / 6%);
     --composer-shadow:
-      0 2px 8px rgb(0 0 0 / 32%), 0 12px 28px rgb(0 0 0 / 36%), inset 0 1px 0 rgb(255 255 255 / 6%);
+      0 4px 12px rgb(0 0 0 / 34%), 0 14px 32px rgb(0 0 0 / 42%), inset 0 1px 0 rgb(255 255 255 / 7%);
     --composer-shadow-focus:
-      0 4px 12px rgb(0 0 0 / 38%), 0 16px 34px rgb(0 0 0 / 44%), inset 0 1px 0 rgb(255 255 255 / 9%);
-    --popover-shadow:
-      0 4px 14px rgb(0 0 0 / 42%), 0 16px 36px rgb(0 0 0 / 48%), inset 0 1px 0 rgb(255 255 255 / 7%);
-    --popover-shadow-focus:
-      0 6px 18px rgb(0 0 0 / 48%), 0 20px 42px rgb(0 0 0 / 56%),
+      0 6px 16px rgb(0 0 0 / 40%), 0 18px 36px rgb(0 0 0 / 48%),
       inset 0 1px 0 rgb(255 255 255 / 10%);
+    --popover-shadow:
+      0 8px 22px rgb(0 0 0 / 46%), 0 20px 44px rgb(0 0 0 / 54%), inset 0 1px 0 rgb(255 255 255 / 7%);
+    --popover-shadow-focus:
+      0 10px 26px rgb(0 0 0 / 52%), 0 24px 48px rgb(0 0 0 / 60%),
+      inset 0 1px 0 rgb(255 255 255 / 10%);
+
     --quote-keycap-edge: linear-gradient(90deg, #09130d 0%, #152b1e 15%, #152b1e 85%, #09130d 100%);
     --quote-keycap-face: linear-gradient(180deg, #336d4b 0%, #245237 100%);
     --quote-keycap-shadow: 0 8px 18px rgb(0 0 0 / 58%), 0 2px 5px rgb(0 0 0 / 48%);
     --quote-keycap-shadow-active: 0 2px 5px rgb(0 0 0 / 44%);
     --user-bubble: #514329;
     --user-bubble-border: rgb(246 207 131 / 20%);
-    --user-bubble-highlight: inset 0 1px 0 rgb(246 207 131 / 11%);
+    --user-bubble-highlight: inset 0 1px 0 rgb(246 207 131 / 12%);
     --user-text: #f5efe0;
     --quote-surface: #ffffff0d;
     --user-quote-surface: rgb(255 244 214 / 8%);
@@ -141,6 +222,8 @@
     --tray-failed-scrim-hover: rgb(148 42 26 / 94%);
     --tray-close-bg: rgb(11 25 18 / 82%);
     --tray-close-bg-hover: rgb(11 25 18 / 98%);
+    --lightbox-scrim: rgb(5 12 8 / 88%);
+
     --ft-pdf-bg: #452420;
     --ft-pdf-fg: #ff9c8a;
     --ft-sheet-bg: #1c3b29;
@@ -155,10 +238,11 @@
     --ft-media-fg: #f59bd2;
     --ft-default-bg: #2b3b2e;
     --ft-default-fg: #acd5ac;
+
     --speech-surface: #19261d;
     --speech-surface-hover: #26362b;
     --speech-border: rgb(236 236 222 / 9%);
-    --speech-wave-idle: rgb(172 213 172 / 22%);
+    --speech-wave-idle: rgb(172 213 172 / 24%);
     --speech-wave-played: #f6cf83;
     --speech-play-bg: #f6cf83;
     --speech-play-fg: #173b29;
