@@ -123,14 +123,14 @@ func deferredKeywords(name string) string {
 	}
 }
 
-// isSandboxQuery 判断检索词是否在寻找已改为由 launch_sandbox 解锁的电脑或浏览器工具。
+// isSandboxQuery 判断检索词是否在寻找已改为由 launch_sandbox 解锁的电脑或桌面工具。
 func isSandboxQuery(tokens []string) bool {
 	for _, token := range tokens {
-		if strings.HasPrefix(token, "sandbox") || strings.HasPrefix(token, "browser") {
+		if strings.HasPrefix(token, "sandbox") || strings.HasPrefix(token, "browser") || strings.HasPrefix(token, "computer") {
 			return true
 		}
 		switch token {
-		case "computer", "linux", "desktop", "workspace", "terminal", "bash", "code", "file", "pdf", "slides":
+		case "linux", "desktop", "workspace", "terminal", "bash", "code", "file", "pdf", "slides", "screenshot":
 			return true
 		}
 	}
@@ -191,7 +191,7 @@ func searchDeferredTools(query string) string {
 	})
 	if len(matches) == 0 {
 		if isSandboxQuery(tokens) {
-			return "Sandbox and browser tools are unlocked by calling launch_sandbox directly (not tool_search). Call launch_sandbox first, then invoke the returned sandbox_*/browser_* tools via call_tool."
+			return "Sandbox and desktop (computer_use) tools are unlocked by calling launch_sandbox directly (not tool_search). Call launch_sandbox first, then invoke the returned sandbox_* or computer_use tools via call_tool."
 		}
 		names := make([]string, 0, len(searchableDeferredTools))
 		for _, tool := range searchableDeferredTools {

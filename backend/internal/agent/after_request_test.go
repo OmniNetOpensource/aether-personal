@@ -1,4 +1,4 @@
-// 本文件验证请求后阶段的延迟工具解包与回执编码：Main 经 call_tool 调用延迟工具时保留其串行、事务外、多模态与聊天可见属性，Subagent 无法越权调用。
+// 本文件验证请求后阶段的延迟工具解包与回执编码：Main 经 call_tool 调用延迟工具时保留其事务外、多模态与聊天可见属性，Subagent 无法越权调用。
 
 package agent
 
@@ -26,8 +26,8 @@ func TestResolveDeferredToolCallPreservesRuntimeFlags(t *testing.T) {
 	if resolved.name != "sandbox_send_file" {
 		t.Fatalf("resolved.name = %q, want sandbox_send_file", resolved.name)
 	}
-	if !resolved.tool.Ordered || !resolved.tool.OutsideTransaction || !resolved.tool.UserVisibleParts {
-		t.Fatalf("expected Ordered, OutsideTransaction, UserVisibleParts flags preserved: %+v", resolved.tool)
+	if !resolved.tool.OutsideTransaction || !resolved.tool.UserVisibleParts {
+		t.Fatalf("expected OutsideTransaction and UserVisibleParts flags preserved: %+v", resolved.tool)
 	}
 
 	encoded, sender, visible, err := mainRunner.toolResultContent(call, resolved, `{"content":"Sent file","parts":[{"type":"file","name":"report.pdf"}]}`)

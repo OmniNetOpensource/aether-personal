@@ -89,10 +89,10 @@ html, body {
    - This checks DOM bounding boxes (`scrollHeight > clientHeight`, clipped text, out-of-bounds elements, broken images) and verifies the exported PDF page count equals the `.slide` count.
    - If it reports any overflow or page-count mismatch, fix the HTML/CSS (shorten copy, adjust grid proportions, reduce card count) and re-run until it exits `0`.
 2. Run `python3 /opt/aether/skills/slides/thumbnail.py deck.pdf ./preview`.
-3. Inspect `./preview/thumbnails.png` (or `./preview/thumbnails-*.png`) using `sandbox_read_image`.
-   - For dense slides, charts, or any tile that looks tight, also inspect `./preview/slide-XX.png` directly with `sandbox_read_image`.
+3. Inspect `./preview/thumbnails.png` (or `./preview/thumbnails-*.png`) using `read_image`.
+   - For dense slides, charts, or any tile that looks tight, also inspect `./preview/slide-XX.png` directly with `read_image`.
    - Check: text truncation, awkward wrapping, low contrast, overlapping chart labels, unbalanced whitespace, or repetitive slide layouts.
-4. Fix every visual flaw in `deck.html`, re-run `render_slides.cjs` and `thumbnail.py`, and re-verify with `sandbox_read_image` before final delivery.
+4. Fix every visual flaw in `deck.html`, re-run `render_slides.cjs` and `thumbnail.py`, and re-verify with `read_image` before final delivery.
 
 ## 5. Delivery
 - Call `sandbox_send_file` **only on the final `.pdf`** (e.g. `/mnt/workspace/slides/deck.pdf`).
@@ -319,7 +319,7 @@ def build_grid(tile_paths, start_number, cols, tile_width, out_path):
         draw.text((x + 15, y + 13), label, fill=(255, 255, 255), font=font)
 
     canvas.save(out_path, format='PNG', optimize=True)
-    # Keep each grid under 3.8 MiB so sandbox_read_image never hits the 4 MiB image limit.
+    # Keep each grid under 3.8 MiB so read_image stays lightweight and fast to inspect.
     if os.path.getsize(out_path) > 3_800_000:
         jpg_path = os.path.splitext(out_path)[0] + '.jpg'
         canvas.save(jpg_path, format='JPEG', quality=88, optimize=True)

@@ -30,8 +30,6 @@ type Tool struct {
 	Definition json.RawMessage
 	// OutsideTransaction 为 true 时在事务外执行，回执单独提交。默认与回执在同一事务里提交。
 	OutsideTransaction bool
-	// Ordered 在同一批次中按模型给出的顺序执行，适用于共享电脑状态的操作。
-	Ordered bool
 	// ContentArray 表示成功结果使用文字和图片组成的内容数组。
 	ContentArray bool
 	// UserVisibleParts 表示工具可返回对用户可见的聊天内容气泡（编码为含 content 与 parts 的 JSON）。

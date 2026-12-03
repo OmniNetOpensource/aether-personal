@@ -245,7 +245,7 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 }
 
 // resolvedToolCall 描述一条工具调用解包后的真实目标；当 Main 经 call_tool 调用延迟工具时，
-// 保留外层 call.ID 关联回执，但沿用目标工具的事务、串行顺序、多模态图文与聊天可见气泡属性。
+// 保留外层 call.ID 关联回执，但沿用目标工具的事务、多模态图文与聊天可见气泡属性。
 type resolvedToolCall struct {
 	tool      tools.Tool
 	name      string
@@ -272,7 +272,7 @@ func (r *Runner) resolveToolCall(call toolCall) resolvedToolCall {
 	return resolvedToolCall{tool: tool, name: name, arguments: arguments, ok: true}
 }
 
-// executeToolCalls 并行执行独立工具，Main 的电脑操作（含经 call_tool 代理调用的）则在一个协程里按模型原始顺序执行。
+// executeToolCalls 并发执行同轮所有工具调用，全部工具默认无序；有先后依赖的步骤由模型分轮调用或在单条命令内串联。
 func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls []toolCall) error {
 	resolvedCalls := make([]resolvedToolCall, len(calls))
 	for index, call := range calls {
@@ -297,26 +297,8 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 		toolErrors[index] = r.executeDatabaseToolAndSaveResult(ctx, stepID, call, resolved)
 	}
 	var waitGroup sync.WaitGroup
-	ordered := make([]int, 0, len(calls))
-	for index, resolved := range resolvedCalls {
-		if resolved.ok && resolved.tool.Ordered {
-			ordered = append(ordered, index)
-			continue
-		}
+	for index := range resolvedCalls {
 		waitGroup.Go(func() { execute(index) })
-	}
-	if len(ordered) > 0 {
-		waitGroup.Go(func() {
-			for _, index := range ordered {
-				if ctx.Err() != nil {
-					return
-				}
-				execute(index)
-				if toolErrors[index] != nil {
-					return
-				}
-			}
-		})
 	}
 	waitGroup.Wait()
 	if ctx.Err() != nil {

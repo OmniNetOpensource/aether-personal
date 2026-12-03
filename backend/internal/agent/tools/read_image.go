@@ -1,4 +1,4 @@
-// 本文件实现 read_image 工具：下载一张直接图片地址，校验真实字节后写入该用户的 OSS，回执只保存对象地址。
+// 本文件实现统一的 read_image 工具：读取公网直接图片地址或沙箱 /mnt/workspace 内的图片文件，校验真实字节后写入该用户的 OSS，回执只保存对象引用。
 
 package tools
 
@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
@@ -18,10 +19,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// readImageTool 登记 read_image：下载发生在事务外，回执单独提交。
+// readImageTool 登记 read_image：Main 与 Subagent 共用，支持公网 HTTP(S) 图片与 /mnt/workspace 工作区图片；读取发生在事务外，回执单独提交。
 var readImageTool = Tool{
 	Name:               "read_image",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"read_image","description":"Read the visual content of one direct HTTP(S) JPEG, PNG, GIF, or WebP URL. Returns the image itself, not webpage text. Use fetch_url for pages.","parameters":{"type":"object","additionalProperties":false,"properties":{"url":{"type":"string","description":"The direct image URL"}},"required":["url"]}}}`),
+	Definition:         json.RawMessage(`{"type":"function","function":{"name":"read_image","description":"Read the visual content of one JPEG, PNG, GIF, or WebP image (up to 20 MiB) from either a direct HTTP(S) URL or an absolute file path inside /mnt/workspace. Returns the image itself to your vision context without sending it to chat. Use fetch_url for webpages.","parameters":{"type":"object","additionalProperties":false,"properties":{"source":{"type":"string","description":"Direct HTTP(S) image URL, or an absolute file path inside /mnt/workspace (for example /mnt/workspace/preview/thumbnails.png)"}},"required":["source"]}}}`),
 	OutsideTransaction: true,
 	ContentArray:       true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {
@@ -29,17 +30,24 @@ var readImageTool = Tool{
 	},
 }
 
-// readImage 下载并校验图片，写入 OSS 后返回文本段加 oss:// 图片段。发送前再由图片存储换成 base64。
+// readImage 按来源分派读取：工作区绝对路径交给沙箱只读接口，公网地址走防 SSRF 下载并校验魔数，统一落 OSS 返回文本段加 oss:// 图片段。
 func readImage(ctx context.Context, deps Dependencies, userID uuid.UUID, args json.RawMessage) (string, error) {
 	var input struct {
-		URL string `json:"url"`
+		Source string `json:"source"`
 	}
 	if err := decodeArguments(args, &input); err != nil {
 		return "", err
 	}
-	page, err := url.Parse(input.URL)
+	source := strings.TrimSpace(input.Source)
+	if source == "" {
+		return "", errors.New("read_image requires an HTTP(S) image URL or an absolute path inside /mnt/workspace")
+	}
+	if strings.HasPrefix(source, "/") {
+		return deps.Sandbox.ReadImage(ctx, userID, source)
+	}
+	page, err := url.Parse(source)
 	if err != nil || page.Hostname() == "" || (page.Scheme != "http" && page.Scheme != "https") || page.User != nil {
-		return "", errors.New("read_image requires an HTTP or HTTPS image URL without credentials")
+		return "", errors.New("read_image requires an HTTP(S) image URL without credentials or an absolute path inside /mnt/workspace")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, page.String(), nil)
 	if err != nil {
@@ -69,10 +77,10 @@ func readImage(ctx context.Context, deps Dependencies, userID uuid.UUID, args js
 	if err != nil {
 		return "", err
 	}
-	source := request.URL.String()
-	text := fmt.Sprintf("Image fetched from %s. MIME %s, %d bytes.", source, mime, image.Size)
-	if response.Request != nil && response.Request.URL != nil && response.Request.URL.String() != source {
-		text = fmt.Sprintf("Image fetched from %s (redirected to %s). MIME %s, %d bytes.", source, response.Request.URL.String(), mime, image.Size)
+	fetchedFrom := request.URL.String()
+	text := fmt.Sprintf("Image fetched from %s. MIME %s, %d bytes.", fetchedFrom, mime, image.Size)
+	if response.Request != nil && response.Request.URL != nil && response.Request.URL.String() != fetchedFrom {
+		text = fmt.Sprintf("Image fetched from %s (redirected to %s). MIME %s, %d bytes.", fetchedFrom, response.Request.URL.String(), mime, image.Size)
 	}
 	encoded, err := json.Marshal([]any{
 		map[string]string{"type": "text", "text": text},
