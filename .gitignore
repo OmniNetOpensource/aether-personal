@@ -29,3 +29,11 @@
 
 # 生产数据库本地备份
 /infra/prod/.local/
+
+# 本机采集端运行配置、断点与打包产物
+/collector/config.json
+/collector/state.json
+/collector/events.log
+/collector/collector.pid
+/collector/*.app/
+/collector/collector

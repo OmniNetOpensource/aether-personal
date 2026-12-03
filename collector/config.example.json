@@ -1,0 +1,13 @@
+{
+  "endpoint": "https://aether.forkicks.fun/api/collector/events",
+  "token": "REPLACE_WITH_COLLECTOR_TOKEN_FROM_AETHER_UI",
+  "device_id": "macbook",
+  "bundle_ids": [
+    "com.alibaba.DingTalkMac",
+    "com.tencent.xinWeChat",
+    "com.tencent.qq"
+  ],
+  "exclude_bundle_ids": [],
+  "groups": [],
+  "poll_interval_seconds": 2
+}
