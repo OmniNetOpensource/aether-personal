@@ -222,19 +222,20 @@ Runner 被唤醒后按下面的规则把消息展开成请求；固定指令、�
 
 | 工具 | 作用 | 状态 |
 | --- | --- | --- |
-| `spawn_subagent` | 在独立干净上下文中异步启动后台只读调研/分析 Subagent，同轮可并发启动多个；跑完后由运行时自动向 Main 投递 `subagent_event` | `已暂时禁用`（2026-11-14 从 Main 工具表摘除，仅保留后端运行框架） |
-| `forward_subagent` | 将已完成独立任务 Subagent 的完整原文零改写直通推送为聊天助手气泡，不经 Main 重新流式生成，也不在 Main 上下文重复存储 | `已暂时禁用` |
-| `cancel_subagent` | 用户取消或更改方向时立即中止仍在后台运行的 Subagent | `已暂时禁用` |
-| `list_subagents` | 查看当前用户近期的后台 Subagent 状态摘要 | `已暂时禁用` |
+| `spawn_subagent` | 在独立干净上下文中异步启动后台只读调研/分析 Subagent，同轮可并发启动多个；跑完后由运行时自动向 Main 投递 `subagent_event`（常驻） | `已实现` |
+| `forward_subagent` | 将已完成独立任务 Subagent 的完整原文零改写直通推送为聊天助手气泡，不经 Main 重新流式生成，也不在 Main 上下文重复存储（常驻） | `已实现` |
+| `tool_search`、`call_tool` | Main 延迟工具加载入口（常驻）：`tool_search` 按关键词返回延迟工具的完整参数 Schema 与类别操作守则，`call_tool` 代理执行并在请求后阶段解包继承目标工具的事务、串行、图文与可见气泡属性 | `已实现` |
+| `cancel_subagent` | 用户取消或更改方向时立即中止仍在后台运行的 Subagent（延迟加载） | `已实现` |
+| `list_subagents` | 查看当前用户近期的后台 Subagent 状态摘要（延迟加载） | `已实现` |
 | `read_message` | 按 ID 读取主对话完整消息，受用户权限与消息归属限制（Main 与 Subagent 共用） | `已实现` |
 | `search_message` | 在主对话完整历史中按关键词搜索，参数含 `keyword` 与 `who`（Main 与 Subagent 共用），见 [02 数据模型](02-data-model.md#历史检索-已实现) | `已实现` |
-| `memory` | Main 具备 `view/create/str_replace/insert/delete/rename` 完整能力；Subagent 仅开放只读 `view` 命令；核心引擎抽离至 `internal/memory`，并与远程无状态 MCP 端点 `/mcp/memory` 共享同一套实现与用户记忆事务锁 `LockUserMemory`，参数与存储见 [02](02-data-model.md#主题记忆) | `已实现` |
-| `schedule` | 创建、列出、修改、删除一次性或周期定时任务（仅 Main）；到期内容以不可见 `schedule_event` 消息投给 Main，见 [10](10-schedules.md) | `开发中` |
-| `search`、`fetch_url`、`search_twitter` | 联网搜索与网页读取工具（Main 与 Subagent 共用） | `已实现` |
+| `memory` | Main 具备 `view/create/str_replace/insert/delete/rename` 完整能力；Subagent 仅开放只读 `view` 命令；核心引擎抽离至 `internal/memory`，并与远程无状态 MCP 端点 `/mcp/memory` 共享同一套实现、用户记忆事务锁 `LockUserMemory` 与单文件 8,000 字符上限，参数与存储见 [02](02-data-model.md#主题记忆) | `已实现` |
+| `schedule` | 创建、列出、修改、删除一次性或周期定时任务（仅 Main，延迟加载）；到期内容以不可见 `schedule_event` 消息投给 Main，见 [10](10-schedules.md) | `已实现` |
+| `search`、`fetch_url`、`search_twitter` | 联网搜索与网页读取工具（Main 中 `search`/`fetch_url` 常驻、`search_twitter` 延迟加载；Subagent 全量可用） | `已实现` |
 | `read_image` | 读取一张 JPEG、PNG、GIF 或 WebP 的直接地址；字节写入该用户的 OSS，回执只留 `oss://`，发送前再转 base64（Main 与 Subagent 共用） | `已实现` |
-| `sandbox_*` / `browser_*` | 阿里云 FC + AgenticFS 个人 Linux 电脑的命令、代码、文件与 GUI 浏览器工具（仅 Main 单线程串行执行），见 [07](07-sandbox.md) | `已实现` |
-| `sandbox_import_file` | 按需将当前用户的聊天附件（`oss://` 图片或文件）流式写入 `/mnt/workspace` 指定路径（仅 Main），见 [07](07-sandbox.md) | `已实现` |
-| `sandbox_send_file` | 将 `/mnt/workspace` 中的最终产物（`<= 50 MiB`）存入私有 OSS 并以独立气泡发给用户（仅 Main），见 [07](07-sandbox.md) | `已实现` |
+| `sandbox_*` / `browser_*` | 阿里云 FC + AgenticFS 个人 Linux 电脑的命令、代码、文件与 GUI 浏览器工具（仅 Main 单线程串行执行，延迟加载），见 [07](07-sandbox.md) | `已实现` |
+| `sandbox_import_file` | 按需将当前用户的聊天附件（`oss://` 图片或文件）流式写入 `/mnt/workspace` 指定路径（仅 Main，延迟加载），见 [07](07-sandbox.md) | `已实现` |
+| `sandbox_send_file` | 将 `/mnt/workspace` 中的最终产物（`<= 50 MiB`）存入私有 OSS 并以独立气泡发给用户（仅 Main，延迟加载），见 [07](07-sandbox.md) | `已实现` |
 
 工具参数写在工具描述中。每次请求注入的不可见指令明确 Main 的正文就是给用户的消息、且与工具同批的正文也会展示，要求正文只写用户该读的内容、不暴露内部推理与编排。参数无效时返回工具错误，模型可修正。
 
@@ -252,7 +253,7 @@ Main 不做正文内容的交付检查。正文在助手消息落库时成为用
 
 - OpenRouter 请求带 `stream: true`、`stream_options.include_usage` 与 `session_id`；用量在末尾分片，拿不到就记空、照常继续，不视为失败。2026-11-19 起按「Agent 身份 + 上下文世代（最新摘要 `sequence`，未压缩为 `0`）」在请求前阶段生成 `session_id`（`main:<user_id>:<摘要序号>` / `subagent:<subagent_id>:<摘要序号>`），普通请求与复用旧前缀的压缩请求共用同一世代 ID，压缩产生新摘要后自动切换，使 OpenRouter 从首轮成功请求起启用粘性路由并按世代汇总账单。
 - OpenAI 原生 Responses 协议（`openai_responses`，2026-11-28 新增，服务于 ChatGPT 订阅渠道与自定义 Responses 供应商）发往 `POST {BaseURL}/responses`，显式设置 `store: false`、`stream: true`、`include: ["reasoning.encrypted_content"]`，并在启用会话键时复用 `session_id` 作为 `prompt_cache_key`；原生 `output` 项随助手消息存入 `openai_responses_output`（附 `openai_responses_model`），同模型续接时原样回放以保留无状态加密推理连续性，切回 Chat Completions 时自动剥离。出站敏感词过滤同步覆盖 `openai_responses_output` 的正文块，不触碰 `encrypted_content`。
-- Gemini 原生协议改用 `:streamGenerateContent?alt=sse`，分片合并成与非流式相同的响应形状后走原有解析；流式特有的「只有 thoughtSignature、正文为空」分片并入前一段，不独立存档（详见 [08](08-admin-observability.md#通用模型协议包与自定义供应商2026-11-27)）。
+- Gemini 原生协议改用 `:streamGenerateContent?alt=sse`，分片合并成与非流式相同的响应形状后走原有解析；流式特有的「只有 thoughtSignature、正文为空」分片并入前一段，不独立存档（详见 [08](08-admin-observability.md#通用模型协议包与自定义供应商2026-11-27)）。2026-12-03 起，出站回传历史 `gemini_content` 时按 Google 官方 `gemini-cli` 做法过滤 `thought: true` 思考摘要分片（仅保留正文、`functionCall` 与 `thoughtSignature`，若思考分片本身附带签名则迁移到相邻非思考分片；入库原文不变，看板时间线仍可查看思考过程），并将 `gemini-3` / `gemini-4` 默认 `thinkingLevel` 由 `HIGH` 调为 `MEDIUM` 以降低输出思考成本并减少超时拖过隐式缓存窗口。
 - 失败约定（2026-10-30 用户确认）：流中途断开、或流结束却没有完成标记，按可重试的传输失败处理（沿用最多重试 3 次）；分片不是合法 JSON、工具调用缺名称等拼不出完整消息的情况按无效响应处理，不落库半成品。非 200 错误体仍整段读回取错误信息；分片累计沿用 8 MiB 上限。模型调用日志存档的是实际收到的原始分片。
 
 ### App 模型设置
@@ -311,9 +312,9 @@ App 通过现有聊天会话访问 `GET /api/model-settings` 和 `PUT /api/model
 - 临时性错误（网络错误、超时、限流 429、服务端 5xx）最多重试 3 次，间隔为 1、2、4 秒。每轮模型调用从上下文准备开始计时，包含可能触发的压缩、全部尝试和退避，共用 10 分钟总预算；重试不重置截止时间。预算耗尽即取消请求并结束本轮，数据库收尾使用独立于该预算的上下文；模型请求日志保留实际耗时并记为传输失败。若进程退出先发生，仍按外部中断处理。独立发起的压缩请求同样使用模型客户端的 10 分钟单次上限。
 - 失败收尾时若已有请求未覆盖的新输入，则继续调度；否则记下当时的最大序号，Main 停住不再重试；失败前的消息留在上下文中，用户下次发消息时，Main 会一并看到之前未回复的消息。
 
-## 异步后台 Subagent 与零损耗直通转发（2026-11-12；2026-11-14 暂时禁用）
+## 异步后台 Subagent 与零损耗直通转发（2026-11-12；2026-12-03 恢复并引入延迟工具加载）
 
-2026-11-14，用户要求暂时禁用 Subagent 工具：已从 Main 工具登记表 `tools.all` 中移除 `spawn_subagent`、`forward_subagent`、`cancel_subagent`、`list_subagents` 并同步调整 `MainInstructions` 与 `mainCompletionPrompt`，改为由 Main 直接并行调用只读工具或亲自完成任务；后台 Subagent 运行时、工具实现、数据库表及看板/前端配置保留不动以便后续随时恢复。以下为 2026-11-12 引入时的设计记录。
+2026-12-03，为隔离重检索网页输出、降低主模型冷启动底噪并保住前缀缓存，恢复 Main 的 Subagent 工具，并同步为 Main 引入跨协议通用的「常驻核心工具 + `tool_search` + `call_tool`」延迟工具加载架构：顶层 `tools` 前缀仅常驻 10 个高频工具（`spawn_subagent`、`forward_subagent`、`search_message`、`read_message`、`memory`、`search`、`fetch_url`、`read_image`、`tool_search`、`call_tool`），其余 17 个低频及沙箱/浏览器工具（`cancel_subagent`、`list_subagents`、`schedule`、`search_twitter` 与 13 个 `sandbox_*`/`browser_*` 工具）不进初始前缀，由模型先调 `tool_search` 将匹配 Schema 与操作守则追加到对话尾部，再经 `call_tool` 调用；请求后阶段解包 `call_tool` 继承原工具的 `Ordered`、`OutsideTransaction`、`ContentArray`、`UserVisibleParts` 属性与 `onToolCommitted` 信号广播（替代 2026-11-14 临时禁用状态）。以下为 2026-11-12 引入时的设计记录。
 
 2026-11-12，用户要求在一次性收到多条可并行任务时让 aether 具备并行处理能力以提高吞吐量，并在审阅工业界实践（Anthropic Research、Claude Code、OpenAI Agents SDK、Cognition「并行贡献智力、单线程执行写入」、OpenClaw 异步完成投递与 LangChain `forward_message` 防转述损耗实验）后逐项确认以下设计，取代 2026-11-02 删除 Subagent 的状态（迁移 `00055_add_subagents`）：
 
