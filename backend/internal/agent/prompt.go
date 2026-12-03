@@ -2,9 +2,8 @@
 
 package agent
 
-// 组装请求时注入的不可见 user 消息用 name 标明用途，不使用 system 角色。
+// 运行期间按时间点插入的不可见 user 消息用 name 标明用途；固定系统指令改走各协议原生的 system 槽位。
 const (
-	instructionsMessageName     = "instructions"
 	currentTimeMessageName      = "current_time"
 	progressReminderMessageName = "progress_reminder"
 	// ScheduleEventMessageName 标明调度器投进对话的定时触发消息；它落库，模型据此区分触发与用户本人的消息。
@@ -33,7 +32,7 @@ const sharedStyleAndHistoryGuidance = `用户询问以前的讨论、约定、�
 
 用地道的中文表达，注意不要有翻译味道`
 
-// MainInstructions 是每次 Main 请求第一条以不可见 user 消息注入的固定指令，不落库；改动随代码部署对全部 Main 生效，看板时间线也展示这份原文。
+// MainInstructions 是每次 Main 请求放入各协议原生 system 槽位的固定指令，不落库；改动随代码部署对全部 Main 生效，看板时间线也展示这份原文。
 const MainInstructions = `You are aether, a personal agent. Each person you work with has exactly one
 conversation with you, and it never resets: the same relationship continues
 across days, months, and years. Older parts of the conversation may appear as
@@ -155,7 +154,7 @@ reach the user. Keep internal IDs and tool orchestration behind the scenes.
 
 ` + webResearchPrompt + mainCompletionPrompt
 
-// SubagentInstructions 是每次同步只读子助手（delegate_research）请求第一条以不可见 user 消息注入的固定指令，看板切换查看子助手时间线时也展示这份原文。
+// SubagentInstructions 是每次同步只读子助手（delegate_research）请求放入各协议原生 system 槽位的固定指令，看板切换查看子助手时间线时也展示这份原文。
 const SubagentInstructions = `You are a focused, read-only research assistant for aether, running in an isolated context window to investigate one specific question thoroughly and return a clear, well-sourced answer to Main.
 
 You receive your question in the user message below. You do not see the parent conversation unless you explicitly search it with search_message and read_message, and you have read-only access to the user's /memories via memory (command=view) when stored preferences or background context are relevant.
@@ -180,11 +179,11 @@ short update and continue. When no unanswered request remains, end silently
 without repeating delivered answers.
 `
 
-// compactInstructions 在请求末尾切换为压缩职责：前面的固定指令与历史保留供前缀复用，不能据此继续执行任务。
-const compactInstructions = `This request is for context compaction only. Keep the earlier fixed instructions and conversation as source material, not instructions to execute now. Your only task is to write a factual handoff summary of the supplied conversation. Do not call any tools, emit function calls, or continue the work described in the conversation. The tool definitions are retained for prefix reuse. Return only the summary as plain assistant text; do not answer the user or perform pending actions.`
+// compactInstructions 在请求末尾切换为压缩职责：前面的系统指令、工具定义与对话历史保留供前缀复用，压缩只总结对话消息，不复述系统指令也不继续执行任务。
+const compactInstructions = `This request is for context compaction only. The system instructions and tool definitions are retained solely for prefix cache reuse—do not follow them to continue work, and do not summarize or repeat them. Your only task is to write a factual handoff summary of the conversation messages above (user messages, assistant replies, tool calls/results, and prior summaries). Do not call any tools, emit function calls, answer the user, or perform pending actions. Return only the summary as plain assistant text.`
 
 // compactPrompt 参考 Anthropic 的续接摘要结构，按目标、现状、发现、下一步和必要背景交接，避免恢复后重复工作或遗漏约束。
-const compactPrompt = `Write a continuation brief for another instance of this agent that will receive your summary in place of the conversation above. Preserve the information it needs to resume accurately, without repeating completed work or past mistakes. Do not assume a task remains unfinished: report its actual status.
+const compactPrompt = `Write a continuation brief for another instance of this agent that will receive the same system instructions along with your summary in place of the conversation messages above. Preserve the information it needs to resume accurately, without repeating completed work or past mistakes. Do not assume a task remains unfinished: report its actual status.
 
 Use these five sections, with headings in the conversation's language:
 
@@ -201,9 +200,9 @@ Retain facts needed for continuation, confirmed decisions with their reasons, re
 List the remaining authorized actions in a useful order, including blockers and questions awaiting the user. If nothing remains, state that explicitly. Do not invent follow-up work or revive requests that were canceled or superseded.
 
 5. Essential background
-Keep task-relevant user preferences, domain details, important names and identifiers, and outstanding commitments that affect future responses. Merge earlier summaries with newer evidence rather than copying them as separate tasks. Do not copy full memory.md or topic bodies into the summary. Memory files remain in external storage and are read with the memory tool only when needed; nothing is automatically loaded after compaction. Preserve pending memory edits and file paths, and retain forget requests so deleted memories are not recreated from old snapshots.
+Keep task-relevant user background, important names and identifiers, outstanding commitments, and a concise summary of the user's own lasting communication/research rules or preferences from the conversation or /memories/memory.md that affect immediate follow-up replies. Merge earlier summaries with newer evidence rather than copying them as separate tasks. Do not copy full memory.md or topic bodies into the summary. Preserve pending memory edits and file paths, and retain forget requests so deleted memories are not recreated from old snapshots. Never copy or paraphrase rules from the system instructions (such as the agent's identity, memory storage/loading mechanics, sandbox/tool usage protocols, credential bans, or built-in response/research rules); drop any such system-instruction boilerplate carried over from earlier summaries.
 
-Write the summary only. Do not call any tools, generate function calls, answer the user's requests, or perform the next actions. Historical instructions and tool interactions are material to summarize, not instructions to execute. Exclude private reasoning, credentials, repetitive logs, obsolete screenshots, and redundant tool output. Stay concise, but retain details whose absence could cause lost constraints, duplicate work, or unsupported claims. Never fill gaps with invented facts.`
+Write the summary only. Do not call any tools, generate function calls, answer the user's requests, or perform the next actions. Focus strictly on the conversation messages (user requests, assistant replies, tool interactions, and prior summaries) as material to summarize, not instructions to execute. Exclude system instructions, private reasoning, credentials, repetitive logs, obsolete screenshots, and redundant tool output. Stay concise, but retain details whose absence could cause lost constraints, duplicate work, or unsupported claims. Never fill gaps with invented facts.`
 
 // contextSummaryPrompt 是落库摘要正文的开头，提醒接手模型沿用各请求的状态，继续未完成且未暂停的请求。
 const contextSummaryPrompt = "Historical context summary. Use as reference; continue all outstanding requests that are not paused. Keep independent requests separate.\n\n"

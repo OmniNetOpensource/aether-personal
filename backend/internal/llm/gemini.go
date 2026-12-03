@@ -249,6 +249,11 @@ func geminiRequestBody(prepared Request) ([]byte, error) {
 		"contents":         contents,
 		"generationConfig": generation,
 	}
+	if prepared.System != "" {
+		body["systemInstruction"] = map[string]any{
+			"parts": []map[string]string{{"text": prepared.System}},
+		}
+	}
 	if len(declarations) > 0 {
 		body["tools"] = []any{map[string]any{"functionDeclarations": declarations}}
 	}

@@ -61,7 +61,8 @@ func (r *Runner) sendRequest(ctx, budget context.Context, stepID uuid.UUID, requ
 
 // sendModelRequest 发送一次已组装好的模型请求并返回结果：先按模型标识解析出供应商配置，再交由协议无关的 llm 包发包和解码。
 func (r *Runner) sendModelRequest(ctx context.Context, prepared modelRequest, purpose string) (response chatResponse, retryable bool, err error) {
-	// 先过滤请求中的文本，再展开图片并转换为对应协议。普通请求与压缩请求共用这条路径。
+	// 先过滤系统提示词与请求消息中的文本，再展开图片并转换为对应协议。普通请求与压缩请求共用这条路径。
+	prepared.System = modelTextReplacer.Replace(prepared.System)
 	filtered, err := filterModelMessages(prepared.Messages)
 	if err != nil {
 		return response, false, err

@@ -32,10 +32,23 @@ func prepareOpenAIRequest(ctx context.Context, config Config, prepared Request) 
 	} else {
 		prepared.Reasoning = nil
 	}
-	// 从原生 Gemini / Claude / OpenAI Responses 切到 OpenAI Chat Completions 时不泄漏原生元数据字段。
-	messages := make([]json.RawMessage, len(prepared.Messages))
-	copy(messages, prepared.Messages)
-	for index, raw := range messages {
+	// 从原生 Gemini / Claude / OpenAI Responses 切到 OpenAI Chat Completions 时不泄漏原生元数据字段；
+	// 固定系统指令作为第一条 system 消息置于历史之前。
+	offset := 0
+	if prepared.System != "" {
+		offset = 1
+	}
+	messages := make([]json.RawMessage, offset+len(prepared.Messages))
+	if prepared.System != "" {
+		systemMessage, err := json.Marshal(map[string]string{"role": "system", "content": prepared.System})
+		if err != nil {
+			return OutgoingRequest{}, err
+		}
+		messages[0] = systemMessage
+	}
+	copy(messages[offset:], prepared.Messages)
+	for index := offset; index < len(messages); index++ {
+		raw := messages[index]
 		if !bytes.Contains(raw, []byte(`"gemini_content"`)) &&
 			!bytes.Contains(raw, []byte(`"claude_content"`)) &&
 			!bytes.Contains(raw, []byte(`"openai_responses_output"`)) {

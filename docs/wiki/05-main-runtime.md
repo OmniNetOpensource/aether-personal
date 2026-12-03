@@ -26,6 +26,8 @@ Main 和 Subagent 可单独调用 `compact(reason, focus)`。到达管理看板�
 
 以下为 2026-11-26 确定的回复后热压缩机制（现为唯一压缩路径）：Main 最终回答成功落库并推送聊天后，若该轮输入 token 已达热压缩触发线（默认 60,000 tokens）且进程未进入停机排空，**不再脱离租约做后台倒计时**，而是直接在请求后阶段（`after_request.go`）继续持有当前 Main 租约立即发起热压缩（迁移 `00070_drop_hot_compact_delay_seconds.sql` 移除等待秒数配置与 `hot_compaction.go`，同步移除仅用于取消等待期热压缩的 `agent:input` 广播）。理由是线上实测 Gemini 4 Neon 隐式缓存在短缓存世代约 75–120 秒即淘汰、75 秒等待叠加生成耗时仍频繁踩空，且无租约后台热压缩在快聊时容易与新 Runner 抢跑导致摘要作废并被 `FailUnfinishedSteps` 误标中断；改为在当前租约内立刻执行后，前缀缓存几乎 100% 命中、新追问在压缩落盘后由同一 Runner 无缝从新摘要接续、零作废。摘要边界固定在刚交付的这条回答，压缩期间到达的新用户消息留在摘要之后；步骤标记为 `hot_compact`，失败只记日志不影响已交付的回复；WebSocket 推送的 `MainThinking` 同步核对 `status.Thinking && HasActiveLease`，确保静默热压缩期间回复一出现思考气泡即熄灭，仅在压缩中途收到新追问时重新亮起。此前 2026-11-19 / 2026-11-25 采用的 159s / 75s 无租约后台倒计时与进行中主动 compact / 容量保护方案就此取代。
 
+2026-12-03 更新：线上实测发现固定指令以第一条 `role = user`（`name = instructions`）发送时，Gemini / Claude / OpenAI Responses 会丢弃 `name`，且 Gemini 会将其与紧随其后的 `context_summary` 合并进同一个 `user` turn，叠加旧压缩提示把 `earlier fixed instructions` 列为待总结素材，导致系统提示词（身份、记忆读写机制、凭据禁令与通用调研规则）反复被压缩进摘要。经用户确认，改为将 `MainInstructions` 与 `SubagentInstructions` 放入 `llm.Request.System`，由四大协议分别映射到各自原生系统槽位（Gemini `systemInstruction`、Claude 顶层 `system`、OpenAI Chat 首条 `role = system`、OpenAI Responses 顶层 `instructions`），中途插入的运行时提醒（`current_time`、`progress_reminder`、`schedule_event`、`collector_digest`、`compaction`）仍保留 `role = user` 以维持时间顺序；`hot_compact` 复用与普通请求完全相同的 `tools` + `system` + 对话 `messages` 前缀，仅在末尾追加压缩指令，从而保住热前缀缓存命中率。同时收紧 `compactInstructions` 与 `compactPrompt`，明确压缩只总结对话消息、禁止复述系统指令并清理旧摘要中残留的系统规则；由于 `/memories/memory.md` 压缩后不自动加载，允许摘要第 5 节「必要背景」继续保留极简版的用户个人沟通/调研铁律，以免新世代首轮未读记忆时失效。
+
 ## Main 的执行能力
 
 Main 直接使用执行工具完成任务，当前包括 `search`、`fetch_url`，使用既定参数、供应商和执行代码。2026-10-23 曾确认 Main 与 Subagent 共用工具、Main 可自行决定直接执行或派发的 B 架构；该架构已于 2026-11-02 随 Subagent 一并删除，见文末「删除 Subagent（2026-11-02）」。
@@ -157,7 +159,7 @@ flowchart TD
 
 Runner 被唤醒后按下面的规则把消息展开成请求；固定指令、时间和提醒在组装时注入，不注入任务状态，不自动加载记忆文件：
 
-1. 第一条是由代码提供的固定指令，以不可见 user 消息（`name = instructions`）注入，不落库。指令说明 `/memories/memory.md` 是核心约定和主题索引，需要时通过 `memory` 先读根、再读相关主题；根正文不拼入固定指令，也不另存自动快照消息。
+1. 固定系统指令由代码提供（`MainInstructions` / `SubagentInstructions`），不落库；2026-12-03 起经 `llm.Request.System` 写入各协议原生系统槽位（Gemini `systemInstruction`、Claude `system`、OpenAI Chat 首条 `role = system`、OpenAI Responses `instructions`），不再作为第一条不可见 `user` 消息注入。指令说明 `/memories/memory.md` 是核心约定和主题索引，需要时通过 `memory` 先读根、再读相关主题；根正文不拼入固定指令，也不另存自动快照消息。
 2. 其后是最新摘要与之后的全部消息，按 `sequence` 排列，逐条只删前端展示字段。工具回执不按入库位置排，而是紧跟它的 assistant 消息、按调用顺序排列（每个调用只写一条回执，2026-11-08 起不再去重）。这样工具执行期间进来的用户消息会排在这批回执之后，供应商要求的「调用之后紧跟回执」不会被打断。根与主题均由工具按需读取；查询排除旧原型 `memory_context` 自动快照，保留主动读取记忆产生的正常工具回执，见 [02](02-data-model.md#主题记忆)。
 3. 每条用户本人发的消息（`sender = user`）后面紧跟一条不可见 user 消息（`name = current_time`），时间取这条消息自己的 `created_at`（UTC）。2026-11-04 起同条标记附上这条消息的固定 ID，方便定位用户原话；文件式 memory 工具不要求模型提交来源 ID。
 4. 进度提醒：从最近一条用户消息起计数，每出现一轮没有可见正文的工具调用就加一，满 4 轮在该轮回执之后插一条不可见 user 消息（`name = progress_reminder`）并重新计数；Main 写出可见正文或用户发来新消息也重新计数；不设次数上限。用户选择的是「写了正文就重新计数」：提醒的目的就是让用户隔一段时间能听到进展，Main 已经开口说明它没有沉默，没必要再催。
@@ -301,6 +303,8 @@ App 通过现有聊天会话访问 `GET /api/model-settings` 和 `PUT /api/model
 3. 给出范围内最正确的结果：在已明确的边界和约束内由模型完成分析、取舍与验证，直接给出当前条件下最准确、最合理的唯一最优解并讲清理由，不罗列模棱两可的备选方案把选择题抛回给用户，也不脱离约束给泛泛而谈的通识回答；同时将 `MainInstructions` 开头“直接回答简单问题”的前提收紧为“上下文与约束均已清楚的自包含问题”，避免模型跳过上下文搜集。
 
 2026-12-01，用户要求将共用表达指令中「默认使用完整句子与成段表述；少使用要点式列表。」改为允许适当使用要点式列表、分段小标题或表格等结构化形式，以增强表达的结构性与可读性（同步作用于 Main 与 Subagent）。
+
+2026-12-03，经用户确认将 `MainInstructions` 与 `SubagentInstructions` 从第一条不可见 `user` 消息迁回各协议原生系统槽位（`llm.Request.System`），同时收紧 `compactInstructions` / `compactPrompt` 仅总结对话消息、排除系统提示词并保留极简版用户个人沟通/调研铁律，详见上文「当前上下文压缩规则」。
 
 ## 模型调用失败
 

@@ -188,15 +188,6 @@ func assembleMessages(rows []database.ListAgentContextRowsRow, includeProgressRe
 	return messages
 }
 
-// buildRequestMessages 按身份注入 MainInstructions 或 SubagentInstructions 后展开数据库中的摘要与历史。
-func (r *Runner) buildRequestMessages(rows []database.ListAgentContextRowsRow) []json.RawMessage {
-	instructions := MainInstructions
-	if r.subagentID != nil {
-		instructions = SubagentInstructions
-	}
-	return append([]json.RawMessage{runtimeMessage(instructionsMessageName, instructions)}, assembleMessages(rows, r.subagentID == nil)...)
-}
-
 // contextGeneration 以最新摘要序号标识世代，首次压缩前使用 0。
 func contextGeneration(rows []database.ListAgentContextRowsRow) int64 {
 	if len(rows) > 0 && rows[0].IsSummary {
@@ -214,18 +205,22 @@ func (r *Runner) requestSessionID(rows []database.ListAgentContextRowsRow) strin
 	return fmt.Sprintf("main:%s:%d", r.userID.String(), generation)
 }
 
-// buildAgentRequest 组装固定指令与历史，并附上当前角色允许的工具定义打包成完整请求。
+// buildAgentRequest 按身份填充系统提示词与对话历史，并附上当前角色允许的工具定义打包成完整请求。
 func (r *Runner) buildAgentRequest(rows []database.ListAgentContextRowsRow, model string) modelRequest {
-	messages := r.buildRequestMessages(rows)
+	system := MainInstructions
+	if r.subagentID != nil {
+		system = SubagentInstructions
+	}
 	var inputSequence int64
 	for _, row := range rows {
 		inputSequence = max(inputSequence, row.Sequence)
 	}
 	return modelRequest{
 		InputSequence: inputSequence,
+		System:        system,
 		SessionID:     r.requestSessionID(rows),
 		Model:         model,
-		Messages:      messages,
+		Messages:      assembleMessages(rows, r.subagentID == nil),
 		Tools:         r.toolDefinitions(),
 	}
 }

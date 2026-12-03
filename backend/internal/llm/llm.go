@@ -40,10 +40,12 @@ type Config struct {
 	EnableReasoning bool
 }
 
-// Request 是上层发给任意模型协议的统一请求：Model 为上游真实模型名，消息与工具保留原始 JSON，由各协议自行转换。
+// Request 是上层发给任意模型协议的统一请求：Model 为上游真实模型名，System 为固定系统指令，消息与工具保留原始 JSON，由各协议自行转换。
 type Request struct {
 	// InputSequence 是本次上下文快照的最大序号，运行时用它识别更新的输入。
 	InputSequence int64 `json:"-"`
+	// System 是每次请求注入的固定系统指令，不落库；各协议在序列化时放入对应的原生系统槽位。
+	System string `json:"-"`
 	// SessionID 标识当前 Agent 身份与上下文世代，仅在支持粘性路由的 OpenAI 兼容配置上序列化。
 	SessionID     string            `json:"session_id,omitempty"`
 	Reasoning     map[string]any    `json:"reasoning,omitempty"`

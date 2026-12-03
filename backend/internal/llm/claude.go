@@ -129,6 +129,9 @@ func prepareClaudeRequest(ctx context.Context, config Config, prepared Request) 
 		"messages": messages,
 		"stream":   true,
 	}
+	if prepared.System != "" {
+		bodyFields["system"] = prepared.System
+	}
 	if len(tools) > 0 {
 		choice := "auto"
 		if string(prepared.ToolChoice) == `"none"` {

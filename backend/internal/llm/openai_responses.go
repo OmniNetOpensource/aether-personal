@@ -119,6 +119,9 @@ func prepareOpenAIResponsesRequest(ctx context.Context, config Config, prepared 
 		"store":   false,
 		"include": []string{"reasoning.encrypted_content"},
 	}
+	if prepared.System != "" {
+		bodyFields["instructions"] = prepared.System
+	}
 	if config.SendSessionID && prepared.SessionID != "" {
 		bodyFields["prompt_cache_key"] = prepared.SessionID
 	}
