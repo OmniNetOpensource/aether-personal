@@ -11,19 +11,6 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-type AdminLoginAttempt struct {
-	Singleton       bool
-	Attempts        int32
-	WindowStartedAt time.Time
-}
-
-type AdminSession struct {
-	ID             uuid.UUID
-	TokenHash      []byte
-	CredentialHash []byte
-	ExpiresAt      time.Time
-}
-
 type ChatgptOauth struct {
 	ID                     int32
 	HostID                 string

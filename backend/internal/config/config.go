@@ -24,8 +24,8 @@ type Config struct {
 	Sandbox              sandbox.Config
 	R2                   images.R2Config
 	Services             services.StaticConfig
-	AdminPasswordSalt    []byte
-	AdminPasswordKey     []byte
+	CFAccessTeamDomain   string
+	CFAccessAUD          string
 	ServiceEncryptionKey []byte
 	TurnstileSiteKey     string
 	TurnstileSecretKey   string
@@ -158,21 +158,22 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("SERVICE_ENCRYPTION_KEY must be a base64-encoded 32-byte key")
 	}
 
-	var adminPasswordSalt, adminPasswordKey []byte
-	if value := os.Getenv("ADMIN_PASSWORD_HASH"); value != "" {
-		parts := strings.Split(value, "$")
-		if len(parts) != 4 || parts[0] != "pbkdf2-sha256" || parts[1] != "600000" {
-			return Config{}, fmt.Errorf("invalid ADMIN_PASSWORD_HASH; use scripts/set-admin-password.py")
+	// 管理接口统一通过 Cloudflare Access JWT 鉴权；prod 留空则关闭管理入口，dev 留空则允许本机直连。
+	cfAccessTeamDomain := strings.TrimSpace(os.Getenv("CF_ACCESS_TEAM_DOMAIN"))
+	cfAccessAUD := strings.TrimSpace(os.Getenv("CF_ACCESS_AUD"))
+	if cfAccessTeamDomain != "" {
+		normalized := cfAccessTeamDomain
+		if !strings.Contains(normalized, "://") {
+			normalized = "https://" + normalized
 		}
-		var err error
-		adminPasswordSalt, err = base64.RawURLEncoding.DecodeString(parts[2])
-		if err != nil || len(adminPasswordSalt) != 16 {
-			return Config{}, fmt.Errorf("invalid ADMIN_PASSWORD_HASH salt")
+		parsed, err := url.Parse(normalized)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
+			return Config{}, fmt.Errorf("invalid CF_ACCESS_TEAM_DOMAIN %q", cfAccessTeamDomain)
 		}
-		adminPasswordKey, err = base64.RawURLEncoding.DecodeString(parts[3])
-		if err != nil || len(adminPasswordKey) != 32 {
-			return Config{}, fmt.Errorf("invalid ADMIN_PASSWORD_HASH key")
-		}
+		cfAccessTeamDomain = strings.ToLower(parsed.Host)
+	}
+	if (cfAccessTeamDomain == "") != (cfAccessAUD == "") {
+		return Config{}, fmt.Errorf("CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD must both be set or both be empty")
 	}
 
 	return Config{
@@ -180,8 +181,8 @@ func Load() (Config, error) {
 		R2:                   r2Config,
 		Services:             serviceConfig,
 		AppEnv:               appEnv,
-		AdminPasswordSalt:    adminPasswordSalt,
-		AdminPasswordKey:     adminPasswordKey,
+		CFAccessTeamDomain:   cfAccessTeamDomain,
+		CFAccessAUD:          cfAccessAUD,
 		ServiceEncryptionKey: serviceEncryptionKey,
 		TurnstileSiteKey:     strings.TrimSpace(os.Getenv("TURNSTILE_SITE_KEY")),
 		TurnstileSecretKey:   strings.TrimSpace(os.Getenv("TURNSTILE_SECRET_KEY")),

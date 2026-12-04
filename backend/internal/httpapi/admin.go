@@ -66,11 +66,6 @@ type adminStepUsage struct {
 	CostSteps                 int64            `json:"cost_steps"`
 }
 
-// adminMe 返回当前共享管理员会话的显示名称。
-func (s *server) adminMe(w http.ResponseWriter, r *http.Request) {
-	writeAdminJSON(w, map[string]string{"name": "管理员"})
-}
-
 // parseAdminFilters 校验看板提交的时间窗口、用户与 Subagent 筛选参数。
 func parseAdminFilters(r *http.Request) (adminFilters, error) {
 	values := r.URL.Query()

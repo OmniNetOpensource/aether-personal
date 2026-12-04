@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-# 本文件是维护者本机使用的 ChatGPT 订阅授权脚本：通过管理员登录接口查询状态、自动监听回环回调完成 OAuth 换票，或断开部署级连接。
+# 本文件是维护者本机使用的 ChatGPT 订阅授权脚本：经 Cloudflare Access Service Token（或本机 dev 直连）访问管理接口，完成状态查询、回环回调换票或断开连接。
 """管理部署级 Sign in with ChatGPT 订阅连接（status / connect / disconnect）。"""
 
 import argparse
-import getpass
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
 import sys
 import threading
 import time
@@ -16,7 +16,7 @@ import webbrowser
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
-    """禁止自动跟随重定向，避免管理 Bearer 令牌转发给其他主机。"""
+    """禁止自动跟随重定向，避免 Cloudflare Service Token 请求头转发给其他主机。"""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -32,19 +32,21 @@ class AdminAPIError(Exception):
 
 
 class AdminClient:
-    """封装与后端或管理看板代理的最小 HTTP JSON 通信。"""
+    """封装与后端或管理看板代理的最小 HTTP JSON 通信，支持 Cloudflare Access Service Token。"""
 
-    def __init__(self, base_url, api_prefix):
+    def __init__(self, base_url, api_prefix, cf_client_id="", cf_client_secret=""):
         self.base_url = base_url.rstrip("/")
         self.api_prefix = api_prefix.rstrip("/")
         self.opener = urllib.request.build_opener(NoRedirect())
-        self.token = None
+        self.cf_client_id = cf_client_id
+        self.cf_client_secret = cf_client_secret
 
     def request(self, method, path, payload=None, timeout=20):
         url = f"{self.base_url}{self.api_prefix}{path}"
         headers = {"Accept": "application/json", "User-Agent": "aether-chatgpt-auth"}
-        if self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
+        if self.cf_client_id and self.cf_client_secret:
+            headers["CF-Access-Client-Id"] = self.cf_client_id
+            headers["CF-Access-Client-Secret"] = self.cf_client_secret
         data = None
         if payload is not None:
             data = json.dumps(payload).encode("utf-8")
@@ -61,23 +63,6 @@ class AdminClient:
             raise AdminAPIError(err.code, body or f"HTTP {err.code}") from None
         except urllib.error.URLError as err:
             raise AdminAPIError(0, f"无法连接 {self.base_url}：{err.reason}") from None
-
-    def login(self, password):
-        result = self.request("POST", "/admin/login", {"password": password})
-        token = (result or {}).get("token")
-        if not token:
-            raise AdminAPIError(502, "登录响应缺少管理令牌")
-        self.token = token
-
-    def logout(self):
-        if not self.token:
-            return
-        try:
-            self.request("POST", "/admin/logout", timeout=10)
-        except AdminAPIError:
-            pass
-        finally:
-            self.token = None
 
 
 def infer_api_prefix(base_url):
@@ -215,6 +200,16 @@ def main():
         default=None,
         help="覆盖接口前缀（直连后端为 ''，经看板代理为 '/api'；默认按 --url 自动判断）",
     )
+    parser.add_argument(
+        "--cf-client-id",
+        default=os.environ.get("CF_ACCESS_CLIENT_ID", ""),
+        help="Cloudflare Access Service Token Client ID（默认读取 CF_ACCESS_CLIENT_ID）",
+    )
+    parser.add_argument(
+        "--cf-client-secret",
+        default=os.environ.get("CF_ACCESS_CLIENT_SECRET", ""),
+        help="Cloudflare Access Service Token Client Secret（默认读取 CF_ACCESS_CLIENT_SECRET）",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="查看当前 ChatGPT 订阅连接状态")
     connect_cmd = commands.add_parser("connect", help="通过浏览器完成 Sign in with ChatGPT 授权并连接")
@@ -225,22 +220,17 @@ def main():
 
     args = parser.parse_args()
     api_prefix = infer_api_prefix(args.url) if args.api_prefix is None else args.api_prefix
-    password = getpass.getpass("管理员密码：")
-    if not password:
-        sys.exit("管理员密码不能为空。")
+    if bool(args.cf_client_id) != bool(args.cf_client_secret):
+        sys.exit("CF_ACCESS_CLIENT_ID 与 CF_ACCESS_CLIENT_SECRET 必须同时提供。")
 
-    client = AdminClient(args.url, api_prefix)
-    try:
-        client.login(password)
-        if args.command == "status":
-            print_status(client.request("GET", "/admin/chatgpt"))
-        elif args.command == "connect":
-            run_connect(client, args)
-        elif args.command == "disconnect":
-            client.request("DELETE", "/admin/chatgpt")
-            print("已断开 ChatGPT 订阅连接。")
-    finally:
-        client.logout()
+    client = AdminClient(args.url, api_prefix, args.cf_client_id, args.cf_client_secret)
+    if args.command == "status":
+        print_status(client.request("GET", "/admin/chatgpt"))
+    elif args.command == "connect":
+        run_connect(client, args)
+    elif args.command == "disconnect":
+        client.request("DELETE", "/admin/chatgpt")
+        print("已断开 ChatGPT 订阅连接。")
 
 
 if __name__ == "__main__":
@@ -249,10 +239,8 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         sys.exit("\n已取消。")
     except AdminAPIError as err:
-        if err.status == 401:
-            sys.exit("管理员密码错误或会话已失效。")
-        if err.status == 429:
-            sys.exit("登录尝试过于频繁，请稍后重试。")
+        if err.status in (302, 401, 403):
+            sys.exit("Cloudflare Access 鉴权未通过；请检查 CF_ACCESS_CLIENT_ID 与 CF_ACCESS_CLIENT_SECRET。")
         if err.status == 400:
             sys.exit(f"请求无效：{err.message}")
         if err.status == 502:

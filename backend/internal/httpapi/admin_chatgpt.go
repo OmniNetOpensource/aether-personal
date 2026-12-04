@@ -35,7 +35,7 @@ func (s *server) startAdminChatGPT(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "start chatgpt auth failed", err)
 		return
 	}
-	slog.Info("admin started chatgpt oauth flow", "admin_session_id", r.Context().Value(adminSessionContextKey{}))
+	slog.Info("admin started chatgpt oauth flow", "admin_actor", adminActor(r.Context()))
 	writeAdminJSON(w, started)
 }
 
@@ -65,7 +65,7 @@ func (s *server) completeAdminChatGPT(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	slog.Info("admin connected chatgpt subscription", "admin_session_id", r.Context().Value(adminSessionContextKey{}), "account_sub", info.AccountSub)
+	slog.Info("admin connected chatgpt subscription", "admin_actor", adminActor(r.Context()), "account_sub", info.AccountSub)
 	writeAdminJSON(w, info)
 }
 
@@ -77,6 +77,6 @@ func (s *server) deleteAdminChatGPT(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "disconnect chatgpt failed", err)
 		return
 	}
-	slog.Info("admin disconnected chatgpt subscription", "admin_session_id", r.Context().Value(adminSessionContextKey{}))
+	slog.Info("admin disconnected chatgpt subscription", "admin_actor", adminActor(r.Context()))
 	w.WriteHeader(http.StatusNoContent)
 }
