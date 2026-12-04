@@ -180,6 +180,7 @@ jobs:
           from pathlib import Path
           import re
           import subprocess
+          import time
 
           edge = Path("infra/cloudflare")
           public_url = os.environ["PUBLIC_URL"].rstrip("/")
@@ -205,24 +206,35 @@ jobs:
           if latest["versions"] != [{"version_id": version_id, "percentage": 100}]:
               raise SystemExit(f"Cloudflare 当前流量未全部指向本次版本：{latest['versions']}")
 
-          # 公网文件逐字节核对，同时确认数据库健康与管理路径隔离。
+          # 公网文件逐字节核对，同时确认数据库健康与管理路径隔离；Cloudflare 边缘节点同步新版本需要数秒，在 30 秒内轮询重试。
           checks = (("/", 200), ("/manifest.webmanifest", 200), ("/sw.js", 404), ("/healthz", 200), ("/admin", 404))
           verify_dir = Path(os.environ["RUNNER_TEMP"]) / "aether-verify"
           verify_dir.mkdir(parents=True, exist_ok=True)
           for path, expected in checks:
               name = path.strip("/").replace("/", "_") or "index.html"
               out = verify_dir / name
-              status = subprocess.check_output(
-                  ["curl", "--silent", "--show-error", "--retry", "3", "--max-time", "30",
-                   "-o", str(out), "-w", "%{http_code}", public_url + path],
-                  text=True,
-              ).strip()
-              if status != str(expected):
-                  raise SystemExit(f"公网校验失败：{path} 返回 {status}，预期 {expected}")
-              if path in ("/", "/manifest.webmanifest"):
-                  local = Path("frontend/build/web") / name
-                  if hashlib.sha256(out.read_bytes()).hexdigest() != hashlib.sha256(local.read_bytes()).hexdigest():
-                      raise SystemExit(f"公网文件与本次构建不一致：{path}")
+              expected_sha = (
+                  hashlib.sha256((Path("frontend/build/web") / name).read_bytes()).hexdigest()
+                  if path in ("/", "/manifest.webmanifest")
+                  else None
+              )
+              deadline = time.monotonic() + 30.0
+              last_error = ""
+              while True:
+                  status = subprocess.check_output(
+                      ["curl", "--silent", "--show-error", "--retry", "3", "--max-time", "30",
+                       "-o", str(out), "-w", "%{http_code}", public_url + path],
+                      text=True,
+                  ).strip()
+                  if status != str(expected):
+                      last_error = f"公网校验失败：{path} 返回 {status}，预期 {expected}"
+                  elif expected_sha is not None and hashlib.sha256(out.read_bytes()).hexdigest() != expected_sha:
+                      last_error = f"公网文件与本次构建不一致：{path}"
+                  else:
+                      break
+                  if time.monotonic() >= deadline:
+                      raise SystemExit(last_error)
+                  time.sleep(3)
           print(f"发布完成：{public_url}（提交 {revision}，Worker 版本 {version_id}）")
           PY
 
