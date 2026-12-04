@@ -265,7 +265,9 @@ function InputNode({ item, ...props }: { item: TimelineItem } & TimelineViewProp
       title={title}
       at={item.at}
       extras={
-        summaryUsage ? <span className="timeline-meta">{stepUsageMeta(summaryUsage)}</span> : undefined
+        summaryUsage ? (
+          <span className="timeline-meta">{stepUsageMeta(summaryUsage)}</span>
+        ) : undefined
       }
     >
       {item.is_summary || item.name === 'subagent_event' ? (
@@ -436,11 +438,7 @@ function DelegateResearchProcess({
     effectiveSubagent.status === 'running' && processItems.length > 0 && !hasPendingToolCall;
 
   return (
-    <details
-      className="timeline-fold research-process"
-      open={isOpen}
-      onToggle={handleToggle}
-    >
+    <details className="timeline-fold research-process" open={isOpen} onToggle={handleToggle}>
       <summary>
         <span className="fold-label">调研过程</span>
         <span className="research-summary-meta">{subagentSummaryMeta(effectiveSubagent)}</span>

@@ -1,4 +1,4 @@
-// 本文件是管理看板的纯 Effect 数据层：用 Schema 定义后端管理接口结构、用 TaggedError 分流权限与请求错误，并提供共用格式化工具。
+// 本文件是管理看板的纯 Effect 数据层：用 Schema 定义后端观测与认证接口结构、用 TaggedError 分流权限与请求错误，并提供共用格式化工具。
 
 import { Cause, Context, Data, Effect, Layer, Option, Schema } from 'effect';
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest } from 'effect/http';
@@ -34,27 +34,6 @@ export type AdminError =
   | AdminHttpError
   | AdminNetworkError
   | AdminDecodeError;
-
-// extractAccessLost 从 Effect Cause 中识别 401/403 权限失效错误。
-export function extractAccessLost(
-  cause: Cause.Cause<unknown>,
-): AdminAuthError | AdminForbiddenError | null {
-  const failure = Cause.findErrorOption(cause);
-  if (Option.isNone(failure)) return null;
-  if (failure.value instanceof AdminAuthError || failure.value instanceof AdminForbiddenError) {
-    return failure.value;
-  }
-  return null;
-}
-
-// extractAdminHttpError 从 Effect Cause 中提取带 HTTP 状态码的普通请求错误。
-export function extractAdminHttpError(cause: Cause.Cause<unknown>): AdminHttpError | null {
-  const failure = Cause.findErrorOption(cause);
-  if (Option.isSome(failure) && failure.value instanceof AdminHttpError) {
-    return failure.value;
-  }
-  return null;
-}
 
 // formatAdminCause 将 Effect Cause 转换为适合管理看板直接展示的中文提示。
 export function formatAdminCause(
@@ -187,82 +166,6 @@ export const TimelineSchema = Schema.Struct({
 });
 export type Timeline = typeof TimelineSchema.Type;
 
-export const QuotaItemSchema = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  status: Schema.String,
-  remaining: Schema.NullOr(Schema.Number),
-  used: Schema.NullOr(Schema.Number),
-  limit: Schema.NullOr(Schema.Number),
-  unit: Schema.String,
-  detail: Schema.String,
-});
-export type QuotaItem = typeof QuotaItemSchema.Type;
-
-export const QuotasPayloadSchema = Schema.Struct({
-  items: Schema.Array(QuotaItemSchema),
-});
-
-// RuntimeSettingsSchema 是管理看板编辑的全局热压缩阈值；版本用于发现其他页面的保存。
-export const RuntimeSettingsSchema = Schema.Struct({
-  hot_compact_at_tokens: Schema.Number,
-  version: Schema.Number,
-});
-export type RuntimeSettings = typeof RuntimeSettingsSchema.Type;
-
-export const ModelProviderProtocolSchema = Schema.Literals([
-  'openai',
-  'openai_responses',
-  'gemini',
-  'claude',
-]);
-export type ModelProviderProtocol = typeof ModelProviderProtocolSchema.Type;
-
-export const ChatGPTStatusSchema = Schema.Struct({
-  status: Schema.Literals(['not_configured', 'connected', 'unreadable']),
-  account_email: Schema.String,
-  account_sub: Schema.String,
-  access_expires_at: Schema.NullOr(Schema.String),
-  updated_at: Schema.NullOr(Schema.String),
-});
-export type ChatGPTStatus = typeof ChatGPTStatusSchema.Type;
-
-export const ChatGPTAuthStartSchema = Schema.Struct({
-  authorize_url: Schema.String,
-  redirect_uri: Schema.String,
-});
-export type ChatGPTAuthStart = typeof ChatGPTAuthStartSchema.Type;
-
-export const ModelProviderSchema = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  protocol: ModelProviderProtocolSchema,
-  base_url: Schema.String,
-  status: Schema.String,
-  key_suffix: Schema.String,
-  created_at: Schema.String,
-  updated_at: Schema.String,
-});
-export type ModelProvider = typeof ModelProviderSchema.Type;
-
-export const ModelProvidersPayloadSchema = Schema.Struct({
-  items: Schema.Array(ModelProviderSchema),
-});
-
-export const ServiceItemSchema = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  status: Schema.String,
-  key_suffix: Schema.String,
-  email_from: Schema.String,
-  updated_at: Schema.NullOr(Schema.String),
-});
-export type ServiceItem = typeof ServiceItemSchema.Type;
-
-export const ServicesPayloadSchema = Schema.Struct({
-  items: Schema.Array(ServiceItemSchema),
-});
-
 // ---- 令牌存储与同源 /api 请求服务 ----
 
 const adminTokenStorageKey = 'aether_admin_token';
@@ -316,14 +219,7 @@ export class AdminApi extends Context.Service<
       body: unknown,
       schema: S,
     ) => Effect.Effect<S['Type'], AdminError>;
-    readonly putJson: <S extends AdminJsonDecoder>(
-      path: string,
-      body: unknown,
-      schema: S,
-    ) => Effect.Effect<S['Type'], AdminError>;
     readonly postVoid: (path: string) => Effect.Effect<void, AdminError>;
-    readonly putVoid: (path: string, body: unknown) => Effect.Effect<void, AdminError>;
-    readonly deleteVoid: (path: string) => Effect.Effect<void, AdminError>;
   }
 >()('@aether-admin/AdminApi') {}
 
@@ -362,7 +258,7 @@ export const AdminApiLive = Layer.effect(
     const httpClient = yield* HttpClient.HttpClient;
     const tokenStorage = yield* AdminTokenStorage;
 
-    const execute = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) =>
+    const execute = (method: 'GET' | 'POST', path: string, body?: unknown) =>
       Effect.gen(function* () {
         const token = yield* tokenStorage.getToken;
         let request = HttpClientRequest.make(method)(`/api${path}`);
@@ -393,7 +289,7 @@ export const AdminApiLive = Layer.effect(
       });
 
     const decodeJson = <S extends AdminJsonDecoder>(
-      method: 'GET' | 'POST' | 'PUT',
+      method: 'GET' | 'POST',
       path: string,
       schema: S,
       body?: unknown,
@@ -415,10 +311,7 @@ export const AdminApiLive = Layer.effect(
     return AdminApi.of({
       getJson: (path, schema) => decodeJson('GET', path, schema),
       postJson: (path, body, schema) => decodeJson('POST', path, schema, body),
-      putJson: (path, body, schema) => decodeJson('PUT', path, schema, body),
       postVoid: (path) => execute('POST', path).pipe(Effect.asVoid),
-      putVoid: (path, body) => execute('PUT', path, body).pipe(Effect.asVoid),
-      deleteVoid: (path) => execute('DELETE', path).pipe(Effect.asVoid),
     });
   }),
 ).pipe(Layer.provide(BrowserHttpClientLive));
@@ -493,42 +386,4 @@ export function subagentSummaryMeta(subagent: TimelineSubagent): string {
     parts.push(formatMoney(subagent.cost));
   }
   return parts.join(' · ');
-}
-
-// quotaAmount 按供应商的计价单位格式化一个额度数字，未知时不显示成 0。
-export function quotaAmount(value: number | null, unit: string): string {
-  if (value == null) return '未知';
-  if (unit === 'USD')
-    return `$${Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  if (unit === 'CNY')
-    return `¥${Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  if (unit === 'credits') return `${formatNumber(value)} 次`;
-  if (unit === '封/月') return `${formatNumber(value)} 封`;
-  if (unit === 'Token') return formatCompact(value);
-  return String(value);
-}
-
-// quotaHeadline 是额度卡片的大数字：查得到显示剩余，查不到显示原因类别，不伪造数字。
-export function quotaHeadline(item: QuotaItem): string {
-  if (item.status === 'ok') return quotaAmount(item.remaining, item.unit);
-  return (
-    {
-      unlimited: '不限额',
-      not_configured: '未配置',
-      unreadable: '无法解密',
-      unsupported: '无法查询',
-      error: '查询失败',
-    }[item.status] || '查询失败'
-  );
-}
-
-// quotaNote 组合供应商说明与已用／上限，让管理员一眼看出还剩多少、总共多少。
-export function quotaNote(item: QuotaItem): string {
-  const parts: string[] = [];
-  if (item.detail) parts.push(item.detail);
-  if (item.status === 'ok' && item.limit != null)
-    parts.push(
-      `已用 ${quotaAmount(item.used, item.unit)} / 上限 ${quotaAmount(item.limit, item.unit)}`,
-    );
-  return parts.join(' · ') || '暂无说明';
 }

@@ -1,26 +1,14 @@
-// 本文件是管理看板应用组件：消费 Effect Atom 维护的鉴权、筛选、自动刷新与各页数据，并切换运行过程与配置页面。
+// 本文件是管理看板应用组件：消费 Effect Atom 维护的鉴权、筛选、自动刷新与运行过程数据，提供纯观测控制台。
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  useAtom,
-  useAtomMount,
-  useAtomRefresh,
-  useAtomSet,
-  useAtomValue,
-} from '@effect/atom-react';
+import { useAtom, useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react';
 import { Cause, Exit } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { formatAdminCause } from './api.js';
-import { ChatGPTSubscriptionPage } from './ChatGPTSubscription.js';
-import { ModelProvidersPage } from './ModelProviders.js';
-import { RuntimeSettingsPage } from './RuntimeSettings.js';
-import { ServiceSettingsPage } from './ServiceSettings.js';
 import {
   accessStateAtom,
-  activeTabAtom,
   bootstrapSessionAtom,
   browsingPagesAtom,
-  chatGPTStatusAtom,
   defaultFilters,
   draftFiltersAtom,
   knownUsersAtom,
@@ -29,12 +17,8 @@ import {
   loadTimelineMessageAtom,
   loginAdminAtom,
   logoutAdminAtom,
-  modelProvidersAtom,
   notifyToastAtom,
   refreshTimelineAtom,
-  runtimeSettingsAtom,
-  serviceSettingsAtom,
-  settingsBusyAtom,
   snapshotDataAtom,
   subagentTracesAtom,
   submittedFiltersAtom,
@@ -45,15 +29,8 @@ import {
   toastMessageAtom,
   updatedTextAtom,
 } from './state.js';
-import type { AdminTab } from './state.js';
 import { TimelinePage } from './Timeline.js';
 import { Empty } from './ui.js';
-
-const tabs: Record<AdminTab, [string, string]> = {
-  timeline: ['运行过程', '按时间查看 Main 的输入、推理、工具调用，以及 delegate_research 的内嵌调研过程。'],
-  settings: ['配置', '管理热压缩触发线、模型供应商和服务凭证。'],
-};
-const tabGlyphs: Record<AdminTab, string> = { timeline: '⋮', settings: '⚙' };
 
 // AdminApp 是看板根组件：启动时通过 Atom 校验管理员身份，按登录态切换登录页、无权页或工作空间。
 export function AdminApp() {
@@ -89,7 +66,7 @@ export function AdminApp() {
   return <AuthenticatedConsole adminName={access.name} onLogout={handleLogout} />;
 }
 
-// AuthenticatedConsole 承载已登录管理员的侧边栏外壳、15 秒自动刷新与运行过程/配置页切换。
+// AuthenticatedConsole 承载已登录管理员的侧边栏外壳、15 秒自动刷新与运行过程观测页。
 function AuthenticatedConsole({
   adminName,
   onLogout,
@@ -99,7 +76,6 @@ function AuthenticatedConsole({
 }) {
   useAtomMount(timelineAutoRefreshAtom);
 
-  const [tab, setTab] = useAtom(activeTabAtom);
   const [filters, setFilters] = useAtom(draftFiltersAtom);
   const [query, setQuery] = useAtom(submittedFiltersAtom);
   const knownUsers = useAtomValue(knownUsersAtom);
@@ -122,11 +98,10 @@ function AuthenticatedConsole({
   // 时间线折叠展开状态属于纯界面记忆，跨自动刷新保留。
   const timelineOpen = useRef(new Map<string, boolean>());
 
-  // 切回运行过程页或提交新筛选条件时自动拉取最新数据。
+  // 提交新筛选条件或首次进入时自动拉取最新运行数据。
   useEffect(() => {
-    if (tab !== 'timeline') return;
     triggerRefreshTimeline(undefined);
-  }, [tab, query, triggerRefreshTimeline]);
+  }, [query, triggerRefreshTimeline]);
 
   // handleLoadSubagentTrace 按当前选中用户拉取单个 delegate_research 子助手的内部调研过程。
   const handleLoadSubagentTrace = useCallback(
@@ -163,7 +138,6 @@ function AuthenticatedConsole({
     [loadEarlier, notify],
   );
 
-  const settingsPage = tab === 'settings';
   const timelineBusy = AsyncResult.isWaiting(refreshTimelineResult);
 
   return (
@@ -177,20 +151,13 @@ function AuthenticatedConsole({
         </a>
         <div className="nav-label">工作空间</div>
         <nav aria-label="管理导航">
-          {(Object.keys(tabs) as AdminTab[]).map((key) => (
-            <button
-              key={key}
-              type="button"
-              className={`nav-item${tab === key ? ' selected' : ''}`}
-              onClick={() => setTab(key)}
-            >
-              <span className="nav-icon">{tabGlyphs[key]}</span>
-              <span>{tabs[key][0]}</span>
-            </button>
-          ))}
+          <button type="button" className="nav-item selected" aria-current="page">
+            <span className="nav-icon">⋮</span>
+            <span>运行过程</span>
+          </button>
         </nav>
         <div className="sidebar-note">
-          <span className="live-dot" /> 管理员工作空间<p>运行过程与配置</p>
+          <span className="live-dot" /> 管理员工作空间<p>运行过程观测</p>
         </div>
         <div className="account">
           <div className="avatar">{adminName.charAt(0).toUpperCase()}</div>
@@ -211,7 +178,7 @@ function AuthenticatedConsole({
       <main className="main">
         <header className="topbar">
           <div className="breadcrumb">
-            工作空间 <span>/</span> <strong>{tabs[tab][0]}</strong>
+            工作空间 <span>/</span> <strong>运行过程</strong>
           </div>
           <div className="topbar-right">
             <span className="readonly">◉ 管理员</span>
@@ -222,89 +189,82 @@ function AuthenticatedConsole({
           <div className="page-heading">
             <div>
               <div className="eyebrow">OBSERVABILITY</div>
-              <h1>{tabs[tab][0]}</h1>
-              <p>{tabs[tab][1]}</p>
+              <h1>运行过程</h1>
+              <p>按时间查看 Main 的输入、推理、工具调用，以及 delegate_research 的内嵌调研过程。</p>
             </div>
-            <RefreshControls
-              settingsPage={settingsPage}
-              browsingPages={browsingPages}
-              updatedText={updatedText}
-              timelineBusy={timelineBusy}
-              onRefreshTimeline={() => triggerRefreshTimeline(undefined)}
-            />
-          </div>
-          {!settingsPage ? (
-            <form
-              className="filters"
-              aria-label="运行过程查询"
-              onSubmit={(event) => {
-                event.preventDefault();
-                setQuery({ ...filters });
-              }}
-            >
-              <label>
-                用户
-                <select
-                  id="user-filter"
-                  value={filters.user}
-                  onChange={(event) => setFilters({ ...filters, user: event.target.value })}
-                >
-                  <option value="">请选择用户</option>
-                  {[...knownUsers].map(([id, email]) => (
-                    <option key={id} value={id}>
-                      {email}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                时间范围
-                <select
-                  value={filters.hours}
-                  onChange={(event) =>
-                    setFilters({ ...filters, hours: Number(event.target.value) })
-                  }
-                >
-                  <option value={24}>最近 24 小时</option>
-                  <option value={168}>最近 7 天</option>
-                  <option value={720}>最近 30 天</option>
-                </select>
-              </label>
-              <button className="button primary" type="submit" disabled={timelineBusy}>
-                查询
-              </button>
+            <div className="refresh-group">
+              <span id="updated">{browsingPages ? '分页浏览中 / 手动刷新' : updatedText}</span>
               <button
                 type="button"
-                className="text-button"
-                onClick={() => {
-                  setFilters(defaultFilters);
-                  setQuery({ ...defaultFilters });
-                }}
+                className="button"
+                disabled={timelineBusy}
+                onClick={() => triggerRefreshTimeline(undefined)}
               >
-                重置
+                <span
+                  className={timelineBusy ? 'refresh-icon is-spinning' : 'refresh-icon'}
+                  aria-hidden="true"
+                >
+                  ↻
+                </span>
+                {timelineBusy ? '更新中' : '刷新'}
               </button>
-            </form>
-          ) : null}
-          {loadError && !settingsPage ? (
+            </div>
+          </div>
+          <form
+            className="filters"
+            aria-label="运行过程查询"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setQuery({ ...filters });
+            }}
+          >
+            <label>
+              用户
+              <select
+                id="user-filter"
+                value={filters.user}
+                onChange={(event) => setFilters({ ...filters, user: event.target.value })}
+              >
+                <option value="">请选择用户</option>
+                {[...knownUsers].map(([id, email]) => (
+                  <option key={id} value={id}>
+                    {email}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              时间范围
+              <select
+                value={filters.hours}
+                onChange={(event) => setFilters({ ...filters, hours: Number(event.target.value) })}
+              >
+                <option value={24}>最近 24 小时</option>
+                <option value={168}>最近 7 天</option>
+                <option value={720}>最近 30 天</option>
+              </select>
+            </label>
+            <button className="button primary" type="submit" disabled={timelineBusy}>
+              查询
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                setFilters(defaultFilters);
+                setQuery({ ...defaultFilters });
+              }}
+            >
+              重置
+            </button>
+          </form>
+          {loadError ? (
             <div className="load-error" role="alert">
               {`${loadError}${snapshot ? ' 当前保留上次成功的数据。' : ''}`}
             </div>
           ) : null}
           <div aria-live="polite">
-            {tab === 'settings' ? (
-              <>
-                <RuntimeSettingsPage />
-                <div className="settings-services">
-                  <ChatGPTSubscriptionPage />
-                </div>
-                <div className="settings-services">
-                  <ModelProvidersPage />
-                </div>
-                <div className="settings-services">
-                  <ServiceSettingsPage />
-                </div>
-              </>
-            ) : !snapshot ? (
+            {!snapshot ? (
               loadError ? (
                 <Empty title="暂时没有读取到数据" description="恢复连接后点击右上角刷新。" />
               ) : (
@@ -326,91 +286,14 @@ function AuthenticatedConsole({
             )}
           </div>
           <footer className="footer">
-            <span>
-              {settingsPage
-                ? '配置应用于所有用户 · 已发出的请求继续完成'
-                : '最新在上 · 按查询条件显示输入、模型回复与工具调用'}
-            </span>
-            <span>
-              {settingsPage
-                ? '配置页面 / 手动刷新'
-                : browsingPages
-                  ? '分页浏览中 / 手动刷新'
-                  : '自动刷新 / 15 秒'}
-            </span>
+            <span>最新在上 · 按查询条件显示输入、模型回复与工具调用</span>
+            <span>{browsingPages ? '分页浏览中 / 手动刷新' : '自动刷新 / 15 秒'}</span>
           </footer>
         </section>
       </main>
       <div id="toast" role="status" aria-live="polite" className={toast ? 'show' : ''}>
         {toast}
       </div>
-    </div>
-  );
-}
-
-// RefreshControls 按当前页签触发运行过程或配置页三组 Atom 的刷新，避免在运行过程页提前挂载配置 Atom。
-function RefreshControls({
-  settingsPage,
-  browsingPages,
-  updatedText,
-  timelineBusy,
-  onRefreshTimeline,
-}: {
-  settingsPage: boolean;
-  browsingPages: boolean;
-  updatedText: string;
-  timelineBusy: boolean;
-  onRefreshTimeline: () => void;
-}) {
-  if (settingsPage) {
-    return <SettingsRefreshControls updatedText={updatedText} />;
-  }
-  return (
-    <div className="refresh-group">
-      <span id="updated">{browsingPages ? '分页浏览中 / 手动刷新' : updatedText}</span>
-      <button type="button" className="button" disabled={timelineBusy} onClick={onRefreshTimeline}>
-        <span
-          className={timelineBusy ? 'refresh-icon is-spinning' : 'refresh-icon'}
-          aria-hidden="true"
-        >
-          ↻
-        </span>
-        {timelineBusy ? '更新中' : '刷新'}
-      </button>
-    </div>
-  );
-}
-
-// SettingsRefreshControls 只在配置页挂载时订阅各组配置 Atom 的加载状态与刷新句柄。
-function SettingsRefreshControls({ updatedText }: { updatedText: string }) {
-  const settingsBusy = useAtomValue(settingsBusyAtom);
-  const refreshRuntime = useAtomRefresh(runtimeSettingsAtom);
-  const refreshChatGPT = useAtomRefresh(chatGPTStatusAtom);
-  const refreshProviders = useAtomRefresh(modelProvidersAtom);
-  const refreshServices = useAtomRefresh(serviceSettingsAtom);
-
-  return (
-    <div className="refresh-group">
-      <span id="updated">{updatedText}</span>
-      <button
-        type="button"
-        className="button"
-        disabled={settingsBusy}
-        onClick={() => {
-          refreshRuntime();
-          refreshChatGPT();
-          refreshProviders();
-          refreshServices();
-        }}
-      >
-        <span
-          className={settingsBusy ? 'refresh-icon is-spinning' : 'refresh-icon'}
-          aria-hidden="true"
-        >
-          ↻
-        </span>
-        {settingsBusy ? '更新中' : '刷新'}
-      </button>
     </div>
   );
 }
@@ -467,7 +350,7 @@ function LoginPage() {
           </div>
         </div>
         <div className="login-foot">
-          ADMIN CONSOLE <span>运行过程 · 配置</span>
+          ADMIN CONSOLE <span>运行过程</span>
         </div>
       </div>
       <div className="login-form-wrap">
@@ -494,7 +377,7 @@ function LoginPage() {
           <button className="button primary" type="submit" disabled={submitting}>
             进入看板 <span>→</span>
           </button>
-          <p className="login-note">查看 Agent 运行过程，并管理全局参数与服务配置。</p>
+          <p className="login-note">按时间查看 Agent 的输入、推理、工具调用与调研过程。</p>
         </form>
       </div>
     </main>

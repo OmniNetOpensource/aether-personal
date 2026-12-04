@@ -13,7 +13,7 @@ description: Warm forest-green, parchment-cream, and soft-gold visual identity f
 Two surfaces share this single visual world while adapting their density to the job at hand:
 
 - **Chat & Memory PWA** (`@frontend/src/styles/palette.css`, `@frontend/src/styles/style.css`): Calm, generous, and reading-first. A full-viewport forest canvas holds warm paper assistant bubbles, soft-gold user bubbles, and a floating rounded composer so a years-long conversation feels restful rather than crowded.
-- **Observability & Admin Console** (`@admin/src/style.css`): Crisp, utilitarian, and information-dense. Structured operational cards sit on a muted parchment ground with restrained borders and compact typography so traces, quotas, and runtime settings can be scanned at a glance.
+- **Observability & Admin Console** (`@admin/src/style.css`): Crisp, utilitarian, and information-dense. Structured operational cards sit on a muted parchment ground with restrained borders and compact typography so traces and usage summaries can be scanned at a glance.
 
 The emotional tone is **warm, grounded, attentive, and unhurried** — never neon, never sterile white-and-gray, and never decorative for its own sake.
 
@@ -128,7 +128,7 @@ Spacing follows a **4px micro-unit and 8px primary rhythm**.
 
 - **Chat PWA (`@frontend/src/styles/style.css`)**: Anchored to the live Visual Viewport (`100dvh` + `env(safe-area-inset-*)`) so mobile keyboards never clip the composer. The message feed scrolls smoothly behind a floating centered composer (max width `1040px`); assistant bubbles shrink-wrap content up to a comfortable `780px` reading measure, and user bubbles cap at `min(82%, 680px)` (`88%` below `700px`). Consecutive messages by the same speaker tighten to `4px`, while speaker switches breathe at `14px`.
 - **Memories Page**: Clean two-column "Forest Study notebook" — filterable file list on a warm muted sidebar with rounded paper-card active selection on the left, and a centered tactile paper Markdown card (`<= 780px`) resting on the parchment/moss canvas on the right, without nested tabs, breadcrumbs, or source editors.
-- **Admin Console (`@admin/src/style.css`)**: Responsive multi-column dashboard shifting smoothly across `640px`, `960px`, `1200px`, and `1500px` breakpoints; quota panels use a 3-column grid on desktop, 2 columns on tablet, and 1 column on mobile.
+- **Admin Console (`@admin/src/style.css`)**: Responsive observability dashboard shifting smoothly across `640px`, `960px`, `1200px`, and `1500px` breakpoints, pairing a top usage metric strip with a reverse-chronological execution timeline.
 
 ```yaml
 spacing:

@@ -1,7 +1,7 @@
-// 本文件组装管理看板的 Effect Runtime 与全局 Atom 状态树：统一管理登录鉴权、运行过程轮询与配置页三组数据及写操作。
+// 本文件组装管理看板的 Effect Runtime 与全局 Atom 状态树：统一管理登录鉴权与运行过程轮询、翻页、全文及子过程加载。
 
 import { Effect, Layer, Schedule } from 'effect';
-import { AsyncResult, Atom, AtomRegistry } from 'effect/reactivity';
+import { Atom, AtomRegistry } from 'effect/reactivity';
 import {
   AdminApi,
   AdminApiLive,
@@ -11,30 +11,12 @@ import {
   AdminMeSchema,
   AdminTokenStorage,
   AdminTokenStorageLive,
-  ChatGPTAuthStartSchema,
-  ChatGPTStatusSchema,
-  ModelProviderSchema,
-  ModelProvidersPayloadSchema,
-  QuotasPayloadSchema,
-  RuntimeSettingsSchema,
-  ServicesPayloadSchema,
   SnapshotSchema,
   TimelineItemSchema,
   TimelineSchema,
   formatTime,
 } from './api.js';
-import type {
-  ModelProvider,
-  ModelProviderProtocol,
-  QuotaItem,
-  RuntimeSettings,
-  ServiceItem,
-  Snapshot,
-  Timeline,
-  TimelineItem,
-} from './api.js';
-
-export type AdminTab = 'timeline' | 'settings';
+import type { Snapshot, Timeline, TimelineItem } from './api.js';
 
 // TimelineFilters 区分编辑中的条件与已经提交的查询，自动刷新和翻页只使用已提交值。
 export interface TimelineFilters {
@@ -65,7 +47,6 @@ export const adminRuntime = Atom.runtime(AdminLive);
 // ---- 全局状态 Atom ----
 
 export const accessStateAtom = Atom.make<AdminAccessState>({ kind: 'booting' });
-export const activeTabAtom = Atom.make<AdminTab>('timeline');
 export const draftFiltersAtom = Atom.make<TimelineFilters>(defaultFilters);
 export const submittedFiltersAtom = Atom.make<TimelineFilters>(defaultFilters);
 export const knownUsersAtom = Atom.make<ReadonlyMap<string, string>>(new Map());
@@ -368,7 +349,6 @@ export const timelineAutoRefreshAtom = adminRuntime.atom((get) =>
     const triggerIfActive = () => {
       if (
         document.hidden ||
-        registry.get(activeTabAtom) === 'settings' ||
         registry.get(browsingPagesAtom) ||
         document.querySelector('input:focus')
       ) {
@@ -380,11 +360,7 @@ export const timelineAutoRefreshAtom = adminRuntime.atom((get) =>
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         const onVisibility = () => {
-          if (
-            !document.hidden &&
-            registry.get(activeTabAtom) === 'timeline' &&
-            !registry.get(browsingPagesAtom)
-          ) {
+          if (!document.hidden && !registry.get(browsingPagesAtom)) {
             registry.set(refreshTimelineAtom, undefined);
           }
         };
@@ -400,261 +376,3 @@ export const timelineAutoRefreshAtom = adminRuntime.atom((get) =>
     );
   }),
 );
-
-// ---- 配置页：全局运行参数、ChatGPT 订阅、自定义模型供应商、服务凭证与额度 ----
-
-export const chatGPTStatusAtom = adminRuntime.atom((get) =>
-  Effect.gen(function* () {
-    const api = yield* AdminApi;
-    const loaded = yield* api
-      .getJson('/admin/chatgpt', ChatGPTStatusSchema)
-      .pipe(
-        Effect.tapError((error) =>
-          error._tag === 'AdminAuthError' || error._tag === 'AdminForbiddenError'
-            ? applyAccessLost(get.registry, error)
-            : Effect.void,
-        ),
-      );
-    get.set(updatedTextAtom, `${formatTime(new Date().toISOString())} 已更新`);
-    return loaded;
-  }),
-);
-
-export const startChatGPTAuthAtom = adminRuntime.fn((_arg: void, get) =>
-  Effect.gen(function* () {
-    const api = yield* AdminApi;
-    return yield* api
-      .postJson('/admin/chatgpt/start', {}, ChatGPTAuthStartSchema)
-      .pipe(
-        Effect.tapError((error) =>
-          error._tag === 'AdminAuthError' || error._tag === 'AdminForbiddenError'
-            ? applyAccessLost(get.registry, error)
-            : Effect.void,
-        ),
-      );
-  }),
-);
-
-export const completeChatGPTAuthAtom = adminRuntime.fn<string>()((callbackURL, get) =>
-  Effect.gen(function* () {
-    const api = yield* AdminApi;
-    const connected = yield* api
-      .postJson('/admin/chatgpt/complete', { callback_url: callbackURL }, ChatGPTStatusSchema)
-      .pipe(
-        Effect.tapError((error) =>
-          error._tag === 'AdminAuthError' || error._tag === 'AdminForbiddenError'
-            ? applyAccessLost(get.registry, error)
-            : Effect.void,
-        ),
-      );
-    get.refresh(chatGPTStatusAtom);
-    return connected;
-  }),
-);
-
-export const disconnectChatGPTAtom = adminRuntime.fn((_arg: void, get) =>
-  Effect.gen(function* () {
-    const api = yield* AdminApi;
-    yield* api
-      .deleteVoid('/admin/chatgpt')
-      .pipe(
-        Effect.tapError((error) =>
-          error._tag === 'AdminAuthError' || error._tag === 'AdminForbiddenError'
-            ? applyAccessLost(get.registry, error)
-            : Effect.void,
-        ),
-      );
-    get.refresh(chatGPTStatusAtom);
-  }),
-);
-
-export const runtimeSettingsAtom = adminRuntime.atom((get) =>
-  Effect.gen(function* () {
-    const api = yield* AdminApi;
-    const loaded = yield* api
-      .getJson('/admin/runtime-settings', RuntimeSettingsSchema)
-      .pipe(
-        Effect.tapError((error) =>
-          error._tag === 'AdminAuthError' || error._tag === 'AdminForbiddenError'
-            ? applyAccessLost(get.registry, error)
-            : Effect.void,
-        ),
-      );
-    get.set(updatedTextAtom, `${formatTime(new Date().toISOString())} 已更新`);
-    return loaded;
-  }),
-);
-
-export const saveRuntimeSettingsAtom = adminRuntime.fn<RuntimeSettings>()((draft, get) =>
-  Effect.gen(function* () {
-    const api = yield* AdminApi;
-    const saved = yield* api
-      .putJson('/admin/runtime-settings', draft, RuntimeSettingsSchema)
-      .pipe(
-        Effect.tapError((error) =>
-          error._tag === 'AdminAuthError' || error._tag === 'AdminForbiddenError'
-            ? applyAccessLost(get.registry, error)
-            : Effect.void,
-        ),
-      );
-    get.refresh(runtimeSettingsAtom);
-    return saved;
-  }),
-);
-
-export const modelProvidersAtom = adminRuntime.atom((get) =>
-  Effect.gen(function* () {
-    const api = yield* AdminApi;
-    const payload = yield* api
-      .getJson('/admin/model-providers', ModelProvidersPayloadSchema)
-      .pipe(
-        Effect.tapError((error) =>
-          error._tag === 'AdminAuthError' || error._tag === 'AdminForbiddenError'
-            ? applyAccessLost(get.registry, error)
-            : Effect.void,
-        ),
-      );
-    get.set(updatedTextAtom, `${formatTime(new Date().toISOString())} 已更新`);
-    return payload.items;
-  }),
-);
-
-export const createModelProviderAtom = adminRuntime.fn<{
-  readonly name: string;
-  readonly protocol: ModelProviderProtocol;
-  readonly base_url: string;
-  readonly api_key: string;
-}>()((input, get) =>
-  Effect.gen(function* () {
-    const api = yield* AdminApi;
-    const created = yield* api
-      .postJson('/admin/model-providers', input, ModelProviderSchema)
-      .pipe(
-        Effect.tapError((error) =>
-          error._tag === 'AdminAuthError' || error._tag === 'AdminForbiddenError'
-            ? applyAccessLost(get.registry, error)
-            : Effect.void,
-        ),
-      );
-    get.refresh(modelProvidersAtom);
-    return created;
-  }),
-);
-
-export const updateModelProviderAtom = adminRuntime.fn<{
-  readonly id: string;
-  readonly name: string;
-  readonly protocol: ModelProviderProtocol;
-  readonly base_url: string;
-  readonly api_key: string | null;
-}>()((input, get) =>
-  Effect.gen(function* () {
-    const api = yield* AdminApi;
-    const updated = yield* api
-      .putJson(
-        `/admin/model-providers/${input.id}`,
-        {
-          name: input.name,
-          protocol: input.protocol,
-          base_url: input.base_url,
-          api_key: input.api_key,
-        },
-        ModelProviderSchema,
-      )
-      .pipe(
-        Effect.tapError((error) =>
-          error._tag === 'AdminAuthError' || error._tag === 'AdminForbiddenError'
-            ? applyAccessLost(get.registry, error)
-            : Effect.void,
-        ),
-      );
-    get.refresh(modelProvidersAtom);
-    return updated;
-  }),
-);
-
-export const deleteModelProviderAtom = adminRuntime.fn<string>()((id, get) =>
-  Effect.gen(function* () {
-    const api = yield* AdminApi;
-    yield* api
-      .deleteVoid(`/admin/model-providers/${id}`)
-      .pipe(
-        Effect.tapError((error) =>
-          error._tag === 'AdminAuthError' || error._tag === 'AdminForbiddenError'
-            ? applyAccessLost(get.registry, error)
-            : Effect.void,
-        ),
-      );
-    get.refresh(modelProvidersAtom);
-  }),
-);
-
-// ServiceSettingsData 合并服务凭证列表与可选额度结果；额度查询失败不阻断凭证管理。
-export interface ServiceSettingsData {
-  readonly items: readonly ServiceItem[];
-  readonly quotas: readonly QuotaItem[] | null;
-}
-
-export const serviceSettingsAtom = adminRuntime.atom((get) =>
-  Effect.gen(function* () {
-    const api = yield* AdminApi;
-    const [config, quotas] = yield* Effect.all(
-      [
-        api.getJson('/admin/services', ServicesPayloadSchema),
-        api.getJson('/admin/quotas', QuotasPayloadSchema).pipe(
-          Effect.map((payload) => payload.items),
-          Effect.catchIf(
-            (error) => error._tag !== 'AdminAuthError' && error._tag !== 'AdminForbiddenError',
-            () => Effect.succeed(null),
-          ),
-        ),
-      ],
-      { concurrency: 'unbounded' },
-    ).pipe(
-      Effect.tapError((error) =>
-        error._tag === 'AdminAuthError' || error._tag === 'AdminForbiddenError'
-          ? applyAccessLost(get.registry, error)
-          : Effect.void,
-      ),
-    );
-    get.set(updatedTextAtom, `${formatTime(new Date().toISOString())} 已更新`);
-    return { items: config.items, quotas } satisfies ServiceSettingsData;
-  }),
-);
-
-export const saveServiceSettingAtom = adminRuntime.fn<{
-  readonly serviceID: string;
-  readonly body: Readonly<Record<string, unknown>>;
-}>()((input, get) =>
-  Effect.gen(function* () {
-    const api = yield* AdminApi;
-    yield* api
-      .putVoid(`/admin/services/${input.serviceID}`, input.body)
-      .pipe(
-        Effect.tapError((error) =>
-          error._tag === 'AdminAuthError' || error._tag === 'AdminForbiddenError'
-            ? applyAccessLost(get.registry, error)
-            : Effect.void,
-        ),
-      );
-    get.refresh(serviceSettingsAtom);
-  }),
-);
-
-// settingsBusyAtom 聚合配置页各组异步任务的加载态，驱动顶部统一刷新按钮的禁用状态。
-export const settingsBusyAtom = Atom.make((get) => {
-  const runtime = get(runtimeSettingsAtom);
-  const chatGPT = get(chatGPTStatusAtom);
-  const providers = get(modelProvidersAtom);
-  const services = get(serviceSettingsAtom);
-  const savingRuntime = get(saveRuntimeSettingsAtom);
-  return (
-    AsyncResult.isWaiting(runtime) ||
-    AsyncResult.isWaiting(chatGPT) ||
-    AsyncResult.isWaiting(providers) ||
-    AsyncResult.isWaiting(services) ||
-    AsyncResult.isWaiting(savingRuntime)
-  );
-});
-
-export type { ModelProvider };

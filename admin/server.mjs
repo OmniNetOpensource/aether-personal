@@ -14,14 +14,24 @@ const upstreams = (process.env.API_UPSTREAM || 'http://127.0.0.1:8080')
   .filter(Boolean)
   .map((entry) => {
     const parsed = new URL(entry);
-    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
-      throw new Error('API_UPSTREAM entries must be HTTP(S) origins without credentials, path, query or fragment');
+    if (
+      !['http:', 'https:'].includes(parsed.protocol) ||
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== '/' ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      throw new Error(
+        'API_UPSTREAM entries must be HTTP(S) origins without credentials, path, query or fragment',
+      );
     }
     return parsed;
   });
 if (upstreams.length === 0) throw new Error('API_UPSTREAM must contain at least one origin');
 let nextUpstream = 0;
-if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be between 1 and 65535');
+if (!Number.isInteger(port) || port < 1 || port > 65535)
+  throw new Error('PORT must be between 1 and 65535');
 // 静态产物来自 `pnpm run build` 的 build/web；带哈希的资源文件名由 Vite+ 生成，这里按扩展名给类型。
 const staticRoot = new URL('./build/web/', import.meta.url);
 const contentTypes = new Map([
@@ -37,16 +47,19 @@ const contentTypes = new Map([
   ['.txt', 'text/plain; charset=utf-8'],
   ['.woff2', 'font/woff2'],
 ]);
-const apiMethods = new Map([
-  ['/admin/login', 'POST'], ['/admin/logout', 'POST'],
-  ['/admin/me', 'GET'], ['/admin/snapshot', 'GET'], ['/admin/timeline', 'GET'],
-  ['/admin/runtime-settings', 'GET PUT'],
-  ['/admin/model-providers', 'GET POST'],
-  ['/admin/chatgpt', 'GET DELETE'],
-  ['/admin/chatgpt/start', 'POST'],
-  ['/admin/chatgpt/complete', 'POST'],
-  ['/admin/services', 'GET'], ['/admin/quotas', 'GET'],
-].map(([path, methods]) => [path, new Set(methods.split(' '))]));
+const apiMethods = new Map(
+  [
+    ['/admin/login', 'POST'],
+    ['/admin/logout', 'POST'],
+    ['/admin/me', 'GET'],
+    ['/admin/snapshot', 'GET'],
+    ['/admin/timeline', 'GET'],
+    // ChatGPT 订阅授权由维护者本机 scripts/chatgpt-auth.py 经看板域名调用，前端页面不暴露配置入口。
+    ['/admin/chatgpt', 'GET DELETE'],
+    ['/admin/chatgpt/start', 'POST'],
+    ['/admin/chatgpt/complete', 'POST'],
+  ].map(([path, methods]) => [path, new Set(methods.split(' '))]),
+);
 function fail(response, status, message) {
   if (response.headersSent) return response.destroy();
   response.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -54,12 +67,11 @@ function fail(response, status, message) {
 }
 async function proxy(request, response, url) {
   const path = url.pathname.slice(4);
-  const timelineMessage = /^\/admin\/timeline\/messages\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(path);
-  const serviceConfig = /^\/admin\/services\/(gemini|resend|serper|parallel|everyinfra|aliyun_fc)$/.test(path);
-  const modelProvider = /^\/admin\/model-providers\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(path);
-  const methods =
-    apiMethods.get(path) ||
-    (timelineMessage ? new Set(['GET']) : serviceConfig ? new Set(['PUT']) : modelProvider ? new Set(['PUT', 'DELETE']) : null);
+  const timelineMessage =
+    /^\/admin\/timeline\/messages\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      path,
+    );
+  const methods = apiMethods.get(path) || (timelineMessage ? new Set(['GET']) : null);
   // 时间线与消息全文可能超过缓冲上限，直接流式转发。
   const streamed = timelineMessage || path === '/admin/timeline';
   if (!methods) return fail(response, 404, 'Not found');
@@ -88,7 +100,9 @@ async function proxy(request, response, url) {
     const forwarded = transport.request(target, { method: request.method, headers }, (received) => {
       connected = true;
       if (streamed) {
-        response.writeHead(received.statusCode || 502, { 'Content-Type': received.headers['content-type'] || 'application/json' });
+        response.writeHead(received.statusCode || 502, {
+          'Content-Type': received.headers['content-type'] || 'application/json',
+        });
         received.on('error', () => response.destroy());
         received.pipe(response);
         return;
@@ -97,12 +111,21 @@ async function proxy(request, response, url) {
       let size = 0;
       received.on('data', (chunk) => {
         size += chunk.length;
-        if (size > 2 * 1024 * 1024) { received.destroy(); fail(response, 502, 'Upstream response too large'); return; }
+        if (size > 2 * 1024 * 1024) {
+          received.destroy();
+          fail(response, 502, 'Upstream response too large');
+          return;
+        }
         output.push(chunk);
       });
       received.on('end', () => {
         if (response.writableEnded || response.destroyed) return;
-        response.writeHead(received.statusCode || 502, { 'Content-Type': received.headers['content-type'] || 'application/json', ...(received.headers['retry-after'] ? { 'Retry-After': received.headers['retry-after'] } : {}) });
+        response.writeHead(received.statusCode || 502, {
+          'Content-Type': received.headers['content-type'] || 'application/json',
+          ...(received.headers['retry-after']
+            ? { 'Retry-After': received.headers['retry-after'] }
+            : {}),
+        });
         response.end(Buffer.concat(output));
       });
       received.on('error', () => fail(response, 502, 'Backend connection failed'));
@@ -115,7 +138,9 @@ async function proxy(request, response, url) {
       }
       fail(response, 502, 'Backend unavailable');
     });
-    response.once('close', () => { if (!response.writableEnded) forwarded.destroy(); });
+    response.once('close', () => {
+      if (!response.writableEnded) forwarded.destroy();
+    });
     forwarded.end(body);
   };
   forwardTo(0);
@@ -124,7 +149,10 @@ async function proxy(request, response, url) {
 async function serveStatic(request, response, url) {
   const relative = path.posix.normalize(`.${decodeURIComponent(url.pathname)}`);
   if (relative.startsWith('..')) return fail(response, 404, 'Not found');
-  let fileURL = new URL(relative === '.' ? './index.html' : `.${relative.startsWith('/') ? '' : '/'}${relative}`, staticRoot);
+  let fileURL = new URL(
+    relative === '.' ? './index.html' : `.${relative.startsWith('/') ? '' : '/'}${relative}`,
+    staticRoot,
+  );
   try {
     const info = await stat(fileURL);
     if (!info.isFile()) throw new Error('not a file');
@@ -133,7 +161,10 @@ async function serveStatic(request, response, url) {
     fileURL = new URL('./index.html', staticRoot);
   }
   const data = await readFile(fileURL);
-  response.writeHead(200, { 'Content-Type': contentTypes.get(path.posix.extname(fileURL.pathname)) || 'application/octet-stream' });
+  response.writeHead(200, {
+    'Content-Type':
+      contentTypes.get(path.posix.extname(fileURL.pathname)) || 'application/octet-stream',
+  });
   response.end(request.method === 'HEAD' ? undefined : data);
 }
 const server = http.createServer(async (request, response) => {
@@ -141,13 +172,19 @@ const server = http.createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'no-referrer');
   // 纯静态 SPA 入口不含内联脚本，script-src 仅放行同源；时间线按需加载私有 OSS 签名预览图，img-src 放行Cloudflare R2。
-  response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: https://*.r2.cloudflarestorage.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+  response.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: https://*.r2.cloudflarestorage.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+  );
   try {
     const url = new URL(request.url, 'http://localhost');
     if (url.pathname.startsWith('/api/')) return await proxy(request, response, url);
-    if (request.method !== 'GET' && request.method !== 'HEAD') return fail(response, 405, 'Method not allowed');
+    if (request.method !== 'GET' && request.method !== 'HEAD')
+      return fail(response, 405, 'Method not allowed');
     await serveStatic(request, response, url);
-  } catch { fail(response, 502, 'Request failed'); }
+  } catch {
+    fail(response, 502, 'Request failed');
+  }
 });
 server.requestTimeout = 20_000;
 server.headersTimeout = 10_000;

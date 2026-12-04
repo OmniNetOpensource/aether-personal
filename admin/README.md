@@ -1,6 +1,6 @@
 # aether 管理看板
 
-本仓库 `admin/` 目录中的调用观测、全局运行参数与服务凭证配置后台，2026-11-27 起随聊天前端统一迁移为 Vite+ + TanStack Router + React 19 + TypeScript + Effect 4（`effect` + `@effect/atom-react`）纯静态 SPA（取代此前 2026-11-03 引入的 Rsbuild + TanStack Start），构建出静态产物后仍由本目录的零依赖 Node 服务 `server.mjs` 托管，并把管理 API 按固定白名单代理到 Go 后端。看板独立于聊天客户端部署，通过管理员密码登录。
+本仓库 `admin/` 目录中的 Agent 运行过程观测后台，2026-11-27 起随聊天前端统一迁移为 Vite+ + TanStack Router + React 19 + TypeScript + Effect 4（`effect` + `@effect/atom-react`）纯静态 SPA（取代此前 2026-11-03 引入的 Rsbuild + TanStack Start），构建出静态产物后仍由本目录的零依赖 Node 服务 `server.mjs` 托管，并把管理 API 按固定白名单代理到 Go 后端。2026-12-04 起看板移除「配置」页，专注纯只读运行观测。看板独立于聊天客户端部署，通过管理员密码登录。
 
 ## 本地启动
 
@@ -35,9 +35,8 @@ pnpm start
 | `src/main.tsx`、`src/routeTree.gen.ts` | 浏览器入口、`RegistryProvider`、TanStack Router 挂载与自动生成的文件路由类型（不手改生成文件） |
 | `src/routes/__root.tsx`、`src/routes/index.tsx` | 根路由出口与看板首页路由 |
 | `src/api.ts`、`src/state.ts` | `Schema` 接口定义、`Data.TaggedError`、`effect/http` `AdminApi` 服务、全局 `Atom.runtime` 状态树与格式化工具 |
-| `src/AdminApp.tsx` | 管理员登录、侧边栏外壳、筛选与页面切换 |
+| `src/AdminApp.tsx` | 管理员登录、侧边栏外壳、筛选与运行过程工作空间 |
 | `src/Timeline.tsx` | 运行过程观测页（含顶部用量汇总与 Main / Subagent 轨迹） |
-| `src/RuntimeSettings.tsx`、`src/ModelProviders.tsx`、`src/ServiceSettings.tsx` | 配置页的全局运行参数、自定义模型供应商与服务凭证 |
 | `src/ui.tsx`、`src/style.css` | 共用小组件（徽章、面板、复制 ID、折叠长文本）与全局样式 |
 | `server.mjs` | 生产入口：托管 `build/web` 静态产物，按白名单流式／缓冲代理 `/api` 到 Go 后端，并统一安全响应头 |
 | `public/app-icon.png` | 产品图标，构建时复制进静态产物 |
@@ -55,17 +54,11 @@ pnpm start
 - Token 缺失显示未知，明确返回的 0 才是已知 0。平均耗时只计算观测到完成的请求。
 - 工具分布是模型提出的工具调用名称，不能当作已经执行成功。
 - 历史步骤未接入调用日志时不回填，不混入新调用统计。
-- 提供「运行过程」与「配置」两页。运行过程选择用户后按时间展示 Main 的输入、推理、工具调用与结果，长内容可加载全文。模型调用每页最多 50 条，可加载下一页；分页浏览时暂停自动刷新，刷新或更改筛选条件后恢复。配置页仅手动刷新。时间在界面按浏览器时区显示，请求使用 UTC。
-- 每条调用详情独立读取实际请求与响应 JSON，可格式化查看和选中文本。包含消息上下文与工具定义，不保存 HTTP 认证头。旧日志显示未记录。非 JSON 响应显示原始文本，超过模型客户端 8 MiB 接收上限时明确标记截断。
+- 仅提供「运行过程」观测页。选择用户后按时间降序展示 Main 的输入、推理、工具调用与结果（并在 `delegate_research` 卡片内嵌展示调研子助手过程），长内容可加载全文；分页浏览时暂停自动刷新，刷新或更改筛选条件后恢复。时间在界面按浏览器时区显示，请求使用 UTC。
+- 验证：`pnpm run check`（`vp check --no-fmt` Oxlint + TypeScript 类型检查 + `server.mjs` 语法检查）；格式化：`pnpm run format`（`vp fmt`）。不包含测试文件。
 
-验证：`pnpm run check`（`vp check --no-fmt` Oxlint + TypeScript 类型检查 + `server.mjs` 语法检查）；格式化：`pnpm run format`（`vp fmt`）。不包含测试文件。
+## 配置与 ChatGPT 订阅授权
 
-## 全局运行参数
+全局运行参数（`HOT_COMPACT_AT_TOKENS`）与第三方服务凭证（`OPENROUTER_API_KEY`、`GEMINI_API_KEY`、`RESEND_*`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY`）统一通过部署环境变量配置，个人模型选择在 App 内保存。
 
-在「配置」页修改热压缩触发线。保存时若出现版本冲突，刷新后重新编辑。个人模型选择见 [App 模型设置](../docs/wiki/05-main-runtime.md#app-模型设置)。
-
-## 服务配置
-
-OpenRouter 由部署环境的 `OPENROUTER_API_KEY` 配置，看板显示配置状态和额度。其他模型供应商在「配置」页的「自定义模型供应商」自由增删改（名称、协议类型 OpenAI 兼容 / Gemini 原生 / Claude 原生、Base URL 与 API Key），其余第三方服务凭证在下方服务卡片保存。填写新 Key 替换，留空保留，点击“清除 Key”后续请求停止使用该服务；Resend 同时填写发件人。保存不请求供应商，因此“已保存 · 未验证”不代表额度、权限或可用性通过验证。
-
-后端先执行全部迁移并配置 `SERVICE_ENCRYPTION_KEY`，即使没有业务 Key 也能进入看板。Key 只以密文进入数据库，浏览器仅收到末尾四位和更新时间，后续统一从看板维护。主密钥需单独备份，配置语义见 [架构 Wiki](../docs/wiki/08-admin-observability.md#服务凭证管理2026-10-30)。
+部署级 ChatGPT 订阅（OAuth 2.0 + PKCE）由维护者本机执行 `python3 scripts/chatgpt-auth.py --url <后端或看板地址> connect` 完成授权，`server.mjs` 保留 `/api/admin/chatgpt*` 代理白名单供脚本使用，看板前端不暴露配置页。
