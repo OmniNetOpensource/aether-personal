@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 本脚本在长期工作区挂载后启动用户桌面及 VNC 画面流；持久锁阻止两个计算实例同时写同一个浏览器配置。
+# 本脚本在长期工作区挂载后启动用户桌面及 H.264 画面流；持久锁阻止两个计算实例同时写同一个浏览器配置。
 set -euo pipefail
 
 cd /mnt/workspace
@@ -70,12 +70,9 @@ xfwm4 --replace &
 window_manager_pid=$!
 pids+=("$window_manager_pid")
 
-# VNC 接入 Agent 的同一个 X11 桌面；只读与接管控制权限由后端 RFB 代理层按会话模式强制执行。
-# 原始 VNC 仅监听回环，WebSocket 入口由 FC 的私有流量令牌鉴权。
-x11vnc -display :1 -rfbport 5901 -localhost -nopw -forever -shared -noxdamage &
-vnc_pid=$!
-pids+=("$vnc_pid")
-websockify --heartbeat=15 0.0.0.0:18092 127.0.0.1:5901 &
+# 实时桌面流接入 Agent 的同一个 X11 桌面：按需推 30 FPS H.264 并接收控制输入；只读与接管权限由后端代理强制执行。
+# WebSocket 入口由 FC 的私有流量令牌鉴权。
+python3 /opt/aether/desktop_stream.py &
 stream_pid=$!
 pids+=("$stream_pid")
 
@@ -95,4 +92,4 @@ aio_pid=$!
 pids+=("$aio_pid")
 
 # 任一服务退出就停止整组，错误保留在实例日志；下一次调用得到明确的启动失败。
-wait -n "$aio_pid" "$computer_pid" "$chrome_pid" "$xvfb_pid" "$window_manager_pid" "$vnc_pid" "$stream_pid"
+wait -n "$aio_pid" "$computer_pid" "$chrome_pid" "$xvfb_pid" "$window_manager_pid" "$stream_pid"

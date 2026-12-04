@@ -8,7 +8,7 @@ apt-get install -y --no-install-recommends \
     curl ca-certificates ripgrep tmux python3 python3-pil nodejs npm xvfb x11-utils dbus-x11 \
     libatspi2.0-0 at-spi2-core libgtk-3-0 libxdo3 xdotool xclip xfwm4 ffmpeg util-linux \
     fonts-noto-cjk fonts-noto-cjk-extra fonts-dejavu-core fonts-liberation poppler-utils \
-    x11vnc websockify
+    python3-websockets libxtst6
 rm -rf /var/lib/apt/lists/*
 
 # 安装无头 PDF 幻灯片渲染所需的 Playwright 驱动与本地 ECharts 静态包，复用系统已装 Chrome。
@@ -370,12 +370,591 @@ EOF
 chmod -R a+rX /opt/aether/node /opt/aether/skills
 chmod 755 /opt/aether/skills/slides/render_slides.cjs /opt/aether/skills/slides/thumbnail.py
 
+# 写入 30 FPS H.264 桌面流与键鼠/中文输入服务端脚本，确保 Docker 与 FC 模板快照构建共用同一份实现。
+cat <<'EOF' > /opt/aether/desktop_stream.py
+#!/usr/bin/env python3
+# 本脚本在沙箱内按需采集 X11 画面并编码为 30 FPS H.264 经 WebSocket 推送，同时通过 XTest 与 libxdo 注入键鼠、中文输入与剪贴板。
+
+import asyncio
+import ctypes
+import json
+import os
+import signal
+import struct
+import sys
+import time
+import websockets
+
+DISPLAY_NAME = os.environ.get("DISPLAY", ":1")
+LISTEN_HOST = os.environ.get("AETHER_DESKTOP_HOST", "0.0.0.0")
+LISTEN_PORT = int(os.environ.get("AETHER_DESKTOP_PORT", "18092"))
+SCREEN_WIDTH = 1024
+SCREEN_HEIGHT = 768
+FRAME_RATE = 30
+
+FLAG_KEYFRAME = 0x01
+CLIENT_QUEUE_SIZE = 4
+MAX_CLIPBOARD_BYTES = 64 * 1024
+MAX_TEXT_BYTES = 4096
+CLIPBOARD_POLL_SECONDS = 0.8
+
+
+# X11Input 常驻持有 X11 Display 与 libxdo 句柄，避免每次鼠标移动或按键 fork 子进程。
+class X11Input:
+    def __init__(self, display_name: str):
+        self.x11 = ctypes.CDLL("libX11.so.6")
+        self.xtst = ctypes.CDLL("libXtst.so.6")
+        self.xdo = ctypes.CDLL("libxdo.so.3")
+
+        self.x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        self.x11.XOpenDisplay.restype = ctypes.c_void_p
+        self.x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        self.x11.XFlush.argtypes = [ctypes.c_void_p]
+        self.x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        self.x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+
+        self.xtst.XTestFakeMotionEvent.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_ulong,
+        ]
+        self.xtst.XTestFakeButtonEvent.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint,
+            ctypes.c_int,
+            ctypes.c_ulong,
+        ]
+        self.xtst.XTestFakeKeyEvent.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint,
+            ctypes.c_int,
+            ctypes.c_ulong,
+        ]
+
+        self.xdo.xdo_new.argtypes = [ctypes.c_char_p]
+        self.xdo.xdo_new.restype = ctypes.c_void_p
+        self.xdo.xdo_free.argtypes = [ctypes.c_void_p]
+        self.xdo.xdo_enter_text_window.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_ulong,
+            ctypes.c_char_p,
+            ctypes.c_uint,
+        ]
+        self.xdo.xdo_enter_text_window.restype = ctypes.c_int
+
+        raw = display_name.encode("utf-8")
+        self.display = self.x11.XOpenDisplay(raw)
+        if not self.display:
+            raise RuntimeError(f"failed to open X11 display {display_name}")
+        self.xdo_ctx = self.xdo.xdo_new(raw)
+        if not self.xdo_ctx:
+            self.x11.XCloseDisplay(self.display)
+            raise RuntimeError(f"failed to initialize libxdo on {display_name}")
+
+    def move_mouse(self, x: int, y: int) -> None:
+        self.xtst.XTestFakeMotionEvent(self.display, -1, x, y, 0)
+        self.x11.XFlush(self.display)
+
+    def mouse_button(self, button: int, down: bool) -> None:
+        self.xtst.XTestFakeButtonEvent(self.display, button, 1 if down else 0, 0)
+        self.x11.XFlush(self.display)
+
+    def key_event(self, keysym: int, down: bool) -> int:
+        keycode = int(self.x11.XKeysymToKeycode(self.display, keysym))
+        if keycode == 0:
+            return 0
+        self.xtst.XTestFakeKeyEvent(self.display, keycode, 1 if down else 0, 0)
+        self.x11.XFlush(self.display)
+        return keycode
+
+    def release_keycode(self, keycode: int) -> None:
+        self.xtst.XTestFakeKeyEvent(self.display, keycode, 0, 0)
+        self.x11.XFlush(self.display)
+
+    def enter_text(self, text: str) -> None:
+        # CURRENTWINDOW(0) 向当前聚焦窗口发送 Unicode 文本，兼容浏览器与终端且不污染剪贴板。
+        self.xdo.xdo_enter_text_window(self.xdo_ctx, 0, text.encode("utf-8"), 8000)
+
+    def close(self) -> None:
+        if self.xdo_ctx:
+            self.xdo.xdo_free(self.xdo_ctx)
+            self.xdo_ctx = None
+        if self.display:
+            self.x11.XCloseDisplay(self.display)
+            self.display = None
+
+
+# find_start_code 在字节流中定位下一个 Annex-B 起始码（00 00 01 或 00 00 00 01）。
+def find_start_code(buf: bytearray, start: int) -> tuple[int, int]:
+    pos = start
+    limit = len(buf) - 3
+    while pos <= limit:
+        idx = buf.find(b"\x00\x00", pos)
+        if idx == -1 or idx > limit:
+            return -1, 0
+        if buf[idx + 2] == 1:
+            return idx, 3
+        if idx + 3 < len(buf) and buf[idx + 2] == 0 and buf[idx + 3] == 1:
+            return idx, 4
+        pos = idx + 1
+    return -1, 0
+
+
+# H264AccessUnitParser 将 ffmpeg 输出的 Annex-B 字节流按 AUD 边界组装为完整单帧，确保每个关键帧附带 SPS 与 PPS。
+class H264AccessUnitParser:
+    def __init__(self):
+        self._buf = bytearray()
+        self._sps = b""
+        self._pps = b""
+        self._current_nals: list[bytes] = []
+        self._current_is_key = False
+        self._current_has_vcl = False
+
+    def feed(self, chunk: bytes) -> list[tuple[bool, bytes]]:
+        self._buf.extend(chunk)
+        frames: list[tuple[bool, bytes]] = []
+
+        first_pos, first_len = find_start_code(self._buf, 0)
+        if first_pos == -1:
+            if len(self._buf) > 4:
+                del self._buf[:-4]
+            return frames
+        if first_pos > 0:
+            del self._buf[:first_pos]
+
+        pos = 0
+        start_len = first_len
+        while True:
+            next_pos, next_len = find_start_code(self._buf, pos + start_len)
+            if next_pos == -1:
+                break
+            nalu = bytes(self._buf[pos:next_pos])
+            if len(nalu) > start_len:
+                nal_type = nalu[start_len] & 0x1F
+                self._push_nalu(nal_type, nalu, frames)
+            pos = next_pos
+            start_len = next_len
+
+        if pos > 0:
+            del self._buf[:pos]
+        return frames
+
+    def _push_nalu(self, nal_type: int, nalu: bytes, frames: list[tuple[bool, bytes]]) -> None:
+        if nal_type == 9:  # AUD：标志着上一帧结束、下一帧开始
+            self._flush(frames)
+            return
+        if nal_type == 7:
+            self._sps = nalu
+            return
+        if nal_type == 8:
+            self._pps = nalu
+            return
+        if nal_type == 6:  # 跳过 SEI，保持喂给 WebCodecs 的码流纯净
+            return
+        if nal_type == 5:
+            self._current_is_key = True
+            self._current_has_vcl = True
+            self._current_nals.append(nalu)
+            return
+        if nal_type == 1:
+            self._current_has_vcl = True
+            self._current_nals.append(nalu)
+
+    def _flush(self, frames: list[tuple[bool, bytes]]) -> None:
+        if not self._current_has_vcl:
+            self._current_nals.clear()
+            self._current_is_key = False
+            return
+        parts: list[bytes] = []
+        if self._current_is_key:
+            if not self._sps or not self._pps:
+                self._current_nals.clear()
+                self._current_is_key = False
+                self._current_has_vcl = False
+                return
+            parts.append(self._sps)
+            parts.append(self._pps)
+        parts.extend(self._current_nals)
+        frames.append((self._current_is_key, b"".join(parts)))
+        self._current_nals.clear()
+        self._current_is_key = False
+        self._current_has_vcl = False
+
+
+# ClientSlot 隔离每个观众的发送队列与关键帧等待状态，单个慢客户端不会阻塞编码管道或其他观众。
+class ClientSlot:
+    def __init__(self, websocket):
+        self.websocket = websocket
+        self.video_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=CLIENT_QUEUE_SIZE)
+        self.text_queue: asyncio.Queue[str] = asyncio.Queue(maxsize=8)
+        self.need_keyframe = True
+        self.pressed_keys: set[int] = set()
+        self.pressed_buttons: set[int] = set()
+
+    def enqueue_video(self, is_key: bool, packet: bytes) -> None:
+        if self.need_keyframe and not is_key:
+            return
+        if self.video_queue.full():
+            if not is_key:
+                self.need_keyframe = True
+                return
+            while not self.video_queue.empty():
+                try:
+                    self.video_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+        try:
+            self.video_queue.put_nowait(packet)
+            if is_key:
+                self.need_keyframe = False
+        except asyncio.QueueFull:
+            self.need_keyframe = True
+
+    def enqueue_text(self, message: str) -> None:
+        if self.text_queue.full():
+            try:
+                self.text_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        try:
+            self.text_queue.put_nowait(message)
+        except asyncio.QueueFull:
+            pass
+
+
+# DesktopStreamServer 协调按需启停 ffmpeg、广播 H.264 帧、处理键鼠注入与剪贴板轮询。
+class DesktopStreamServer:
+    def __init__(self, x11_input: X11Input):
+        self.x11_input = x11_input
+        self.clients: set[ClientSlot] = set()
+        self.encoder_proc: asyncio.subprocess.Process | None = None
+        self.encoder_task: asyncio.Task | None = None
+        self.clipboard_task: asyncio.Task | None = None
+        self.last_clipboard = ""
+        self.text_lock = asyncio.Lock()
+        self.fatal_error: BaseException | None = None
+        self.stop_event = asyncio.Event()
+
+    async def start_encoder_if_needed(self) -> None:
+        if self.encoder_task and not self.encoder_task.done():
+            return
+        self.encoder_task = asyncio.create_task(self._run_encoder())
+        if not self.clipboard_task or self.clipboard_task.done():
+            self.clipboard_task = asyncio.create_task(self._poll_clipboard())
+
+    async def stop_encoder_if_idle(self) -> None:
+        if self.clients:
+            return
+        if self.encoder_task and not self.encoder_task.done():
+            self.encoder_task.cancel()
+            try:
+                await self.encoder_task
+            except asyncio.CancelledError:
+                pass
+        self.encoder_task = None
+        if self.clipboard_task and not self.clipboard_task.done():
+            self.clipboard_task.cancel()
+            try:
+                await self.clipboard_task
+            except asyncio.CancelledError:
+                pass
+        self.clipboard_task = None
+
+    async def _run_encoder(self) -> None:
+        cmd = [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-f",
+            "x11grab",
+            "-draw_mouse",
+            "1",
+            "-framerate",
+            str(FRAME_RATE),
+            "-video_size",
+            f"{SCREEN_WIDTH}x{SCREEN_HEIGHT}",
+            "-i",
+            DISPLAY_NAME,
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-tune",
+            "zerolatency",
+            "-pix_fmt",
+            "yuv420p",
+            "-profile:v",
+            "baseline",
+            "-bf",
+            "0",
+            "-g",
+            "45",
+            "-keyint_min",
+            "30",
+            "-x264-params",
+            "repeat-headers=1:aud=1",
+            "-b:v",
+            "2000k",
+            "-maxrate",
+            "3000k",
+            "-bufsize",
+            "1000k",
+            "-f",
+            "h264",
+            "pipe:1",
+        ]
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env={**os.environ, "DISPLAY": DISPLAY_NAME},
+        )
+        self.encoder_proc = proc
+        parser = H264AccessUnitParser()
+        start_ns = time.monotonic_ns()
+        try:
+            assert proc.stdout is not None
+            while True:
+                chunk = await proc.stdout.read(65536)
+                if not chunk:
+                    break
+                for is_key, payload in parser.feed(chunk):
+                    flags = FLAG_KEYFRAME if is_key else 0
+                    timestamp_us = (time.monotonic_ns() - start_ns) // 1000
+                    packet = struct.pack(">BQ", flags, timestamp_us) + payload
+                    for client in list(self.clients):
+                        client.enqueue_video(is_key, packet)
+            stderr_bytes = await proc.stderr.read() if proc.stderr else b""
+            rc = await proc.wait()
+            # 仍有观众时 ffmpeg 意外退出属于运行故障，通知主循环退出以触发 start.sh 整组重启。
+            if self.clients:
+                detail = stderr_bytes.decode("utf-8", errors="replace").strip()
+                self.fatal_error = RuntimeError(f"ffmpeg exited with code {rc}: {detail}")
+                self.stop_event.set()
+        except asyncio.CancelledError:
+            if proc.returncode is None:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=3)
+                except asyncio.TimeoutError:
+                    proc.kill()
+                    await proc.wait()
+            raise
+        finally:
+            if self.encoder_proc is proc:
+                self.encoder_proc = None
+
+    async def _poll_clipboard(self) -> None:
+        while self.clients:
+            await asyncio.sleep(CLIPBOARD_POLL_SECONDS)
+            if not self.clients:
+                return
+            proc = await asyncio.create_subprocess_exec(
+                "xclip",
+                "-o",
+                "-selection",
+                "clipboard",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                env={**os.environ, "DISPLAY": DISPLAY_NAME},
+            )
+            stdout, _ = await proc.communicate()
+            if proc.returncode != 0 or not stdout or len(stdout) > MAX_CLIPBOARD_BYTES:
+                continue
+            try:
+                text = stdout.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            if text == self.last_clipboard:
+                continue
+            self.last_clipboard = text
+            payload = json.dumps({"type": "clipboard", "text": text}, ensure_ascii=False)
+            for client in list(self.clients):
+                client.enqueue_text(payload)
+
+    async def _set_clipboard(self, text: str) -> None:
+        raw = text.encode("utf-8")
+        if len(raw) > MAX_CLIPBOARD_BYTES:
+            return
+        self.last_clipboard = text
+        proc = await asyncio.create_subprocess_exec(
+            "xclip",
+            "-i",
+            "-selection",
+            "clipboard",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+            env={**os.environ, "DISPLAY": DISPLAY_NAME},
+        )
+        await proc.communicate(raw)
+
+    def _release_slot_inputs(self, slot: ClientSlot) -> None:
+        for button in list(slot.pressed_buttons):
+            self.x11_input.mouse_button(button, False)
+        slot.pressed_buttons.clear()
+        for keycode in list(slot.pressed_keys):
+            self.x11_input.release_keycode(keycode)
+        slot.pressed_keys.clear()
+
+    async def _handle_control(self, slot: ClientSlot, raw: str) -> None:
+        event = json.loads(raw)
+        kind = event.get("type")
+        if kind == "mouse_move":
+            x = max(0, min(SCREEN_WIDTH - 1, int(event["x"])))
+            y = max(0, min(SCREEN_HEIGHT - 1, int(event["y"])))
+            self.x11_input.move_mouse(x, y)
+            return
+        if kind == "mouse_button":
+            x = max(0, min(SCREEN_WIDTH - 1, int(event["x"])))
+            y = max(0, min(SCREEN_HEIGHT - 1, int(event["y"])))
+            button = int(event["button"])
+            down = bool(event["down"])
+            if button < 1 or button > 5:
+                return
+            self.x11_input.move_mouse(x, y)
+            self.x11_input.mouse_button(button, down)
+            if down:
+                slot.pressed_buttons.add(button)
+            else:
+                slot.pressed_buttons.discard(button)
+            return
+        if kind == "mouse_wheel":
+            x = max(0, min(SCREEN_WIDTH - 1, int(event["x"])))
+            y = max(0, min(SCREEN_HEIGHT - 1, int(event["y"])))
+            dx = max(-10, min(10, int(event.get("dx", 0))))
+            dy = max(-10, min(10, int(event.get("dy", 0))))
+            self.x11_input.move_mouse(x, y)
+            if dy != 0:
+                btn = 5 if dy > 0 else 4
+                for _ in range(abs(dy)):
+                    self.x11_input.mouse_button(btn, True)
+                    self.x11_input.mouse_button(btn, False)
+            if dx != 0:
+                btn = 7 if dx > 0 else 6
+                for _ in range(abs(dx)):
+                    self.x11_input.mouse_button(btn, True)
+                    self.x11_input.mouse_button(btn, False)
+            return
+        if kind == "key":
+            keysym = int(event["keysym"])
+            down = bool(event["down"])
+            if keysym <= 0 or keysym > 0x1FFFFFFF:
+                return
+            keycode = self.x11_input.key_event(keysym, down)
+            if keycode:
+                if down:
+                    slot.pressed_keys.add(keycode)
+                else:
+                    slot.pressed_keys.discard(keycode)
+            return
+        if kind == "text":
+            text = str(event.get("text", ""))
+            if not text or len(text.encode("utf-8")) > MAX_TEXT_BYTES:
+                return
+            async with self.text_lock:
+                await asyncio.to_thread(self.x11_input.enter_text, text)
+            return
+        if kind == "clipboard":
+            text = str(event.get("text", ""))
+            await self._set_clipboard(text)
+            return
+        if kind == "release_all":
+            self._release_slot_inputs(slot)
+
+    async def handle_client(self, websocket, *_args) -> None:
+        slot = ClientSlot(websocket)
+        self.clients.add(slot)
+        await self.start_encoder_if_needed()
+        send_lock = asyncio.Lock()
+
+        async def write_video() -> None:
+            while True:
+                packet = await slot.video_queue.get()
+                async with send_lock:
+                    await websocket.send(packet)
+
+        async def write_text() -> None:
+            while True:
+                message = await slot.text_queue.get()
+                async with send_lock:
+                    await websocket.send(message)
+
+        async def read_control() -> None:
+            async for message in websocket:
+                if isinstance(message, str):
+                    await self._handle_control(slot, message)
+
+        tasks = [
+            asyncio.create_task(write_video()),
+            asyncio.create_task(write_text()),
+            asyncio.create_task(read_control()),
+        ]
+        try:
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            for task in done:
+                exc = task.exception()
+                if exc and not isinstance(exc, (websockets.exceptions.ConnectionClosed, asyncio.CancelledError)):
+                    raise exc
+        finally:
+            self._release_slot_inputs(slot)
+            self.clients.discard(slot)
+            await self.stop_encoder_if_idle()
+
+
+async def main() -> None:
+    x11_input = X11Input(DISPLAY_NAME)
+    server = DesktopStreamServer(x11_input)
+
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, server.stop_event.set)
+
+    try:
+        async with websockets.serve(
+            server.handle_client,
+            LISTEN_HOST,
+            LISTEN_PORT,
+            max_size=128 * 1024,
+            ping_interval=15,
+            ping_timeout=15,
+        ):
+            await server.stop_event.wait()
+    finally:
+        for client in list(server.clients):
+            await client.websocket.close()
+        await server.stop_encoder_if_idle()
+        x11_input.close()
+
+    if server.fatal_error is not None:
+        raise server.fatal_error
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except Exception as exc:
+        print(f"desktop_stream fatal: {exc}", file=sys.stderr)
+        sys.exit(1)
+EOF
+
 # 固定下载地址与摘要，使快照和自有镜像使用相同的守护进程。
 curl --fail --show-error --location https://aio-static.tos-cn-beijing.volces.com/v0.9.2/linux-x86_64/aiod -o /usr/local/bin/aiod
 curl --fail --show-error --location https://aio-static.tos-cn-beijing.volces.com/v0.9.2/linux-x86_64/computer-use -o /usr/local/bin/computer-use
 echo '1f52cb04e3e6e9df42e0937db060b390c3220af49a14e17bee8696ab9f11faae  /usr/local/bin/aiod' | sha256sum -c -
 echo '7b8458e9e89ec6206eea36505efe55b8630e711adcff75afeca033029439405e  /usr/local/bin/computer-use' | sha256sum -c -
-chmod 755 /usr/local/bin/aiod /usr/local/bin/computer-use /opt/aether/start.sh
+chmod 755 /usr/local/bin/aiod /usr/local/bin/computer-use /opt/aether/start.sh /opt/aether/desktop_stream.py
+
+# 构建期校验 30 FPS H.264 桌面流所需的编码器、采集器与 X11 输入动态库，避免坏模板进入生产。
+ffmpeg -hide_banner -encoders | grep -qw libx264
+ffmpeg -hide_banner -devices | grep -qw x11grab
+python3 -c 'import ctypes, websockets; ctypes.CDLL("libX11.so.6"); ctypes.CDLL("libXtst.so.6"); ctypes.CDLL("libxdo.so.3")'
 
 # 主目录和显式浏览器配置都落在挂载点；保留基础镜像的旧主目录供运维查看。
 test "$(id -u user)" = 1000
