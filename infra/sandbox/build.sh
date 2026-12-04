@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 本脚本安装固定版本的桌面工具与 AIO，并把用户主目录指向未来挂载的工作区；供 Docker 与 FC 模板构建共用。
+# 本脚本安装固定版本的桌面工具、办公文档处理工具链与 AIO，并把用户主目录指向未来挂载的工作区；供 Docker 与 FC 模板构建共用。
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
@@ -8,8 +8,19 @@ apt-get install -y --no-install-recommends \
     curl ca-certificates ripgrep tmux python3 python3-pil nodejs npm xvfb x11-utils dbus-x11 \
     libatspi2.0-0 at-spi2-core libgtk-3-0 libxdo3 xdotool xclip xfwm4 ffmpeg util-linux \
     fonts-noto-cjk fonts-noto-cjk-extra fonts-dejavu-core fonts-liberation poppler-utils \
-    python3-websockets libxtst6
+    python3-websockets libxtst6 \
+    qpdf pandoc jq zip unzip p7zip-full \
+    libreoffice-core-nogui libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui
 rm -rf /var/lib/apt/lists/*
+
+# 将 uv 与文档/数据处理 Python 工具链安装到 PATH 默认命中的 python3，避免被基础镜像 /usr/local/bin/python3 与系统 /usr/bin/python3 路径差异遮蔽。
+DEFAULT_PY="$(command -v python3)"
+PIP_BREAK_SYSTEM_PACKAGES=1 "$DEFAULT_PY" -m pip install --no-cache-dir uv
+uv pip install --system --break-system-packages --no-cache --python "$DEFAULT_PY" \
+    pymupdf pikepdf pypdf pdfplumber reportlab \
+    python-docx openpyxl xlsxwriter python-pptx \
+    'markitdown[pdf,docx,pptx,xlsx,xls]' \
+    pandas numpy matplotlib pillow
 
 # 安装无头 PDF 幻灯片渲染所需的 Playwright 驱动与本地 ECharts 静态包，复用系统已装 Chrome。
 mkdir -p /opt/aether/node /opt/aether/skills/slides
@@ -951,11 +962,22 @@ echo '1f52cb04e3e6e9df42e0937db060b390c3220af49a14e17bee8696ab9f11faae  /usr/loc
 echo '7b8458e9e89ec6206eea36505efe55b8630e711adcff75afeca033029439405e  /usr/local/bin/computer-use' | sha256sum -c -
 chmod 755 /usr/local/bin/aiod /usr/local/bin/computer-use /opt/aether/start.sh /opt/aether/desktop_stream.py
 
-# 构建期校验 30 FPS H.264 桌面流所需的编码器、采集器与 X11 输入动态库，避免坏模板进入生产。
+# 构建期校验 30 FPS H.264 桌面流所需的编码器、采集器与 X11 输入动态库，以及预置文档/数据工具链，避免坏模板进入生产。
 # 不用 grep -q，避免 set -o pipefail 下提前关闭管道触发 ffmpeg SIGPIPE (141)。
 ffmpeg -hide_banner -encoders | grep -w libx264 >/dev/null
 ffmpeg -hide_banner -devices | grep -w x11grab >/dev/null
 /usr/bin/python3 -c 'import ctypes, websockets; ctypes.CDLL("libX11.so.6"); ctypes.CDLL("libXtst.so.6"); ctypes.CDLL("libxdo.so.3")'
+python3 -c 'import fitz, pikepdf, pypdf, pdfplumber, reportlab, docx, openpyxl, xlsxwriter, pptx, markitdown, pandas, numpy, matplotlib, PIL'
+python3 /opt/aether/skills/slides/thumbnail.py --help >/dev/null
+soffice -env:UserInstallation=file:///tmp/lo-build-check --headless --version >/dev/null
+rm -rf /tmp/lo-build-check
+qpdf --version >/dev/null
+pandoc --version >/dev/null
+jq --version >/dev/null
+uv --version >/dev/null
+zip -v >/dev/null
+unzip -v >/dev/null
+7z --help >/dev/null
 
 # 主目录和显式浏览器配置都落在挂载点；保留基础镜像的旧主目录供运维查看。
 test "$(id -u user)" = 1000
