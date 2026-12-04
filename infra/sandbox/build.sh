@@ -384,10 +384,12 @@ chmod 755 /opt/aether/skills/slides/render_slides.cjs /opt/aether/skills/slides/
 # 写入 30 FPS H.264 桌面流与键鼠/中文输入服务端脚本，确保 Docker 与 FC 模板快照构建共用同一份实现。
 cat <<'EOF' > /opt/aether/desktop_stream.py
 #!/usr/bin/python3
-# 本脚本在沙箱内按需采集 X11 画面并编码为 30 FPS H.264 经 WebSocket 推送，同时通过 XTest 与 libxdo 注入键鼠、中文输入与剪贴板。
+# 本脚本在沙箱内按需采集 X11 画面并编码为 30 FPS H.264 经 WebSocket 推送，同时通过 XTest 与 libxdo 注入键鼠、中文输入与剪贴板；握手强制校验 AIO_API_KEY。
 
 import asyncio
 import ctypes
+import hmac
+import http
 import json
 import os
 import signal
@@ -399,6 +401,7 @@ import websockets
 DISPLAY_NAME = os.environ.get("DISPLAY", ":1")
 LISTEN_HOST = os.environ.get("AETHER_DESKTOP_HOST", "0.0.0.0")
 LISTEN_PORT = int(os.environ.get("AETHER_DESKTOP_PORT", "18092"))
+STREAM_API_KEY = os.environ.get("AIO_API_KEY", "").strip()
 SCREEN_WIDTH = 1024
 SCREEN_HEIGHT = 768
 FRAME_RATE = 30
@@ -919,7 +922,21 @@ class DesktopStreamServer:
             await self.stop_encoder_if_idle()
 
 
+async def verify_handshake_auth(arg1, arg2):
+    """校验后端代理携带的每实例随机 AIO_API_KEY，兼容 websockets 10~15 的握手签名，防止同网段未授权访问。"""
+    headers = getattr(arg2, "headers", arg2)
+    provided = (headers.get("Authorization") or "") if hasattr(headers, "get") else ""
+    if hmac.compare_digest(provided, "Bearer " + STREAM_API_KEY):
+        return None
+    if hasattr(arg1, "respond"):
+        return arg1.respond(http.HTTPStatus.UNAUTHORIZED, "unauthorized\n")
+    return (http.HTTPStatus.UNAUTHORIZED, [("Content-Type", "text/plain")], b"unauthorized\n")
+
+
 async def main() -> None:
+    if not STREAM_API_KEY:
+        raise RuntimeError("AIO_API_KEY is required")
+
     x11_input = X11Input(DISPLAY_NAME)
     server = DesktopStreamServer(x11_input)
 
@@ -932,6 +949,7 @@ async def main() -> None:
             server.handle_client,
             LISTEN_HOST,
             LISTEN_PORT,
+            process_request=verify_handshake_auth,
             max_size=128 * 1024,
             ping_interval=15,
             ping_timeout=15,
@@ -967,6 +985,7 @@ chmod 755 /usr/local/bin/aiod /usr/local/bin/computer-use /opt/aether/start.sh /
 ffmpeg -hide_banner -encoders | grep -w libx264 >/dev/null
 ffmpeg -hide_banner -devices | grep -w x11grab >/dev/null
 /usr/bin/python3 -c 'import ctypes, websockets; ctypes.CDLL("libX11.so.6"); ctypes.CDLL("libXtst.so.6"); ctypes.CDLL("libxdo.so.3")'
+/usr/bin/python3 -m py_compile /opt/aether/desktop_stream.py
 python3 -c 'import fitz, pikepdf, pypdf, pdfplumber, reportlab, docx, openpyxl, xlsxwriter, pptx, markitdown, pandas, numpy, matplotlib, PIL'
 python3 /opt/aether/skills/slides/thumbnail.py --help >/dev/null
 soffice -env:UserInstallation=file:///tmp/lo-build-check --headless --version >/dev/null
