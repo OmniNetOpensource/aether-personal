@@ -342,7 +342,7 @@ components:
 ## Do's and Don'ts
 
 ### Do
-- **Do** read CSS variables from `@frontend/src/styles/palette.css` (chat) and `@admin/src/style.css` (admin) instead of hardcoding raw hex values inside components.
+- **Do** read CSS variables from `@frontend/src/styles/palette.css` (or their Tailwind v4 semantic `@theme` tokens mapped from `palette.css`) and `@admin/src/style.css` instead of hardcoding raw hex values inside components.
 - **Do** design every new view and component for **both light and dark `prefers-color-scheme`** from the start, checking WCAG AA contrast (`>= 4.5:1`) in both modes.
 - **Do** keep chat prose at `18px` (`body-chat`) with comfortable line height and bounded reading width (`<= 780px`), while keeping admin operational controls crisp and scannable.
 - **Do** use warm pine-tinted shadows and top inner highlights in chat, and crisp `1px` borders in admin.

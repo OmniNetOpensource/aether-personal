@@ -132,6 +132,40 @@
   --motion-enter: 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* 将森林书房深浅色板与排版圆角令牌映射给 Tailwind v4 语义工具类，深浅色仍由下方 prefers-color-scheme 自动切换。 */
+@theme inline {
+  --color-forest: var(--forest);
+  --color-forest-deep: var(--forest-deep);
+  --color-forest-hover: var(--forest-hover);
+  --color-forest-border: var(--forest-border);
+  --color-on-forest: var(--on-forest);
+  --color-on-forest-muted: var(--on-forest-muted);
+  --color-gold: var(--gold);
+  --color-gold-soft: var(--gold-soft);
+  --color-on-gold: var(--on-gold);
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-ink: var(--text);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-error: var(--error);
+  --color-error-soft: var(--error-soft);
+  --color-warning: var(--warning);
+  --color-accent-text: var(--accent-text);
+  --color-primary-action: var(--primary-action-bg);
+  --color-primary-action-hover: var(--primary-action-hover);
+  --color-primary-action-fg: var(--primary-action-fg);
+  --color-quote-surface: var(--quote-surface);
+  --color-input-focus-ring: var(--input-focus-ring);
+
+  --shadow-card: var(--bubble-shadow), var(--bubble-highlight);
+  --shadow-row: 0 1px 3px var(--shadow);
+  --shadow-focus-ring: 0 0 0 3px var(--input-focus-ring);
+}
+
 /* 系统为深色外观时切换颜色变量，首屏和已打开的页面共用同一套深色规则。 */
 @media (prefers-color-scheme: dark) {
   :root {
