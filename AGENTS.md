@@ -48,7 +48,7 @@
 - 数据库与信号协调：PostgreSQL 18 + pgvector（保存全部持久状态与租约栅栏代数，主键 `uuidv7()`）；Redis 8（纯内存无持久化，传递跨实例唤醒队列、用户临时租约、思考打断与聊天推送广播）。
 - 迁移：goose（`go tool goose`，版本固定在 `go.mod`）。
 - 数据库访问：sqlc `v1.31.1`（单独安装），手写 SQL 在 `backend/db/queries/`，生成代码在 `backend/internal/database/` 并提交进仓库，不要手改。
-- 模型：内置 OpenRouter（环境变量 `OPENROUTER_API_KEY`）、官方 Google Gemini（环境变量 `GEMINI_API_KEY`）与部署级 ChatGPT 订阅（OAuth 2.0 + PKCE，由 `scripts/chatgpt-auth.py` 授权并加密存库），底层共用与供应商无关的 `backend/internal/llm/` 协议包（OpenAI 兼容、OpenAI 原生 Responses、Gemini 原生，上下文压缩沿用发起步骤的模型）；邮件：Resend（直接用 `net/http` 调用）；存储与沙箱：私有 Cloudflare R2（直连并发读取）、阿里云 FC Agent Sandbox + AgenticFS 持久工作区。
+- 模型：内置 OpenRouter（环境变量 `OPENROUTER_API_KEY`）、官方 Google Gemini（环境变量 `GEMINI_API_KEY`）与部署级 ChatGPT 订阅（OAuth 2.0 + PKCE，由 `scripts/chatgpt-auth.py` 授权并加密存库），底层共用与供应商无关的 `backend/internal/llm/` 协议包（OpenAI 兼容、OpenAI 原生 Responses、Gemini 原生，上下文压缩沿用发起步骤的模型）；存储与沙箱：私有 Cloudflare R2（直连并发读取）、阿里云 FC Agent Sandbox + AgenticFS 持久工作区。
 - 前端：Vite+ + TanStack Router + React 19 + TypeScript + Effect 4（`effect` + `@effect/atom-react`），纯静态 SPA，移动端使用 PWA；聊天前端位于 `frontend/`（输出 `frontend/build/web`），管理看板位于 `admin/`（输出 `admin/build/web`，生产由零依赖 `admin/server.mjs` 托管）。
 
 ## 常用命令（在 `backend/` 下）
@@ -89,11 +89,11 @@ SQL
 
 ## 约定
 
-- 基础设施、全局运行参数（`HOT_COMPACT_AT_TOKENS`）与第三方服务凭证（`OPENROUTER_API_KEY`、`GEMINI_API_KEY`、`RESEND_*`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY`、`R2_*`、`SANDBOX_*`）统一来自环境变量。用户在 App 保存个人模型选择；管理看板仅提供运行过程观测，不再承担配置职责；部署级 ChatGPT 订阅由维护者本机运行 `scripts/chatgpt-auth.py` 授权并加密存库。`SERVICE_ENCRYPTION_KEY` 由部署端提供并单独备份（用于加密 ChatGPT OAuth 与沙箱令牌）；`APP_ENV` 必须为 `dev` 或 `prod`，无默认值。缺少业务服务 Key 不阻止启动，调用该服务时报未配置。
+- 基础设施、全局运行参数（`HOT_COMPACT_AT_TOKENS`）与第三方服务凭证（`OPENROUTER_API_KEY`、`GEMINI_API_KEY`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY`、`R2_*`、`SANDBOX_*`）统一来自环境变量。用户在 App 保存个人模型选择；管理看板仅提供运行过程观测，不再承担配置职责；部署级 ChatGPT 订阅由维护者本机运行 `scripts/chatgpt-auth.py` 授权并加密存库。`SERVICE_ENCRYPTION_KEY` 由部署端提供并单独备份（用于加密 ChatGPT OAuth 与沙箱令牌）；`APP_ENV` 必须为 `dev` 或 `prod`，无默认值。缺少业务服务 Key 不阻止启动，调用该服务时报未配置。
 - 迁移文件按 `00001_...sql` 顺序编号，包含 Up 与 Down；新增迁移后不在本地执行、回滚或再执行来验证。
 - 表结构：固定取值的字段用 `text` + `CHECK`，不用 enum；外键一律 `ON DELETE CASCADE`。
 - sqlc 生成类型：不能为空的列用普通类型，能为空的列加 `*`（`nil` 表示空）；UUID 用 `google/uuid`，时间用 `time.Time`，`numeric` 用 `shopspring/decimal`。
-- 验证码和登录令牌在数据库中只存哈希值；第三方 API Key 必须还原后发给供应商，因此使用 AES-GCM 加密保存，完整 Key 不回显，主加密密钥与数据库分开保存。
+- 密码哈希使用 Argon2id（PHC 编码），登录令牌在数据库中只存 SHA-256 哈希值；ChatGPT OAuth 与沙箱令牌使用独立主密钥以 AES-GCM 加密保存，主加密密钥与数据库分开保存。
 - 新增依赖一律通过包管理器拉取当前最新稳定版（Go 用 `go get <module>@latest`，JS/TS 用 `pnpm add <pkg>`），不手写历史版本号；已有依赖通过 `.github/dependabot.yml` 每周自动检测更新。
 - 提交信息使用 Conventional Commits（`feat(backend): ...`、`docs: ...`、`chore: ...`）。
 - 提交时采用小规模、自包含的 commit：一次提交只包含一个能独立成立的改动。

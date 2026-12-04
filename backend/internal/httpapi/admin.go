@@ -26,15 +26,15 @@ type adminFilters struct {
 // adminUser 是快照接口返回给看板下拉框的用户摘要。
 type adminUser struct {
 	ID        uuid.UUID `json:"id"`
-	Email     string    `json:"email"`
+	Username  string    `json:"username"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
 // adminAgentStatus 是选中用户 Main 的当前运行状态。
 type adminAgentStatus struct {
-	UserID uuid.UUID `json:"user_id"`
-	Email  string    `json:"email"`
-	Status string    `json:"status"`
+	UserID   uuid.UUID `json:"user_id"`
+	Username string    `json:"username"`
+	Status   string    `json:"status"`
 }
 
 // adminSubagent 是 delegate_research 关联的调研子助手状态与用量摘要，供 Main 工具卡片直接展示具体过程。
@@ -148,7 +148,7 @@ func (s *server) adminSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	users := make([]adminUser, 0, len(userRows))
 	for _, row := range userRows {
-		users = append(users, adminUser{ID: row.ID, Email: row.Email, CreatedAt: row.CreatedAt})
+		users = append(users, adminUser{ID: row.ID, Username: row.Username, CreatedAt: row.CreatedAt})
 	}
 	agents := []adminAgentStatus{}
 	if filter.UserID != nil {
@@ -158,7 +158,7 @@ func (s *server) adminSnapshot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err == nil {
-			agents = append(agents, adminAgentStatus{UserID: agent.UserID, Email: agent.Email, Status: agent.Status})
+			agents = append(agents, adminAgentStatus{UserID: agent.UserID, Username: agent.Username, Status: agent.Status})
 		}
 	}
 	usageRow, err := queries.GetAdminStepUsage(ctx, database.GetAdminStepUsageParams{

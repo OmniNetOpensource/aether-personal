@@ -271,7 +271,7 @@ export function MessageComposer({
 }: {
   composerRef: RefObject<MessageComposerHandle | null>;
 }) {
-  const email = useAtomValue(chatStateAtom, (state) => state.email);
+  const username = useAtomValue(chatStateAtom, (state) => state.username);
   const token = useAtomValue(chatStateAtom, (state) => state.token);
   const connected = useAtomValue(chatStateAtom, (state) => state.connected);
   const desktopAvailable = useAtomValue(chatStateAtom, (state) => state.desktopAvailable);
@@ -287,7 +287,7 @@ export function MessageComposer({
   const clearAttachments = useAtomSet(clearAttachmentsAtom);
   const sendMessage = useAtomSet(sendMessageAtom, { mode: 'promiseExit' });
 
-  const draftKey = `aether_draft:${email}`;
+  const draftKey = `aether_draft:${username}`;
   const [text, setText] = useState(() => {
     try {
       return sessionStorage.getItem(draftKey) ?? '';

@@ -53,7 +53,7 @@
 | 后端 | Go `1.27.2`，标准库 `net/http`，`log/slog` | [01](wiki/01-overview.md#技术栈) |
 | Go 模块路径 | `github.com/OmniNetOpensource/aether-personal/backend` | [01](wiki/01-overview.md#技术栈) |
 | 数据库访问层 | `pgx v5.11.0 + sqlc v1.31.1` | [01](wiki/01-overview.md#技术栈) |
-| 配置来源 | 2026-12-04 更新：基础设施、加密主密钥、全局热压缩阈值（`HOT_COMPACT_AT_TOKENS`）、Cloudflare R2（`R2_*`）与全部第三方服务凭证（`OPENROUTER_API_KEY`、`GEMINI_API_KEY`、`RESEND_*`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY`）统一由部署环境变量提供；数据库仅保存用户个人模型选择（`user_model_settings`）与需要动态轮换刷新的 ChatGPT OAuth 令牌（`chatgpt_oauth`） | [08](wiki/08-admin-observability.md#移除管理看板配置页并统一迁回环境变量2026-12-04) |
+| 配置来源 | 2026-12-04 更新：基础设施、加密主密钥、全局热压缩阈值（`HOT_COMPACT_AT_TOKENS`）、Cloudflare R2（`R2_*`）与全部第三方服务凭证（`OPENROUTER_API_KEY`、`GEMINI_API_KEY`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY`）统一由部署环境变量提供（同日移除不再使用的 `RESEND_*`）；数据库仅保存用户个人模型选择（`user_model_settings`）与需要动态轮换刷新的 ChatGPT OAuth 令牌（`chatgpt_oauth`） | [08](wiki/08-admin-observability.md#移除管理看板配置页并统一迁回环境变量2026-12-04) |
 | 服务凭证与模型渠道 | 2026-12-04 更新：移除看板服务凭证表 `service_settings` 与自定义模型供应商表 `model_providers`（迁移 `00081`）以及 Claude 原生协议 `llm/claude.go`，仅保留内置 OpenRouter、官方 Google Gemini 与 ChatGPT 订阅三个模型渠道；静态服务 Key 在启动时从环境变量校验加载，ChatGPT 订阅由维护者本机运行 `scripts/chatgpt-auth.py` 授权并加密存库 | [08](wiki/08-admin-observability.md#移除管理看板配置页并统一迁回环境变量2026-12-04) |
 | 健康检查 | `GET /healthz`，同时探测 PostgreSQL 与 Redis 连通性，供 Caddy 主动健康检查在单容器重启或异常时自动切流 | [01](wiki/01-overview.md#后端骨架-已实现) |
 | 监听端口 | `PORT`，默认 `8080` | [01](wiki/01-overview.md#配置) |
@@ -75,7 +75,7 @@
 | --- | --- | --- |
 | 数据库 | PostgreSQL 18（镜像暂留 `pgvector/pgvector:pg18`，向量扩展删除后换官方 `postgres:18`），主键 `uuidv7()` | [02](wiki/02-data-model.md#通用规则) |
 | 消息列表 | 只有 Agent 拥有消息列表，通信消息与上下文共用 `messages` 表；不建 `agents`、`runs`、`events`、`compactions` 表 | [02](wiki/02-data-model.md) |
-| 表 | `users`、`subagents`、`messages`、`steps`、`login_codes`、`sessions`、`oauth_clients`、`oauth_authorization_codes`、`oauth_tokens`、`collector_tokens`、`collector_events`、`memory_files`、`schedules`、`sandbox_workspaces`、`user_credentials`、`credential_requests`、`user_model_settings`、`chatgpt_oauth`、`chatgpt_oauth_flows`（`model_calls` 于 2026-11-17 由 `00059` 移除；`model_settings`、`model_providers`、`service_settings` 于 2026-12-04 由 `00081` 移除；`admin_sessions`、`admin_login_attempts` 于 2026-12-04 由 `00083` 移除） | [02](wiki/02-data-model.md#表关系) |
+| 表 | `users`、`subagents`、`messages`、`steps`、`sessions`、`oauth_clients`、`oauth_authorization_codes`、`oauth_tokens`、`collector_tokens`、`collector_events`、`memory_files`、`schedules`、`sandbox_workspaces`、`user_credentials`、`credential_requests`、`user_model_settings`、`chatgpt_oauth`、`chatgpt_oauth_flows`（`model_calls` 于 2026-11-17 由 `00059` 移除；`model_settings`、`model_providers`、`service_settings` 于 2026-12-04 由 `00081` 移除；`admin_sessions`、`admin_login_attempts` 于 2026-12-04 由 `00083` 移除；`login_codes` 于 2026-12-04 由 `00084` 移除） | [02](wiki/02-data-model.md#表关系) |
 | 固定取值字段 | `text` + `CHECK`，不用枚举 | [02](wiki/02-data-model.md#通用规则) |
 | 排序 | 全局序列 `sequence`，所有消息入库即分配、不能为空；2026-11-02 去掉待读（原为空即待读、下次调用模型前补号），由 `00026` 补号后改为非空 | [02](wiki/02-data-model.md#排序规则) |
 | 外键 | 一律 `ON DELETE CASCADE` | [02](wiki/02-data-model.md#外键) |
@@ -93,17 +93,15 @@
 
 | 事项 | 选择 | 详见 |
 | --- | --- | --- |
-| 本地开发登录 | 2026-10-28 确认 dev 默认自动使用固定 mock 用户 `dev@example.com`；2026-11-27 随认证迁回 HTTP，前端通过 `GET /api/auth/config` 检测 `dev_login` 后自动调用 `POST /api/auth/dev-login`，无需点击登录、输入邮箱或验证码；prod 拒绝 | [03](wiki/03-auth.md#本地开发登录) |
-| 登录方式 | 邮箱验证码，新邮箱验证成功后自动创建用户；2026-11-27 起认证全部走标准 HTTP（`/api/auth/config`、`/api/auth/request-code`、`/api/auth/verify-code`、`/api/auth/dev-login`、`/api/auth/session`、`/api/auth/logout`），未登录时不建立 WebSocket | [03](wiki/03-auth.md) |
-| 首版注册范围 | 2026-10-26 确认向公众开放注册，不要求邀请码或人工审核；2026-10-30 已部署生产登录防护，并通过真实 Turnstile、收信与验证码登录验收 | [03](wiki/03-auth.md#生产注册范围)、[09](wiki/09-deployment.md) |
-| 首版使用额度 | 2026-10-30 确认先无限额度开放，不设置每日输入次数、每用户模型费用额度或全站模型费用上限；保留验证码防刷和已有运行时约束 | [03](wiki/03-auth.md#生产注册范围) |
-| 验证码防刷实现 | PostgreSQL 共享 IP、邮箱与全站固定窗口；生产发信前校验 Turnstile 的 hostname 和 action，配置或验证失败不发码；不限制已登录聊天额度 | [03](wiki/03-auth.md#生产验证码防刷) |
+| 本地开发登录 | 2026-10-28 确认 dev 默认自动使用固定 mock 账号 `dev@example.com`；2026-11-27 随认证迁回 HTTP，前端通过 `GET /api/auth/config` 检测 `dev_login` 后自动调用 `POST /api/auth/dev-login`，无需点击登录或输入凭据；prod 拒绝 | [03](wiki/03-auth.md#本地开发登录) |
+| 登录方式 | 2026-12-04 切换为纯**用户名 + 密码**（`00084_username_password_auth.sql`，Argon2id 哈希），彻底移除邮箱验证码、`login_codes` 表与 Resend 发信依赖（理由：国内手机用户不常看邮箱，切 App 收码链路割裂，规范 `autoComplete` 后可由系统密码管理器自动保存与面容/指纹填充）；认证全部走标准 HTTP（`GET /api/auth/config`、`POST /api/auth/register`、`POST /api/auth/login`、`PATCH /api/auth/account`、`POST /api/auth/dev-login`、`GET /api/auth/session`、`POST /api/auth/logout`），未登录时不建立 WebSocket；账号菜单提供「账号与密码」弹窗支持自助改名改密 | [03](wiki/03-auth.md) |
+| 首版注册范围 | 2026-10-26 确认向公众开放注册，不要求邀请码或人工审核 | [03](wiki/03-auth.md#生产注册范围)、[09](wiki/09-deployment.md) |
+| 首版使用额度 | 2026-10-30 确认先无限额度开放，不设置每日输入次数、每用户模型费用额度或全站模型费用上限；保留注册登录防刷和已有运行时约束 | [03](wiki/03-auth.md#生产注册范围) |
+| 注册登录防刷实现 | PostgreSQL 共享 IP、用户名与全站固定窗口；生产注册（`action=register`）与登录（`action=login`）均校验 Turnstile 的 hostname 和 action，配置或验证失败拒绝请求；不限制已登录聊天额度 | [03](wiki/03-auth.md#生产防刷与防爆破) |
 | 看板登录 | 2026-12-04 确认彻底移除密码登录页与 `admin_sessions` 表，改由 Cloudflare Access（Zero Trust）在边缘托管认证，Go 后端校验 `Cf-Access-Jwt-Assertion`（RS256 + JWKS，标准库零新增依赖）；本地 `dev` 未配置时免认证直连 | [08](wiki/08-admin-observability.md#权限与-api) |
 | 登录凭证 | 随机令牌 + `sessions` 表，不用 JWT；聊天重连在 WebSocket `hello` 中携带 | [03](wiki/03-auth.md#登录凭证) |
 | 过期 | 滑动过期，30 天不活跃失效；允许多设备 | [03](wiki/03-auth.md#登录凭证) |
-| 验证码 | 6 位、10 分钟、60 秒重发间隔、最多 5 次 | [03](wiki/03-auth.md#验证码) |
-| 验证码与登录令牌存储 | 只存哈希；第三方 API Key 使用独立主密钥加密，见服务凭证条目 | [03](wiki/03-auth.md#验证码) |
-| 邮件服务 | Resend，`net/http` 直接调用；dev 打印日志，prod 必须配置 | [03](wiki/03-auth.md#发信) |
+| 密码与登录令牌存储 | 密码使用 Argon2id（PHC 编码）加盐哈希并做防枚举等时校验，登录令牌只存 SHA-256 哈希；ChatGPT OAuth 与沙箱令牌使用独立主密钥 AES-GCM 加密保存 | [03](wiki/03-auth.md#密码哈希与防枚举) |
 | 远程记忆 MCP 授权 | 2026-11-25 确认在现有后端以标准 OAuth 2.1（PKCE `S256` + DCR + RFC 9728/8414/9207，`00067`）保护 `/mcp/memory`，兼顾 ChatGPT Developer Mode、Gemini Apps Developer Mode 及本地开发工具双向共享记忆；授权页 `/oauth/authorize` 复用 SPA 会话与登录流程，权限严格限定 `scope=memory`，所有授权码与令牌只存 SHA-256 哈希，刷新令牌每次原子轮换，支持在账号菜单「查看记忆 → MCP 接入」随时撤销 | [03](wiki/03-auth.md#远程记忆-mcp-oauth-212026-11-25) |
 
 ### 消息与实时通信

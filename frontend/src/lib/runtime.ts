@@ -167,17 +167,31 @@ function withChatSession<A, E>(
 
 // ---- 聊天会话动作 Atom ----
 
-export const requestCodeAtom = appRuntime.fn<{
-  readonly email: string;
+export const registerAtom = appRuntime.fn<{
+  readonly username: string;
+  readonly password: string;
   readonly turnstileToken: string;
 }>()((args, get) =>
-  withChatSession(get, (session) => session.requestCode(args.email, args.turnstileToken)),
+  withChatSession(get, (session) =>
+    session.register(args.username, args.password, args.turnstileToken),
+  ),
 );
 
-export const signInAtom = appRuntime.fn<{
-  readonly email: string;
-  readonly code: string;
-}>()((args, get) => withChatSession(get, (session) => session.signIn(args.email, args.code)));
+export const loginAtom = appRuntime.fn<{
+  readonly username: string;
+  readonly password: string;
+  readonly turnstileToken: string;
+}>()((args, get) =>
+  withChatSession(get, (session) =>
+    session.login(args.username, args.password, args.turnstileToken),
+  ),
+);
+
+export const updateAccountAtom = appRuntime.fn<{
+  readonly username?: string;
+  readonly currentPassword?: string;
+  readonly newPassword?: string;
+}>()((args, get) => withChatSession(get, (session) => session.updateAccount(args)));
 
 export const devSignInAtom = appRuntime.fn((_arg: void, get) =>
   withChatSession(get, (session) => session.devSignIn),

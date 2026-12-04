@@ -11,19 +11,22 @@ import {
   getAuthConfigEffect,
   getAuthSessionEffect,
   listChatFilesEffect,
+  loginAccountEffect,
   logoutAuthSessionEffect,
-  requestLoginCodeEffect,
+  registerAccountEffect,
   searchMessagesEffect,
   sendMessageEffect,
-  verifyLoginCodeEffect,
+  updateAccountEffect,
 } from './chatApi.js';
 import type {
+  AuthAccount,
   AuthToken,
   ChatSearchResults,
   ChatSharedFile,
   ChatSharedFileKind,
   ChatSharedFilesResult,
   MessageContextResult,
+  UpdateAccountInput,
 } from './chatApi.js';
 import { AuthError, StorageError, WsConnectionError, formatUserError } from './errors.js';
 import type { MessagePart } from './messageAttachments.js';
@@ -72,7 +75,7 @@ export interface ChatState {
   readonly loadingHistory: boolean;
   readonly hasMoreHistory: boolean;
   readonly filesVersion: number;
-  readonly email: string;
+  readonly username: string;
   readonly iconURL: string;
   readonly devLoginAvailable: boolean;
   readonly desktopAvailable: boolean;
@@ -92,7 +95,7 @@ export const initialChatState: ChatState = {
   loadingHistory: false,
   hasMoreHistory: true,
   filesVersion: 0,
-  email: '',
+  username: '',
   iconURL: '/app-icon.png',
   devLoginAvailable: false,
   desktopAvailable: false,
@@ -163,11 +166,19 @@ export interface ChatSession {
   readonly reconnect: Effect.Effect<void>;
   readonly retryConnect: Effect.Effect<void>;
   readonly suspend: Effect.Effect<void>;
-  readonly requestCode: (
-    email: string,
+  readonly register: (
+    username: string,
+    password: string,
     turnstileToken: string,
   ) => Effect.Effect<void, ChatCommandError>;
-  readonly signIn: (email: string, code: string) => Effect.Effect<void, ChatCommandError>;
+  readonly login: (
+    username: string,
+    password: string,
+    turnstileToken: string,
+  ) => Effect.Effect<void, ChatCommandError>;
+  readonly updateAccount: (
+    input: UpdateAccountInput,
+  ) => Effect.Effect<AuthAccount, ChatCommandError>;
   readonly devSignIn: Effect.Effect<void, ChatCommandError>;
   readonly signOut: Effect.Effect<void>;
   readonly dismissPendingCredentialRequest: (requestID: string) => Effect.Effect<void>;
@@ -241,7 +252,7 @@ export const makeChatSession: Effect.Effect<
   const stateRef = yield* SubscriptionRef.make<ChatState>({
     ...initialChatState,
     token: saved.token,
-    email: saved.email,
+    username: saved.username,
     iconURL: saved.iconURL,
   });
 
@@ -546,7 +557,7 @@ export const makeChatSession: Effect.Effect<
     });
 
   // bootstrapAuthenticated 并行拉取会话信息与首屏历史并按退避自动重试；成功后启动 WS，待 ready 握手完成再放行进入聊天页。
-  const bootstrapAuthenticated = (token: string, fallbackEmail?: string): Effect.Effect<void> =>
+  const bootstrapAuthenticated = (token: string, fallbackUsername?: string): Effect.Effect<void> =>
     Effect.gen(function* () {
       let attempt = 0;
       while (!suspended) {
@@ -554,7 +565,7 @@ export const makeChatSession: Effect.Effect<
           yield* updateState((state) => ({
             ...state,
             token,
-            email: fallbackEmail ?? state.email,
+            username: fallbackUsername ?? state.username,
             error: offlineConnectError,
           }));
           return;
@@ -568,12 +579,13 @@ export const makeChatSession: Effect.Effect<
         if (result._tag === 'Success') {
           const [session, initial] = result.success;
           lastChangeCursor = initial.change_cursor;
+          yield* storage.saveSession(token, session.username).pipe(Effect.ignore);
           yield* updateState((state) =>
             applyHistory(
               {
                 ...state,
                 token,
-                email: session.email,
+                username: session.username,
                 desktopAvailable: session.desktop_available,
                 mainThinking: initial.main_thinking,
                 mainFailed: initial.main_failed,
@@ -602,7 +614,7 @@ export const makeChatSession: Effect.Effect<
           yield* updateState((state) => ({
             ...state,
             token,
-            email: fallbackEmail ?? state.email,
+            username: fallbackUsername ?? state.username,
             error: offlineConnectError,
           }));
           return;
@@ -611,7 +623,7 @@ export const makeChatSession: Effect.Effect<
         yield* updateState((state) => ({
           ...state,
           token,
-          email: fallbackEmail ?? state.email,
+          username: fallbackUsername ?? state.username,
           error: formatUserError(result.failure, '连接服务器失败，正在重试…'),
         }));
         const delaySeconds =
@@ -626,7 +638,7 @@ export const makeChatSession: Effect.Effect<
     runInBootstrapHandle: boolean,
   ): Effect.Effect<void, StorageError> =>
     Effect.gen(function* () {
-      yield* storage.saveSession(auth.token, auth.email);
+      yield* storage.saveSession(auth.token, auth.username);
       historyLoaded = false;
       lastChangeCursor = undefined;
       oldestHistoryPosition = undefined;
@@ -635,12 +647,12 @@ export const makeChatSession: Effect.Effect<
       yield* updateState((state) => ({
         ...state,
         token: auth.token,
-        email: auth.email,
+        username: auth.username,
         filesVersion: 0,
         error: null,
         initializing: true,
       }));
-      const task = bootstrapAuthenticated(auth.token, auth.email);
+      const task = bootstrapAuthenticated(auth.token, auth.username);
       if (runInBootstrapHandle) {
         yield* FiberHandle.run(bootstrapHandle, task);
       } else {
@@ -648,7 +660,7 @@ export const makeChatSession: Effect.Effect<
       }
     });
 
-  // completeLogin 统一处理手动验证码登录与开发登录：先换取令牌，再进入首屏与 WS 建连门控。
+  // completeLogin 统一处理注册、密码登录与开发登录：先换取令牌，再进入首屏与 WS 建连门控。
   const completeLogin = (
     loginEffect: Effect.Effect<AuthToken, ApiError, ApiClient>,
   ): Effect.Effect<void, ChatCommandError> =>
@@ -748,10 +760,26 @@ export const makeChatSession: Effect.Effect<
     retryConnect,
     suspend,
 
-    requestCode: (email, turnstileToken) =>
-      provideApi(requestLoginCodeEffect(email.trim(), turnstileToken)),
+    register: (username, password, turnstileToken) =>
+      completeLogin(registerAccountEffect(username.trim(), password, turnstileToken)),
 
-    signIn: (email, code) => completeLogin(verifyLoginCodeEffect(email.trim(), code.trim())),
+    login: (username, password, turnstileToken) =>
+      completeLogin(loginAccountEffect(username.trim(), password, turnstileToken)),
+
+    updateAccount: (input) =>
+      Effect.gen(function* () {
+        const current = yield* getState;
+        if (!current.token) {
+          return yield* Effect.fail(new AuthError({ message: '请先登录' }));
+        }
+        const updated = yield* provideApi(updateAccountEffect(current.token, input));
+        yield* storage.saveSession(current.token, updated.username).pipe(Effect.ignore);
+        yield* updateState((state) => ({
+          ...state,
+          username: updated.username,
+        }));
+        return updated;
+      }),
 
     devSignIn: completeLogin(devLoginEffect()),
 

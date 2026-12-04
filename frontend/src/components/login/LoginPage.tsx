@@ -1,10 +1,11 @@
-// 本文件收集邮箱与验证码，生产发码前完成 Turnstile 安全验证；dev 保留一键登录，全部登录命令走 Effect Atom。
+// 本文件提供用户名与密码登录/注册页面，生产提交前统一完成 Turnstile 安全验证；dev 保留一键登录，全部命令走 Effect Atom。
 
 import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
 import { Exit } from 'effect';
 import { formatCauseError } from '../../lib/errors.js';
-import { chatStateAtom, devSignInAtom, requestCodeAtom, signInAtom } from '../../lib/runtime.js';
+import { chatStateAtom, devSignInAtom, loginAtom, registerAtom } from '../../lib/runtime.js';
+import { PasswordInput } from '../PasswordInput.js';
 
 // Turnstile 由 Cloudflare 官方脚本提供，页面只持有公开 site key 与一次性令牌。
 interface TurnstileAPI {
@@ -29,55 +30,74 @@ declare global {
   }
 }
 
-// LoginPage 管理本次登录表单与安全验证生命周期；令牌不写入浏览器存储。
+type AuthMode = 'login' | 'register';
+type ChallengeStatus = 'idle' | 'loading' | 'ready' | 'error';
+
+// LoginPage 管理登录/注册表单与 Turnstile 安全验证生命周期；令牌由 Effect SessionStorage 统一管理。
 export function LoginPage() {
-  const initialEmail = useAtomValue(chatStateAtom, (state) => state.email);
+  const initialUsername = useAtomValue(chatStateAtom, (state) => state.username);
   const iconURL = useAtomValue(chatStateAtom, (state) => state.iconURL);
   const devLogin = useAtomValue(chatStateAtom, (state) => state.devLoginAvailable);
   const siteKey = useAtomValue(chatStateAtom, (state) => state.turnstileSiteKey);
   const sessionError = useAtomValue(chatStateAtom, (state) => state.error);
-  const requestCode = useAtomSet(requestCodeAtom, { mode: 'promiseExit' });
-  const signIn = useAtomSet(signInAtom, { mode: 'promiseExit' });
+  const login = useAtomSet(loginAtom, { mode: 'promiseExit' });
+  const register = useAtomSet(registerAtom, { mode: 'promiseExit' });
   const devSignIn = useAtomSet(devSignInAtom, { mode: 'promiseExit' });
 
-  const [email, setEmail] = useState(initialEmail);
-  const [code, setCode] = useState('');
-  const [sent, setSent] = useState(false);
+  const [mode, setMode] = useState<AuthMode>('login');
+  const [username, setUsername] = useState(initialUsername);
+  const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const submitting = useRef(false);
   const challengeContainer = useRef<HTMLDivElement>(null);
-  const [challengeToken, setChallengeToken] = useState('');
   const [challengeVersion, setChallengeVersion] = useState(0);
+  const challengeKey = `${mode}:${siteKey}:${challengeVersion}`;
+  const [challengeState, setChallengeState] = useState<{
+    readonly key: string;
+    readonly token: string;
+    readonly status: ChallengeStatus;
+  }>({ key: '', token: '', status: 'idle' });
 
-  // 显式渲染适配 React 挂载；重试时重建组件，避免重复提交已消费的令牌。
+  const challengeActive = !devLogin && Boolean(siteKey);
+  const challengeMatched = challengeState.key === challengeKey;
+  const challengeToken = challengeActive && challengeMatched ? challengeState.token : '';
+  const challengeStatus: ChallengeStatus = !challengeActive
+    ? 'idle'
+    : challengeMatched
+      ? challengeState.status
+      : 'loading';
+
+  // 显式渲染 Turnstile 以适配 React 生命周期；切换模式或提交失败后重建组件，避免复用已消费令牌。
   useEffect(() => {
-    setChallengeToken('');
-    if (devLogin || sent || !siteKey) return;
+    if (!challengeActive) return;
     let disposed = false;
     let widgetID: string | undefined;
     let script = document.querySelector<HTMLScriptElement>('script[data-aether-turnstile]');
+
     const failed = () => {
       if (disposed) return;
-      setChallengeToken('');
-      setError('安全验证加载失败，请刷新页面重试');
+      setChallengeState({ key: challengeKey, token: '', status: 'error' });
     };
     const render = () => {
       if (disposed || !window.turnstile || !challengeContainer.current) return;
       widgetID = window.turnstile.render(challengeContainer.current, {
         sitekey: siteKey,
-        action: 'request_code',
+        action: mode,
         theme: 'auto',
         size: 'flexible',
         callback: (token) => {
-          if (!disposed) setChallengeToken(token);
+          if (disposed) return;
+          setChallengeState({ key: challengeKey, token, status: 'ready' });
         },
         'expired-callback': () => {
-          if (!disposed) setChallengeToken('');
+          if (disposed) return;
+          setChallengeState({ key: challengeKey, token: '', status: 'loading' });
         },
         'error-callback': failed,
       });
     };
+
     if (!script) {
       script = document.createElement('script');
       script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
@@ -95,24 +115,40 @@ export function LoginPage() {
       script.removeEventListener('error', failed);
       if (widgetID !== undefined) window.turnstile?.remove(widgetID);
     };
-  }, [devLogin, sent, siteKey, challengeVersion]);
+  }, [challengeActive, challengeKey, mode, siteKey]);
 
-  const buttonLabel = devLogin ? '开发测试登录' : sent ? '登录' : '获取验证码';
+  // switchMode 在登录与注册间切换，保留已输入的用户名并清空旧密码和错误提示。
+  const switchMode = (nextMode: AuthMode) => {
+    if (nextMode === mode || busy) return;
+    setMode(nextMode);
+    setPassword('');
+    setError('');
+  };
+
+  const buttonLabel = devLogin ? '开发测试登录' : mode === 'register' ? '注册并开始' : '登录';
 
   const submit = async () => {
     if (submitting.current) return;
-    if (!devLogin && (!email.includes('@') || !email.includes('.'))) {
-      setError('请输入有效的邮箱地址');
-      return;
+    const trimmedUsername = username.trim();
+    if (!devLogin) {
+      if (trimmedUsername.length < 2 || trimmedUsername.length > 64 || /\s/.test(trimmedUsername)) {
+        setError('用户名需为 2 到 64 个字符，且不能包含空格');
+        return;
+      }
+      if (mode === 'register' && (password.length < 8 || password.length > 128)) {
+        setError('密码长度需为 8 到 128 位');
+        return;
+      }
+      if (mode === 'login' && !password) {
+        setError('请输入密码');
+        return;
+      }
+      if (!challengeToken) {
+        setError(siteKey ? '请先完成安全验证' : '登录服务暂不可用，请稍后再试');
+        return;
+      }
     }
-    if (!devLogin && sent && !/^\d{6}$/.test(code.trim())) {
-      setError('请输入 6 位验证码');
-      return;
-    }
-    if (!devLogin && !sent && !challengeToken) {
-      setError(siteKey ? '请先完成安全验证' : '登录服务暂不可用，请稍后再试');
-      return;
-    }
+
     submitting.current = true;
     setBusy(true);
     setError('');
@@ -122,20 +158,17 @@ export function LoginPage() {
         if (Exit.isFailure(exit)) {
           setError(formatCauseError(exit.cause, '连接失败，请检查网络后重试'));
         }
-      } else if (sent) {
-        const exit = await signIn({ email, code });
-        if (Exit.isFailure(exit)) {
-          setError(formatCauseError(exit.cause, '连接失败，请检查网络后重试'));
-        }
-      } else {
-        const exit = await requestCode({ email, turnstileToken: challengeToken });
-        setChallengeToken('');
+        return;
+      }
+
+      const token = challengeToken;
+      const exit =
+        mode === 'register'
+          ? await register({ username: trimmedUsername, password, turnstileToken: token })
+          : await login({ username: trimmedUsername, password, turnstileToken: token });
+      if (Exit.isFailure(exit)) {
         setChallengeVersion((version) => version + 1);
-        if (Exit.isFailure(exit)) {
-          setError(formatCauseError(exit.cause, '连接失败，请检查网络后重试'));
-        } else {
-          setSent(true);
-        }
+        setError(formatCauseError(exit.cause, '连接失败，请检查网络后重试'));
       }
     } finally {
       submitting.current = false;
@@ -158,74 +191,124 @@ export function LoginPage() {
           <p className="login-subtitle">
             {devLogin
               ? '本地开发环境，一键进入测试对话。'
-              : sent
-                ? '输入验证码，继续你的对话。'
-                : '用邮箱登录，开启你们的对话。'}
+              : mode === 'register'
+                ? '起个用户名和密码，马上开始对话。'
+                : '用用户名和密码登录，继续你的对话。'}
           </p>
+
           {!devLogin && (
-            <input
-              id="email"
-              className="login-input"
-              type="email"
-              placeholder="邮箱地址"
-              aria-label="邮箱地址"
-              autoComplete="email"
-              value={email}
-              readOnly={sent}
-              maxLength={254}
-              required
-              onChange={(event) => setEmail(event.target.value)}
-            />
+            <div
+              className="mb-4 grid grid-cols-2 gap-1 rounded-xl border border-line bg-surface-muted p-1"
+              role="tablist"
+              aria-label="登录或注册"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'login'}
+                className={`min-h-9 rounded-lg text-[14.5px] font-semibold transition-colors duration-150 ${
+                  mode === 'login'
+                    ? 'bg-surface text-ink shadow-row'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+                disabled={busy}
+                onClick={() => switchMode('login')}
+              >
+                登录
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'register'}
+                className={`min-h-9 rounded-lg text-[14.5px] font-semibold transition-colors duration-150 ${
+                  mode === 'register'
+                    ? 'bg-surface text-ink shadow-row'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+                disabled={busy}
+                onClick={() => switchMode('register')}
+              >
+                注册
+              </button>
+            </div>
           )}
-          {!devLogin && sent && (
-            <input
-              id="code"
-              className="login-input"
-              type="text"
-              inputMode="numeric"
-              pattern="[0-9]{6}"
-              autoComplete="one-time-code"
-              placeholder="6 位数字"
-              aria-label="验证码"
-              value={code}
-              maxLength={6}
-              autoFocus
-              required
-              onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-            />
+
+          {!devLogin && (
+            <>
+              <input
+                id="username"
+                className="login-input"
+                type="text"
+                placeholder={mode === 'register' ? '用户名（手机号或昵称）' : '用户名'}
+                aria-label="用户名"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                value={username}
+                maxLength={64}
+                required
+                disabled={busy}
+                onChange={(event) => setUsername(event.target.value)}
+              />
+              <PasswordInput
+                id="password"
+                className="mb-3.5 h-[50px] text-base"
+                placeholder={mode === 'register' ? '设置密码（至少 8 位）' : '密码'}
+                ariaLabel="密码"
+                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                value={password}
+                required
+                disabled={busy}
+                onChange={setPassword}
+              />
+            </>
           )}
-          {!devLogin && !sent && siteKey && <div ref={challengeContainer} />}
-          {!devLogin && !sent && !siteKey && (
+
+          {!devLogin && siteKey && (
+            <div className="mb-3.5 flex flex-col gap-2">
+              <div ref={challengeContainer} />
+              {challengeStatus === 'loading' && (
+                <p className="m-0 text-[13px] leading-5 text-ink-muted">正在加载安全验证…</p>
+              )}
+              {challengeStatus === 'error' && (
+                <div
+                  className="flex items-center justify-between gap-2 rounded-lg bg-error-soft px-3 py-2 text-[13.5px] text-error"
+                  role="alert"
+                >
+                  <span>安全验证加载失败</span>
+                  <button
+                    type="button"
+                    className="link shrink-0 font-semibold"
+                    disabled={busy}
+                    onClick={() => setChallengeVersion((version) => version + 1)}
+                  >
+                    重试安全验证
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {!devLogin && !siteKey && (
             <p className="error login-error" role="alert">
               登录服务暂不可用，请稍后再试
             </p>
           )}
+
           {(error || sessionError) && (
             <p className="error login-error" role="alert">
               {error || sessionError}
             </p>
           )}
+
           <button
             className="login-button"
             type="submit"
-            disabled={busy || (!devLogin && !sent && !challengeToken)}
+            disabled={busy || (!devLogin && !challengeToken)}
           >
             {busy ? '请稍候…' : buttonLabel}
           </button>
-          {!devLogin && sent && (
-            <button
-              type="button"
-              className="change-email link"
-              disabled={busy}
-              onClick={() => {
-                setSent(false);
-                setError('');
-                setCode('');
-              }}
-            >
-              更换邮箱或重新获取
-            </button>
-          )}
         </form>
       </div>
     </main>

@@ -44,14 +44,14 @@ export function formatAdminCause(
 
 export const SnapshotUserSchema = Schema.Struct({
   id: Schema.String,
-  email: Schema.String,
+  username: Schema.String,
   created_at: Schema.String,
 });
 export type SnapshotUser = typeof SnapshotUserSchema.Type;
 
 export const SnapshotAgentSchema = Schema.Struct({
   user_id: Schema.String,
-  email: Schema.String,
+  username: Schema.String,
   status: Schema.String,
 });
 export type SnapshotAgent = typeof SnapshotAgentSchema.Type;

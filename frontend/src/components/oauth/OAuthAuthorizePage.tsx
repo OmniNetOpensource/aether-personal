@@ -30,7 +30,7 @@ export function OAuthAuthorizePage() {
 
   const [overrideSession, setOverrideSession] = useState<{
     readonly token: string | null;
-    readonly email: string;
+    readonly username: string;
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
@@ -78,14 +78,16 @@ export function OAuthAuthorizePage() {
   const authContext = contextResult.value;
   const baseSession = AsyncResult.isSuccess(sessionResult) ? sessionResult.value : null;
   const sessionToken = overrideSession ? overrideSession.token : (baseSession?.token ?? null);
-  const sessionEmail = overrideSession ? overrideSession.email : (baseSession?.email ?? '');
+  const sessionUsername = overrideSession
+    ? overrideSession.username
+    : (baseSession?.username ?? '');
 
-  // 未登录或旧会话失效时在当前页内嵌现有邮箱登录流程，登录完成后自动回到授权确认卡片。
+  // 未登录或旧会话失效时在当前页内嵌现有账号登录流程，登录完成后自动回到授权确认卡片。
   if (!sessionToken) {
     return (
       <EmbeddedAuthorizeLogin
-        onAuthenticated={(token, email) => {
-          setOverrideSession({ token, email });
+        onAuthenticated={(token, username) => {
+          setOverrideSession({ token, username });
           setSubmitError('');
         }}
       />
@@ -101,7 +103,7 @@ export function OAuthAuthorizePage() {
       if (Exit.isFailure(exit)) {
         if (isAuthFailure(exit.cause)) {
           await clearSession(undefined);
-          setOverrideSession({ token: null, email: '' });
+          setOverrideSession({ token: null, username: '' });
           setSubmitting(false);
           return;
         }
@@ -137,9 +139,9 @@ export function OAuthAuthorizePage() {
           <li>你随时可以在账号菜单的「查看记忆 → MCP 接入」中撤销此授权。</li>
         </ul>
 
-        {sessionEmail && (
+        {sessionUsername && (
           <p className="oauth-account-row">
-            当前登录账号：<strong>{sessionEmail}</strong>
+            当前登录账号：<strong>{sessionUsername}</strong>
           </p>
         )}
 
@@ -172,22 +174,22 @@ export function OAuthAuthorizePage() {
   );
 }
 
-// EmbeddedAuthorizeLogin 复用现有邮箱登录流程（未登录时仅走 HTTP，不建聊天 WS），登录成功后回传令牌并卸载释放 Scope。
+// EmbeddedAuthorizeLogin 复用现有账号登录流程（未登录时仅走 HTTP，不建聊天 WS），登录成功后回传令牌并卸载释放 Scope。
 function EmbeddedAuthorizeLogin({
   onAuthenticated,
 }: {
-  onAuthenticated: (token: string, email: string) => void;
+  onAuthenticated: (token: string, username: string) => void;
 }) {
   useAtomMount(chatSessionAtom);
   const initializing = useAtomValue(chatStateAtom, (state) => state.initializing);
   const token = useAtomValue(chatStateAtom, (state) => state.token);
-  const email = useAtomValue(chatStateAtom, (state) => state.email);
+  const username = useAtomValue(chatStateAtom, (state) => state.username);
 
   useEffect(() => {
     if (token) {
-      onAuthenticated(token, email);
+      onAuthenticated(token, username);
     }
-  }, [token, email, onAuthenticated]);
+  }, [token, username, onAuthenticated]);
 
   if (initializing) {
     return <LoadingScreen />;

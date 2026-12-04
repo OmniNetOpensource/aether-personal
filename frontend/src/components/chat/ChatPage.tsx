@@ -9,6 +9,7 @@ import { MessageComposer } from './composer/MessageComposer.js';
 import { ChatSharedFiles } from './files/ChatSharedFiles.js';
 import { ChatHistorySearch } from './history/ChatHistorySearch.js';
 import { DesktopViewer } from './desktop/DesktopViewer.js';
+import { ChatAccountSettings } from './account/ChatAccountSettings.js';
 import { ChatCollectorTokens } from './collector/ChatCollectorTokens.js';
 import { ChatSavedCredentials } from './credentials/ChatSavedCredentials.js';
 import { ChatMemories } from './memories/ChatMemories.js';
@@ -18,7 +19,7 @@ import { ChatModelSettings } from './models/ChatModelSettings.js';
 export function ChatPage() {
   const desktopAvailable = useAtomValue(chatStateAtom, (state) => state.desktopAvailable);
   const mainThinking = useAtomValue(chatStateAtom, (state) => state.mainThinking);
-  const email = useAtomValue(chatStateAtom, (state) => state.email);
+  const username = useAtomValue(chatStateAtom, (state) => state.username);
   const token = useAtomValue(chatStateAtom, (state) => state.token);
   const speechStatus = useAtomValue(speechPlayerStateAtom, (state) => state.status);
   const signOut = useAtomSet(signOutAtom, { mode: 'promiseExit' });
@@ -29,6 +30,7 @@ export function ChatPage() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
   const [memoriesOpen, setMemoriesOpen] = useState(false);
   const [collectorOpen, setCollectorOpen] = useState(false);
@@ -168,10 +170,24 @@ export function ChatPage() {
             <div className="chat-account-popover" role="dialog" aria-label="当前账号">
               <div className="chat-account-head">
                 <p className="chat-account-label">当前账号</p>
-                <p className="chat-account-email" title={email}>
-                  {email || '已登录账号'}
+                <p className="chat-account-username" title={username}>
+                  {username || '已登录账号'}
                 </p>
               </div>
+              <button
+                type="button"
+                className="chat-account-item"
+                onClick={() => {
+                  setAccountOpen(false);
+                  setAccountSettingsOpen(true);
+                }}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="8.5" r="3.5" />
+                  <path d="M5.5 19.5a6.5 6.5 0 0 1 13 0" />
+                </svg>
+                <span>账号与密码</span>
+              </button>
               <button
                 type="button"
                 className="chat-account-item"
@@ -247,6 +263,14 @@ export function ChatPage() {
           )}
         </div>
       </div>
+      {accountSettingsOpen && token && (
+        <ChatAccountSettings
+          onClose={() => {
+            setAccountSettingsOpen(false);
+            requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
+          }}
+        />
+      )}
       {modelsOpen && token && (
         <ChatModelSettings
           token={token}

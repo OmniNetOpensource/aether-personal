@@ -1439,7 +1439,7 @@
   color: var(--text-muted);
   margin-bottom: 2px;
 }
-.chat-account-email {
+.chat-account-username {
   color: var(--text);
   font-size: 14px;
   font-weight: 600;
@@ -1715,11 +1715,6 @@
 .link {
   color: var(--accent-text);
   text-decoration: underline;
-}
-.change-email {
-  align-self: center;
-  margin-top: 16px;
-  padding: 0;
 }
 
 /* 图片缩略图用于草稿与消息，原生 dialog 负责完整图片与焦点返回。 */

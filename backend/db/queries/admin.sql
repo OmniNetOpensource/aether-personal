@@ -20,7 +20,7 @@ WHERE s.started_at >= sqlc.arg(from_at)::timestamptz
 
 -- name: ListAdminUsers :many
 -- 列出用户供看板下拉框选择，按创建时间倒序排列。
-SELECT u.id, u.email, u.created_at
+SELECT u.id, u.username, u.created_at
 FROM users u
 WHERE (sqlc.narg(user_id)::uuid IS NULL OR u.id = sqlc.narg(user_id)::uuid)
 ORDER BY u.created_at DESC, u.id DESC
@@ -28,7 +28,7 @@ LIMIT 200;
 
 -- name: GetAdminAgentStatus :one
 -- 返回选中用户 Main 的当前运行状态（同步子助手运行期间 Main 自身处于处理中）。
-SELECT u.id AS user_id, u.email,
+SELECT u.id AS user_id, u.username,
 	CASE
 		WHEN EXISTS (SELECT 1 FROM main_work w WHERE w.user_id = u.id) THEN 'processing'
 		WHEN u.main_failed_through_sequence >= (SELECT max(m.sequence) FROM messages m WHERE m.user_id = u.id AND m.subagent_id IS NULL) THEN 'failed'

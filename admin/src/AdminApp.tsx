@@ -103,9 +103,9 @@ export function AdminApp() {
             onChange={(event) => setSelectedUser(event.target.value)}
           >
             <option value="">选择账号</option>
-            {[...knownUsers].map(([id, email]) => (
+            {[...knownUsers].map(([id, username]) => (
               <option key={id} value={id}>
-                {email}
+                {username}
               </option>
             ))}
           </select>

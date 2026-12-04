@@ -3,11 +3,11 @@
 import { Context, Effect, Layer } from 'effect';
 import { StorageError } from './errors.js';
 
-// BrowserSession 描述浏览器端缓存的同源地址、登录令牌、账号邮箱与产品图标路径。
+// BrowserSession 描述浏览器端缓存的同源地址、登录令牌、用户名与产品图标路径。
 export interface BrowserSession {
   readonly baseURL: string;
   readonly token: string | null;
-  readonly email: string;
+  readonly username: string;
   readonly iconURL: string;
 }
 
@@ -16,7 +16,7 @@ export class SessionStorage extends Context.Service<
   SessionStorage,
   {
     readonly readSession: Effect.Effect<BrowserSession>;
-    readonly saveSession: (token: string, email: string) => Effect.Effect<void, StorageError>;
+    readonly saveSession: (token: string, username: string) => Effect.Effect<void, StorageError>;
     readonly clearSession: Effect.Effect<void>;
   }
 >()('@aether/SessionStorage') {}
@@ -24,14 +24,14 @@ export class SessionStorage extends Context.Service<
 // readBrowserSession 从 localStorage 读取缓存的登录态；存储不可用时仍允许打开登录页。
 function readBrowserSession(): BrowserSession {
   let token: string | null = null;
-  let email = '';
+  let username = '';
   try {
     token = localStorage.getItem('aether_session');
-    email = localStorage.getItem('aether_email') ?? '';
+    username = localStorage.getItem('aether_username') ?? '';
   } catch {
     // 浏览器禁用本地存储时仍允许展示登录页。
   }
-  return { baseURL: location.origin, token, email, iconURL: '/app-icon.png' };
+  return { baseURL: location.origin, token, username, iconURL: '/app-icon.png' };
 }
 
 // SessionStorageLive 是基于浏览器 localStorage 的生产实现层。
@@ -39,10 +39,10 @@ export const SessionStorageLive = Layer.succeed(
   SessionStorage,
   SessionStorage.of({
     readSession: Effect.sync(readBrowserSession),
-    saveSession: (token, email) =>
+    saveSession: (token, username) =>
       Effect.try({
         try: () => {
-          localStorage.setItem('aether_email', email);
+          localStorage.setItem('aether_username', username);
           localStorage.setItem('aether_session', token);
         },
         catch: () => new StorageError({ message: '无法保存登录信息，请检查浏览器存储设置' }),

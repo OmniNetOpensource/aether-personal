@@ -45,7 +45,7 @@ chmod 600 infra/prod/.env
 
 在服务器上生成两份不同的随机十六进制值，分别写入 `POSTGRES_PASSWORD` 和 `ORIGIN_AUTH_SECRET`。例如使用 `openssl rand -hex 32`，不要把结果发进聊天或提交到仓库。数据库密码使用十六进制，避免连接串中的保留字符。
 
-另用 `openssl rand -base64 32` 生成 `SERVICE_ENCRYPTION_KEY`，保存到生产 `.env` 并单独备份（用于加密部署级 ChatGPT OAuth 令牌与用户沙箱访问令牌）。在生产 `.env` 设置热压缩触发线 `HOT_COMPACT_AT_TOKENS`（留空默认 `60000`）以及所需第三方服务凭证（`OPENROUTER_API_KEY`、`GEMINI_API_KEY`、`RESEND_API_KEY`、`RESEND_EMAIL_FROM`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY`）。Resend 发件人必须属于该账户已验证的域名。如需挂载部署级 ChatGPT 订阅，在本机运行 `python3 scripts/chatgpt-auth.py --url https://<ADMIN_DOMAIN> connect` 完成 OAuth 授权。`APP_ENV=prod` 和内部数据库地址由 Compose 设置。开发数据库和生产数据库不共用数据卷与主加密密钥。恢复数据库时必须同时恢复原主密钥。
+另用 `openssl rand -base64 32` 生成 `SERVICE_ENCRYPTION_KEY`，保存到生产 `.env` 并单独备份（用于加密部署级 ChatGPT OAuth 令牌与用户沙箱访问令牌）。在生产 `.env` 设置热压缩触发线 `HOT_COMPACT_AT_TOKENS`（留空默认 `60000`）以及所需第三方服务凭证（`OPENROUTER_API_KEY`、`GEMINI_API_KEY`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY`）。如需挂载部署级 ChatGPT 订阅，在本机运行 `python3 scripts/chatgpt-auth.py --url https://<ADMIN_DOMAIN> connect` 完成 OAuth 授权。`APP_ENV=prod` 和内部数据库地址由 Compose 设置。开发数据库和生产数据库不共用数据卷与主加密密钥。恢复数据库时必须同时恢复原主密钥。
 
 在 Cloudflare 创建仅允许聊天域名的 Turnstile widget，把公开 site key、秘密 Key、聊天域名分别填入 `TURNSTILE_SITE_KEY`、`TURNSTILE_SECRET_KEY`、`TURNSTILE_HOSTNAME`。hostname 只填域名，不含协议和路径，例如 `aether.forkicks.fun`。缺少这些配置不阻止管理看板启动，但生产不发送登录验证码。不要将官方测试 Key 用于公开部署。验证与限流行为见 [03 生产验证码防刷](03-auth.md#生产验证码防刷)。
 

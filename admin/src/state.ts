@@ -114,7 +114,7 @@ export const refreshTimelineAtom = adminRuntime.fn((_arg: void, get) =>
     get.set(snapshotDataAtom, loadedSnapshot);
     const nextUsers = new Map(get(knownUsersAtom));
     for (const item of loadedSnapshot.users.items) {
-      nextUsers.set(item.id, item.email);
+      nextUsers.set(item.id, item.username);
     }
     get.set(knownUsersAtom, nextUsers);
     get.set(timelineDataAtom, loadedTimeline ? { ...loadedTimeline, key: userID } : null);

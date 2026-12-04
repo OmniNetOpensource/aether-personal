@@ -1,4 +1,4 @@
-// 本文件用 Effect Schema 与 ApiClient 封装认证和聊天 HTTP 接口：登录配置、验证码、会话校验、消息读写与历史搜索。
+// 本文件用 Effect Schema 与 ApiClient 封装认证和聊天 HTTP 接口：登录配置、用户名密码注册/登录、账号更新、会话校验、消息读写与历史搜索。
 
 import { Effect, Schema } from 'effect';
 import { HttpBody } from 'effect/http';
@@ -20,19 +20,32 @@ export const AuthConfigSchema = Schema.Struct({
 });
 export type AuthConfig = typeof AuthConfigSchema.Type;
 
-// AuthTokenSchema 描述验证码登录或开发登录成功后的新会话凭证。
+// AuthTokenSchema 描述注册、登录或开发登录成功后的新会话凭证。
 export const AuthTokenSchema = Schema.Struct({
   token: Schema.String,
-  email: Schema.String,
+  username: Schema.String,
 });
 export type AuthToken = typeof AuthTokenSchema.Type;
 
-// AuthSessionSchema 描述当前会话对应的账号信息与只读桌面可用状态。
+// AuthSessionSchema 描述当前会话对应的用户名与只读桌面可用状态。
 export const AuthSessionSchema = Schema.Struct({
-  email: Schema.String,
+  username: Schema.String,
   desktop_available: Schema.Boolean,
 });
 export type AuthSession = typeof AuthSessionSchema.Type;
+
+// AuthAccountSchema 描述自助修改用户名或密码成功后返回的最新用户名。
+export const AuthAccountSchema = Schema.Struct({
+  username: Schema.String,
+});
+export type AuthAccount = typeof AuthAccountSchema.Type;
+
+// UpdateAccountInput 描述修改用户名和/或修改密码的可选参数集合。
+export interface UpdateAccountInput {
+  readonly username?: string;
+  readonly currentPassword?: string;
+  readonly newPassword?: string;
+}
 
 // InitialMessagesSchema 描述首屏拉取的最新一页历史、实时推送游标、Main 运行态与待填凭据请求。
 export const InitialMessagesSchema = Schema.Struct({
@@ -116,40 +129,75 @@ export function getAuthConfigEffect(): Effect.Effect<AuthConfig, PublicJsonError
   });
 }
 
-// requestLoginCodeEffect 校验安全令牌并发送 6 位邮箱验证码。
-export function requestLoginCodeEffect(
-  email: string,
+// registerAccountEffect 提交用户名、密码与安全令牌创建账号并换取新会话令牌。
+export function registerAccountEffect(
+  username: string,
+  password: string,
   turnstileToken: string,
-): Effect.Effect<void, HttpApiError | NetworkError, ApiClient> {
-  return Effect.gen(function* () {
-    const api = yield* ApiClient;
-    yield* api.requestPublicVoid('/api/auth/request-code', {
-      method: 'POST',
-      body: HttpBody.jsonUnsafe({ email, turnstile_token: turnstileToken }),
-      timeout: '30 seconds',
-      fallbackError: '验证码发送失败，请稍后重试',
-    });
-  });
-}
-
-// verifyLoginCodeEffect 提交邮箱与 6 位验证码以换取新会话令牌。
-export function verifyLoginCodeEffect(
-  email: string,
-  code: string,
 ): Effect.Effect<AuthToken, PublicJsonError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
-    const result = yield* api.requestPublicJson('/api/auth/verify-code', AuthTokenSchema, {
+    const result = yield* api.requestPublicJson('/api/auth/register', AuthTokenSchema, {
       method: 'POST',
-      body: HttpBody.jsonUnsafe({ email, code }),
+      body: HttpBody.jsonUnsafe({
+        username,
+        password,
+        turnstile_token: turnstileToken,
+      }),
+      fallbackError: '注册失败，请稍后重试',
+    });
+    if (!result.ok) {
+      return yield* Effect.fail(
+        new HttpApiError({ status: result.status, message: '注册失败，请稍后重试' }),
+      );
+    }
+    return result.data;
+  });
+}
+
+// loginAccountEffect 提交用户名、密码与安全令牌换取新会话令牌。
+export function loginAccountEffect(
+  username: string,
+  password: string,
+  turnstileToken: string,
+): Effect.Effect<AuthToken, PublicJsonError, ApiClient> {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    const result = yield* api.requestPublicJson('/api/auth/login', AuthTokenSchema, {
+      method: 'POST',
+      body: HttpBody.jsonUnsafe({
+        username,
+        password,
+        turnstile_token: turnstileToken,
+      }),
       fallbackError: '登录失败，请稍后重试',
     });
     if (!result.ok) {
       return yield* Effect.fail(
-        new HttpApiError({ status: result.status, message: '验证码不正确或已过期' }),
+        new HttpApiError({ status: result.status, message: '用户名或密码错误' }),
       );
     }
     return result.data;
+  });
+}
+
+// updateAccountEffect 为当前登录会话修改用户名和/或更新密码。
+export function updateAccountEffect(
+  token: string,
+  input: UpdateAccountInput,
+): Effect.Effect<AuthAccount, ApiError, ApiClient> {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    const payload: Record<string, string> = {};
+    if (input.username !== undefined) payload.username = input.username;
+    if (input.currentPassword !== undefined) payload.current_password = input.currentPassword;
+    if (input.newPassword !== undefined) payload.new_password = input.newPassword;
+    return yield* api.requestJson('/api/auth/account', token, AuthAccountSchema, {
+      method: 'PATCH',
+      headers: { Accept: 'application/json' },
+      body: HttpBody.jsonUnsafe(payload),
+      fallbackError: '保存账号设置失败，请稍后重试',
+    });
   });
 }
 
@@ -170,7 +218,7 @@ export function devLoginEffect(): Effect.Effect<AuthToken, PublicJsonError, ApiC
   });
 }
 
-// getAuthSessionEffect 验证当前令牌并返回邮箱与工作区桌面入口状态。
+// getAuthSessionEffect 验证当前令牌并返回用户名与工作区桌面入口状态。
 export function getAuthSessionEffect(
   token: string,
 ): Effect.Effect<AuthSession, ApiError, ApiClient> {

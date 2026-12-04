@@ -70,14 +70,6 @@ type CredentialRequest struct {
 	ResolvedAt *time.Time
 }
 
-type LoginCode struct {
-	Email     string
-	CodeHash  []byte
-	Attempts  int32
-	ExpiresAt time.Time
-	CreatedAt time.Time
-}
-
 type LoginRateLimit struct {
 	Scope           string
 	KeyHash         []byte
@@ -223,10 +215,11 @@ type Subagent struct {
 
 type User struct {
 	ID                        uuid.UUID
-	Email                     string
+	Username                  string
 	CreatedAt                 time.Time
 	MainFailedThroughSequence *int64
 	MainLeaseEpoch            int64
+	PasswordHash              string
 }
 
 type UserCredential struct {

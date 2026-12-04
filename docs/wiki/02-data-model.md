@@ -27,7 +27,6 @@ erDiagram
     users ||--o{ credential_requests : "待填凭据抽屉请求"
     users ||--o{ steps : "产生"
     steps ||--o{ messages : "step_id：模型输出"
-    login_codes
 ```
 
 当前表及各自用途如下：
@@ -45,7 +44,6 @@ erDiagram
 | `user_credentials` | 用户加密保存的第三方站点登录凭据（归一化站点标识、展示名、账号名与 AES-GCM 密码密文，`00082`），见 [07](07-sandbox.md#站点凭据抽屉与旁路代填2026-12-04) | `已实现` |
 | `credential_requests` | Agent 按需唤起输入框上方凭据抽屉的持久化请求（每用户至多一条 `pending`，`00082`），见 [07](07-sandbox.md#站点凭据抽屉与旁路代填2026-12-04) | `已实现` |
 | `steps` | 逻辑执行步骤，包含模型回复与工具执行 | `已实现` |
-| `login_codes` | 待验证的登录验证码，见 [03 认证](03-auth.md#表结构) | `已实现` |
 | `sessions` | 登录令牌，见 [03 认证](03-auth.md#表结构) | `已实现` |
 | `oauth_clients` | 远程记忆 MCP 动态注册（DCR）的第三方 OAuth 客户端（`00067`），见 [03 认证](03-auth.md#远程记忆-mcp-oauth-212026-11-25) | `已实现` |
 | `oauth_authorization_codes` | 5 分钟有效、单次消费的 PKCE 授权码哈希（`00067`） | `已实现` |

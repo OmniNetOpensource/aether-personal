@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/mail"
 	"net/url"
 	"strings"
 	"time"
@@ -27,7 +26,6 @@ const (
 	OpenRouterBaseURL = "https://openrouter.ai/api/v1"
 	Gemini            = "gemini"
 	GeminiBaseURL     = "https://generativelanguage.googleapis.com"
-	Resend            = "resend"
 	Serper            = "serper"
 	Parallel          = "parallel"
 	EveryInfra        = "everyinfra"
@@ -46,15 +44,13 @@ var (
 type StaticConfig struct {
 	OpenRouterAPIKey string
 	GeminiAPIKey     string
-	ResendAPIKey     string
-	ResendEmailFrom  string
 	SerperAPIKey     string
 	ParallelAPIKey   string
 	EveryInfraAPIKey string
 	AliyunFCAPIKey   string
 }
 
-// ValidateStaticConfig 在后端启动时校验已填写的服务密钥与发件人格式，避免带空格或非法格式的配置留到运行时才报错。
+// ValidateStaticConfig 在后端启动时校验已填写的服务密钥格式，避免带空格或非法格式的配置留到运行时才报错。
 func ValidateStaticConfig(cfg StaticConfig) error {
 	keys := []struct {
 		envName string
@@ -62,7 +58,6 @@ func ValidateStaticConfig(cfg StaticConfig) error {
 	}{
 		{"OPENROUTER_API_KEY", cfg.OpenRouterAPIKey},
 		{"GEMINI_API_KEY", cfg.GeminiAPIKey},
-		{"RESEND_API_KEY", cfg.ResendAPIKey},
 		{"SERPER_API_KEY", cfg.SerperAPIKey},
 		{"PARALLEL_API_KEY", cfg.ParallelAPIKey},
 		{"EVERYINFRA_API_KEY", cfg.EveryInfraAPIKey},
@@ -74,17 +69,6 @@ func ValidateStaticConfig(cfg StaticConfig) error {
 		}
 		if err := validateAPIKey(item.value); err != nil {
 			return fmt.Errorf("%s: %w", item.envName, err)
-		}
-	}
-	if len(cfg.ResendEmailFrom) > 320 {
-		return fmt.Errorf("RESEND_EMAIL_FROM: %w: sender address is too long", ErrInvalid)
-	}
-	if cfg.ResendAPIKey != "" && cfg.ResendEmailFrom == "" {
-		return fmt.Errorf("RESEND_EMAIL_FROM: %w: required when RESEND_API_KEY is set", ErrInvalid)
-	}
-	if cfg.ResendEmailFrom != "" {
-		if _, err := mail.ParseAddress(cfg.ResendEmailFrom); err != nil {
-			return fmt.Errorf("RESEND_EMAIL_FROM: %w: invalid sender address", ErrInvalid)
 		}
 	}
 	return nil
@@ -100,9 +84,8 @@ func validateAPIKey(key string) error {
 
 // Settings 仅供后端发出请求使用，不提供 JSON 序列化出口。
 type Settings struct {
-	APIKey    string `json:"-"`
-	BaseURL   string `json:"-"`
-	EmailFrom string `json:"-"`
+	APIKey  string `json:"-"`
+	BaseURL string `json:"-"`
 }
 
 // Store 持有部署注入的静态服务凭证，并管理需要数据库持久化与 AES-GCM 加密的 ChatGPT 订阅令牌与沙箱令牌。
@@ -130,9 +113,6 @@ func New(pool *pgxpool.Pool, key []byte, cfg StaticConfig) (*Store, error) {
 	}
 	if cfg.GeminiAPIKey != "" {
 		static[Gemini] = Settings{APIKey: cfg.GeminiAPIKey, BaseURL: GeminiBaseURL}
-	}
-	if cfg.ResendAPIKey != "" {
-		static[Resend] = Settings{APIKey: cfg.ResendAPIKey, EmailFrom: cfg.ResendEmailFrom}
 	}
 	if cfg.SerperAPIKey != "" {
 		static[Serper] = Settings{APIKey: cfg.SerperAPIKey}

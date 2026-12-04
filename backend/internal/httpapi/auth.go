@@ -1,4 +1,4 @@
-// 本文件负责用户认证 HTTP 接口与会话校验：提供登录配置、验证码发信与核销、开发登录、会话查询、退出登录及 Bearer 中间件。
+// 本文件负责用户认证 HTTP 接口与会话校验：提供登录配置、用户名密码注册与登录、账号改名改密、开发登录、会话查询、退出登录及 Bearer 中间件。
 
 package httpapi
 
@@ -6,23 +6,23 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/mail"
-	"net/netip"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
-const devUserEmail = "dev@example.com"
+const devUserUsername = "dev@example.com"
 
 // authConfigResponse 告诉未登录页当前环境是否开放开发登录，以及生产 Turnstile 公开站点密钥。
 type authConfigResponse struct {
@@ -30,19 +30,24 @@ type authConfigResponse struct {
 	TurnstileSiteKey string `json:"turnstile_site_key,omitempty"`
 }
 
-// authTokenResponse 在验证码登录或开发登录成功后返回新的会话令牌与归一化邮箱。
+// authTokenResponse 在注册、登录或开发登录成功后返回新的会话令牌与归一化用户名。
 type authTokenResponse struct {
-	Token string `json:"token"`
-	Email string `json:"email"`
+	Token    string `json:"token"`
+	Username string `json:"username"`
 }
 
-// authSessionResponse 返回当前登录账号的邮箱与个人电脑工作区可用状态。
+// authSessionResponse 返回当前登录账号的用户名与个人电脑工作区可用状态。
 type authSessionResponse struct {
-	Email            string `json:"email"`
+	Username         string `json:"username"`
 	DesktopAvailable bool   `json:"desktop_available"`
 }
 
-// requireChatSession 用 Bearer 令牌校验用户会话，并把完整会话行传给需要 session.ID 或邮箱的接口。
+// authAccountResponse 在自助修改用户名或密码成功后返回最新用户名。
+type authAccountResponse struct {
+	Username string `json:"username"`
+}
+
+// requireChatSession 用 Bearer 令牌校验用户会话，并把完整会话行传给需要 session.ID 或用户名的接口。
 func (s *server) requireChatSession(next func(http.ResponseWriter, *http.Request, database.GetActiveSessionRow)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -83,49 +88,214 @@ func (s *server) getAuthConfig(w http.ResponseWriter, r *http.Request) {
 	writeAdminJSON(w, response)
 }
 
-// requestAuthCode 校验 Turnstile 与共享频率窗口后发送 6 位登录验证码。
-func (s *server) requestAuthCode(w http.ResponseWriter, r *http.Request) {
+// registerAuthAccount 校验用户名、密码、Turnstile 与注册限流后创建新账号并立即签发会话令牌。
+func (s *server) registerAuthAccount(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
 	var body struct {
-		Email          string `json:"email"`
+		Username       string `json:"username"`
+		Password       string `json:"password"`
 		TurnstileToken string `json:"turnstile_token"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
 		http.Error(w, "请求格式无效", http.StatusBadRequest)
 		return
 	}
-	// 生产源站已由 Caddy 验证 Worker 凭证，专用 IP 头只由 Worker 覆盖写入。
-	clientIP, _ := netip.ParseAddr(r.Header.Get("X-Aether-Client-IP"))
-	if status, message := s.requestLoginCodeByEmail(ctx, body.Email, body.TurnstileToken, clientIP); status != 0 {
+	username, validUsername := parseUsername(body.Username)
+	if !validUsername {
+		http.Error(w, "用户名需为 2 到 64 个字符，且不能包含空格", http.StatusBadRequest)
+		return
+	}
+	if !validatePassword(body.Password) {
+		http.Error(w, "密码长度需为 8 到 128 位", http.StatusBadRequest)
+		return
+	}
+
+	clientIP, ipHash, ipValid := parseClientIPHash(r)
+	if status, message := s.verifyAuthTurnstile(ctx, clientIP, ipHash, ipValid, body.TurnstileToken, "register"); status != 0 {
 		http.Error(w, message, status)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	if status, message := s.reserveRegisterRateLimits(ctx, ipHash); status != 0 {
+		http.Error(w, message, status)
+		return
+	}
+
+	passwordHash, err := hashPassword(body.Password)
+	if err != nil {
+		internalError(w, "hash register password", err)
+		return
+	}
+
+	var token string
+	err = pgx.BeginFunc(ctx, s.databasePool, func(tx pgx.Tx) error {
+		queries := database.New(tx)
+		userID, err := queries.CreateUserWithPassword(ctx, database.CreateUserWithPasswordParams{
+			Username:     username,
+			PasswordHash: passwordHash,
+		})
+		if err != nil {
+			return err
+		}
+		token, err = createSessionForUser(ctx, queries, userID)
+		return err
+	})
+	if isUniqueViolation(err) {
+		http.Error(w, "该用户名已被使用", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		slog.Error("register account failed", "error", err)
+		http.Error(w, "服务暂时不可用，请稍后重试", http.StatusInternalServerError)
+		return
+	}
+	writeAdminJSON(w, authTokenResponse{Token: token, Username: username})
 }
 
-// verifyAuthCode 核销邮箱验证码并返回新签发的会话令牌。
-func (s *server) verifyAuthCode(w http.ResponseWriter, r *http.Request) {
+// loginAuthAccount 校验 Turnstile、登录限流与 Argon2id 密码哈希，通过后签发新会话令牌。
+func (s *server) loginAuthAccount(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
 	var body struct {
-		Email string `json:"email"`
-		Code  string `json:"code"`
+		Username       string `json:"username"`
+		Password       string `json:"password"`
+		TurnstileToken string `json:"turnstile_token"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
 		http.Error(w, "请求格式无效", http.StatusBadRequest)
 		return
 	}
-	email, token, status, message := s.verifyLoginCodeByEmail(ctx, body.Email, body.Code)
-	if status != 0 {
+	username, validUsername := parseUsername(body.Username)
+	if !validUsername || body.Password == "" || len(body.Password) > 128 {
+		http.Error(w, "用户名或密码错误", http.StatusUnauthorized)
+		return
+	}
+
+	clientIP, ipHash, ipValid := parseClientIPHash(r)
+	if status, message := s.verifyAuthTurnstile(ctx, clientIP, ipHash, ipValid, body.TurnstileToken, "login"); status != 0 {
 		http.Error(w, message, status)
 		return
 	}
-	writeAdminJSON(w, authTokenResponse{Token: token, Email: email})
+	usernameHash := sha256.Sum256([]byte(username))
+	if status, message := s.reserveLoginRateLimits(ctx, ipHash, usernameHash); status != 0 {
+		http.Error(w, message, status)
+		return
+	}
+
+	user, err := s.queries.GetUserByUsername(ctx, username)
+	if errors.Is(err, pgx.ErrNoRows) {
+		dummyVerifyPassword(body.Password)
+		http.Error(w, "用户名或密码错误", http.StatusUnauthorized)
+		return
+	}
+	if err != nil {
+		slog.Error("query user by username failed", "error", err)
+		http.Error(w, "服务暂时不可用，请稍后重试", http.StatusInternalServerError)
+		return
+	}
+	if !verifyPassword(user.PasswordHash, body.Password) {
+		http.Error(w, "用户名或密码错误", http.StatusUnauthorized)
+		return
+	}
+
+	token, err := createSessionForUser(ctx, s.queries, user.ID)
+	if err != nil {
+		slog.Error("create login session failed", "error", err)
+		http.Error(w, "服务暂时不可用，请稍后重试", http.StatusInternalServerError)
+		return
+	}
+	writeAdminJSON(w, authTokenResponse{Token: token, Username: user.Username})
+}
+
+// updateAuthAccount 允许已登录用户修改用户名和/或修改密码（改密须验证当前密码）。
+func (s *server) updateAuthAccount(w http.ResponseWriter, r *http.Request, session database.GetActiveSessionRow) {
+	var body struct {
+		Username        *string `json:"username"`
+		CurrentPassword string  `json:"current_password"`
+		NewPassword     string  `json:"new_password"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
+		http.Error(w, "请求格式无效", http.StatusBadRequest)
+		return
+	}
+
+	changingUsername := body.Username != nil
+	changingPassword := body.NewPassword != ""
+	if !changingUsername && !changingPassword {
+		http.Error(w, "请提供要修改的用户名或新密码", http.StatusBadRequest)
+		return
+	}
+
+	var parsedUsername string
+	if changingUsername {
+		var ok bool
+		parsedUsername, ok = parseUsername(*body.Username)
+		if !ok {
+			http.Error(w, "用户名需为 2 到 64 个字符，且不能包含空格", http.StatusBadRequest)
+			return
+		}
+	}
+	if changingPassword {
+		if body.CurrentPassword == "" {
+			http.Error(w, "请输入当前密码", http.StatusBadRequest)
+			return
+		}
+		if !validatePassword(body.NewPassword) {
+			http.Error(w, "新密码长度需为 8 到 128 位", http.StatusBadRequest)
+			return
+		}
+	}
+
+	var updatedUsername string
+	wrongCurrentPassword := false
+	err := pgx.BeginFunc(r.Context(), s.databasePool, func(tx pgx.Tx) error {
+		queries := database.New(tx)
+		current, err := queries.GetUserAuthForUpdate(r.Context(), session.UserID)
+		if err != nil {
+			return err
+		}
+		nextUsername := current.Username
+		if changingUsername {
+			nextUsername = parsedUsername
+		}
+		nextPasswordHash := current.PasswordHash
+		if changingPassword {
+			if !verifyPassword(current.PasswordHash, body.CurrentPassword) {
+				wrongCurrentPassword = true
+				return nil
+			}
+			nextPasswordHash, err = hashPassword(body.NewPassword)
+			if err != nil {
+				return err
+			}
+		}
+		if err := queries.UpdateUserCredentials(r.Context(), database.UpdateUserCredentialsParams{
+			ID:           session.UserID,
+			Username:     nextUsername,
+			PasswordHash: nextPasswordHash,
+		}); err != nil {
+			return err
+		}
+		updatedUsername = nextUsername
+		return nil
+	})
+	if wrongCurrentPassword {
+		http.Error(w, "当前密码不正确", http.StatusBadRequest)
+		return
+	}
+	if isUniqueViolation(err) {
+		http.Error(w, "该用户名已被使用", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		internalError(w, "update auth account", err)
+		return
+	}
+	writeAdminJSON(w, authAccountResponse{Username: updatedUsername})
 }
 
 // devLogin 仅在 dev 环境下为固定测试账号签发普通会话，prod 直接拒绝。
@@ -137,15 +307,33 @@ func (s *server) devLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	token, err := s.createUserSession(ctx, s.queries, devUserEmail)
+
+	devHash, err := hashPassword("dev-local-password")
+	if err != nil {
+		internalError(w, "hash dev password", err)
+		return
+	}
+	var token string
+	err = pgx.BeginFunc(ctx, s.databasePool, func(tx pgx.Tx) error {
+		queries := database.New(tx)
+		userID, err := queries.UpsertDevUser(ctx, database.UpsertDevUserParams{
+			Username:     devUserUsername,
+			PasswordHash: devHash,
+		})
+		if err != nil {
+			return err
+		}
+		token, err = createSessionForUser(ctx, queries, userID)
+		return err
+	})
 	if err != nil {
 		internalError(w, "create dev session", err)
 		return
 	}
-	writeAdminJSON(w, authTokenResponse{Token: token, Email: devUserEmail})
+	writeAdminJSON(w, authTokenResponse{Token: token, Username: devUserUsername})
 }
 
-// getAuthSession 返回当前有效会话对应的账号信息与只读桌面可用性。
+// getAuthSession 返回当前有效会话对应的用户名与只读桌面可用性。
 func (s *server) getAuthSession(w http.ResponseWriter, r *http.Request, session database.GetActiveSessionRow) {
 	desktopAvailable, err := s.sandbox.Available(r.Context(), session.UserID)
 	if err != nil {
@@ -153,7 +341,7 @@ func (s *server) getAuthSession(w http.ResponseWriter, r *http.Request, session 
 		return
 	}
 	writeAdminJSON(w, authSessionResponse{
-		Email:            session.Email,
+		Username:         session.Username,
 		DesktopAvailable: desktopAvailable,
 	})
 }
@@ -167,63 +355,8 @@ func (s *server) logoutAuthSession(w http.ResponseWriter, r *http.Request, sessi
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// verifyLoginCodeByEmail 核对验证码并签发会话；成功返回归一化邮箱与令牌，失败返回 HTTP 状态码与面向用户的中文提示。
-func (s *server) verifyLoginCodeByEmail(ctx context.Context, rawEmail string, code string) (string, string, int, string) {
-	email, valid := parseEmail(rawEmail)
-	if !valid {
-		return "", "", http.StatusBadRequest, "请输入有效的邮箱地址"
-	}
-
-	var token string
-	failureStatus := http.StatusBadRequest
-	failureMessage := "验证码不正确或已过期"
-	// 行锁持续到会话创建与验证码删除一起提交，保证并发正确提交也只能成功一次。
-	err := pgx.BeginFunc(ctx, s.databasePool, func(tx pgx.Tx) error {
-		queries := database.New(tx)
-		savedCodeHash, err := queries.UseLoginCodeAttempt(ctx, email)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		inputCodeHash := sha256.Sum256([]byte(code))
-		if subtle.ConstantTimeCompare(savedCodeHash, inputCodeHash[:]) != 1 {
-			// 错误验证码也提交尝试次数，不能通过回滚无限猜测。
-			return nil
-		}
-		token, err = s.createUserSession(ctx, queries, email)
-		if err != nil {
-			return err
-		}
-		if err := queries.DeleteLoginCode(ctx, email); err != nil {
-			return err
-		}
-		failureStatus = 0
-		failureMessage = ""
-		return nil
-	})
-	if err != nil {
-		slog.Error("verify login code transaction failed", "error", err)
-		return "", "", http.StatusInternalServerError, "服务暂时不可用，请稍后重试"
-	}
-	return email, token, failureStatus, failureMessage
-}
-
-// generateOpaqueToken 生成 32 字节密码学随机令牌及其 SHA-256 哈希，数据库只保存哈希值。
-func generateOpaqueToken() (string, [32]byte) {
-	tokenBytes := make([]byte, 32)
-	rand.Read(tokenBytes)
-	token := base64.RawURLEncoding.EncodeToString(tokenBytes)
-	return token, sha256.Sum256([]byte(token))
-}
-
-// createUserSession 使用调用方的查询事务，验证码登录与开发登录共用签发逻辑。
-func (s *server) createUserSession(ctx context.Context, queries *database.Queries, email string) (string, error) {
-	userID, err := queries.UpsertUserByEmail(ctx, email)
-	if err != nil {
-		return "", err
-	}
+// createSessionForUser 为指定用户签发新的 32 字节随机令牌并只将哈希写入 sessions 表。
+func createSessionForUser(ctx context.Context, queries *database.Queries, userID uuid.UUID) (string, error) {
 	token, tokenHash := generateOpaqueToken()
 	if err := queries.CreateSession(ctx, database.CreateSessionParams{
 		UserID:    userID,
@@ -232,6 +365,14 @@ func (s *server) createUserSession(ctx context.Context, queries *database.Querie
 		return "", err
 	}
 	return token, nil
+}
+
+// generateOpaqueToken 生成 32 字节密码学随机令牌及其 SHA-256 哈希，数据库只保存哈希值。
+func generateOpaqueToken() (string, [32]byte) {
+	tokenBytes := make([]byte, 32)
+	rand.Read(tokenBytes)
+	token := base64.RawURLEncoding.EncodeToString(tokenBytes)
+	return token, sha256.Sum256([]byte(token))
 }
 
 func (s *server) findSession(ctx context.Context, token string) (database.GetActiveSessionRow, error) {
@@ -243,10 +384,28 @@ func (s *server) findSession(ctx context.Context, token string) (database.GetAct
 	return session, s.queries.ExtendSession(ctx, session.ID)
 }
 
-func parseEmail(input string) (string, bool) {
-	email := strings.ToLower(strings.TrimSpace(input))
-	address, err := mail.ParseAddress(email)
-	return email, err == nil && address.Address == email
+// parseUsername 将用户输入去首尾空白并统一转小写，限制长度 2~64 字符且不含空白或控制字符。
+func parseUsername(input string) (string, bool) {
+	username := strings.ToLower(strings.TrimSpace(input))
+	runeCount := utf8.RuneCountInString(username)
+	if runeCount < 2 || runeCount > 64 || len(username) > 254 {
+		return "", false
+	}
+	if strings.ContainsFunc(username, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return "", false
+	}
+	return username, true
+}
+
+// validatePassword 校验密码长度在 8 到 128 字节范围内（且不少于 8 个字符）。
+func validatePassword(password string) bool {
+	return utf8.RuneCountInString(password) >= 8 && len(password) <= 128
+}
+
+// isUniqueViolation 判断错误是否为 PostgreSQL 唯一约束冲突（SQLSTATE 23505）。
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
 func internalError(w http.ResponseWriter, message string, err error) {

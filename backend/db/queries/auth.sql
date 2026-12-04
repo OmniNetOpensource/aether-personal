@@ -1,38 +1,42 @@
--- 本文件是用户认证的查询集合：保存与核销邮箱验证码、按邮箱建号、以及登录会话的创建与续期（sqlc 据此生成代码）。
+-- 本文件是用户认证的查询集合：用户名与密码注册/登录、自助改名改密、会话创建与续期，以及跨实例认证限流（sqlc 据此生成代码）。
 
--- name: SaveLoginCode :execrows
--- 同一邮箱 60 秒内重复请求时不覆盖，返回 0 行。
-INSERT INTO login_codes (email, code_hash, expires_at)
-VALUES ($1, $2, now() + interval '10 minutes')
-ON CONFLICT (email) DO UPDATE
-SET code_hash = EXCLUDED.code_hash,
-    attempts = 0,
-    expires_at = EXCLUDED.expires_at,
-    created_at = now()
-WHERE login_codes.created_at < now() - interval '60 seconds';
-
--- name: UseLoginCodeAttempt :one
--- 先占用一次尝试机会再比对，并发请求也不会超过 5 次。
-UPDATE login_codes
-SET attempts = attempts + 1
-WHERE email = $1 AND expires_at > now() AND attempts < 5
-RETURNING code_hash;
-
--- name: DeleteLoginCode :exec
-DELETE FROM login_codes WHERE email = $1;
-
--- name: UpsertUserByEmail :one
-INSERT INTO users (email)
-VALUES ($1)
-ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
+-- name: CreateUserWithPassword :one
+INSERT INTO users (username, password_hash)
+VALUES ($1, $2)
 RETURNING id;
+
+-- name: UpsertDevUser :one
+-- 本地 dev 一键登录复用固定测试账号，首次启动自动创建。
+INSERT INTO users (username, password_hash)
+VALUES ($1, $2)
+ON CONFLICT (username) DO UPDATE SET username = EXCLUDED.username
+RETURNING id;
+
+-- name: GetUserByUsername :one
+SELECT id, username, password_hash
+FROM users
+WHERE username = $1;
+
+-- name: GetUserAuthForUpdate :one
+-- 修改用户名或密码前加行锁，防止并发改密绕过当前密码校验。
+SELECT username, password_hash
+FROM users
+WHERE id = $1
+FOR UPDATE;
+
+-- name: UpdateUserCredentials :exec
+UPDATE users
+SET username = $2,
+    password_hash = $3
+WHERE id = $1;
 
 -- name: CreateSession :exec
 INSERT INTO sessions (user_id, token_hash, expires_at)
 VALUES ($1, $2, now() + interval '30 days');
 
 -- name: GetActiveSession :one
-SELECT sessions.id, sessions.user_id, users.email FROM sessions
+SELECT sessions.id, sessions.user_id, users.username
+FROM sessions
 JOIN users ON users.id = sessions.user_id
 WHERE sessions.token_hash = $1 AND sessions.expires_at > now();
 
@@ -46,7 +50,7 @@ WHERE id = $1 AND expires_at < now() + interval '29 days';
 DELETE FROM sessions WHERE id = $1;
 
 -- name: UseLoginRateLimit :execrows
--- 原子占用一个窗口名额，未过期且已满时不更新；IP 和邮箱只保存哈希。
+-- 原子占用一个窗口名额，未过期且已满时不更新；IP 和用户名只保存哈希。
 INSERT INTO login_rate_limits (scope, key_hash, attempts)
 VALUES (sqlc.arg(scope), sqlc.arg(key_hash), 1)
 ON CONFLICT (scope, key_hash) DO UPDATE

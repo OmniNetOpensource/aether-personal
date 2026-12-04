@@ -26,6 +26,26 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 	return err
 }
 
+const createUserWithPassword = `-- name: CreateUserWithPassword :one
+
+INSERT INTO users (username, password_hash)
+VALUES ($1, $2)
+RETURNING id
+`
+
+type CreateUserWithPasswordParams struct {
+	Username     string
+	PasswordHash string
+}
+
+// 本文件是用户认证的查询集合：用户名与密码注册/登录、自助改名改密、会话创建与续期，以及跨实例认证限流（sqlc 据此生成代码）。
+func (q *Queries) CreateUserWithPassword(ctx context.Context, arg CreateUserWithPasswordParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, createUserWithPassword, arg.Username, arg.PasswordHash)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const deleteExpiredLoginRateLimits = `-- name: DeleteExpiredLoginRateLimits :exec
 DELETE FROM login_rate_limits WHERE window_started_at < now() - interval '2 days'
 `
@@ -33,15 +53,6 @@ DELETE FROM login_rate_limits WHERE window_started_at < now() - interval '2 days
 // 最长窗口为一天；清理超过两天的记录不会改变任何有效计数。
 func (q *Queries) DeleteExpiredLoginRateLimits(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, deleteExpiredLoginRateLimits)
-	return err
-}
-
-const deleteLoginCode = `-- name: DeleteLoginCode :exec
-DELETE FROM login_codes WHERE email = $1
-`
-
-func (q *Queries) DeleteLoginCode(ctx context.Context, email string) error {
-	_, err := q.db.Exec(ctx, deleteLoginCode, email)
 	return err
 }
 
@@ -67,78 +78,100 @@ func (q *Queries) ExtendSession(ctx context.Context, id uuid.UUID) error {
 }
 
 const getActiveSession = `-- name: GetActiveSession :one
-SELECT sessions.id, sessions.user_id, users.email FROM sessions
+SELECT sessions.id, sessions.user_id, users.username
+FROM sessions
 JOIN users ON users.id = sessions.user_id
 WHERE sessions.token_hash = $1 AND sessions.expires_at > now()
 `
 
 type GetActiveSessionRow struct {
-	ID     uuid.UUID
-	UserID uuid.UUID
-	Email  string
+	ID       uuid.UUID
+	UserID   uuid.UUID
+	Username string
 }
 
 func (q *Queries) GetActiveSession(ctx context.Context, tokenHash []byte) (GetActiveSessionRow, error) {
 	row := q.db.QueryRow(ctx, getActiveSession, tokenHash)
 	var i GetActiveSessionRow
-	err := row.Scan(&i.ID, &i.UserID, &i.Email)
+	err := row.Scan(&i.ID, &i.UserID, &i.Username)
 	return i, err
 }
 
-const saveLoginCode = `-- name: SaveLoginCode :execrows
-
-INSERT INTO login_codes (email, code_hash, expires_at)
-VALUES ($1, $2, now() + interval '10 minutes')
-ON CONFLICT (email) DO UPDATE
-SET code_hash = EXCLUDED.code_hash,
-    attempts = 0,
-    expires_at = EXCLUDED.expires_at,
-    created_at = now()
-WHERE login_codes.created_at < now() - interval '60 seconds'
+const getUserAuthForUpdate = `-- name: GetUserAuthForUpdate :one
+SELECT username, password_hash
+FROM users
+WHERE id = $1
+FOR UPDATE
 `
 
-type SaveLoginCodeParams struct {
-	Email    string
-	CodeHash []byte
+type GetUserAuthForUpdateRow struct {
+	Username     string
+	PasswordHash string
 }
 
-// 本文件是用户认证的查询集合：保存与核销邮箱验证码、按邮箱建号、以及登录会话的创建与续期（sqlc 据此生成代码）。
-// 同一邮箱 60 秒内重复请求时不覆盖，返回 0 行。
-func (q *Queries) SaveLoginCode(ctx context.Context, arg SaveLoginCodeParams) (int64, error) {
-	result, err := q.db.Exec(ctx, saveLoginCode, arg.Email, arg.CodeHash)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// 修改用户名或密码前加行锁，防止并发改密绕过当前密码校验。
+func (q *Queries) GetUserAuthForUpdate(ctx context.Context, id uuid.UUID) (GetUserAuthForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getUserAuthForUpdate, id)
+	var i GetUserAuthForUpdateRow
+	err := row.Scan(&i.Username, &i.PasswordHash)
+	return i, err
 }
 
-const upsertUserByEmail = `-- name: UpsertUserByEmail :one
-INSERT INTO users (email)
-VALUES ($1)
-ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
+const getUserByUsername = `-- name: GetUserByUsername :one
+SELECT id, username, password_hash
+FROM users
+WHERE username = $1
+`
+
+type GetUserByUsernameRow struct {
+	ID           uuid.UUID
+	Username     string
+	PasswordHash string
+}
+
+func (q *Queries) GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error) {
+	row := q.db.QueryRow(ctx, getUserByUsername, username)
+	var i GetUserByUsernameRow
+	err := row.Scan(&i.ID, &i.Username, &i.PasswordHash)
+	return i, err
+}
+
+const updateUserCredentials = `-- name: UpdateUserCredentials :exec
+UPDATE users
+SET username = $2,
+    password_hash = $3
+WHERE id = $1
+`
+
+type UpdateUserCredentialsParams struct {
+	ID           uuid.UUID
+	Username     string
+	PasswordHash string
+}
+
+func (q *Queries) UpdateUserCredentials(ctx context.Context, arg UpdateUserCredentialsParams) error {
+	_, err := q.db.Exec(ctx, updateUserCredentials, arg.ID, arg.Username, arg.PasswordHash)
+	return err
+}
+
+const upsertDevUser = `-- name: UpsertDevUser :one
+INSERT INTO users (username, password_hash)
+VALUES ($1, $2)
+ON CONFLICT (username) DO UPDATE SET username = EXCLUDED.username
 RETURNING id
 `
 
-func (q *Queries) UpsertUserByEmail(ctx context.Context, email string) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, upsertUserByEmail, email)
+type UpsertDevUserParams struct {
+	Username     string
+	PasswordHash string
+}
+
+// 本地 dev 一键登录复用固定测试账号，首次启动自动创建。
+func (q *Queries) UpsertDevUser(ctx context.Context, arg UpsertDevUserParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, upsertDevUser, arg.Username, arg.PasswordHash)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
-}
-
-const useLoginCodeAttempt = `-- name: UseLoginCodeAttempt :one
-UPDATE login_codes
-SET attempts = attempts + 1
-WHERE email = $1 AND expires_at > now() AND attempts < 5
-RETURNING code_hash
-`
-
-// 先占用一次尝试机会再比对，并发请求也不会超过 5 次。
-func (q *Queries) UseLoginCodeAttempt(ctx context.Context, email string) ([]byte, error) {
-	row := q.db.QueryRow(ctx, useLoginCodeAttempt, email)
-	var code_hash []byte
-	err := row.Scan(&code_hash)
-	return code_hash, err
 }
 
 const useLoginRateLimit = `-- name: UseLoginRateLimit :execrows
@@ -160,7 +193,7 @@ type UseLoginRateLimitParams struct {
 	MaxAttempts   int32
 }
 
-// 原子占用一个窗口名额，未过期且已满时不更新；IP 和邮箱只保存哈希。
+// 原子占用一个窗口名额，未过期且已满时不更新；IP 和用户名只保存哈希。
 func (q *Queries) UseLoginRateLimit(ctx context.Context, arg UseLoginRateLimitParams) (int64, error) {
 	result, err := q.db.Exec(ctx, useLoginRateLimit,
 		arg.Scope,

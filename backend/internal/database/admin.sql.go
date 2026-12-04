@@ -14,7 +14,7 @@ import (
 )
 
 const getAdminAgentStatus = `-- name: GetAdminAgentStatus :one
-SELECT u.id AS user_id, u.email,
+SELECT u.id AS user_id, u.username,
 	CASE
 		WHEN EXISTS (SELECT 1 FROM main_work w WHERE w.user_id = u.id) THEN 'processing'
 		WHEN u.main_failed_through_sequence >= (SELECT max(m.sequence) FROM messages m WHERE m.user_id = u.id AND m.subagent_id IS NULL) THEN 'failed'
@@ -25,16 +25,16 @@ WHERE u.id = $1::uuid
 `
 
 type GetAdminAgentStatusRow struct {
-	UserID uuid.UUID
-	Email  string
-	Status string
+	UserID   uuid.UUID
+	Username string
+	Status   string
 }
 
 // 返回选中用户 Main 的当前运行状态（同步子助手运行期间 Main 自身处于处理中）。
 func (q *Queries) GetAdminAgentStatus(ctx context.Context, selectedUserID uuid.UUID) (GetAdminAgentStatusRow, error) {
 	row := q.db.QueryRow(ctx, getAdminAgentStatus, selectedUserID)
 	var i GetAdminAgentStatusRow
-	err := row.Scan(&i.UserID, &i.Email, &i.Status)
+	err := row.Scan(&i.UserID, &i.Username, &i.Status)
 	return i, err
 }
 
@@ -416,7 +416,7 @@ func (q *Queries) ListAdminTimeline(ctx context.Context, arg ListAdminTimelinePa
 }
 
 const listAdminUsers = `-- name: ListAdminUsers :many
-SELECT u.id, u.email, u.created_at
+SELECT u.id, u.username, u.created_at
 FROM users u
 WHERE ($1::uuid IS NULL OR u.id = $1::uuid)
 ORDER BY u.created_at DESC, u.id DESC
@@ -425,7 +425,7 @@ LIMIT 200
 
 type ListAdminUsersRow struct {
 	ID        uuid.UUID
-	Email     string
+	Username  string
 	CreatedAt time.Time
 }
 
@@ -439,7 +439,7 @@ func (q *Queries) ListAdminUsers(ctx context.Context, userID *uuid.UUID) ([]List
 	var items []ListAdminUsersRow
 	for rows.Next() {
 		var i ListAdminUsersRow
-		if err := rows.Scan(&i.ID, &i.Email, &i.CreatedAt); err != nil {
+		if err := rows.Scan(&i.ID, &i.Username, &i.CreatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
