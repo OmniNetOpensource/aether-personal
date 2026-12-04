@@ -11,6 +11,23 @@ import (
 	"github.com/google/uuid"
 )
 
+const bindSandboxWorkspace = `-- name: BindSandboxWorkspace :exec
+INSERT INTO sandbox_workspaces (user_id, server_addr, role_arn)
+VALUES ($1, $2, $3)
+ON CONFLICT (user_id) DO NOTHING
+`
+
+type BindSandboxWorkspaceParams struct {
+	UserID     uuid.UUID
+	ServerAddr string
+	RoleArn    string
+}
+
+func (q *Queries) BindSandboxWorkspace(ctx context.Context, arg BindSandboxWorkspaceParams) error {
+	_, err := q.db.Exec(ctx, bindSandboxWorkspace, arg.UserID, arg.ServerAddr, arg.RoleArn)
+	return err
+}
+
 const getSandboxWorkspace = `-- name: GetSandboxWorkspace :one
 
 SELECT user_id, server_addr, role_arn, sandbox_id, token_ciphertext, created_at, updated_at, traffic_token_ciphertext FROM sandbox_workspaces WHERE user_id = $1

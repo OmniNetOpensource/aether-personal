@@ -91,13 +91,17 @@ type Desktop struct {
 	State        string
 	ID           string
 	streamURL    string
+	aioToken     string
 	trafficToken string
 }
 
-// Available 判断当前部署是否已配置沙箱基础设施且该用户已绑定工作区，供聊天首屏决定是否展示“查看电脑”入口。
+// Available 判断当前部署是否已配置沙箱基础设施且允许该用户使用（开启自动开通，或用户已有绑定记录），供首屏展示入口与放行文件上传。
 func (s *Store) Available(ctx context.Context, userID uuid.UUID) (bool, error) {
 	if s.config.Validate() != nil {
 		return false, nil
+	}
+	if s.config.ProvisionEnabled() {
+		return true, nil
 	}
 	_, err := s.queries.GetSandboxWorkspace(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -109,10 +113,13 @@ func (s *Store) Available(ctx context.Context, userID uuid.UUID) (bool, error) {
 	return true, nil
 }
 
-// Desktop 查询已有绑定和控制面；缺少流能力的旧实例等待维护者更新，不自动替换用户电脑。
+// Desktop 查询已有绑定和控制面；自动开通开启时未绑定账号返回 unallocated 供用户主动开机，缺少新流能力的旧实例提示 needs_update。
 func (s *Store) Desktop(ctx context.Context, userID uuid.UUID) (Desktop, error) {
 	workspace, err := s.queries.GetSandboxWorkspace(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if s.config.ProvisionEnabled() {
+			return Desktop{State: "unallocated"}, nil
+		}
 		return Desktop{State: "unconfigured"}, nil
 	}
 	if err != nil {
@@ -140,10 +147,14 @@ func (s *Store) Desktop(ctx context.Context, userID uuid.UUID) (Desktop, error) 
 	if desktop.State != "running" {
 		return desktop, nil
 	}
-	// h264v1 由支持 30 FPS H.264 桌面流的新模板写入；旧实例等待维护者重建模板后生效。
-	if info.Metadata["aether.desktop_stream"] != "h264v1" || len(workspace.TrafficTokenCiphertext) == 0 {
+	// h264v2 要求沙箱内桌面流服务开启 Bearer 令牌鉴权；旧实例等待维护者重建模板后生效。
+	if info.Metadata["aether.desktop_stream"] != desktopStreamMetadataVersion || len(workspace.TokenCiphertext) == 0 || len(workspace.TrafficTokenCiphertext) == 0 {
 		desktop.State = "needs_update"
 		return desktop, nil
+	}
+	desktop.aioToken, err = s.services.DecryptSecret("sandbox:"+userID.String(), workspace.TokenCiphertext)
+	if err != nil {
+		return Desktop{}, err
 	}
 	desktop.trafficToken, err = s.services.DecryptSecret("sandbox-traffic:"+userID.String(), workspace.TrafficTokenCiphertext)
 	if err != nil {
@@ -157,13 +168,16 @@ func (s *Store) Desktop(ctx context.Context, userID uuid.UUID) (Desktop, error) 
 	return desktop, nil
 }
 
-// Open 只建立受 FC 流量鉴权保护的 WebSocket；桌面流端口与令牌不交给浏览器，并保留帧边界供代理层做背压丢帧。
+// Open 建立受 FC 流量令牌与实例内 AIO 令牌双重鉴权保护的 WebSocket；凭证仅留在后端。
 func (d Desktop) Open(ctx context.Context) (*websocket.Conn, error) {
 	dialContext, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	connection, response, err := websocket.Dial(dialContext, d.streamURL, &websocket.DialOptions{
 		HTTPClient: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		HTTPHeader: http.Header{"E2b-Traffic-Access-Token": {d.trafficToken}},
+		HTTPHeader: http.Header{
+			"Authorization":            {"Bearer " + d.aioToken},
+			"E2b-Traffic-Access-Token": {d.trafficToken},
+		},
 	})
 	if err != nil {
 		if response != nil && response.Body != nil {

@@ -23,8 +23,9 @@ import (
 )
 
 const (
-	ensureLockTTL           = 90 * time.Second
-	ensureLockRetryInterval = 500 * time.Millisecond
+	ensureLockTTL                = 3 * time.Minute
+	ensureLockRetryInterval      = 500 * time.Millisecond
+	desktopStreamMetadataVersion = "h264v2"
 )
 
 // Store 共享无状态依赖；跨后端容器使用 Redis 互斥锁保护实例创建和桌面接管状态。
@@ -83,10 +84,17 @@ func (s *Store) ensure(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, str
 	}
 	defer releaseLock()
 	workspace, err := s.queries.GetSandboxWorkspace(ctx, userID)
+	provisioned := false
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, "", errors.New("sandbox workspace is not configured")
-	}
-	if err != nil {
+		if !s.config.ProvisionEnabled() {
+			return nil, "", errors.New("sandbox workspace is not configured")
+		}
+		workspace, err = s.provisionWorkspace(ctx, userID)
+		if err != nil {
+			return nil, "", err
+		}
+		provisioned = true
+	} else if err != nil {
 		return nil, "", err
 	}
 	if err := ValidateBinding(s.config.Region, workspace.ServerAddr, workspace.RoleArn); err != nil {
@@ -127,10 +135,25 @@ func (s *Store) ensure(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, str
 			return nil, "", err
 		}
 		public := false
-		instance, err = client.CreateSandbox(ctx, e2b.WithTemplate(s.config.Template), e2b.WithTimeout(seconds), e2b.WithSecure(true),
-			e2b.WithLifecycle(e2b.SandboxLifecycle{OnTimeout: "kill", AutoResume: false}),
-			e2b.WithNetwork(e2b.SandboxNetworkOpts{AllowPublicTraffic: &public}),
-			e2b.WithMetadata(map[string]string{"aether.user_id": userID.String(), "aether.desktop_stream": "h264v1", "fc.sandbox.storage.agenticfs": string(storage), "fc.sandbox.network.vpc": string(network), "fc.sandbox.auth.role": workspace.RoleArn}))
+		// 首次自动开通后，新建的 RAM 角色与挂载策略在云端存在数秒最终一致性传播窗口，遇到错误短退避重试。
+		retryDelays := []time.Duration{0}
+		if provisioned {
+			retryDelays = []time.Duration{0, 2 * time.Second, 3 * time.Second, 5 * time.Second}
+		}
+		for _, delay := range retryDelays {
+			if delay > 0 {
+				if waitErr := sleepWithContext(ctx, delay); waitErr != nil {
+					return nil, "", waitErr
+				}
+			}
+			instance, err = client.CreateSandbox(ctx, e2b.WithTemplate(s.config.Template), e2b.WithTimeout(seconds), e2b.WithSecure(true),
+				e2b.WithLifecycle(e2b.SandboxLifecycle{OnTimeout: "kill", AutoResume: false}),
+				e2b.WithNetwork(e2b.SandboxNetworkOpts{AllowPublicTraffic: &public}),
+				e2b.WithMetadata(map[string]string{"aether.user_id": userID.String(), "aether.desktop_stream": desktopStreamMetadataVersion, "fc.sandbox.storage.agenticfs": string(storage), "fc.sandbox.network.vpc": string(network), "fc.sandbox.auth.role": workspace.RoleArn}))
+			if err == nil {
+				break
+			}
+		}
 		if err != nil {
 			return nil, "", err
 		}
