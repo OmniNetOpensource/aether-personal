@@ -115,6 +115,13 @@ func NewManager(pool *pgxpool.Pool, redisClient *redis.Client, settings config.C
 			Images:       imageStore,
 			HTTPClient:   &http.Client{Timeout: 120 * time.Second},
 			Sandbox:      sandbox.New(pool, redisClient, serviceSettings, imageStore, settings.Sandbox),
+			NotifyChat: func(ctx context.Context, userID uuid.UUID) {
+				notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+				defer cancel()
+				if err := NotifyChat(notifyCtx, redisClient, userID); err != nil {
+					slog.Error("notify chat from tool failed", "user_id", userID, "error", err)
+				}
+			},
 		},
 		slots:       make(chan struct{}, capacity),
 		helperSlots: make(chan struct{}, capacity),

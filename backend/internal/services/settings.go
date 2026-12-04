@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/llm"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -225,4 +227,28 @@ func (s *Store) DecryptSecret(purpose string, ciphertext []byte) (string, error)
 		return "", ErrUnreadable
 	}
 	return string(secret), nil
+}
+
+// CredentialSecretPurpose 生成绑定用户与单条凭据主键的 AES-GCM AAD，防止不同用户或不同记录的密文互相替换。
+func CredentialSecretPurpose(userID, credentialID uuid.UUID) string {
+	return "credential:" + userID.String() + ":" + credentialID.String()
+}
+
+// NormalizeCredentialSite 将网站地址或域名统一为小写主机名并去掉前导 www.，便于跨子路径准确匹配已保存凭据。
+func NormalizeCredentialSite(raw string) string {
+	trimmed := strings.TrimSpace(strings.ToLower(raw))
+	if trimmed == "" {
+		return ""
+	}
+	candidate := trimmed
+	if !strings.Contains(candidate, "://") {
+		candidate = "https://" + candidate
+	}
+	if parsed, err := url.Parse(candidate); err == nil {
+		host := strings.TrimPrefix(strings.ToLower(parsed.Hostname()), "www.")
+		if host != "" {
+			return host
+		}
+	}
+	return strings.TrimPrefix(trimmed, "www.")
 }

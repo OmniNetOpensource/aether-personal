@@ -22,6 +22,7 @@ type Dependencies struct {
 	HTTPClient   *http.Client
 	Images       *images.Store
 	Sandbox      *sandbox.Store
+	NotifyChat   func(ctx context.Context, userID uuid.UUID)
 }
 
 // Tool 是一条工具登记：模型看到的定义、执行是在事务外还是与回执同一事务，以及调用哪个实现。
@@ -56,6 +57,7 @@ var searchableDeferredTools = []Tool{
 	scheduleTool,
 	searchTwitterTool,
 	searchCollectorEventsTool,
+	credentialsTool,
 }
 
 // sandboxDeferredTools 是由 launch_sandbox 启动成功后一次性下发 Schema、再经 call_tool 调用的电脑与浏览器工具集合。

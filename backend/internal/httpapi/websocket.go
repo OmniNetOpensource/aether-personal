@@ -225,8 +225,14 @@ func (s *server) pushChatMessages(ctx context.Context, relay *eventRelay, userID
 		slog.Error("get Main activity failed", "user_id", userID, "error", err)
 		return err
 	}
+	pendingCredential, err := s.loadPendingCredentialRequest(ctx, userID)
+	if err != nil {
+		slog.Error("load pending credential request failed", "user_id", userID, "error", err)
+		return err
+	}
 	return relay.send(ctx, messagesEvent{
 		Type: "messages", MainThinking: thinking, MainFailed: failed, ChangeCursor: *changeCursor,
-		chatMessages: chatMessages{Messages: s.chatMessagesWithPreviews(ctx, rows)},
+		PendingCredentialRequest: pendingCredential,
+		chatMessages:             chatMessages{Messages: s.chatMessagesWithPreviews(ctx, rows)},
 	})
 }

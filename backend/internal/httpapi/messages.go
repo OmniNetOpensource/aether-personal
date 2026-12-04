@@ -33,12 +33,13 @@ type chatMessages struct {
 	Messages []chatMessage `json:"messages"`
 }
 
-// initialMessagesResponse 用于首屏加载：一次返回最新一页历史、实时推送游标及 Main 运行状态。
+// initialMessagesResponse 用于首屏加载：一次返回最新一页历史、实时推送游标、Main 运行状态与待填凭据抽屉请求。
 type initialMessagesResponse struct {
-	Messages     []chatMessage `json:"messages"`
-	ChangeCursor int64         `json:"change_cursor,string"`
-	MainThinking bool          `json:"main_thinking"`
-	MainFailed   bool          `json:"main_failed"`
+	Messages                 []chatMessage             `json:"messages"`
+	ChangeCursor             int64                     `json:"change_cursor,string"`
+	MainThinking             bool                      `json:"main_thinking"`
+	MainFailed               bool                      `json:"main_failed"`
+	PendingCredentialRequest *pendingCredentialRequest `json:"pending_credential_request"`
 }
 
 // createMessageResponse 在消息落库后立即返还带预览签名的消息与变更游标，避免前端等待 WS 回推。
@@ -81,11 +82,17 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request, userID uui
 		internalError(w, "load main status", err)
 		return
 	}
+	pendingCredential, err := s.loadPendingCredentialRequest(ctx, userID)
+	if err != nil {
+		internalError(w, "load pending credential request", err)
+		return
+	}
 	writeAdminJSON(w, initialMessagesResponse{
-		Messages:     page.Messages,
-		ChangeCursor: changeCursor,
-		MainThinking: thinking,
-		MainFailed:   failed,
+		Messages:                 page.Messages,
+		ChangeCursor:             changeCursor,
+		MainThinking:             thinking,
+		MainFailed:               failed,
+		PendingCredentialRequest: pendingCredential,
 	})
 }
 

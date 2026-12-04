@@ -29,7 +29,7 @@ const scheduleGuidelines = `Schedule rules:
 // toolSearchTool 供 Main 按关键词检索非电脑低频延迟工具的完整参数 Schema，结果追加在对话尾部而不改动顶层 tools 前缀。
 var toolSearchTool = Tool{
 	Name:               ToolSearchName,
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"tool_search","description":"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), Twitter/X search (search_twitter), and collected external notifications/messages search (search_collector_events). For personal Linux computer and browser tools, call launch_sandbox directly instead. Pass space-separated keywords (e.g. 'schedule', 'twitter', 'collector') or '*' to list all searchable deferred tools.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","description":"Keywords, exact tool name, category ('schedule', 'twitter', 'collector'), or '*' for a compact catalog of searchable deferred tools."}},"required":["query"]}}}`),
+	Definition:         json.RawMessage(`{"type":"function","function":{"name":"tool_search","description":"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), Twitter/X search (search_twitter), collected external notifications/messages search (search_collector_events), and saved website login credentials (credentials). For personal Linux computer and browser tools, call launch_sandbox directly instead. Pass space-separated keywords (e.g. 'schedule', 'twitter', 'collector', 'credentials') or '*' to list all searchable deferred tools.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","description":"Keywords, exact tool name, category ('schedule', 'twitter', 'collector', 'credentials'), or '*' for a compact catalog of searchable deferred tools."}},"required":["query"]}}}`),
 	OutsideTransaction: true,
 	Execute: func(_ context.Context, _ Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
 		var parsed struct {
@@ -116,6 +116,8 @@ func deferredKeywords(name string) string {
 		return "twitter x tweet social post"
 	case name == "search_collector_events":
 		return "collector notification external message wechat dingtalk qq group digest inbox"
+	case name == "credentials":
+		return "credential login password account sign in vault saved auth website"
 	default:
 		return ""
 	}

@@ -72,6 +72,17 @@ type CollectorToken struct {
 	CreatedAt  time.Time
 }
 
+type CredentialRequest struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	Site       string
+	SiteName   string
+	Reason     string
+	Status     string
+	CreatedAt  time.Time
+	ResolvedAt *time.Time
+}
+
 type LoginCode struct {
 	Email     string
 	CodeHash  []byte
@@ -229,6 +240,17 @@ type User struct {
 	CreatedAt                 time.Time
 	MainFailedThroughSequence *int64
 	MainLeaseEpoch            int64
+}
+
+type UserCredential struct {
+	ID                 uuid.UUID
+	UserID             uuid.UUID
+	Site               string
+	SiteName           string
+	Username           string
+	PasswordCiphertext []byte
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 type UserModelSetting struct {

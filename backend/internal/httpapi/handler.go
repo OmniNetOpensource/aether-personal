@@ -74,6 +74,11 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("POST /api/collector/tokens", s.requireChatUser(s.createCollectorToken))
 	mux.HandleFunc("DELETE /api/collector/tokens/{id}", s.requireChatUser(s.deleteCollectorToken))
 	mux.HandleFunc("POST /api/collector/events", s.ingestCollectorEvents)
+	mux.HandleFunc("GET /api/credentials", s.requireChatUser(s.listUserCredentials))
+	mux.HandleFunc("PATCH /api/credentials/{id}", s.requireChatUser(s.updateUserCredential))
+	mux.HandleFunc("DELETE /api/credentials/{id}", s.requireChatUser(s.deleteUserCredential))
+	mux.HandleFunc("POST /api/credential-requests/{id}/submit", s.requireChatUser(s.submitCredentialRequest))
+	mux.HandleFunc("POST /api/credential-requests/{id}/cancel", s.requireChatUser(s.cancelCredentialRequest))
 	// 显式声明方法以与下方 GET / 静态资源兜底共存于 Go ServeMux，避免启动期路由冲突。
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource", s.oauthProtectedResourceMetadata)
 	mux.HandleFunc("OPTIONS /.well-known/oauth-protected-resource", s.oauthProtectedResourceMetadata)
