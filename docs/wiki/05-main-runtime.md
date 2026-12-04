@@ -1,6 +1,6 @@
 # 05 Main 运行时
 
-每个用户拥有一个长期主对话 Main，并可通过同步只读调研工具 `delegate_research` 原地并发委派多个独立上下文的只读子助手（2026-12-03 由异步后台 Subagent 演进改造，见下文）。Main 与用户之间是一条永不重置的长期对话，使用同一份 `messageList`。Main 为逻辑概念：平时不占任何进程，有活时由任意空闲的对等后端容器通过 Redis 抢占执行租约并启动 Runner 协程运行，处理完即释放；`delegate_research` 随 Main 在同一进程内同步执行，并支持重启或切换实例后的断点续跑。代码在 `backend/internal/agent/`。此前曾实验的持久化需求队列已于 2026-11-13 整体移除，见 [11 需求队列](11-tasks.md)。
+每个用户拥有一个长期主对话 Main，并可通过同步通用子代理工具 `subagent` 原地并发委派多个独立上下文的子代理（2026-12-03 由异步后台 Subagent 收拢为同步工具，2026-12-04 升级为具备个人电脑读写能力的通用 `subagent`，见下文）。Main 与用户之间是一条永不重置的长期对话，使用同一份 `messageList`。Main 为逻辑概念：平时不占任何进程，有活时由任意空闲的对等后端容器通过 Redis 抢占执行租约并启动 Runner 协程运行，处理完即释放；`subagent` 随 Main 在同一进程内同步执行，并支持重启或切换实例后的断点续跑。代码在 `backend/internal/agent/`。此前曾实验的持久化需求队列已于 2026-11-13 整体移除，见 [11 需求队列](11-tasks.md)。
 
 ## 实现顺序
 
@@ -315,7 +315,19 @@ App 通过现有聊天会话访问 `GET /api/model-settings` 和 `PUT /api/model
 - 临时性错误（网络错误、超时、限流 429、服务端 5xx）最多重试 3 次，间隔为 1、2、4 秒。每轮模型调用从上下文准备开始计时，包含可能触发的压缩、全部尝试和退避，共用 10 分钟总预算；重试不重置截止时间。预算耗尽即取消请求并结束本轮，数据库收尾使用独立于该预算的上下文；模型请求日志保留实际耗时并记为传输失败。若进程退出先发生，仍按外部中断处理。独立发起的压缩请求同样使用模型客户端的 10 分钟单次上限。
 - 失败收尾时若已有请求未覆盖的新输入，则继续调度；否则记下当时的最大序号，Main 停住不再重试；失败前的消息留在上下文中，用户下次发消息时，Main 会一并看到之前未回复的消息。
 
-## 同步只读调研 `delegate_research` 与延迟工具加载（2026-12-03 更新）
+## 同步通用子代理 `subagent` 与延迟工具加载（2026-12-04 更新）
+
+2026-12-04，用户反馈 Subagent 无法操控电脑导致代码执行、数据处理、幻灯片制作与登录态网页操作全部被迫留在 Main 长上下文里、极易污染主对话，对照前沿实践（Claude Code `general-purpose`、LangChain Deep Agents、OpenAI Codex CLI、OpenClaw 与 Cognition）后确认将 `delegate_research(question)` 升级为同步通用子代理 **`subagent(task)`**：
+
+- **权限边界（「执行层写权限下放、用户通道与长期状态收归 Main」）**：
+  - Subagent 常驻前缀扩展为 10 个工具（原 8 个只读/检索工具 + 按需开机入口 `launch_sandbox` + `call_tool`），纯调研不灌沙箱 Schema；调用 `launch_sandbox` 就绪后一次性获得 5 个沙箱/桌面工具（`sandbox_execute_bash`、`sandbox_edit_file`、`computer_use`、`sandbox_fill_credential`、`sandbox_import_file`）及子代理专属操作守则，由 `after_request.go` 的 `resolveToolCall` 解包 `call_tool` 并经 `SubagentByName` 物理校验。
+  - **收归 Main 的能力**：禁止直接向聊天发文件（不含 `sandbox_send_file`，成品落盘 `/mnt/workspace/...` 回传路径由 Main 验收后发送）、`memory` 保持只读 `view`、不开放 `schedule` 与 `credentials` 抽屉、禁止递归派生 `subagent`，避免局部上下文误写长期状态、半成品直推聊天以及网页 Prompt Injection 持久化进记忆或定时任务。
+- **并发策略与 15 分钟超时**：
+  - 允许同轮多个 `subagent` 并发（维持单用户 5 并发排队 + 容器独立 `helperSlots`），后端不对电脑做额外串行队列（实例开机/恢复仍受 `sandbox:ensure:<user_id>` Redis 锁串行保护，用户桌面「接管控制」仍由 `sandbox:desktop:control:<user_id>` 统一拦截），由系统提示词引导 Main 对共享桌面的 GUI 任务避免同轮冲突派发。
+  - 单个 `subagent` 从最初创建时间起算的执行上限由 5 分钟提升至 **15 分钟**，覆盖沙箱冷启动、多步代码调试与幻灯片渲染自检；超时或重试耗尽仍返回 `{"subagent_id","error"}` 不拖垮 Main。
+  - 保持按 `(parent_step_id, tool_call_id)` 断点续跑与孤儿清理机制不变；管理看板时间线同时兼容展示新的 `subagent` 与历史 `delegate_research` 内嵌过程。
+
+以下为 2026-12-03 同步只读 `delegate_research` 演进记录。
 
 2026-12-03 稍晚，用户指出既然 Subagent 严格只读且 Main 只需要调研结论，异步派发/回报/转发/取消四件套增加了模型编排负担和大量后台调度代码，决定将异步后台 Subagent 彻底收拢为单个同步只读常驻工具 **`delegate_research(question)`**（迁移 `00080_subagent_sync_delegate.sql`）：
 
