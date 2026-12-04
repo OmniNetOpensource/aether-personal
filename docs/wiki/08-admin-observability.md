@@ -100,8 +100,8 @@ In-App Browser 已验证只剩三个导航入口、旧日志显示未记录、�
 | `GET /admin/me` | 当前共享管理员名称 |
 | `GET /admin/snapshot` | 用户下拉列表、筛选窗口内的 `steps` 用量汇总（`usage`：步骤数、输入/缓存/输出 Token、缓存统计覆盖与总费用；选定用户时汇总该用户的 Main 与调研子助手全部步骤），以及当前选中用户的 Main 状态（2026-12-04 随内嵌 `delegate_research` 过程移除原 `subagents` 下拉列表） |
 | `GET /admin/timeline` | 不传 `subagent_id` 时返回选中用户 Main 的一页运行时间线（`before` 游标翻到更早，首页附带 Main 不可见指令），模型回复与压缩摘要节点附带关联 `steps` 的单步模型、输入/缓存/输出 Token 与费用，并按 `(parent_step_id, tool_call_id)` 批量将 `delegate_research` 关联子助手的状态与用量摘要挂到对应工具调用上；传入 `subagent_id` 时按 `sequence` 正序直接返回该子助手的完整内部过程与状态摘要，供 `delegate_research` 卡片原地展开与刷新 |
-| `GET /admin/timeline/messages/{id}` | 单条消息的全文与私有 OSS 签名截图，供时间线展开截断内容（`admin/server.mjs` CSP `img-src` 放行 `https://*.aliyuncs.com`） |
-| `GET /admin/quotas` | 各服务的剩余额度，后端用部署配置的 Key 并行向供应商查询，见下文额度面板 |
+| `GET /admin/timeline/messages/{id}` | 单条消息的全文与私有 R2 签名截图，供时间线展开截断内容 |
+| `GET /admin/chatgpt`、`POST /admin/chatgpt/start`、`POST /admin/chatgpt/complete`、`DELETE /admin/chatgpt` | 供维护者本机脚本 `scripts/chatgpt-auth.py` 完成部署级 ChatGPT OAuth 授权与状态查询（看板页面不展示配置入口） |
 
 时间是 RFC3339 UTC 半开区间，默认 24 小时、最大 31 天；列表每页最多 100。模型调用支持游标分页。快照使用只读 repeatable-read 事务；读请求有超时。未认证、过期或使用聊天令牌时返回 401，所有响应 no-store。
 
@@ -117,7 +117,16 @@ In-App Browser 已验证密码错误提示、正确密码进入概览、退出�
 
 `00006` 已在独立验收数据库执行 Up / Down / Up，本地开发库已升级。Go build、vet、现有 Agent PostgreSQL 集成用例的 race 检查和管理端语法检查通过，未新增测试文件。管理接口验证了匿名 401、普通用户 403、管理员 200、非法筛选 400 和游标分页；隔离数据库的真实 DeepSeek 请求已验证逐次日志、用量、费用、耗时与步骤关联。另用完成步骤遗留的请求日志验证自动中断恢复，以及失败 Subagent 在清理日志后保留失败状态。浏览器已验收管理员登录、用户到 Agent 下钻、历史列表和步骤详情。部署生产仍需各部署者配置数据库、管理员密码哈希、HTTPS 与独立管理端服务。
 
-## 全局运行参数
+## 移除管理看板配置页并统一迁回环境变量（2026-12-04）
+
+2026-12-04，维护者确认以后部署参数与服务凭证统一交由 Agent 通过 `.env` / 部署配置修改，不再在管理看板维护配置页面：
+
+- **管理看板回归纯观测**：删除看板「配置」页及其 4 个组件（`RuntimeSettings.tsx`、`ServiceSettings.tsx`、`ModelProviders.tsx`、`ChatGPTSubscription.tsx`）、前端配置/额度 Atom 与专属 CSS；移除后端 `/admin/runtime-settings`、`/admin/services*`、`/admin/model-providers*` 与 `/admin/quotas` 接口。
+- **静态配置统一走环境变量**：热压缩触发线改由 `HOT_COMPACT_AT_TOKENS`（默认 `60000`，范围 `1000..2000000`）配置并注入 `agent.Manager`；`GEMINI_API_KEY`、`RESEND_API_KEY`、`RESEND_EMAIL_FROM`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY` 与 `OPENROUTER_API_KEY` 一并在启动时校验加载入内存，`services.Store.Load` 直接内存读取，不再每次请求查表解密。余额查询从后端移除，由 Agent 直接按需用部署凭证查询。
+- **移除自定义模型供应商与 Claude 原生协议**：仅保留 **OpenRouter**、**官方 Google Gemini** 与 **ChatGPT 订阅** 三个内置渠道；迁移 `00081_remove_dashboard_config.sql` 重置 `user_model_settings` 中残留的 `provider:%` 选择并删除 `model_providers`、`service_settings`、`model_settings` 三张表；同步清理已无调用方的 `backend/internal/llm/claude.go` 与 `agent` 中的 `sawClaudeEmptyMaxTokens` 补试分支。
+- **ChatGPT 订阅改由本机脚本授权**：保留数据库表 `chatgpt_oauth` / `chatgpt_oauth_flows`、双实例行锁自动刷新以及后端 `/admin/chatgpt*` 接口（`admin/server.mjs` 白名单继续转发）；新增零依赖本机脚本 `scripts/chatgpt-auth.py`（支持 `status`、`connect`、`disconnect`），`connect` 优先在 `127.0.0.1:1455/auth/callback` 启动临时本地监听自动接回环回调并换票（端口占用或 `--manual` 时退回手动粘贴），完成后自动调用 `/admin/logout` 注销临时管理会话。
+
+## 全局运行参数（历史：已于 2026-12-04 迁至 `HOT_COMPACT_AT_TOKENS`）
 
 「配置」页的「全局运行参数」可修改热压缩触发线（默认 60,000）。后端通过 `GET /admin/runtime-settings` 读取该设置，通过 `PUT /admin/runtime-settings` 保存。版本冲突返回 409，刷新后可看到当前值。阈值从下一次回复后热压缩检查时生效；2026-11-26 起热压缩改为在最终回答落库后立即于当前租约内执行并移除等待秒数配置项（`00070_drop_hot_compact_delay_seconds.sql`）；2026-12-02 起移除进行中的主动 compact 与请求前容量保护，删除主动压缩提醒线配置项与列（`00076_drop_in_flight_compact_columns.sql`）。
 
