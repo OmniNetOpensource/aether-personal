@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"time"
 
@@ -142,40 +141,25 @@ func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
 		lastKeepAlive = time.Now()
 	}
 
-	// 三个并发方向共用取消上下文；任一个结束都会停止其他方向，Wait 收回所有 goroutine。
+	// 上行控制、下行视频（含背压丢帧）与 5 秒状态巡检共用取消上下文；任一结束即收回全部 goroutine。
 	group, streamContext := errgroup.WithContext(ctx)
 	provider, err := desktop.Open(streamContext)
 	if err != nil {
 		fail(err)
 		return
 	}
-	defer provider.Close()
-	if err := wsjson.Write(ctx, connection, map[string]string{"type": "ready"}); err != nil {
+	defer provider.CloseNow()
+	if err := wsjson.Write(ctx, connection, map[string]any{
+		"type":     "ready",
+		"protocol": desktopStreamProtocol,
+		"width":    desktopWidth,
+		"height":   desktopHeight,
+	}); err != nil {
 		return
 	}
-	viewer := websocket.NetConn(streamContext, connection, websocket.MessageBinary)
 	connection.SetReadLimit(128 << 10)
-	defer viewer.Close()
-	if err := errors.Join(provider.SetDeadline(time.Now().Add(10*time.Second)), viewer.SetDeadline(time.Now().Add(10*time.Second))); err != nil {
-		fail(err)
-		return
-	}
-	if err := relayDesktopHandshake(provider, viewer); err != nil {
-		fail(err)
-		return
-	}
-	if err := errors.Join(provider.SetDeadline(time.Time{}), viewer.SetDeadline(time.Time{})); err != nil {
-		fail(err)
-		return
-	}
-	group.Go(func() error { return relayDesktopRequests(provider, viewer, controlling) })
-	group.Go(func() error {
-		_, err := io.Copy(viewer, provider)
-		if err == nil {
-			return io.EOF
-		}
-		return err
-	})
+	group.Go(func() error { return relayDesktopControl(streamContext, provider, connection, controlling) })
+	group.Go(func() error { return relayDesktopDownstream(streamContext, provider, connection, controlling) })
 	// 会话注销、实例退出或实例 ID 更换均终止旧流；只读路径不续期实例，控制路径续期接管锁并按间隔保活实例。
 	group.Go(func() error {
 		ticker := time.NewTicker(5 * time.Second)
@@ -239,7 +223,7 @@ func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := websocket.CloseStatus(err)
-	if errors.Is(err, errDesktopChanged) || errors.Is(err, io.EOF) || ctx.Err() != nil || errors.Is(err, net.ErrClosed) || status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway {
+	if errors.Is(err, errDesktopChanged) || errors.Is(err, io.EOF) || ctx.Err() != nil || status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway {
 		connection.Close(websocket.StatusNormalClosure, "desktop disconnected")
 		return
 	}

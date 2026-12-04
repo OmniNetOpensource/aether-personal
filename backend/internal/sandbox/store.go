@@ -130,7 +130,7 @@ func (s *Store) ensure(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, str
 		instance, err = client.CreateSandbox(ctx, e2b.WithTemplate(s.config.Template), e2b.WithTimeout(seconds), e2b.WithSecure(true),
 			e2b.WithLifecycle(e2b.SandboxLifecycle{OnTimeout: "kill", AutoResume: false}),
 			e2b.WithNetwork(e2b.SandboxNetworkOpts{AllowPublicTraffic: &public}),
-			e2b.WithMetadata(map[string]string{"aether.user_id": userID.String(), "aether.desktop_stream": "vnc1", "fc.sandbox.storage.agenticfs": string(storage), "fc.sandbox.network.vpc": string(network), "fc.sandbox.auth.role": workspace.RoleArn}))
+			e2b.WithMetadata(map[string]string{"aether.user_id": userID.String(), "aether.desktop_stream": "h264v1", "fc.sandbox.storage.agenticfs": string(storage), "fc.sandbox.network.vpc": string(network), "fc.sandbox.auth.role": workspace.RoleArn}))
 		if err != nil {
 			return nil, "", err
 		}

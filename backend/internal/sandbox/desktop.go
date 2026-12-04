@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"time"
 
@@ -141,8 +140,8 @@ func (s *Store) Desktop(ctx context.Context, userID uuid.UUID) (Desktop, error) 
 	if desktop.State != "running" {
 		return desktop, nil
 	}
-	// vnc1 由关闭流量自动唤醒的新实例写入；旧实例只能由维护者显式迁移。
-	if info.Metadata["aether.desktop_stream"] != "vnc1" || len(workspace.TrafficTokenCiphertext) == 0 {
+	// h264v1 由支持 30 FPS H.264 桌面流的新模板写入；旧实例等待维护者重建模板后生效。
+	if info.Metadata["aether.desktop_stream"] != "h264v1" || len(workspace.TrafficTokenCiphertext) == 0 {
 		desktop.State = "needs_update"
 		return desktop, nil
 	}
@@ -158,14 +157,13 @@ func (s *Store) Desktop(ctx context.Context, userID uuid.UUID) (Desktop, error) 
 	return desktop, nil
 }
 
-// Open 只建立受 FC 流量鉴权保护的 WebSocket；VNC 端口与令牌不交给浏览器。
-func (d Desktop) Open(ctx context.Context) (net.Conn, error) {
+// Open 只建立受 FC 流量鉴权保护的 WebSocket；桌面流端口与令牌不交给浏览器，并保留帧边界供代理层做背压丢帧。
+func (d Desktop) Open(ctx context.Context) (*websocket.Conn, error) {
 	dialContext, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	connection, response, err := websocket.Dial(dialContext, d.streamURL, &websocket.DialOptions{
-		HTTPClient:   &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		HTTPHeader:   http.Header{"E2b-Traffic-Access-Token": {d.trafficToken}},
-		Subprotocols: []string{"binary"},
+		HTTPClient: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		HTTPHeader: http.Header{"E2b-Traffic-Access-Token": {d.trafficToken}},
 	})
 	if err != nil {
 		if response != nil && response.Body != nil {
@@ -173,7 +171,6 @@ func (d Desktop) Open(ctx context.Context) (net.Conn, error) {
 		}
 		return nil, err
 	}
-	stream := websocket.NetConn(ctx, connection, websocket.MessageBinary)
 	connection.SetReadLimit(16 << 20)
-	return stream, nil
+	return connection, nil
 }

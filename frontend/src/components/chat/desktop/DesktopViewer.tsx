@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Deferred, Effect, Fiber, FiberHandle, Result, Schema } from 'effect';
-import type RFB from '@novnc/novnc';
 import { ModalDialog } from '../../ModalDialog.js';
+import { H264DesktopPlayer } from './H264DesktopPlayer.js';
 import './desktopViewer.css';
 
-// 观察状态来自后端边界；运行中的连接在 ready 后切换为二进制 RFB，不与聊天消息混用。
+// 观察状态来自后端边界；运行中的连接在 ready 后切换为 H.264 视频帧与控制指令流，不与聊天消息混用。
 const DesktopStateSchema = Schema.Literals([
   'unconfigured',
   'unallocated',
@@ -23,7 +23,12 @@ const desktopControlTakenCloseCode = 4003;
 
 const DesktopFrameFromJsonSchema = Schema.fromJsonString(
   Schema.Union([
-    Schema.Struct({ type: Schema.Literal('ready') }),
+    Schema.Struct({
+      type: Schema.Literal('ready'),
+      protocol: Schema.Literal('h264v1'),
+      width: Schema.Number,
+      height: Schema.Number,
+    }),
     Schema.Struct({ type: Schema.Literal('state'), state: DesktopStateSchema }),
   ]),
 );
@@ -122,7 +127,7 @@ export function DesktopViewer({
       Effect.gen(function* () {
         const connectionHandle = yield* FiberHandle.make<void, never>();
 
-        // 单次连接循环：先加载 noVNC，再建立带 mode 的认证 WebSocket；ready 后移交二进制 RFB。
+        // 单次连接循环：建立带 mode 的认证 WebSocket，收到 ready 后交由 WebCodecs H.264 播放器渲染与交互。
         const runSessionLoop: Effect.Effect<void> = Effect.gen(function* () {
           while (!document.hidden) {
             if (!navigator.onLine) {
@@ -138,17 +143,8 @@ export function DesktopViewer({
               current.kind === 'waiting' && !controlling ? current : { kind: 'connecting' },
             );
 
-            const loaded = yield* Effect.tryPromise(() => import('@novnc/novnc')).pipe(
-              Effect.option,
-            );
-            if (loaded._tag === 'None') {
-              if (controlling) setMode('view');
-              setState({ kind: 'error', message: '无法加载桌面查看器，请刷新页面重试。' });
-              return;
-            }
             const target = screen.current;
             if (!target || document.hidden) return;
-            const RFBConstructor = loaded.value.default;
 
             const shouldRetry = yield* Effect.scoped(
               Effect.gen(function* () {
@@ -158,7 +154,7 @@ export function DesktopViewer({
                   readonly retryable: boolean;
                 }>();
                 const handshakeHandle = yield* FiberHandle.make<void, never>();
-                let viewer: RFB | null = null;
+                let player: H264DesktopPlayer | null = null;
                 let keepStatus = false;
                 let retryable = true;
 
@@ -173,8 +169,8 @@ export function DesktopViewer({
                   (ws) =>
                     Effect.sync(() => {
                       ws.onmessage = null;
-                      viewer?.disconnect();
-                      viewer = null;
+                      player?.dispose();
+                      player = null;
                       ws.close();
                     }),
                 );
@@ -226,29 +222,38 @@ export function DesktopViewer({
                     setState({ kind: 'waiting', state: decoded.success.state });
                     return;
                   }
-                  // 后端与前端双重执行模式隔离：只读时不捕获输入，接管时启用键鼠并自动聚焦画布。
-                  const remote = new RFBConstructor(target, channel, { shared: true });
-                  viewer = remote;
-                  remote.viewOnly = !controlling;
-                  remote.focusOnClick = controlling;
-                  remote.scaleViewport = true;
-                  remote.resizeSession = false;
-                  remote.background = '#101913';
-                  if (controlling) {
-                    remote.addEventListener('clipboard', (clipboardEvent) => {
-                      const text = (clipboardEvent as CustomEvent<{ text?: string }>).detail?.text;
-                      if (text && navigator.clipboard?.writeText) {
+                  // 后端与前端双重执行模式隔离：只读不绑定键鼠，接管时自动聚焦画布并启用中文输入与剪贴板。
+                  const instance = new H264DesktopPlayer({
+                    container: target,
+                    channel,
+                    width: decoded.success.width,
+                    height: decoded.success.height,
+                    controlling,
+                    onFirstFrame: () => {
+                      Effect.runFork(FiberHandle.clear(handshakeHandle));
+                      setState({ kind: 'live' });
+                      if (controlling) {
+                        instance.focus();
+                      }
+                    },
+                    onClipboard: (text) => {
+                      if (navigator.clipboard?.writeText) {
                         void navigator.clipboard.writeText(text).catch(() => {});
                       }
-                    });
-                  }
-                  remote.addEventListener('connect', () => {
-                    Effect.runFork(FiberHandle.clear(handshakeHandle));
-                    setState({ kind: 'live' });
-                    if (controlling) {
-                      remote.focus();
-                    }
+                    },
+                    onUnsupported: () => {
+                      keepStatus = true;
+                      retryable = false;
+                      if (controlling) setMode('view');
+                      setState({
+                        kind: 'error',
+                        message:
+                          '当前浏览器不支持硬件视频解码，请使用最新版 Chrome、Safari 或 Edge 查看电脑。',
+                      });
+                      channel.close(4001, 'webcodecs unsupported');
+                    },
                   });
+                  player = instance;
                 };
 
                 const outcome = yield* Deferred.await(closed);
