@@ -26,8 +26,6 @@ import {
   updateCredentialPasswordEffect,
 } from './credentials.js';
 import type { SubmitCredentialInput } from './credentials.js';
-import { getModelSettingsEffect, saveModelSettingsEffect } from './modelSettings.js';
-import type { ModelSelection } from './modelSettings.js';
 import {
   fetchOAuthAuthorizeContextEffect,
   fetchOAuthConnectionsEffect,
@@ -314,17 +312,6 @@ export const seekMessageSpeechAtom = appRuntime.fn<number>()((seconds, get) =>
 export const cycleSpeechSpeedAtom = appRuntime.fn((_arg: void, get) =>
   withSpeechPlayer(get, (player) => player.cycleSpeed),
 );
-
-// ---- 模型设置 Atom ----
-
-export const modelSettingsAtom = Atom.family((token: string) =>
-  appRuntime.atom(getModelSettingsEffect(token)),
-);
-
-export const saveModelSettingsAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly selection: ModelSelection;
-}>()((args) => saveModelSettingsEffect(args.token, args.selection));
 
 // ---- 只读记忆与 OAuth 2.1 Atom ----
 

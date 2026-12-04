@@ -1,4 +1,4 @@
-// 本文件实现 Gemini 原生协议：转换消息与工具、保留原生思考签名、解码流式分片、按官方价目表估算费用并读取 /v1beta/models 目录。
+// 本文件实现 Gemini 原生协议：转换消息与工具、保留原生思考签名、解码流式分片并按官方价目表估算费用。
 
 package llm
 
@@ -7,13 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -620,88 +617,4 @@ func decodeGeminiStream(payloads [][]byte, prepared Request) (Response, bool, er
 		return response, true, fmt.Errorf("Gemini stream ended before completion")
 	}
 	return response, false, decodeErr
-}
-
-// listGeminiModels 分页读取 Gemini /v1beta/models 目录，返回不含渠道前缀的原生模型名与已知输入容量。
-func listGeminiModels(ctx context.Context, client *http.Client, config Config) ([]CatalogModel, error) {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	baseURL := strings.TrimRight(config.BaseURL, "/")
-	httpClient := noRedirectClient(client)
-	models := []CatalogModel{}
-	seenPages := map[string]bool{}
-	seenModels := map[string]bool{}
-	pageToken := ""
-	for {
-		endpoint, err := url.Parse(baseURL + "/v1beta/models")
-		if err != nil {
-			return nil, err
-		}
-		query := endpoint.Query()
-		query.Set("pageSize", "1000")
-		if pageToken != "" {
-			query.Set("pageToken", pageToken)
-		}
-		endpoint.RawQuery = query.Encode()
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
-		if err != nil {
-			return nil, err
-		}
-		request.Header.Set("x-goog-api-key", config.APIKey)
-		request.Header.Set("User-Agent", "aether")
-		response, err := httpClient.Do(request)
-		if err != nil {
-			return nil, err
-		}
-		body, readErr := io.ReadAll(io.LimitReader(response.Body, (16<<20)+1))
-		response.Body.Close()
-		if response.StatusCode != http.StatusOK || readErr != nil || len(body) > 16<<20 {
-			return nil, fmt.Errorf("Gemini model catalog unavailable (HTTP %d)", response.StatusCode)
-		}
-		var page struct {
-			Models []struct {
-				Name                       string   `json:"name"`
-				DisplayName                string   `json:"displayName"`
-				InputTokenLimit            int64    `json:"inputTokenLimit"`
-				SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
-			} `json:"models"`
-			NextPageToken string `json:"nextPageToken"`
-		}
-		if err := json.Unmarshal(body, &page); err != nil {
-			return nil, fmt.Errorf("decode Gemini model catalog: %w", err)
-		}
-		for _, entry := range page.Models {
-			name := strings.TrimPrefix(entry.Name, "models/")
-			if !strings.HasPrefix(name, "gemini-") || strings.ContainsAny(name, "/?#:") || len(name) > 155 || seenModels[name] {
-				continue
-			}
-			// 官方目录会一并返回 embedding 等非对话模型；仅当上游声明了支持方法时校验 generateContent，兼容省略该字段的代理。
-			if len(entry.SupportedGenerationMethods) > 0 && !slices.Contains(entry.SupportedGenerationMethods, "generateContent") {
-				continue
-			}
-			seenModels[name] = true
-			displayName := entry.DisplayName
-			if displayName == "" || utf8.RuneCountInString(displayName) > 180 {
-				displayName = name
-			}
-			model := CatalogModel{ID: name, Name: displayName}
-			if entry.InputTokenLimit > 0 {
-				limit := entry.InputTokenLimit
-				model.ContextLength = &limit
-			}
-			models = append(models, model)
-		}
-		pageToken = page.NextPageToken
-		if pageToken == "" {
-			break
-		}
-		if seenPages[pageToken] {
-			return nil, fmt.Errorf("Gemini model catalog repeated a page token")
-		}
-		seenPages[pageToken] = true
-	}
-	if len(models) == 0 {
-		return nil, fmt.Errorf("Gemini model catalog has no agent model candidates")
-	}
-	return models, nil
 }

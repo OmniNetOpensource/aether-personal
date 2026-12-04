@@ -234,10 +234,7 @@ type UserCredential struct {
 }
 
 type UserModelSetting struct {
-	UserID                uuid.UUID
-	MainModel             string
-	MainContextLength     *int64
-	SubagentModel         *string
-	SubagentContextLength *int64
-	Version               int64
+	UserID        uuid.UUID
+	MainModel     string
+	SubagentModel *string
 }

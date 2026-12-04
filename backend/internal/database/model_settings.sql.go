@@ -13,66 +13,37 @@ import (
 
 const getUserModelSettings = `-- name: GetUserModelSettings :one
 
-SELECT main_model, main_context_length, subagent_model, subagent_context_length, version
-FROM user_model_settings WHERE user_id = $1
+SELECT main_model, subagent_model
+FROM user_model_settings
+WHERE user_id = $1
 `
 
 type GetUserModelSettingsRow struct {
-	MainModel             string
-	MainContextLength     *int64
-	SubagentModel         *string
-	SubagentContextLength *int64
-	Version               int64
+	MainModel     string
+	SubagentModel *string
 }
 
-// 本文件读取和保存账号个人模型选择；版本校验在写入语句内完成，避免覆盖其他设备的保存。
+// 本文件读取和初始化账号个人模型选择；每个账号创建时写入默认模型，后续按需直接在数据库中调整。
 func (q *Queries) GetUserModelSettings(ctx context.Context, userID uuid.UUID) (GetUserModelSettingsRow, error) {
 	row := q.db.QueryRow(ctx, getUserModelSettings, userID)
 	var i GetUserModelSettingsRow
-	err := row.Scan(
-		&i.MainModel,
-		&i.MainContextLength,
-		&i.SubagentModel,
-		&i.SubagentContextLength,
-		&i.Version,
-	)
+	err := row.Scan(&i.MainModel, &i.SubagentModel)
 	return i, err
 }
 
-const saveUserModelSettings = `-- name: SaveUserModelSettings :one
-INSERT INTO user_model_settings (user_id, main_model, main_context_length,
-    subagent_model, subagent_context_length, version)
-SELECT $1, $2, $3,
-    NULLIF($4::text, ''), $5, 1
-WHERE $6::bigint = 0
-   OR EXISTS (SELECT 1 FROM user_model_settings WHERE user_id = $1)
-ON CONFLICT (user_id) DO UPDATE SET main_model = EXCLUDED.main_model,
-    main_context_length = EXCLUDED.main_context_length, subagent_model = EXCLUDED.subagent_model,
-    subagent_context_length = EXCLUDED.subagent_context_length,
-    version = user_model_settings.version + 1
-WHERE user_model_settings.version = $6
-RETURNING version
+const initUserModelSettings = `-- name: InitUserModelSettings :exec
+INSERT INTO user_model_settings (user_id, main_model, subagent_model)
+VALUES ($1, $2, NULLIF($3::text, ''))
+ON CONFLICT (user_id) DO NOTHING
 `
 
-type SaveUserModelSettingsParams struct {
-	UserID                uuid.UUID
-	MainModel             string
-	MainContextLength     *int64
-	SubagentModel         string
-	SubagentContextLength *int64
-	ExpectedVersion       int64
+type InitUserModelSettingsParams struct {
+	UserID        uuid.UUID
+	MainModel     string
+	SubagentModel string
 }
 
-func (q *Queries) SaveUserModelSettings(ctx context.Context, arg SaveUserModelSettingsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, saveUserModelSettings,
-		arg.UserID,
-		arg.MainModel,
-		arg.MainContextLength,
-		arg.SubagentModel,
-		arg.SubagentContextLength,
-		arg.ExpectedVersion,
-	)
-	var version int64
-	err := row.Scan(&version)
-	return version, err
+func (q *Queries) InitUserModelSettings(ctx context.Context, arg InitUserModelSettingsParams) error {
+	_, err := q.db.Exec(ctx, initUserModelSettings, arg.UserID, arg.MainModel, arg.SubagentModel)
+	return err
 }

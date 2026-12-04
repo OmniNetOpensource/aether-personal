@@ -257,15 +257,13 @@ Main 不做正文内容的交付检查。正文在助手消息落库时成为用
 - Gemini 原生协议改用 `:streamGenerateContent?alt=sse`，分片合并成与非流式相同的响应形状后走原有解析；流式特有的「只有 thoughtSignature、正文为空」分片并入前一段，不独立存档（详见 [08](08-admin-observability.md#通用模型协议包与自定义供应商2026-11-27)）。2026-12-03 起，出站回传历史 `gemini_content` 时按 Google 官方 `gemini-cli` 做法过滤 `thought: true` 思考摘要分片（仅保留正文、`functionCall` 与 `thoughtSignature`，若思考分片本身附带签名则迁移到相邻非思考分片；入库原文不变，看板时间线仍可查看思考过程），并将 `gemini-3` / `gemini-4` 默认 `thinkingLevel` 由 `HIGH` 调为 `MEDIUM` 以降低输出思考成本并减少超时拖过隐式缓存窗口。
 - 失败约定（2026-10-30 用户确认）：流中途断开、或流结束却没有完成标记，按可重试的传输失败处理（沿用最多重试 3 次）；分片不是合法 JSON、工具调用缺名称等拼不出完整消息的情况按无效响应处理，不落库半成品。非 200 错误体仍整段读回取错误信息；分片累计沿用 8 MiB 上限。模型调用日志存档的是实际收到的原始分片。
 
-### App 模型设置
+### 个人模型配置
 
-2026-11-12，用户要求将模型切换移到 App，由每个用户选择自己的模型。打开「账号 → 模型设置」即可选择 Main 和 Subagent 模型。账号各自保存选择，避免一次切换影响其他用户。Subagent 留空时跟随 Main，压缩始终沿用发起步骤的模型。
+2026-12-05，用户确认移除 App 内的「模型设置」入口与 `GET/PUT /api/model-settings`（及仅供前端目录使用的上游 `ListModels` 代码），改为直接通过 PostgreSQL `user_model_settings` 表为每个用户单独配置模型，理由是简化前端界面并由维护者统一在数据库层面把控各账号所用模型。
 
-未保存个人选择的账号默认使用 `openrouter/free`。OpenRouter 会根据请求需要的工具调用或图片输入能力选择免费模型。2026-11-13，用户明确免费仅是默认值。2026-11-27 起移除 `ikun` 专属配置，App 并行拉取内置 OpenRouter、管理看板已连接的 ChatGPT 订阅渠道（2026-11-28 新增，未连接时静默跳过，模型以 `chatgpt:<slug>` 编码并展示为 `模型名 · ChatGPT`）与「自定义模型供应商」列表中所有已配置端点的模型目录（统一经 `backend/internal/llm/` 拉取与调用）。OpenRouter 的目录和请求共用环境变量 `OPENROUTER_API_KEY`，ChatGPT 订阅使用看板 OAuth 连接的加密令牌（`chatgpt_oauth` 表，到期前跨实例串行刷新），自定义模型供应商使用部署者在看板加密保存的配置（`model_providers` 表），详见 [08 通用模型协议包与自定义供应商](08-admin-observability.md#通用模型协议包与自定义供应商2026-11-27)。[OpenRouter 免费模型路由](https://openrouter.ai/docs/guides/routing/routers/free-router)
-
-请求前阶段按账号读一次模型设置，用同一份选择创建执行步骤并组装请求。保存后下一次准备模型请求时生效。已开始的请求继续使用当时选定的模型。升级后，已有账号也从免费路由开始。管理看板保存热压缩触发线。见[运行参数与服务凭证](08-admin-observability.md#全局运行参数)。
-
-App 通过现有聊天会话访问 `GET /api/model-settings` 和 `PUT /api/model-settings`。后端从会话取得账号 ID，保存具体型号前验证所选渠道的实时目录。一个渠道失败时仍可选择其他可用渠道或免费路由。版本冲突返回 409，重新加载可取回另一台设备保存的设置。
+- **表结构与迁移（`00085_init_user_model_settings.sql`）**：表精简为 `(user_id, main_model, subagent_model)`（移除不再由前端维护的 `main_context_length`、`subagent_context_length`、`version` 列），并为尚无记录的存量用户补写初始配置。
+- **新建账号初始值**：注册（`registerAuthAccount`）与本地开发登录（`devLogin`）在创建用户的同一事务内调用 `InitUserModelSettings`，自动写入 `main_model = 'gemini:gemini-4-neon'` 与 `subagent_model = 'gemini:gemini-4-hydrogen'`（`ON CONFLICT (user_id) DO NOTHING`，不覆盖已有配置）。
+- **运行时读取**：请求前阶段按账号从 `user_model_settings` 读取一次模型配置，用同一份配置创建执行步骤并组装请求；`subagent_model` 为 `NULL` 时 Subagent 跟随 `main_model`，压缩始终沿用发起步骤的模型。直接在数据库更新该表后，下一次准备模型请求时生效（历史记录：2026-11-12 至 2026-12-04 曾在 App 内提供模型选择器并默认 `openrouter/free`）。
 
 ### 模型接入历史
 

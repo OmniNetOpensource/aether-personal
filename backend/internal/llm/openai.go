@@ -1,4 +1,4 @@
-// 本文件实现 OpenAI Chat Completions 兼容协议：按传入配置组装流式请求、解码响应（含推理与费用扩展）并读取 /models 目录。
+// 本文件实现 OpenAI Chat Completions 兼容协议：按传入配置组装流式请求并解码响应（含推理与费用扩展）。
 
 package llm
 
@@ -6,14 +6,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/shopspring/decimal"
 )
@@ -236,69 +232,4 @@ func streamContentText(raw json.RawMessage) string {
 		}
 	}
 	return combined.String()
-}
-
-// listOpenAIModels 读取 OpenAI 兼容端点的 /models 目录；若条目声明了 supported_parameters 则仅保留支持 tools 的模型。
-func listOpenAIModels(ctx context.Context, client *http.Client, config Config) ([]CatalogModel, error) {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	endpoint := strings.TrimRight(config.BaseURL, "/") + "/models"
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	request.Header.Set("Authorization", "Bearer "+config.APIKey)
-	httpClient := noRedirectClient(client)
-	response, err := httpClient.Do(request)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("model catalog returned HTTP %d", response.StatusCode)
-	}
-	const maxCatalogSize = 16 << 20
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxCatalogSize+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > maxCatalogSize {
-		return nil, errors.New("model catalog is too large")
-	}
-	var catalog struct {
-		Data []struct {
-			ID                  string   `json:"id"`
-			Name                string   `json:"name"`
-			ContextLength       int64    `json:"context_length"`
-			SupportedParameters []string `json:"supported_parameters"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &catalog); err != nil {
-		return nil, err
-	}
-	seen := map[string]bool{}
-	var models []CatalogModel
-	for _, entry := range catalog.Data {
-		if entry.ID == "" || len(entry.ID) > 160 || seen[entry.ID] {
-			continue
-		}
-		if len(entry.SupportedParameters) > 0 && !slices.Contains(entry.SupportedParameters, "tools") {
-			continue
-		}
-		seen[entry.ID] = true
-		name := entry.Name
-		if name == "" {
-			name = entry.ID
-		}
-		model := CatalogModel{ID: entry.ID, Name: name}
-		if entry.ContextLength > 0 {
-			length := entry.ContextLength
-			model.ContextLength = &length
-		}
-		models = append(models, model)
-	}
-	if len(models) == 0 {
-		return nil, errors.New("model catalog has no model candidates")
-	}
-	return models, nil
 }

@@ -1,4 +1,4 @@
-// 本文件组合聊天列表、输入框、共享文件、历史搜索、实时桌面、模型设置、只读记忆与账号入口；状态通过 Effect Atom 细粒度订阅。
+// 本文件组合聊天列表、输入框、共享文件、历史搜索、实时桌面、只读记忆与账号入口；状态通过 Effect Atom 细粒度订阅。
 
 import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -13,7 +13,6 @@ import { ChatAccountSettings } from './account/ChatAccountSettings.js';
 import { ChatCollectorTokens } from './collector/ChatCollectorTokens.js';
 import { ChatSavedCredentials } from './credentials/ChatSavedCredentials.js';
 import { ChatMemories } from './memories/ChatMemories.js';
-import { ChatModelSettings } from './models/ChatModelSettings.js';
 
 // ChatPage 承载登录后的全屏对话界面与右上角悬浮操作入口。
 export function ChatPage() {
@@ -31,7 +30,6 @@ export function ChatPage() {
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
-  const [modelsOpen, setModelsOpen] = useState(false);
   const [memoriesOpen, setMemoriesOpen] = useState(false);
   const [collectorOpen, setCollectorOpen] = useState(false);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
@@ -193,20 +191,6 @@ export function ChatPage() {
                 className="chat-account-item"
                 onClick={() => {
                   setAccountOpen(false);
-                  setModelsOpen(true);
-                }}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M12 3v3m0 12v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M3 12h3m12 0h3M4.9 19.1 7 17m10-10 2.1-2.1" />
-                  <circle cx="12" cy="12" r="3.5" />
-                </svg>
-                <span>模型设置</span>
-              </button>
-              <button
-                type="button"
-                className="chat-account-item"
-                onClick={() => {
-                  setAccountOpen(false);
                   setMemoriesOpen(true);
                 }}
               >
@@ -267,15 +251,6 @@ export function ChatPage() {
         <ChatAccountSettings
           onClose={() => {
             setAccountSettingsOpen(false);
-            requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
-          }}
-        />
-      )}
-      {modelsOpen && token && (
-        <ChatModelSettings
-          token={token}
-          onClose={() => {
-            setModelsOpen(false);
             requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
           }}
         />

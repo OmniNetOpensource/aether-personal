@@ -1,4 +1,4 @@
-// 本文件定义与具体供应商无关的模型协议接口与配置：调用方只需按供应商传入不同 Config，即可统一构造请求、解码流式响应并拉取模型目录。
+// 本文件定义与具体供应商无关的模型协议接口与配置：调用方只需按供应商传入不同 Config，即可统一构造请求并解码流式响应。
 
 package llm
 
@@ -79,13 +79,6 @@ type OutgoingRequest struct {
 	PreventRedirect bool
 }
 
-// CatalogModel 是模型目录返回的单个上游模型项，ID 与 Name 均不含渠道前缀。
-type CatalogModel struct {
-	ID            string
-	Name          string
-	ContextLength *int64
-}
-
 // historyToolCall 是从历史消息中读出的共用工具调用形状，Gemini 转换工具历史时使用。
 type historyToolCall struct {
 	ID       string `json:"id"`
@@ -121,25 +114,4 @@ func DecodeStream(protocol Protocol, payloads [][]byte, request Request) (Respon
 	default:
 		return Response{}, false, fmt.Errorf("unsupported model protocol: %s", protocol)
 	}
-}
-
-// ListModels 按 Config.Protocol 读取目标端点的可用模型目录，不依赖具体供应商名称。
-func ListModels(ctx context.Context, client *http.Client, config Config) ([]CatalogModel, error) {
-	switch config.Protocol {
-	case ProtocolOpenAI:
-		return listOpenAIModels(ctx, client, config)
-	case ProtocolOpenAIResponses:
-		return listOpenAIResponsesModels(ctx, client, config)
-	case ProtocolGemini:
-		return listGeminiModels(ctx, client, config)
-	default:
-		return nil, fmt.Errorf("unsupported model protocol: %s", config.Protocol)
-	}
-}
-
-// noRedirectClient 复制 HTTP 客户端并禁止自动跟随重定向，避免把密钥头转发到其他主机。
-func noRedirectClient(client *http.Client) http.Client {
-	copyClient := *client
-	copyClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return copyClient
 }

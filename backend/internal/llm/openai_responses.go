@@ -1,4 +1,4 @@
-// 本文件实现 OpenAI 原生 Responses API 协议：构造无状态流式请求（保留同模型原生输出与加密推理续接）、解码 SSE 响应并兼容 OAuth 与 API Key 两种 /models 目录格式。
+// 本文件实现 OpenAI 原生 Responses API 协议：构造无状态流式请求（保留同模型原生输出与加密推理续接）并解码 SSE 响应。
 
 package llm
 
@@ -6,13 +6,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 )
 
 // prepareOpenAIResponsesRequest 将统一消息与工具定义转为 Responses API 的流式请求，同模型历史原样回放原生输出项以保住加密推理连续性。
@@ -488,95 +485,4 @@ func applyResponsesUsage(response *Response, usage *openAIResponsesUsage) {
 	if usage.InputTokensDetails != nil {
 		response.Usage.CachedTokens = usage.InputTokensDetails.CachedTokens
 	}
-}
-
-// listOpenAIResponsesModels 读取 {BaseURL}/models 目录，同时兼容 ChatGPT OAuth 的 models[] 格式与标准 OpenAI 的 data[] 格式。
-func listOpenAIResponsesModels(ctx context.Context, client *http.Client, config Config) ([]CatalogModel, error) {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	endpoint := strings.TrimRight(config.BaseURL, "/") + "/models"
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	request.Header.Set("Authorization", "Bearer "+config.APIKey)
-	request.Header.Set("User-Agent", "aether")
-	httpClient := noRedirectClient(client)
-	response, err := httpClient.Do(request)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("model catalog returned HTTP %d", response.StatusCode)
-	}
-	const maxCatalogSize = 16 << 20
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxCatalogSize+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > maxCatalogSize {
-		return nil, errors.New("model catalog is too large")
-	}
-	var catalog struct {
-		Models []struct {
-			Slug          string `json:"slug"`
-			DisplayName   string `json:"display_name"`
-			Visibility    string `json:"visibility"`
-			ContextWindow int64  `json:"context_window"`
-		} `json:"models"`
-		Data []struct {
-			ID            string `json:"id"`
-			Name          string `json:"name"`
-			ContextLength int64  `json:"context_length"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &catalog); err != nil {
-		return nil, err
-	}
-	seen := map[string]bool{}
-	var models []CatalogModel
-	if len(catalog.Models) > 0 {
-		for _, entry := range catalog.Models {
-			if entry.Slug == "" || len(entry.Slug) > 160 || seen[entry.Slug] {
-				continue
-			}
-			// ChatGPT OAuth 目录用 visibility 区分用户可见模型与内部模型。
-			if entry.Visibility != "" && entry.Visibility != "list" {
-				continue
-			}
-			seen[entry.Slug] = true
-			name := entry.DisplayName
-			if name == "" {
-				name = entry.Slug
-			}
-			model := CatalogModel{ID: entry.Slug, Name: name}
-			if entry.ContextWindow > 0 {
-				length := entry.ContextWindow
-				model.ContextLength = &length
-			}
-			models = append(models, model)
-		}
-	} else {
-		for _, entry := range catalog.Data {
-			if entry.ID == "" || len(entry.ID) > 160 || seen[entry.ID] {
-				continue
-			}
-			seen[entry.ID] = true
-			name := entry.Name
-			if name == "" {
-				name = entry.ID
-			}
-			model := CatalogModel{ID: entry.ID, Name: name}
-			if entry.ContextLength > 0 {
-				length := entry.ContextLength
-				model.ContextLength = &length
-			}
-			models = append(models, model)
-		}
-	}
-	if len(models) == 0 {
-		return nil, errors.New("model catalog has no model candidates")
-	}
-	return models, nil
 }

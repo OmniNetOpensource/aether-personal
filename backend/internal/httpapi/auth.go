@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -137,6 +138,13 @@ func (s *server) registerAuthAccount(w http.ResponseWriter, r *http.Request) {
 			PasswordHash: passwordHash,
 		})
 		if err != nil {
+			return err
+		}
+		if err := queries.InitUserModelSettings(ctx, database.InitUserModelSettingsParams{
+			UserID:        userID,
+			MainModel:     modelsettings.DefaultMainModel,
+			SubagentModel: modelsettings.DefaultSubagentModel,
+		}); err != nil {
 			return err
 		}
 		token, err = createSessionForUser(ctx, queries, userID)
@@ -321,6 +329,13 @@ func (s *server) devLogin(w http.ResponseWriter, r *http.Request) {
 			PasswordHash: devHash,
 		})
 		if err != nil {
+			return err
+		}
+		if err := queries.InitUserModelSettings(ctx, database.InitUserModelSettingsParams{
+			UserID:        userID,
+			MainModel:     modelsettings.DefaultMainModel,
+			SubagentModel: modelsettings.DefaultSubagentModel,
+		}); err != nil {
 			return err
 		}
 		token, err = createSessionForUser(ctx, queries, userID)

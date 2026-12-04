@@ -1508,7 +1508,7 @@
   }
 }
 
-/* 共享模态卡基础样式：模型设置、消息采集、记忆与抽屉共用同一套纸面外壳、顶栏与操作按钮；置于 @layer components 以便 Tailwind 工具类按需覆写尺寸与间距。 */
+/* 共享模态卡基础样式：账号设置、消息采集、记忆与抽屉共用同一套纸面外壳、顶栏与操作按钮；置于 @layer components 以便 Tailwind 工具类按需覆写尺寸与间距。 */
 @layer components {
   .aether-dialog {
     margin: auto;

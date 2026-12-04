@@ -135,7 +135,7 @@ export function OAuthAuthorizePage() {
 
         <ul className="oauth-scope-list">
           <li>允许查看、创建、编辑、重命名和删除 /memories 下的记忆文件。</li>
-          <li>无法访问你的聊天历史、模型设置或沙箱电脑。</li>
+          <li>无法访问你的聊天历史或沙箱电脑。</li>
           <li>你随时可以在账号菜单的「查看记忆 → MCP 接入」中撤销此授权。</li>
         </ul>
 

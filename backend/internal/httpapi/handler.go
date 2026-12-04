@@ -66,8 +66,6 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.Handle("GET /admin/snapshot", s.requireAdmin(http.HandlerFunc(s.adminSnapshot)))
 	mux.Handle("GET /admin/timeline", s.requireAdmin(http.HandlerFunc(s.adminTimeline)))
 	mux.Handle("GET /admin/timeline/messages/{id}", s.requireAdmin(http.HandlerFunc(s.adminTimelineMessage)))
-	mux.HandleFunc("GET /api/model-settings", s.requireChatUser(s.getUserModels))
-	mux.HandleFunc("PUT /api/model-settings", s.requireChatUser(s.saveUserModels))
 	mux.HandleFunc("GET /api/memory-files", s.requireChatUser(s.listMemoryFiles))
 	mux.HandleFunc("GET /api/memory-files/content", s.requireChatUser(s.getMemoryFileContent))
 	mux.HandleFunc("GET /api/collector/tokens", s.requireChatUser(s.listCollectorTokens))
