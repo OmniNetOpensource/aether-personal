@@ -11,16 +11,16 @@
     "start": "node --env-file-if-exists=.env server.mjs"
   },
   "dependencies": {
-    "@effect/atom-react": "^4.1.6",
+    "@effect/atom-react": "^4.1.7",
     "@tanstack/react-router": "1.170.46",
-    "effect": "^4.1.6",
+    "effect": "^4.1.7",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@tanstack/router-plugin": "^1.169.0",
+    "@tanstack/router-plugin": "^1.170.0",
     "@types/node": "^24.0.0",
-    "@types/react": "^19.0.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.3.0",
     "typescript": "^5.9.0",
