@@ -1,4 +1,4 @@
-// 本文件读取基础设施、OpenRouter Key 与加密主密钥等部署配置，供后端启动时统一装配。
+// 本文件读取基础设施、全局运行参数、第三方服务凭证与加密主密钥等部署环境变量，供后端启动时统一装配。
 
 package config
 
@@ -13,12 +13,17 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 	"github.com/redis/go-redis/v9"
 )
+
+// DefaultHotCompactAtTokens 是未配置 HOT_COMPACT_AT_TOKENS 时的默认热压缩触发线。
+const DefaultHotCompactAtTokens int32 = 60000
 
 type Config struct {
 	Sandbox              sandbox.Config
 	R2                   images.R2Config
+	Services             services.StaticConfig
 	AdminPasswordSalt    []byte
 	AdminPasswordKey     []byte
 	ServiceEncryptionKey []byte
@@ -32,7 +37,7 @@ type Config struct {
 	RedisURL             string
 	DatabaseMaxConns     int32
 	AgentCapacity        int32
-	OpenRouterAPIKey     string
+	HotCompactAtTokens   int32
 	FrontendDir          string
 }
 
@@ -122,7 +127,32 @@ func Load() (Config, error) {
 		}
 	}
 
-	// 缺少服务 Key 不阻止管理员进入看板；只有解密所需的部署主密钥必须先存在。
+	// 回复后热压缩触发线由部署环境变量控制，默认 60000 Token。
+	hotCompactAtTokens := DefaultHotCompactAtTokens
+	if value := strings.TrimSpace(os.Getenv("HOT_COMPACT_AT_TOKENS")); value != "" {
+		parsed, err := strconv.ParseInt(value, 10, 32)
+		if err != nil || parsed < 1000 || parsed > 2000000 {
+			return Config{}, fmt.Errorf("HOT_COMPACT_AT_TOKENS must be between 1000 and 2000000, got %q", value)
+		}
+		hotCompactAtTokens = int32(parsed)
+	}
+
+	// 第三方服务凭证统一由部署环境变量提供；留空不阻止启动，调用对应能力时报未配置。
+	serviceConfig := services.StaticConfig{
+		OpenRouterAPIKey: strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY")),
+		GeminiAPIKey:     strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
+		ResendAPIKey:     strings.TrimSpace(os.Getenv("RESEND_API_KEY")),
+		ResendEmailFrom:  strings.TrimSpace(os.Getenv("RESEND_EMAIL_FROM")),
+		SerperAPIKey:     strings.TrimSpace(os.Getenv("SERPER_API_KEY")),
+		ParallelAPIKey:   strings.TrimSpace(os.Getenv("PARALLEL_API_KEY")),
+		EveryInfraAPIKey: strings.TrimSpace(os.Getenv("EVERYINFRA_API_KEY")),
+		AliyunFCAPIKey:   strings.TrimSpace(os.Getenv("ALIYUN_FC_API_KEY")),
+	}
+	if err := services.ValidateStaticConfig(serviceConfig); err != nil {
+		return Config{}, err
+	}
+
+	// 沙箱令牌与 ChatGPT OAuth 令牌使用部署主密钥做 AES-GCM 加解密。
 	serviceEncryptionKey, err := base64.StdEncoding.DecodeString(os.Getenv("SERVICE_ENCRYPTION_KEY"))
 	if err != nil || len(serviceEncryptionKey) != 32 {
 		return Config{}, fmt.Errorf("SERVICE_ENCRYPTION_KEY must be a base64-encoded 32-byte key")
@@ -148,6 +178,7 @@ func Load() (Config, error) {
 	return Config{
 		Sandbox:              sandboxConfig,
 		R2:                   r2Config,
+		Services:             serviceConfig,
 		AppEnv:               appEnv,
 		AdminPasswordSalt:    adminPasswordSalt,
 		AdminPasswordKey:     adminPasswordKey,
@@ -161,7 +192,7 @@ func Load() (Config, error) {
 		RedisURL:             redisURL,
 		DatabaseMaxConns:     databaseMaxConns,
 		AgentCapacity:        agentCapacity,
-		OpenRouterAPIKey:     strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY")),
+		HotCompactAtTokens:   hotCompactAtTokens,
 		FrontendDir:          os.Getenv("FRONTEND_DIR"),
 	}, nil
 }

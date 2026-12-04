@@ -50,7 +50,7 @@ func (c *webClient) search(ctx context.Context, args json.RawMessage) (string, e
 	}
 	results := []webSearchResult{}
 	if input.Platform == "google" {
-		credentials, err := c.services.Load(ctx, services.Serper)
+		credentials, err := c.services.Load(services.Serper)
 		if err != nil {
 			return "", err
 		}
@@ -84,7 +84,7 @@ func (c *webClient) search(ctx context.Context, args json.RawMessage) (string, e
 		} else if input.Platform != "weixin" {
 			return "", errors.New("search platform must be google, weixin, or rednote")
 		}
-		credentials, err := c.services.Load(ctx, services.EveryInfra)
+		credentials, err := c.services.Load(services.EveryInfra)
 		if err != nil {
 			return "", err
 		}

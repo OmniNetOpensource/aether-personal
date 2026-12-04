@@ -16,8 +16,6 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/llm"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -61,11 +59,6 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 		}
 		retry.reset()
 		return roundDone, nil
-	}
-	// 空截断仍记为无效响应，但本轮第一次遇到时可以用现有退避补试一次。
-	if errors.Is(err, llm.ErrClaudeEmptyMaxTokens) {
-		retryable = !retry.sawClaudeEmptyMaxTokens
-		retry.sawClaudeEmptyMaxTokens = true
 	}
 	if retry.budget.Err() != nil {
 		err = fmt.Errorf("%w: %w", context.Cause(retry.budget), err)
@@ -137,22 +130,12 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 // maybeHotCompact 在 Main 交付最终回答后检查是否达到热压缩阈值；未收到取消信号时直接在当前租约内复用热前缀生成摘要。
 // 失败只记日志，不影响已交付的回复与后续新消息。
 func (r *Runner) maybeHotCompact(ctx context.Context, stepID, replyID uuid.UUID, inputTokens int32) {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || inputTokens < r.manager.hotCompactAtTokens {
 		return
 	}
 	compactCtx, cancel := context.WithTimeout(ctx, modelRequestTimeout)
 	defer cancel()
 	q := database.New(r.databasePool)
-	settings, err := modelsettings.LoadRuntime(compactCtx, q)
-	if err != nil {
-		if ctx.Err() == nil {
-			slog.Error("load runtime settings for hot compaction failed", "user_id", r.userID, "reply_id", replyID, "error", err)
-		}
-		return
-	}
-	if inputTokens < settings.HotCompactAtTokens {
-		return
-	}
 	model, err := q.GetStepModel(compactCtx, stepID)
 	if err != nil {
 		if ctx.Err() == nil {

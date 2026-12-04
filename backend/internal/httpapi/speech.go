@@ -93,7 +93,7 @@ func (s *server) resolveMessageSpeech(ctx context.Context, userID, messageID uui
 	}
 
 	// 提前校验 Gemini 凭证，避免未配置服务时抢锁空转或让并发等待者白等。
-	geminiSettings, err := s.services.Load(ctx, services.Gemini)
+	geminiSettings, err := s.services.Load(services.Gemini)
 	if err != nil {
 		return "", false, err
 	}
@@ -224,11 +224,6 @@ func (s *server) writeSpeechError(w http.ResponseWriter, userID, messageID uuid.
 	}
 	if errors.Is(err, services.ErrNotConfigured) {
 		http.Error(w, "服务端尚未配置 Google Gemini 服务凭证", http.StatusServiceUnavailable)
-		return
-	}
-	if errors.Is(err, services.ErrUnreadable) {
-		slog.Error("gemini service credential unreadable for speech", "user_id", userID, "message_id", messageID, "error", err)
-		http.Error(w, "Google Gemini 凭证无法解密，请联系管理员检查配置", http.StatusServiceUnavailable)
 		return
 	}
 	slog.Error("generate message speech failed", "user_id", userID, "message_id", messageID, "error", err)

@@ -130,32 +130,6 @@ type MessageShareItem struct {
 	MessageID uuid.UUID
 }
 
-type ModelProvider struct {
-	ID               uuid.UUID
-	Name             string
-	Protocol         string
-	BaseUrl          string
-	ApiKeyCiphertext []byte
-	KeySuffix        string
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-}
-
-type ModelSetting struct {
-	ID                     uuid.UUID
-	Singleton              bool
-	MainModel              string
-	Version                int64
-	UpdatedAt              time.Time
-	UpdatedBy              string
-	MainModelMaxTokens     *int32
-	MainContextLength      *int64
-	SubagentModel          *string
-	SubagentModelMaxTokens *int32
-	SubagentContextLength  *int64
-	HotCompactAtTokens     int32
-}
-
 type OauthAuthorizationCode struct {
 	CodeHash      []byte
 	ClientID      uuid.UUID
@@ -210,16 +184,6 @@ type Schedule struct {
 	NextRunAt time.Time
 	CreatedAt time.Time
 	UpdatedAt time.Time
-}
-
-type ServiceSetting struct {
-	ID               uuid.UUID
-	Service          string
-	ApiKeyCiphertext []byte
-	KeySuffix        string
-	BaseUrl          string
-	EmailFrom        string
-	UpdatedAt        time.Time
 }
 
 type Session struct {

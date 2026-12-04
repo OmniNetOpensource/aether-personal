@@ -83,7 +83,7 @@ func (c *webClient) fetchURL(ctx context.Context, args json.RawMessage) (string,
 
 // fetchEveryInfra 用 EveryInfra 读取微信文章或小红书笔记：小红书短链先在本平台内解析到笔记地址，再取正文与图片。
 func (c *webClient) fetchEveryInfra(ctx context.Context, page *url.URL, platform string) (string, error) {
-	credentials, err := c.services.Load(ctx, services.EveryInfra)
+	credentials, err := c.services.Load(services.EveryInfra)
 	if err != nil {
 		return "", err
 	}
@@ -140,7 +140,7 @@ func (c *webClient) fetchEveryInfra(ctx context.Context, page *url.URL, platform
 
 // fetchParallel 用 Parallel 提取普通网页正文：供应商明确报错时原样收成工具错误，没有正文时才用摘录兜底。
 func (c *webClient) fetchParallel(ctx context.Context, pageURL string) (string, error) {
-	credentials, err := c.services.Load(ctx, services.Parallel)
+	credentials, err := c.services.Load(services.Parallel)
 	if err != nil {
 		return "", err
 	}

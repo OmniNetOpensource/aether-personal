@@ -80,16 +80,17 @@ func (m *Manager) HasActiveLease(ctx context.Context, userID uuid.UUID) bool {
 
 // Manager 在对等实例内管理 Main 与同步调研子助手各自的独立并发名额池，以及本机活跃的 Main Runner。
 type Manager struct {
-	databasePool *pgxpool.Pool
-	redisClient  *redis.Client
-	modelClient  *http.Client
-	toolDeps     tools.Dependencies
-	services     *services.Store
-	slots        chan struct{}
-	helperSlots  chan struct{}
-	mutex        sync.Mutex
-	runners      map[uuid.UUID]*Runner
-	running      sync.WaitGroup
+	databasePool       *pgxpool.Pool
+	redisClient        *redis.Client
+	modelClient        *http.Client
+	toolDeps           tools.Dependencies
+	services           *services.Store
+	hotCompactAtTokens int32
+	slots              chan struct{}
+	helperSlots        chan struct{}
+	mutex              sync.Mutex
+	runners            map[uuid.UUID]*Runner
+	running            sync.WaitGroup
 }
 
 // NewManager 创建对等实例内的调度器；Main 与同步调研子助手各自使用独立名额池，避免互相等待死锁。
@@ -98,11 +99,16 @@ func NewManager(pool *pgxpool.Pool, redisClient *redis.Client, settings config.C
 	if capacity == 0 {
 		capacity = max(1, int(pool.Config().MaxConns)-4)
 	}
+	hotCompactAtTokens := settings.HotCompactAtTokens
+	if hotCompactAtTokens <= 0 {
+		hotCompactAtTokens = config.DefaultHotCompactAtTokens
+	}
 	return &Manager{
-		databasePool: pool,
-		redisClient:  redisClient,
-		services:     serviceSettings,
-		modelClient:  &http.Client{Timeout: modelRequestTimeout},
+		databasePool:       pool,
+		redisClient:        redisClient,
+		services:           serviceSettings,
+		hotCompactAtTokens: hotCompactAtTokens,
+		modelClient:        &http.Client{Timeout: modelRequestTimeout},
 		toolDeps: tools.Dependencies{
 			DatabasePool: pool,
 			Services:     serviceSettings,

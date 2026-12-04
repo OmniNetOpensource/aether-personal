@@ -1,4 +1,4 @@
-// 本文件读取账号模型选择和部署全局的热压缩触发线，并在首次设置前提供各自的默认值。
+// 本文件读取账号个人模型选择并在首次设置前提供默认值，同时编码与解析官方 Gemini 和 ChatGPT 订阅渠道的模型标识。
 
 package modelsettings
 
@@ -15,13 +15,10 @@ import (
 // DefaultModel 由 OpenRouter 按请求能力从免费模型中路由。
 const DefaultModel = "openrouter/free"
 
-// providerModelPrefix 标识绑定到看板自定义模型供应商的模型引用，格式为 provider:<uuid>:<upstream_model>。
-const providerModelPrefix = "provider:"
-
-// chatGPTModelPrefix 标识绑定到看板 ChatGPT 订阅渠道的模型引用，格式为 chatgpt:<upstream_model>。
+// chatGPTModelPrefix 标识绑定到 ChatGPT 订阅渠道的模型引用，格式为 chatgpt:<upstream_model>。
 const chatGPTModelPrefix = "chatgpt:"
 
-// geminiModelPrefix 标识绑定到看板官方 Google Gemini 渠道的模型引用，格式为 gemini:<upstream_model>。
+// geminiModelPrefix 标识绑定到官方 Google Gemini 渠道的模型引用，格式为 gemini:<upstream_model>。
 const geminiModelPrefix = "gemini:"
 
 // EncodeGeminiModel 将官方 Google Gemini 渠道的上游模型名编码为稳定的选择标识。
@@ -50,28 +47,6 @@ func ParseChatGPTModel(model string) (string, bool) {
 		return "", false
 	}
 	return upstreamModel, true
-}
-
-// EncodeProviderModel 将自定义供应商 ID 与上游真实模型名编码为稳定的选择标识，重命名供应商不影响已保存选择。
-func EncodeProviderModel(providerID uuid.UUID, upstreamModel string) string {
-	return providerModelPrefix + providerID.String() + ":" + upstreamModel
-}
-
-// ParseProviderModel 解析自定义供应商模型引用；未带 provider: 前缀时返回 ok=false，表示走内置 OpenRouter。
-func ParseProviderModel(model string) (uuid.UUID, string, bool) {
-	rest, found := strings.CutPrefix(model, providerModelPrefix)
-	if !found {
-		return uuid.Nil, "", false
-	}
-	rawID, upstreamModel, found := strings.Cut(rest, ":")
-	if !found || upstreamModel == "" {
-		return uuid.Nil, "", false
-	}
-	providerID, err := uuid.Parse(rawID)
-	if err != nil {
-		return uuid.Nil, "", false
-	}
-	return providerID, upstreamModel, true
 }
 
 // Selection 是账号选择的模型 ID 和写入版本。Subagent 留空跟随 Main。
@@ -109,19 +84,4 @@ func LoadUser(ctx context.Context, queries *database.Queries, userID uuid.UUID) 
 		settings.SubagentContextLength = *row.SubagentContextLength
 	}
 	return settings, nil
-}
-
-// RuntimeSettings 是管理看板负责的全局参数，由回复后的热压缩按需读取。
-type RuntimeSettings struct {
-	HotCompactAtTokens int32 `json:"hot_compact_at_tokens"`
-	Version            int64 `json:"version"`
-}
-
-// LoadRuntime 读取部署全局热压缩阈值，并兼容尚未保存配置的实例。
-func LoadRuntime(ctx context.Context, queries *database.Queries) (RuntimeSettings, error) {
-	row, err := queries.GetRuntimeSettings(ctx)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return RuntimeSettings{HotCompactAtTokens: 60000}, nil
-	}
-	return RuntimeSettings(row), err
 }

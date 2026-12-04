@@ -18,13 +18,12 @@ const (
 	ProtocolOpenAI          Protocol = "openai"
 	ProtocolOpenAIResponses Protocol = "openai_responses"
 	ProtocolGemini          Protocol = "gemini"
-	ProtocolClaude          Protocol = "claude"
 )
 
 // ValidProtocol 检查协议名是否属于已实现的协议族。
 func ValidProtocol(protocol Protocol) bool {
 	switch protocol {
-	case ProtocolOpenAI, ProtocolOpenAIResponses, ProtocolGemini, ProtocolClaude:
+	case ProtocolOpenAI, ProtocolOpenAIResponses, ProtocolGemini:
 		return true
 	default:
 		return false
@@ -87,7 +86,7 @@ type CatalogModel struct {
 	ContextLength *int64
 }
 
-// historyToolCall 是从历史消息中读出的共用工具调用形状，Gemini 与 Claude 转换工具历史时共用。
+// historyToolCall 是从历史消息中读出的共用工具调用形状，Gemini 转换工具历史时使用。
 type historyToolCall struct {
 	ID       string `json:"id"`
 	Function struct {
@@ -105,8 +104,6 @@ func PrepareRequest(ctx context.Context, config Config, request Request) (Outgoi
 		return prepareOpenAIResponsesRequest(ctx, config, request)
 	case ProtocolGemini:
 		return prepareGeminiRequest(ctx, config, request)
-	case ProtocolClaude:
-		return prepareClaudeRequest(ctx, config, request)
 	default:
 		return OutgoingRequest{}, fmt.Errorf("unsupported model protocol: %s", config.Protocol)
 	}
@@ -121,8 +118,6 @@ func DecodeStream(protocol Protocol, payloads [][]byte, request Request) (Respon
 		return decodeOpenAIResponsesStream(payloads, request)
 	case ProtocolGemini:
 		return decodeGeminiStream(payloads, request)
-	case ProtocolClaude:
-		return decodeClaudeStream(payloads, request)
 	default:
 		return Response{}, false, fmt.Errorf("unsupported model protocol: %s", protocol)
 	}
@@ -137,8 +132,6 @@ func ListModels(ctx context.Context, client *http.Client, config Config) ([]Cata
 		return listOpenAIResponsesModels(ctx, client, config)
 	case ProtocolGemini:
 		return listGeminiModels(ctx, client, config)
-	case ProtocolClaude:
-		return listClaudeModels(ctx, client, config)
 	default:
 		return nil, fmt.Errorf("unsupported model protocol: %s", config.Protocol)
 	}

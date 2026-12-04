@@ -70,7 +70,7 @@ func (c *webClient) searchTwitter(ctx context.Context, args json.RawMessage) (st
 	if input.Sort == "latest" {
 		params["sort"] = input.Sort
 	}
-	credentials, err := c.services.Load(ctx, services.EveryInfra)
+	credentials, err := c.services.Load(services.EveryInfra)
 	if err != nil {
 		return "", err
 	}

@@ -221,9 +221,9 @@ func (s *Store) KeepAliveInterval() time.Duration {
 	return half
 }
 
-// client 为工具执行和桌面监控创建同地域客户端；凭证只从加密服务设置读取。
+// client 为工具执行和桌面监控创建同地域客户端；凭证由启动环境变量注入。
 func (s *Store) client(ctx context.Context) (*e2b.Client, error) {
-	settings, err := s.services.Load(ctx, services.AliyunFC)
+	settings, err := s.services.Load(services.AliyunFC)
 	if err != nil {
 		return nil, err
 	}

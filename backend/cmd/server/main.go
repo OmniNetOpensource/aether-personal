@@ -69,8 +69,8 @@ func main() {
 	redisClient := redis.NewClient(redisOptions)
 	defer redisClient.Close()
 
-	// HTTP 与 Agent 共用无缓存的服务配置入口，数据库保留凭证的唯一运行时副本。
-	serviceSettings, err := services.New(databasePool, appConfig.ServiceEncryptionKey, appConfig.AppEnv, appConfig.OpenRouterAPIKey)
+	// HTTP 与 Agent 共用服务凭证入口：静态服务 Key 由启动环境变量注入，ChatGPT 订阅与沙箱令牌走数据库密文。
+	serviceSettings, err := services.New(databasePool, appConfig.ServiceEncryptionKey, appConfig.Services)
 	if err != nil {
 		slog.Error("initialize service encryption failed")
 		os.Exit(1)

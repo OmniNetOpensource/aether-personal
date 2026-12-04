@@ -1,4 +1,4 @@
--- 本文件读取和保存账号模型选择及全局运行参数；版本校验在写入语句内完成，避免覆盖其他设备的保存。
+-- 本文件读取和保存账号个人模型选择；版本校验在写入语句内完成，避免覆盖其他设备的保存。
 
 -- name: GetUserModelSettings :one
 SELECT main_model, main_context_length, subagent_model, subagent_context_length, version
@@ -16,19 +16,4 @@ ON CONFLICT (user_id) DO UPDATE SET main_model = EXCLUDED.main_model,
     subagent_context_length = EXCLUDED.subagent_context_length,
     version = user_model_settings.version + 1
 WHERE user_model_settings.version = sqlc.arg(expected_version)
-RETURNING version;
-
--- name: GetRuntimeSettings :one
-SELECT hot_compact_at_tokens, version
-FROM model_settings WHERE singleton = true;
-
--- name: SaveRuntimeSettings :one
--- 保留旧的全局模型列供旧版回滚，当前运行时只读取热压缩触发线。
-INSERT INTO model_settings (main_model, hot_compact_at_tokens, version, updated_by)
-SELECT 'openrouter/free', sqlc.arg(hot_compact_at_tokens), 1, '管理员'
-WHERE sqlc.arg(expected_version)::bigint = 0
-   OR EXISTS (SELECT 1 FROM model_settings WHERE singleton = true)
-ON CONFLICT (singleton) DO UPDATE SET hot_compact_at_tokens = EXCLUDED.hot_compact_at_tokens,
-    version = model_settings.version + 1, updated_at = now(), updated_by = EXCLUDED.updated_by
-WHERE model_settings.version = sqlc.arg(expected_version)
 RETURNING version;

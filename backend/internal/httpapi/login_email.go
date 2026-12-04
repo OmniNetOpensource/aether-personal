@@ -20,7 +20,7 @@ func (s *server) sendLoginCode(ctx context.Context, email string, code string) e
 		slog.Info("login code", "email", email, "code", code)
 		return nil
 	}
-	credentials, err := s.services.Load(ctx, services.Resend)
+	credentials, err := s.services.Load(services.Resend)
 	if err != nil {
 		return err
 	}

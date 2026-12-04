@@ -11,23 +11,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const getRuntimeSettings = `-- name: GetRuntimeSettings :one
-SELECT hot_compact_at_tokens, version
-FROM model_settings WHERE singleton = true
-`
-
-type GetRuntimeSettingsRow struct {
-	HotCompactAtTokens int32
-	Version            int64
-}
-
-func (q *Queries) GetRuntimeSettings(ctx context.Context) (GetRuntimeSettingsRow, error) {
-	row := q.db.QueryRow(ctx, getRuntimeSettings)
-	var i GetRuntimeSettingsRow
-	err := row.Scan(&i.HotCompactAtTokens, &i.Version)
-	return i, err
-}
-
 const getUserModelSettings = `-- name: GetUserModelSettings :one
 
 SELECT main_model, main_context_length, subagent_model, subagent_context_length, version
@@ -42,7 +25,7 @@ type GetUserModelSettingsRow struct {
 	Version               int64
 }
 
-// 本文件读取和保存账号模型选择及全局运行参数；版本校验在写入语句内完成，避免覆盖其他设备的保存。
+// 本文件读取和保存账号个人模型选择；版本校验在写入语句内完成，避免覆盖其他设备的保存。
 func (q *Queries) GetUserModelSettings(ctx context.Context, userID uuid.UUID) (GetUserModelSettingsRow, error) {
 	row := q.db.QueryRow(ctx, getUserModelSettings, userID)
 	var i GetUserModelSettingsRow
@@ -54,30 +37,6 @@ func (q *Queries) GetUserModelSettings(ctx context.Context, userID uuid.UUID) (G
 		&i.Version,
 	)
 	return i, err
-}
-
-const saveRuntimeSettings = `-- name: SaveRuntimeSettings :one
-INSERT INTO model_settings (main_model, hot_compact_at_tokens, version, updated_by)
-SELECT 'openrouter/free', $1, 1, '管理员'
-WHERE $2::bigint = 0
-   OR EXISTS (SELECT 1 FROM model_settings WHERE singleton = true)
-ON CONFLICT (singleton) DO UPDATE SET hot_compact_at_tokens = EXCLUDED.hot_compact_at_tokens,
-    version = model_settings.version + 1, updated_at = now(), updated_by = EXCLUDED.updated_by
-WHERE model_settings.version = $2
-RETURNING version
-`
-
-type SaveRuntimeSettingsParams struct {
-	HotCompactAtTokens int32
-	ExpectedVersion    int64
-}
-
-// 保留旧的全局模型列供旧版回滚，当前运行时只读取热压缩触发线。
-func (q *Queries) SaveRuntimeSettings(ctx context.Context, arg SaveRuntimeSettingsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, saveRuntimeSettings, arg.HotCompactAtTokens, arg.ExpectedVersion)
-	var version int64
-	err := row.Scan(&version)
-	return version, err
 }
 
 const saveUserModelSettings = `-- name: SaveUserModelSettings :one
