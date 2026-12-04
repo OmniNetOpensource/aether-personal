@@ -1,6 +1,6 @@
 # aether 本机消息采集器（macOS）
 
-独立于 `backend/` 的本机只读采集端：通过读取 macOS 通知中心数据库（`~/Library/Group Containers/group.com.apple.usernoted/db2/db`），将配置范围内的新通知按批次幂等上报到 `aether-personal` 的 `POST /api/collector/events`。后端每天早晚 **10:00 与 22:00（Asia/Shanghai）** 将未处理事件打包为一次不可见系统触发消息唤醒 Main。
+独立于 `backend/` 的本机只读采集端：通过读取 macOS 通知中心数据库（`~/Library/Group Containers/group.com.apple.usernoted/db2/db`），将配置范围内的新通知按批次幂等上报到 `aether-personal` 的 `POST /api/collector/events`。后端每天 **10:00、14:00、18:00、22:00（Asia/Shanghai）** 将未处理事件打包为一次不可见系统触发消息唤醒 Main。
 
 ## 快速接入
 

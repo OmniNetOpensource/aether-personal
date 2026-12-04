@@ -50,7 +50,7 @@ flowchart TD
         MEMORY <-->|"按用户与文件路径 / 文本正文"| DB
         SCHEDULE <-->|"安排与回执同事务"| DB
 
-        SCHEDULER["定时调度器 scheduler：每 5 秒扫描到期 schedule 与早晚 10:00 采集汇总"]
+        SCHEDULER["定时调度器 scheduler：每 5 秒扫描到期 schedule 与每日 10/14/18/22 点采集汇总"]
         SCHEDULER <-->|"行锁防重插入不可见触发消息"| DB
         SCHEDULER -->|"插入后经 Redis 唤醒"| MANAGER
     end
