@@ -106,43 +106,8 @@ func Load() (Config, error) {
 			switches = append(switches, value)
 		}
 	}
-	quotaGiB := sandbox.DefaultWorkspaceQuotaGiB
-	if value := strings.TrimSpace(os.Getenv("SANDBOX_NAS_QUOTA_GIB")); value != "" {
-		parsed, err := strconv.ParseInt(value, 10, 64)
-		if err != nil {
-			return Config{}, fmt.Errorf("SANDBOX_NAS_QUOTA_GIB must be an integer, got %q", value)
-		}
-		quotaGiB = parsed
-	}
-	quotaFiles := sandbox.DefaultWorkspaceQuotaFiles
-	if value := strings.TrimSpace(os.Getenv("SANDBOX_NAS_QUOTA_FILES")); value != "" {
-		parsed, err := strconv.ParseInt(value, 10, 64)
-		if err != nil {
-			return Config{}, fmt.Errorf("SANDBOX_NAS_QUOTA_FILES must be an integer, got %q", value)
-		}
-		quotaFiles = parsed
-	}
-	provisionConfig := sandbox.ProvisionConfig{
-		AccessKeyID:     strings.TrimSpace(os.Getenv("SANDBOX_ALIYUN_ACCESS_KEY_ID")),
-		AccessKeySecret: strings.TrimSpace(os.Getenv("SANDBOX_ALIYUN_ACCESS_KEY_SECRET")),
-		AccountID:       strings.TrimSpace(os.Getenv("SANDBOX_ALIYUN_ACCOUNT_ID")),
-		FileSystemID:    strings.TrimSpace(os.Getenv("SANDBOX_NAS_FILE_SYSTEM_ID")),
-		ZoneID:          strings.TrimSpace(os.Getenv("SANDBOX_NAS_AZONE")),
-		QuotaGiB:        quotaGiB,
-		QuotaFiles:      quotaFiles,
-	}
-	if _, err := provisionConfig.ValidateProvision(); err != nil {
-		return Config{}, err
-	}
-	sandboxConfig := sandbox.Config{
-		Region:          strings.TrimSpace(os.Getenv("SANDBOX_REGION")),
-		Template:        strings.TrimSpace(os.Getenv("SANDBOX_TEMPLATE")),
-		VPCID:           strings.TrimSpace(os.Getenv("SANDBOX_VPC_ID")),
-		SecurityGroupID: strings.TrimSpace(os.Getenv("SANDBOX_SECURITY_GROUP_ID")),
-		VSwitchIDs:      switches,
-		Timeout:         sandboxTimeout,
-		Provision:       provisionConfig,
-	}
+	sandboxConfig := sandbox.Config{Region: strings.TrimSpace(os.Getenv("SANDBOX_REGION")), Template: strings.TrimSpace(os.Getenv("SANDBOX_TEMPLATE")),
+		VPCID: strings.TrimSpace(os.Getenv("SANDBOX_VPC_ID")), SecurityGroupID: strings.TrimSpace(os.Getenv("SANDBOX_SECURITY_GROUP_ID")), VSwitchIDs: switches, Timeout: sandboxTimeout}
 
 	port := os.Getenv("PORT")
 	if port == "" {
