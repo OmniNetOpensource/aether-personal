@@ -42,10 +42,19 @@ var toolSearchTool = Tool{
 	},
 }
 
-// callTool 声明统一代理调用入口；真正执行由 agent 请求后阶段解包为目标工具以保留其事务、顺序、图文及气泡属性。
+// callTool 声明 Main 的统一代理调用入口；真正执行由 agent 请求后阶段解包为目标工具以保留其事务、图文及气泡属性。
 var callTool = Tool{
 	Name:       CallToolName,
 	Definition: json.RawMessage(`{"type":"function","function":{"name":"call_tool","description":"Invoke a deferred tool (returned by launch_sandbox or tool_search) by exact name and its arguments object.","parameters":{"type":"object","additionalProperties":false,"properties":{"name":{"type":"string","description":"Exact name of the deferred tool to run"},"arguments":{"type":"object","description":"JSON arguments object matching the target tool's parameter schema"}},"required":["name","arguments"]}}}`),
+	Execute: func(_ context.Context, _ Dependencies, _ *database.Queries, _ uuid.UUID, _ string) (string, error) {
+		return "Error: call_tool must be dispatched through the agent runner", nil
+	},
+}
+
+// subagentCallTool 声明 Subagent 的代理调用入口，仅用于调用经 launch_sandbox 解锁的沙箱与桌面工具。
+var subagentCallTool = Tool{
+	Name:       CallToolName,
+	Definition: json.RawMessage(`{"type":"function","function":{"name":"call_tool","description":"Invoke a sandbox or computer_use tool (returned by launch_sandbox) by exact name and its arguments object.","parameters":{"type":"object","additionalProperties":false,"properties":{"name":{"type":"string","description":"Exact name of the deferred sandbox or computer_use tool to run"},"arguments":{"type":"object","description":"JSON arguments object matching the target tool's parameter schema"}},"required":["name","arguments"]}}}`),
 	Execute: func(_ context.Context, _ Dependencies, _ *database.Queries, _ uuid.UUID, _ string) (string, error) {
 		return "Error: call_tool must be dispatched through the agent runner", nil
 	},

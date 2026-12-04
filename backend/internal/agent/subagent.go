@@ -1,4 +1,4 @@
-// 本文件承载同步只读调研子助手（delegate_research）的运行时逻辑：工具边界隔离、单用户与容器两级并发排队、
+// 本文件承载同步通用子代理（subagent）的运行时逻辑：工具边界隔离、单用户与容器两级并发排队、
 // 按 (parent_step_id, tool_call_id) 幂等创建与断点续跑，以及完成/失败/孤儿清理落库。
 
 package agent
@@ -19,30 +19,30 @@ import (
 )
 
 const (
-	subagentRunTimeout            = 5 * time.Minute
+	subagentRunTimeout            = 15 * time.Minute
 	maxConcurrentSubagentsPerUser = 5
 )
 
-// errSubagentRunTimeout 标明同步只读子助手从最初创建时间起算已满 5 分钟上限，需标为 failed 并将原因返给 Main。
-var errSubagentRunTimeout = errors.New("research assistant exceeded 5 minute execution limit")
+// errSubagentRunTimeout 标明同步子代理从最初创建时间起算已满 15 分钟上限，需标为 failed 并将原因返给 Main。
+var errSubagentRunTimeout = errors.New("subagent exceeded 15 minute execution limit")
 
-// delegateResearchResult 是 delegate_research 返给 Main 的结构化工具结果，保留 subagent_id 供管理看板跳转查看轨迹。
-type delegateResearchResult struct {
+// subagentResult 是 subagent 工具返给 Main 的结构化结果，保留 subagent_id 供管理看板跳转查看轨迹。
+type subagentResult struct {
 	SubagentID uuid.UUID `json:"subagent_id"`
 	Answer     string    `json:"answer,omitempty"`
 	Error      string    `json:"error,omitempty"`
 }
 
-// preparedResearch 描述一次 delegate_research 在 1ms 短事务内查表/建行后的状态：若 done 为真则直接复用已落库结果。
-type preparedResearch struct {
+// preparedSubagent 描述一次 subagent 在 1ms 短事务内查表/建行后的状态：若 done 为真则直接复用已落库结果。
+type preparedSubagent struct {
 	subagentID uuid.UUID
 	leaseEpoch int64
 	startedAt  time.Time
 	done       bool
-	result     delegateResearchResult
+	result     subagentResult
 }
 
-// toolDefinitions 按当前 Runner 身份返回 Main 全量工具或子助手只读工具定义。
+// toolDefinitions 按当前 Runner 身份返回 Main 或 Subagent 的常驻工具定义。
 func (r *Runner) toolDefinitions() []json.RawMessage {
 	if r.subagentID != nil {
 		return tools.SubagentDefinitions()
@@ -50,7 +50,7 @@ func (r *Runner) toolDefinitions() []json.RawMessage {
 	return tools.Definitions()
 }
 
-// lookupTool 按当前 Runner 身份查找允许调用的工具，物理阻止子助手调用越权工具。
+// lookupTool 按当前 Runner 身份查找允许调用的工具，物理阻止子代理调用越权工具。
 func (r *Runner) lookupTool(name string) (tools.Tool, bool) {
 	if r.subagentID != nil {
 		return tools.SubagentByName(name)
@@ -78,10 +78,10 @@ func releaseSlot(slots chan struct{}) {
 	}
 }
 
-// executeDelegateResearch 在事务外同步执行或断点续跑一次 delegate_research：先按单用户 5 并发与容器子助手池排队，
-// 再按 (parentStepID, toolCallID) 查找/创建记录并原地运行只读子助手；外层停机或失租约时静默返回让接管实例续跑。
-func (r *Runner) executeDelegateResearch(ctx context.Context, parentStepID uuid.UUID, toolCallID, rawArguments string, userSlots chan struct{}) (string, error) {
-	question, title, err := tools.ParseDelegateResearch(rawArguments)
+// executeSubagent 在事务外同步执行或断点续跑一次 subagent：先按单用户 5 并发与容器子代理池排队，
+// 再按 (parentStepID, toolCallID) 查找/创建记录并原地运行子代理；外层停机或失租约时静默返回让接管实例续跑。
+func (r *Runner) executeSubagent(ctx context.Context, parentStepID uuid.UUID, toolCallID, rawArguments string, userSlots chan struct{}) (string, error) {
+	task, title, err := tools.ParseSubagentTask(rawArguments)
 	if err != nil {
 		return "Error: " + err.Error(), nil
 	}
@@ -99,12 +99,12 @@ func (r *Runner) executeDelegateResearch(ctx context.Context, parentStepID uuid.
 	}
 	defer releaseSlot(containerSlots)
 
-	prepared, err := r.prepareDelegateResearch(ctx, parentStepID, toolCallID, title, question)
+	prepared, err := r.prepareSubagent(ctx, parentStepID, toolCallID, title, task)
 	if err != nil {
 		return "", err
 	}
 	if prepared.done {
-		return encodeDelegateResearchResult(prepared.result)
+		return encodeSubagentResult(prepared.result)
 	}
 
 	subID := prepared.subagentID
@@ -140,25 +140,25 @@ func (r *Runner) executeDelegateResearch(ctx context.Context, parentStepID uuid.
 	}
 	switch final.Status {
 	case "completed":
-		return encodeDelegateResearchResult(delegateResearchResult{
+		return encodeSubagentResult(subagentResult{
 			SubagentID: subID,
 			Answer:     derefString(final.Output),
 		})
 	case "failed", "cancelled":
-		return encodeDelegateResearchResult(delegateResearchResult{
+		return encodeSubagentResult(subagentResult{
 			SubagentID: subID,
-			Error:      nonEmptyString(final.Error, "research assistant failed"),
+			Error:      nonEmptyString(final.Error, "subagent failed"),
 		})
 	default:
-		// 子助手正常返回但状态仍为 running，说明执行期间被新实例递增代数取代，当前 Main 也应静默退出。
+		// 子代理正常返回但状态仍为 running，说明执行期间被新实例递增代数取代，当前 Main 也应静默退出。
 		return "", errLostLease
 	}
 }
 
-// prepareDelegateResearch 在短事务内校验 Main 租约并按 (parentStepID, toolCallID) 幂等查表或建行：
-// 已终态直接复用结果，running 状态则按固定锁序（先用户锁、后子助手锁）递增代数准备断点续跑。
-func (r *Runner) prepareDelegateResearch(ctx context.Context, parentStepID uuid.UUID, toolCallID, title, question string) (preparedResearch, error) {
-	var prepared preparedResearch
+// prepareSubagent 在短事务内校验 Main 租约并按 (parentStepID, toolCallID) 幂等查表或建行：
+// 已终态直接复用结果，running 状态则按固定锁序（先用户锁、后子代理锁）递增代数准备断点续跑。
+func (r *Runner) prepareSubagent(ctx context.Context, parentStepID uuid.UUID, toolCallID, title, task string) (preparedSubagent, error) {
+	var prepared preparedSubagent
 	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
 		if err := r.lockAndVerifyLease(ctx, queries); err != nil {
@@ -172,22 +172,22 @@ func (r *Runner) prepareDelegateResearch(ctx context.Context, parentStepID uuid.
 		if err == nil {
 			switch existing.Status {
 			case "completed":
-				prepared = preparedResearch{
+				prepared = preparedSubagent{
 					subagentID: existing.ID,
 					done:       true,
-					result: delegateResearchResult{
+					result: subagentResult{
 						SubagentID: existing.ID,
 						Answer:     derefString(existing.Output),
 					},
 				}
 				return nil
 			case "failed", "cancelled":
-				prepared = preparedResearch{
+				prepared = preparedSubagent{
 					subagentID: existing.ID,
 					done:       true,
-					result: delegateResearchResult{
+					result: subagentResult{
 						SubagentID: existing.ID,
-						Error:      nonEmptyString(existing.Error, "research assistant failed"),
+						Error:      nonEmptyString(existing.Error, "subagent failed"),
 					},
 				}
 				return nil
@@ -199,7 +199,7 @@ func (r *Runner) prepareDelegateResearch(ctx context.Context, parentStepID uuid.
 				if err != nil {
 					return err
 				}
-				prepared = preparedResearch{
+				prepared = preparedSubagent{
 					subagentID: existing.ID,
 					leaseEpoch: claimed.LeaseEpoch,
 					startedAt:  claimed.StartedAt,
@@ -220,7 +220,7 @@ func (r *Runner) prepareDelegateResearch(ctx context.Context, parentStepID uuid.
 		if err != nil {
 			return err
 		}
-		initialContent, err := json.Marshal(map[string]string{"role": "user", "content": question})
+		initialContent, err := json.Marshal(map[string]string{"role": "user", "content": task})
 		if err != nil {
 			return err
 		}
@@ -235,7 +235,7 @@ func (r *Runner) prepareDelegateResearch(ctx context.Context, parentStepID uuid.
 		}); err != nil {
 			return err
 		}
-		prepared = preparedResearch{
+		prepared = preparedSubagent{
 			subagentID: created.ID,
 			leaseEpoch: created.LeaseEpoch,
 			startedAt:  created.StartedAt,
@@ -245,12 +245,12 @@ func (r *Runner) prepareDelegateResearch(ctx context.Context, parentStepID uuid.
 	return prepared, err
 }
 
-// cleanupOrphanSubagents 在 Main 请求前清理不再属于本轮待补跑列表的残留 running 子助手（含升级前遗留的后台任务）。
+// cleanupOrphanSubagents 在 Main 请求前清理不再属于本轮待补跑列表的残留 running 子代理（含升级前遗留记录）。
 func (r *Runner) cleanupOrphanSubagents(ctx context.Context, pendingStepID uuid.UUID, pendingCalls []toolCall) error {
 	keepCallIDs := []string{}
 	for _, call := range pendingCalls {
 		resolved := r.resolveToolCall(call)
-		if resolved.ok && resolved.name == tools.DelegateResearchName && call.ID != "" {
+		if resolved.ok && resolved.name == tools.SubagentToolName && call.ID != "" {
 			keepCallIDs = append(keepCallIDs, call.ID)
 		}
 	}
@@ -328,7 +328,7 @@ func (r *Runner) completeSubagent(ctx context.Context, stepID, replyID uuid.UUID
 	})
 }
 
-// failSubagent 在子助手耗尽重试、遇到不可重试错误或达到 5 分钟上限时，仅锁自身记录落库失败原因供 Main 读取。
+// failSubagent 在子代理耗尽重试、遇到不可重试错误或达到 15 分钟上限时，仅锁自身记录落库失败原因供 Main 读取。
 func (r *Runner) failSubagent(cause error) (roundEnd, error) {
 	cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -390,8 +390,8 @@ func (r *Runner) failSubagent(cause error) (roundEnd, error) {
 	return roundStop, nil
 }
 
-// encodeDelegateResearchResult 将子助手最终结果编码为返给 Main 的 JSON 工具回执。
-func encodeDelegateResearchResult(result delegateResearchResult) (string, error) {
+// encodeSubagentResult 将子代理最终结果编码为返给 Main 的 JSON 工具回执。
+func encodeSubagentResult(result subagentResult) (string, error) {
 	encoded, err := json.Marshal(result)
 	return string(encoded), err
 }

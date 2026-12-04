@@ -1,4 +1,4 @@
-// 本文件实现管理看板的运行时间线：读取 Main 消息时间线并批量挂载 delegate_research 关联的子助手摘要，支持按子助手 ID 读取内嵌调研过程与单条消息全文。
+// 本文件实现管理看板的运行时间线：读取 Main 消息时间线并批量挂载 subagent（兼容历史 delegate_research）关联的子代理摘要，支持按子代理 ID 读取内嵌过程与单条消息全文。
 
 package httpapi
 
@@ -76,7 +76,7 @@ type timelineToolCall struct {
 	Subagent  *adminSubagent `json:"subagent,omitempty"`
 }
 
-// subagentCallKey 以 Main 的步骤 ID 与工具调用 ID 唯一标识一次 delegate_research 派生出的子助手。
+// subagentCallKey 以 Main 的步骤 ID 与工具调用 ID 唯一标识一次 subagent 派生出的子代理。
 type subagentCallKey struct {
 	stepID     uuid.UUID
 	toolCallID string
@@ -122,8 +122,13 @@ func buildTimelineStepUsage(model, purpose *string, inputTokens, cachedInputToke
 	}
 }
 
-// collectDelegateResearchSteps 从 Main 当页消息中收集含 delegate_research 调用的去重步骤 ID，供一次批量查询关联子助手。
-func collectDelegateResearchSteps(items []timelineItem, stepIDs []*uuid.UUID) []uuid.UUID {
+// isSubagentToolCallName 判断一次工具调用是否属于同步子代理派发（含历史 delegate_research 记录，供看板内嵌过程向后兼容）。
+func isSubagentToolCallName(name string) bool {
+	return name == tools.SubagentToolName || name == "delegate_research"
+}
+
+// collectSubagentSteps 从 Main 当页消息中收集含子代理调用的去重步骤 ID，供一次批量查询关联子代理。
+func collectSubagentSteps(items []timelineItem, stepIDs []*uuid.UUID) []uuid.UUID {
 	seen := map[uuid.UUID]struct{}{}
 	result := []uuid.UUID{}
 	for index, item := range items {
@@ -135,7 +140,7 @@ func collectDelegateResearchSteps(items []timelineItem, stepIDs []*uuid.UUID) []
 			continue
 		}
 		for _, call := range item.ToolCalls {
-			if call.Name == tools.DelegateResearchName && call.ID != "" {
+			if isSubagentToolCallName(call.Name) && call.ID != "" {
 				seen[stepID] = struct{}{}
 				result = append(result, stepID)
 				break
@@ -145,8 +150,8 @@ func collectDelegateResearchSteps(items []timelineItem, stepIDs []*uuid.UUID) []
 	return result
 }
 
-// attachDelegateSubagents 按 (parent_step_id, tool_call_id) 将批量查到的子助手摘要挂载到对应的 delegate_research 工具调用上。
-func attachDelegateSubagents(items []timelineItem, stepIDs []*uuid.UUID, byCall map[subagentCallKey]*adminSubagent) {
+// attachSubagents 按 (parent_step_id, tool_call_id) 将批量查到的子代理摘要挂载到对应的工具调用上。
+func attachSubagents(items []timelineItem, stepIDs []*uuid.UUID, byCall map[subagentCallKey]*adminSubagent) {
 	for index := range items {
 		if items[index].Role != "assistant" || index >= len(stepIDs) || stepIDs[index] == nil {
 			continue
@@ -154,7 +159,7 @@ func attachDelegateSubagents(items []timelineItem, stepIDs []*uuid.UUID, byCall 
 		stepID := *stepIDs[index]
 		for callIndex := range items[index].ToolCalls {
 			call := &items[index].ToolCalls[callIndex]
-			if call.Name != tools.DelegateResearchName || call.ID == "" {
+			if !isSubagentToolCallName(call.Name) || call.ID == "" {
 				continue
 			}
 			if summary, ok := byCall[subagentCallKey{stepID: stepID, toolCallID: call.ID}]; ok {
@@ -297,7 +302,7 @@ func timelineMessage(role string, content []byte, limit int) timelineItem {
 	return item
 }
 
-// adminTimeline 读取选中用户的 Main 时间线（并批量挂载 delegate_research 子助手摘要），或在传入 subagent_id 时读取该子助手的内嵌调研过程。
+// adminTimeline 读取选中用户的 Main 时间线（并批量挂载 subagent 子代理摘要），或在传入 subagent_id 时读取该子代理的内嵌过程。
 func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 	filter, err := parseAdminFilters(r)
 	if err != nil {
@@ -311,7 +316,7 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	// 传入 subagent_id 时直接读取该调研子助手的完整时间线，供 delegate_research 卡片内嵌展开与自动刷新。
+	// 传入 subagent_id 时直接读取该子代理的完整时间线，供 subagent 卡片内嵌展开与自动刷新。
 	if filter.SubagentID != nil {
 		tx, err := s.beginAdminRead(ctx)
 		if err != nil {
@@ -415,13 +420,13 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 		items = append(items, item)
 		itemStepIDs = append(itemStepIDs, row.StepID)
 	}
-	if parentStepIDs := collectDelegateResearchSteps(items, itemStepIDs); len(parentStepIDs) > 0 {
+	if parentStepIDs := collectSubagentSteps(items, itemStepIDs); len(parentStepIDs) > 0 {
 		subagentRows, err := queries.ListAdminSubagentsByParentSteps(ctx, database.ListAdminSubagentsByParentStepsParams{
 			UserID:        *filter.UserID,
 			ParentStepIds: parentStepIDs,
 		})
 		if err != nil {
-			internalError(w, "read admin delegate subagents failed", err)
+			internalError(w, "read admin subagents failed", err)
 			return
 		}
 		byCall := make(map[subagentCallKey]*adminSubagent, len(subagentRows))
@@ -436,7 +441,7 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 			)
 			byCall[subagentCallKey{stepID: *row.ParentStepID, toolCallID: *row.ToolCallID}] = &summary
 		}
-		attachDelegateSubagents(items, itemStepIDs, byCall)
+		attachSubagents(items, itemStepIDs, byCall)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		internalError(w, "commit admin timeline failed", err)

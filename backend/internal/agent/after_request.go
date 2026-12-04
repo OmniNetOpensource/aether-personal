@@ -46,7 +46,7 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 		}
 		return roundDone, nil
 	}
-	// 子助手达到 5 分钟上限属于业务超时而非容器停机，需落库 failed 供 Main 读取。
+	// 子助手达到 15 分钟上限属于业务超时而非容器停机，需落库 failed 供 Main 读取。
 	if r.subagentID != nil && errors.Is(context.Cause(ctx), errSubagentRunTimeout) {
 		return r.failRun(ctx, through, errSubagentRunTimeout)
 	}
@@ -230,7 +230,7 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 	return nil
 }
 
-// resolvedToolCall 描述一条工具调用解包后的真实目标；当 Main 经 call_tool 调用延迟工具时，
+// resolvedToolCall 描述一条工具调用解包后的真实目标；当 Main 或 Subagent 经 call_tool 调用延迟工具时，
 // 保留外层 call.ID 关联回执，但沿用目标工具的事务、多模态图文与聊天可见气泡属性。
 type resolvedToolCall struct {
 	tool      tools.Tool
@@ -240,11 +240,11 @@ type resolvedToolCall struct {
 	ok        bool
 }
 
-// resolveToolCall 解析一条模型工具调用；Main 经 call_tool 发起的延迟调用会在此解包成真实目标工具。
+// resolveToolCall 解析一条模型工具调用；经 call_tool 发起的延迟调用会在此解包成真实目标工具，再由 lookupTool 按角色校验权限边界。
 func (r *Runner) resolveToolCall(call toolCall) resolvedToolCall {
 	name := call.Function.Name
 	arguments := call.Function.Arguments
-	if r.subagentID == nil && name == tools.CallToolName {
+	if name == tools.CallToolName {
 		targetName, targetArgs, err := tools.ParseDeferredCall(arguments)
 		if err != nil {
 			return resolvedToolCall{name: name, errText: "Error: " + err.Error()}
@@ -272,8 +272,8 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 	execute := func(index int) {
 		call := calls[index]
 		resolved := resolvedCalls[index]
-		if r.subagentID == nil && resolved.ok && resolved.name == tools.DelegateResearchName {
-			result, err := r.executeDelegateResearch(ctx, stepID, call.ID, resolved.arguments, userHelperSlots)
+		if r.subagentID == nil && resolved.ok && resolved.name == tools.SubagentToolName {
+			result, err := r.executeSubagent(ctx, stepID, call.ID, resolved.arguments, userHelperSlots)
 			if err != nil {
 				if ctx.Err() != nil || errors.Is(err, errLostLease) {
 					toolErrors[index] = err
