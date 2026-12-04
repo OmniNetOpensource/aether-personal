@@ -48,7 +48,7 @@
 | Markdown 渲染 | 2026-11-02 对齐 Aether Start：unified / remark、中文与 GFM、KaTeX 和代码复制；2026-11-27 改用随入口加载的 GPU Lexer 高亮，沿用当前主题；整条消息解析，不引入流式动画 | [01](wiki/01-overview.md#第一层web-与-pwa-前端) |
 | 客户端字号 | 2026-10-28 整体放大一档：正文与输入框 18px，辅助文字同步增加 2px，行高相应增加 | [01](wiki/01-overview.md#第一层web-与-pwa-前端) |
 | 助手消息宽度 | 2026-11-02 改为 `width: fit-content`、`max-width: 100%`，短回复按内容收缩，长回复不超出消息区域，保留外层 margin、留白和消息间距 | [04](wiki/04-messaging.md#助手消息宽度) |
-| 聊天输入框 | 透明外围浮层，混排文字、引用、图片与（已绑定工作区账号的）任意工作区文件；断线重连期间显示轻量连接状态提示 | [01](wiki/01-overview.md#第一层web-与-pwa-前端)、[07](wiki/07-sandbox.md) |
+| 聊天输入框 | 透明外围浮层，混排文字、引用、图片与（已绑定工作区账号的）任意工作区文件；2026-12-04 起已绑定工作区账号单次粘贴超过 4,000 字符或 100 行纯文本自动转为 `.md` 文件附件入托盘；断线重连期间显示轻量连接状态提示 | [01](wiki/01-overview.md#第一层web-与-pwa-前端)、[04](wiki/04-messaging.md#引用图片与多模态输入框)、[07](wiki/07-sandbox.md) |
 | 本地 Web 接入 | Go 用 `FRONTEND_DIR` 提供构建产物，与 HTTP API、WebSocket 同源；根目录 `make dev` 启动 | [01](wiki/01-overview.md#本地开发) |
 | 后端 | Go `1.27.2`，标准库 `net/http`，`log/slog` | [01](wiki/01-overview.md#技术栈) |
 | Go 模块路径 | `github.com/OmniNetOpensource/aether-personal/backend` | [01](wiki/01-overview.md#技术栈) |

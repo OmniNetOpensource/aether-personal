@@ -1,4 +1,4 @@
-// 本文件组合上方统一附件与引用托盘、自增高纯文本输入区和发送工具栏：支持先占位后校验的并发上传队列、批注引用编辑与可靠发送。
+// 本文件组合上方统一附件与引用托盘、自增高纯文本输入区和发送工具栏：支持先占位后校验的并发上传队列、长粘贴文本自动转 .md 附件、批注引用编辑与可靠发送。
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
@@ -28,6 +28,37 @@ import { CredentialRequestDrawer } from './CredentialRequestDrawer.js';
 const maxQuotesPerMessage = 20;
 const maxMessageCharacters = 64000;
 const mainTextareaMaxHeight = 240;
+const pasteToMarkdownMaxChars = 4000;
+const pasteToMarkdownMaxLines = 100;
+
+// shouldConvertPastedTextToMarkdown 判断单次粘贴的纯文本是否超过字符或行数阈值，决定是否转为 .md 附件。
+function shouldConvertPastedTextToMarkdown(text: string): boolean {
+  if (text.length > pasteToMarkdownMaxChars) return true;
+  let lineCount = 1;
+  let index = -1;
+  while ((index = text.indexOf('\n', index + 1)) !== -1) {
+    lineCount += 1;
+    if (lineCount > pasteToMarkdownMaxLines) return true;
+  }
+  return false;
+}
+
+// createPastedMarkdownFile 将过长的粘贴纯文本封装为本地时间戳命名的 UTF-8 Markdown 文件，复用到现有附件上传托盘。
+function createPastedMarkdownFile(text: string): File {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const stamp = [
+    now.getFullYear(),
+    pad(now.getMonth() + 1),
+    pad(now.getDate()),
+    '-',
+    pad(now.getHours()),
+    pad(now.getMinutes()),
+    pad(now.getSeconds()),
+  ].join('');
+  const normalized = text.replace(/\r\n?/g, '\n');
+  return new File([normalized], `pasted-${stamp}.md`, { type: 'text/markdown' });
+}
 
 // MessageComposerHandle 供消息列表把带批注的选区引用插入顶部混合托盘。
 export interface MessageComposerHandle {
@@ -507,146 +538,153 @@ export function MessageComposer({
             event.preventDefault();
             void send();
           }}
-        onDragOver={(event) => {
-          if (event.dataTransfer.types.includes('Files')) {
-            event.preventDefault();
-            event.dataTransfer.dropEffect = 'copy';
-          }
-        }}
-        onDrop={(event) => {
-          if (event.dataTransfer.files.length) {
-            event.preventDefault();
-            addFiles(Array.from(event.dataTransfer.files));
-          }
-        }}
-      >
-        <input
-          ref={fileInput}
-          type="file"
-          multiple
-          accept={desktopAvailable ? undefined : 'image/png,image/jpeg,image/gif,image/webp'}
-          hidden
-          aria-label={desktopAvailable ? '选择图片或文件' : '选择图片'}
-          onChange={(event) => {
-            addFiles(Array.from(event.currentTarget.files ?? []));
-            event.currentTarget.value = '';
-          }}
-        />
-        {trayItems.length > 0 && (
-          <div className="composer-attachments" ref={trayRef} aria-label="待发送附件与引用">
-            {trayItems.map((entry) =>
-              entry.kind === 'attachment' ? (
-                <AttachmentTrayCard
-                  key={entry.item.id}
-                  item={entry.item}
-                  disabled={sending}
-                  onRetry={handleRetryAttachment}
-                  onRemove={handleRemoveAttachment}
-                />
-              ) : (
-                <QuoteTrayCard
-                  key={entry.item.id}
-                  draft={entry.item}
-                  editing={editingQuote?.id === entry.item.id}
-                  disabled={sending}
-                  onEdit={handleEditQuote}
-                  onRemove={handleRemoveQuote}
-                />
-              ),
-            )}
-          </div>
-        )}
-        <textarea
-          ref={textareaRef}
-          id="message-input"
-          className="rich-message-input"
-          rows={1}
-          value={text}
-          aria-label="消息"
-          enterKeyHint="enter"
-          aria-keyshortcuts="Control+Enter"
-          disabled={sending}
-          onChange={(event) => {
-            setText(event.currentTarget.value);
-            setError('');
-            clientMessageID.current = crypto.randomUUID();
-          }}
-          onKeyDown={(event) => {
-            if (
-              event.key === 'Enter' &&
-              !event.shiftKey &&
-              event.ctrlKey &&
-              !event.metaKey &&
-              !event.nativeEvent.isComposing &&
-              event.keyCode !== 229
-            ) {
+          onDragOver={(event) => {
+            if (event.dataTransfer.types.includes('Files')) {
               event.preventDefault();
-              void send();
+              event.dataTransfer.dropEffect = 'copy';
             }
           }}
-          onPaste={(event) => {
-            const files = Array.from(event.clipboardData?.files ?? []);
-            if (files.length) {
+          onDrop={(event) => {
+            if (event.dataTransfer.files.length) {
               event.preventDefault();
-              addFiles(files);
+              addFiles(Array.from(event.dataTransfer.files));
             }
           }}
-        />
-        <div className="composer-tools">
-          <button
-            type="button"
-            className="attach-button"
-            aria-label={desktopAvailable ? '添加图片或文件' : '添加图片'}
-            title={
-              desktopAvailable
-                ? '添加图片或文件（上限 50 MB），也可粘贴或拖入'
-                : '添加图片，也可粘贴或拖入'
-            }
+        >
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            accept={desktopAvailable ? undefined : 'image/png,image/jpeg,image/gif,image/webp'}
+            hidden
+            aria-label={desktopAvailable ? '选择图片或文件' : '选择图片'}
+            onChange={(event) => {
+              addFiles(Array.from(event.currentTarget.files ?? []));
+              event.currentTarget.value = '';
+            }}
+          />
+          {trayItems.length > 0 && (
+            <div className="composer-attachments" ref={trayRef} aria-label="待发送附件与引用">
+              {trayItems.map((entry) =>
+                entry.kind === 'attachment' ? (
+                  <AttachmentTrayCard
+                    key={entry.item.id}
+                    item={entry.item}
+                    disabled={sending}
+                    onRetry={handleRetryAttachment}
+                    onRemove={handleRemoveAttachment}
+                  />
+                ) : (
+                  <QuoteTrayCard
+                    key={entry.item.id}
+                    draft={entry.item}
+                    editing={editingQuote?.id === entry.item.id}
+                    disabled={sending}
+                    onEdit={handleEditQuote}
+                    onRemove={handleRemoveQuote}
+                  />
+                ),
+              )}
+            </div>
+          )}
+          <textarea
+            ref={textareaRef}
+            id="message-input"
+            className="rich-message-input"
+            rows={1}
+            value={text}
+            aria-label="消息"
+            enterKeyHint="enter"
+            aria-keyshortcuts="Control+Enter"
             disabled={sending}
-            onClick={() => fileInput.current?.click()}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              aria-hidden="true"
+            onChange={(event) => {
+              setText(event.currentTarget.value);
+              setError('');
+              clientMessageID.current = crypto.randomUUID();
+            }}
+            onKeyDown={(event) => {
+              if (
+                event.key === 'Enter' &&
+                !event.shiftKey &&
+                event.ctrlKey &&
+                !event.metaKey &&
+                !event.nativeEvent.isComposing &&
+                event.keyCode !== 229
+              ) {
+                event.preventDefault();
+                void send();
+              }
+            }}
+            onPaste={(event) => {
+              const files = Array.from(event.clipboardData?.files ?? []);
+              if (files.length) {
+                event.preventDefault();
+                addFiles(files);
+                return;
+              }
+              if (!desktopAvailable || !token) return;
+              const pastedText = event.clipboardData?.getData('text/plain') ?? '';
+              if (shouldConvertPastedTextToMarkdown(pastedText)) {
+                event.preventDefault();
+                addFiles([createPastedMarkdownFile(pastedText)]);
+              }
+            }}
+          />
+          <div className="composer-tools">
+            <button
+              type="button"
+              className="attach-button"
+              aria-label={desktopAvailable ? '添加图片或文件' : '添加图片'}
+              title={
+                desktopAvailable
+                  ? '添加图片或文件（上限 50 MB），也可粘贴或拖入'
+                  : '添加图片，也可粘贴或拖入'
+              }
+              disabled={sending}
+              onClick={() => fileInput.current?.click()}
             >
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-          </button>
-          <span className="composer-shortcut" aria-hidden="true">
-            <kbd>Ctrl</kbd>
-            <span>↵</span>
-            <span>发送</span>
-          </span>
-          <button
-            type="submit"
-            className={`send-button${sending ? ' is-sending' : ''}`}
-            aria-label={sending ? '发送中' : '发送消息'}
-            aria-busy={sending}
-            disabled={sending || hasPendingOrFailedAttachments || !hasContent}
-          >
-            {sending ? (
-              <span className="send-spinner" aria-hidden="true" />
-            ) : (
               <svg
-                className="send-arrow"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="1.8"
                 strokeLinecap="round"
-                strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <path d="M12 19V5m-6 6 6-6 6 6" />
+                <path d="M12 5v14M5 12h14" />
               </svg>
-            )}
-          </button>
-        </div>
-      </form>
+            </button>
+            <span className="composer-shortcut" aria-hidden="true">
+              <kbd>Ctrl</kbd>
+              <span>↵</span>
+              <span>发送</span>
+            </span>
+            <button
+              type="submit"
+              className={`send-button${sending ? ' is-sending' : ''}`}
+              aria-label={sending ? '发送中' : '发送消息'}
+              aria-busy={sending}
+              disabled={sending || hasPendingOrFailedAttachments || !hasContent}
+            >
+              {sending ? (
+                <span className="send-spinner" aria-hidden="true" />
+              ) : (
+                <svg
+                  className="send-arrow"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 19V5m-6 6 6-6 6 6" />
+                </svg>
+              )}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );
