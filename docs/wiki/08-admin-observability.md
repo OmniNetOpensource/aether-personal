@@ -83,29 +83,25 @@ In-App Browser 已验证只剩三个导航入口、旧日志显示未记录、�
 
 ## 权限与 API
 
-2026-10-26，用户要求：“只需要输入密码就可以进入看板”。看板改用共享管理员密码，不需要邮箱或验证码。选择理由是减少管理入口的登录步骤。聊天继续使用邮箱验证码，其会话与管理会话完全分离。
+2026-12-04，用户确认彻底移除密码登录页与 `admin_sessions` / `admin_login_attempts` 表（`00083_drop_admin_password_sessions.sql`），改由 **Cloudflare Access（Zero Trust）** 在边缘托管管理看板认证，同时将看板界面重设计为极简居中单栏降序 Trace 阅读流（仅保留账号选择与刷新，所有节点平权直展、超长内容渐隐截断可展开）。选择理由是免去每次关闭标签页重输管理员密码的摩擦，同时消除应用层维护密码与会话表的负担。
 
-在本仓库根目录执行 `python3 scripts/set-admin-password.py`，两次输入非空且 UTF-8 编码不超过 1024 字节的密码。脚本使用随机 16 字节盐和 PBKDF2-HMAC-SHA256（600,000 次）生成哈希，把带单引号的 `ADMIN_PASSWORD_HASH` 写入未提交的 `backend/.env`。保留引号，避免加载环境变量时把哈希里的 `$` 当作变量展开。后端启动时验证格式，留空则关闭管理入口。
+生产部署需在 Cloudflare 将 `admin-aether.forkicks.fun` 切为 Proxied 并创建 Self-hosted Access 应用，在后端 `.env` 配置 `CF_ACCESS_TEAM_DOMAIN` 与 `CF_ACCESS_AUD`：
 
-`python3 scripts/set-admin-password.py --generate` 可生成本地初始密码。明文只保存到被 Git 忽略的 `backend/bin/admin-password.txt`，文件权限为 600，不打印到服务日志。手动设置新密码时移除该初始密码文件。修改后重启后端，旧看板会话立即失效。
-
-密码正确后签发 32 字节随机令牌，固定 12 小时到期。`admin_sessions` 只保存令牌哈希和凭证版本摘要，每次管理请求都检查有效期与当前凭证版本。退出只撤销当前管理会话。聊天令牌不能访问管理接口，管理令牌也不能访问聊天接口。全局运行参数变更记录为共享“管理员”，日志保留管理会话 ID，不再声称能识别具体个人。
-
-所有实例通过数据库共享登录限流，全局每分钟最多 10 次登录尝试，含成功与格式错误的请求。超过返回 429 和 `Retry-After: 60`。该共享密码入口不提供个人身份审计或多角色权限。
+- `admin/server.mjs` 代理 `/api/*` 时透传 Cloudflare 边缘注入的 `Cf-Access-Jwt-Assertion` 请求头。
+- Go 后端 `requireAdmin` 中间件使用标准库（`crypto/rsa` + `crypto/sha256`）校验 JWT 的 RS256 签名、`iss`、`aud` 与有效期，公钥来自 `https://<CF_ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` 并带内存缓存与冷却限频刷新，防止绕过 Cloudflare 直连源站 IP。
+- `APP_ENV=dev` 且未配置 `CF_ACCESS_*` 时本地直接放行管理接口；`APP_ENV=prod` 未配置时全部返回 401 关闭管理入口。
+- 本机脚本 `scripts/chatgpt-auth.py` 通过 `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` 携带 Cloudflare Service Token 请求头鉴权（本地直连 `:8080` 可省略）。
 
 | 接口 | 内容 |
 | --- | --- |
-| `POST /admin/login` | 校验 `{password}` 并返回管理令牌 |
-| `POST /admin/logout` | 撤销当前管理会话 |
-| `GET /admin/me` | 当前共享管理员名称 |
-| `GET /admin/snapshot` | 用户下拉列表、筛选窗口内的 `steps` 用量汇总（`usage`：步骤数、输入/缓存/输出 Token、缓存统计覆盖与总费用；选定用户时汇总该用户的 Main 与调研子助手全部步骤），以及当前选中用户的 Main 状态（2026-12-04 随内嵌 `delegate_research` 过程移除原 `subagents` 下拉列表） |
-| `GET /admin/timeline` | 不传 `subagent_id` 时返回选中用户 Main 的一页运行时间线（`before` 游标翻到更早，首页附带 Main 不可见指令），模型回复与压缩摘要节点附带关联 `steps` 的单步模型、输入/缓存/输出 Token 与费用，并按 `(parent_step_id, tool_call_id)` 批量将 `delegate_research` 关联子助手的状态与用量摘要挂到对应工具调用上；传入 `subagent_id` 时按 `sequence` 正序直接返回该子助手的完整内部过程与状态摘要，供 `delegate_research` 卡片原地展开与刷新 |
+| `GET /admin/snapshot` | 用户下拉列表、筛选窗口内的 `steps` 用量汇总与当前选中用户的 Main 状态 |
+| `GET /admin/timeline` | 不传 `subagent_id` 时返回选中用户 Main 的一页运行时间线（`before` 游标翻到更早），模型回复与压缩摘要节点附带关联 `steps` 的单步模型、输入/缓存/输出 Token 与费用，并按 `(parent_step_id, tool_call_id)` 批量将 `delegate_research` 关联子助手的状态与用量摘要挂到对应工具调用上；传入 `subagent_id` 时按 `sequence` 正序直接返回该子助手的完整内部过程与状态摘要 |
 | `GET /admin/timeline/messages/{id}` | 单条消息的全文与私有 R2 签名截图，供时间线展开截断内容 |
 | `GET /admin/chatgpt`、`POST /admin/chatgpt/start`、`POST /admin/chatgpt/complete`、`DELETE /admin/chatgpt` | 供维护者本机脚本 `scripts/chatgpt-auth.py` 完成部署级 ChatGPT OAuth 授权与状态查询（看板页面不展示配置入口） |
 
-时间是 RFC3339 UTC 半开区间，默认 24 小时、最大 31 天；列表每页最多 100。模型调用支持游标分页。快照使用只读 repeatable-read 事务；读请求有超时。未认证、过期或使用聊天令牌时返回 401，所有响应 no-store。
+时间是 RFC3339 UTC 半开区间，前端默认查询最近 30 天并配合 `before` 游标翻页（后端上限 31 天）；列表每页最多 100。快照使用只读 repeatable-read 事务；读请求有超时。未通过 Cloudflare Access JWT 校验时返回 401，所有响应 no-store。
 
-管理端默认 `127.0.0.1:5174`，服务端 `API_UPSTREAM` 本地默认 `http://127.0.0.1:8080`，生产支持逗号分隔多个对等后端源站（`http://api-1:8080,http://api-2:8080`），请求轮询分发并在单容器滚动重启连接失败时自动切换另一容器。页面自 2026-11-27 起随聊天端统一为 Vite+ + TanStack Router 纯静态 SPA（此前 2026-11-03 至 2026-11-26 为 Rsbuild + TanStack Start SPA，见文末历史记录），构建产物由 Node 内置 HTTP 服务托管，运行时无第三方依赖。`/api` 仅代理固定管理路径到固定上游，浏览器不持有数据库或供应商密钥。生产通过 HTTPS 反向代理独立部署；sessionStorage 只保留当前标签页会话。配额、封禁、删除用户、账单对账和角色管理不在本轮实现范围。
+管理端默认 `127.0.0.1:5174`，服务端 `API_UPSTREAM` 本地默认 `http://127.0.0.1:8080`，生产支持逗号分隔多个对等后端源站（`http://api-1:8080,http://api-2:8080`），请求轮询分发并在单容器滚动重启连接失败时自动切换另一容器。页面为 Vite+ + TanStack Router 纯静态 SPA，构建产物由 Node 内置 HTTP 服务托管，运行时无第三方依赖。`/api` 仅代理固定管理路径到固定上游，浏览器不持有数据库或供应商密钥。
 
 ## 密码登录验证（2026-10-26）
 
@@ -180,6 +176,7 @@ OpenRouter 可选模型实时读取 [OpenRouter 模型目录](https://openrouter
 - **凭证与固定端点**：迁移 `00074_add_gemini_service.sql` 将 `'gemini'` 加入 `service_settings` 的 `CHECK` 约束，`services.Gemini` 复用 `PUT /admin/services/gemini`（同步放行于 `admin/server.mjs`）以 `"gemini"` 为 AES-GCM AAD 加密保存 API Key；后端固定使用官方端点 `https://generativelanguage.googleapis.com` 与 `llm.ProtocolGemini`，不要求管理员手填协议或 Base URL。
 - **目录与模型路由**：模型标识编码为 `gemini:<upstream_model>`（与 OpenRouter 的 `google/gemini-*`、自定义供应商的 `provider:<uuid>:*` 及 `chatgpt:*` 命名空间互斥）。未配置 Key 时 App 模型目录静默跳过，已配置时并行拉取 `/v1beta/models` 并以 ` · Gemini` 展示；`listGeminiModels` 在上游返回 `supportedGenerationMethods` 时校验包含 `generateContent` 以过滤官方目录中的非对话模型，省略该字段的自定义代理仍保持兼容。
 - **额度面板**：Google AI Studio 不提供 Key 余额查询接口，看板额度栏如实标注 `unsupported` 并提示到 Google AI Studio 查看。
+- **费用估算（2026-12-04）**：Google 原生 `generateContent` 响应仅返回 Token 计数而不返回账单金额。后端在 `backend/internal/llm/gemini.go` 内置官方 Paid Standard Tier 单价表（含 `gemini-4-*`、`gemini-3.8/3.6-flash` 2027-01-01 切价、`gemini-3.1-pro-preview`/`gemini-2.5-pro` 的 `>200k` 阶梯价以及隐式缓存命中折扣），在解码 `usageMetadata` 时按 `((prompt - cached) * input + cached * cache + (candidates + thoughts) * output) / 1,000,000` 精确估算 USD 费用并写入 `steps.cost`；缺少 Token 或未收录模型保持 `NULL`，不回填历史记录。
 
 ## ikun Gemini（2026-10-30，已于 2026-11-27 移除，历史记录）
 

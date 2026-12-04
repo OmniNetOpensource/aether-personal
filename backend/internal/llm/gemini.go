@@ -1,4 +1,4 @@
-// 本文件实现 Gemini 原生协议：转换消息与工具、保留原生思考签名、解码流式分片并读取 /v1beta/models 目录。
+// 本文件实现 Gemini 原生协议：转换消息与工具、保留原生思考签名、解码流式分片、按官方价目表估算费用并读取 /v1beta/models 目录。
 
 package llm
 
@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
 
 // prepareGeminiRequest 将统一请求转为 Gemini 的流式 generateContent 请求，直接使用上游真实模型名。
@@ -310,6 +311,7 @@ func decodeGeminiResponse(body []byte, prepared Request) (Response, error) {
 			response.Usage.CompletionTokens = &value
 		}
 	}
+	response.Usage.Cost = estimateGeminiCost(prepared.Model, response.Usage.PromptTokens, response.Usage.CachedTokens, response.Usage.CompletionTokens, time.Now().UTC())
 	if len(wire.Candidates) == 0 {
 		return response, fmt.Errorf("Gemini returned no candidates (block reason: %s)", wire.PromptFeedback.BlockReason)
 	}
@@ -365,6 +367,104 @@ func decodeGeminiResponse(body []byte, prepared Request) (Response, error) {
 		FinishReason string          `json:"finish_reason"`
 	}{message, finish})
 	return response, nil
+}
+
+// geminiLongContextThreshold 是 Gemini 阶梯定价模型区分标准与长上下文单价的输入 Token 阈值。
+const geminiLongContextThreshold = 200_000
+
+// geminiTokenRates 是单个价位档的每百万 Token 美元单价（Paid Standard Tier，输出单价已含思考 Token）。
+type geminiTokenRates struct {
+	inputPerMillion  decimal.Decimal
+	cachedPerMillion decimal.Decimal
+	outputPerMillion decimal.Decimal
+}
+
+// geminiModelPricing 描述单个官方 Gemini 模型的标准单价，以及可选的 200k 以上长上下文单价。
+type geminiModelPricing struct {
+	standard    geminiTokenRates
+	longContext *geminiTokenRates
+}
+
+// geminiRates 解析每百万 Token 的十进制单价字符串，仅在包初始化时运行一次。
+func geminiRates(input, cached, output string) geminiTokenRates {
+	return geminiTokenRates{
+		inputPerMillion:  decimal.RequireFromString(input),
+		cachedPerMillion: decimal.RequireFromString(cached),
+		outputPerMillion: decimal.RequireFromString(output),
+	}
+}
+
+// 官方 Gemini 3.8 / 3.6 Flash 推广期结束时间，自该时刻起切换至标准价。
+var (
+	geminiFlash2027EffectiveAt = time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	geminiFlashPromoPricing    = geminiModelPricing{standard: geminiRates("0.75", "0.075", "3.75")}
+	geminiFlashRegularPricing  = geminiModelPricing{standard: geminiRates("1.50", "0.15", "7.50")}
+
+	gemini31ProLongRates = geminiRates("4.00", "0.40", "18.00")
+	gemini25ProLongRates = geminiRates("2.50", "0.25", "15.00")
+
+	// geminiStandardPricing 对应 Google Gemini Developer API 官方 Paid Standard Tier 单价表（不含显式缓存存储费）。
+	geminiStandardPricing = map[string]geminiModelPricing{
+		"gemini-4-carbon":                    {standard: geminiRates("4.00", "0.20", "20.00")},
+		"gemini-4-argon":                     {standard: geminiRates("4.00", "0.20", "20.00")},
+		"gemini-4-neon":                      {standard: geminiRates("3.00", "0.15", "15.00")},
+		"gemini-4-hydrogen":                  {standard: geminiRates("1.50", "0.075", "7.50")},
+		"gemini-3.5-flash-lite":              {standard: geminiRates("0.30", "0.03", "2.50")},
+		"gemini-3.1-pro-preview":             {standard: geminiRates("2.00", "0.20", "12.00"), longContext: &gemini31ProLongRates},
+		"gemini-3.1-pro-preview-customtools": {standard: geminiRates("2.00", "0.20", "12.00"), longContext: &gemini31ProLongRates},
+		"gemini-3.1-flash-lite":              {standard: geminiRates("0.25", "0.025", "1.50")},
+		"gemini-3.1-flash-lite-preview":      {standard: geminiRates("0.25", "0.025", "1.50")},
+		"gemini-3-flash-preview":             {standard: geminiRates("0.50", "0.05", "3.00")},
+		"gemini-2.5-pro":                     {standard: geminiRates("1.25", "0.125", "10.00"), longContext: &gemini25ProLongRates},
+		"gemini-2.5-flash":                   {standard: geminiRates("0.30", "0.03", "2.50")},
+		"gemini-2.5-flash-lite":              {standard: geminiRates("0.10", "0.01", "0.40")},
+	}
+)
+
+// lookupGeminiPricing 按上游模型名与当前 UTC 时间查表返回官方单价；未收录模型返回 ok=false。
+func lookupGeminiPricing(model string, now time.Time) (geminiModelPricing, bool) {
+	switch model {
+	case "gemini-3.8-flash", "gemini-3.6-flash":
+		if now.Before(geminiFlash2027EffectiveAt) {
+			return geminiFlashPromoPricing, true
+		}
+		return geminiFlashRegularPricing, true
+	}
+	pricing, ok := geminiStandardPricing[model]
+	return pricing, ok
+}
+
+// estimateGeminiCost 按官方单价表估算单次调用的美元费用。
+// Google 原生 API 只返回 Token 计数，不返回费用；缺少输入/输出计数、数值异常或模型未收录时返回 nil，避免把未知误记为 0。
+func estimateGeminiCost(model string, promptTokens, cachedTokens, completionTokens *int32, now time.Time) *decimal.Decimal {
+	if promptTokens == nil || completionTokens == nil {
+		return nil
+	}
+	prompt := int64(*promptTokens)
+	output := int64(*completionTokens)
+	var cached int64
+	if cachedTokens != nil {
+		cached = int64(*cachedTokens)
+	}
+	if prompt < 0 || output < 0 || cached < 0 || cached > prompt {
+		return nil
+	}
+	pricing, ok := lookupGeminiPricing(model, now)
+	if !ok {
+		return nil
+	}
+	rates := pricing.standard
+	if pricing.longContext != nil && prompt > geminiLongContextThreshold {
+		rates = *pricing.longContext
+	}
+	// promptTokenCount 已包含 cachedContentTokenCount，因此只对未命中缓存部分按普通输入单价计费；
+	// Shift(-6) 等价于精确除以 1,000,000，避免除法截断误差。
+	uncached := prompt - cached
+	cost := decimal.NewFromInt(uncached).Mul(rates.inputPerMillion).
+		Add(decimal.NewFromInt(cached).Mul(rates.cachedPerMillion)).
+		Add(decimal.NewFromInt(output).Mul(rates.outputPerMillion)).
+		Shift(-6)
+	return &cost
 }
 
 // sanitizeGeminiParts 把后续 parts 续到已累积的 parts 上，并清理只有 thoughtSignature、正文为空的空段：
