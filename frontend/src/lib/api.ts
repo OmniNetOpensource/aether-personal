@@ -12,7 +12,7 @@ import { AuthError, DecodeError, HttpApiError, NetworkError } from './errors.js'
 
 // ApiRequestOptions 定义单次同源 HTTP 请求的可选方法、请求头、请求体、超时和兜底错误文案。
 export interface ApiRequestOptions {
-  readonly method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  readonly method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: HttpBody.HttpBody;
   readonly timeout?: Duration.Input;

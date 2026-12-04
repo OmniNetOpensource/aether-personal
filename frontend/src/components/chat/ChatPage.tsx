@@ -11,6 +11,7 @@ import { ChatSharedFiles } from './files/ChatSharedFiles.js';
 import { ChatHistorySearch } from './history/ChatHistorySearch.js';
 import { DesktopViewer } from './desktop/DesktopViewer.js';
 import { ChatCollectorTokens } from './collector/ChatCollectorTokens.js';
+import { ChatSavedCredentials } from './credentials/ChatSavedCredentials.js';
 import { ChatModelSettings } from './models/ChatModelSettings.js';
 
 // ChatPage 承载登录后的全屏对话界面与右上角悬浮操作入口。
@@ -30,6 +31,7 @@ export function ChatPage() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
   const [collectorOpen, setCollectorOpen] = useState(false);
+  const [credentialsOpen, setCredentialsOpen] = useState(false);
   const accountButton = useRef<HTMLButtonElement>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [latestRequest, setLatestRequest] = useState(0);
@@ -208,6 +210,20 @@ export function ChatPage() {
                 </svg>
                 <span>消息采集</span>
               </button>
+              <button
+                type="button"
+                className="chat-account-item"
+                onClick={() => {
+                  setAccountOpen(false);
+                  setCredentialsOpen(true);
+                }}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="4" y="11" width="16" height="10" rx="2.5" />
+                  <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
+                </svg>
+                <span>已保存账号</span>
+              </button>
               <div className="chat-account-divider" aria-hidden="true" />
               <button
                 type="button"
@@ -241,6 +257,15 @@ export function ChatPage() {
           token={token}
           onClose={() => {
             setCollectorOpen(false);
+            requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
+          }}
+        />
+      )}
+      {credentialsOpen && token && (
+        <ChatSavedCredentials
+          token={token}
+          onClose={() => {
+            setCredentialsOpen(false);
             requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
           }}
         />

@@ -29,7 +29,12 @@ import type { MessagePart } from './messageAttachments.js';
 import { SessionStorage } from './platform.js';
 import { openServerEventConnection } from './ServerEventRelay.js';
 import type { ServerEventConnection } from './ServerEventRelay.js';
-import type { ChatMessageRow, ChatPage, ServerEvent } from './serverEvents.js';
+import type {
+  ChatMessageRow,
+  ChatPage,
+  PendingCredentialRequest,
+  ServerEvent,
+} from './serverEvents.js';
 
 // ChatMessage 是服务器已保存的聊天消息，发送中的内容留在输入框里。
 export interface ChatMessage {
@@ -48,6 +53,7 @@ export interface ChatState {
   readonly connected: boolean;
   readonly mainThinking: boolean;
   readonly mainFailed: boolean;
+  readonly pendingCredentialRequest: PendingCredentialRequest | null;
   readonly loadingHistory: boolean;
   readonly hasMoreHistory: boolean;
   readonly email: string;
@@ -66,6 +72,7 @@ export const initialChatState: ChatState = {
   connected: false,
   mainThinking: false,
   mainFailed: false,
+  pendingCredentialRequest: null,
   loadingHistory: false,
   hasMoreHistory: true,
   email: '',
@@ -84,6 +91,30 @@ export const latestMessageWindow = 30;
 const reconnectDelaysSeconds = [1, 2, 4, 8, 15] as const;
 
 const offlineConnectError = '当前处于离线状态，恢复网络后将自动连接';
+
+// samePendingCredentialRequest 比较两条待填凭据请求是否一致，避免心跳推送触发多余重渲染。
+function samePendingCredentialRequest(
+  a: PendingCredentialRequest | null,
+  b: PendingCredentialRequest | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.id !== b.id ||
+    a.site !== b.site ||
+    a.site_name !== b.site_name ||
+    a.reason !== b.reason
+  ) {
+    return false;
+  }
+  const aList = a.saved_accounts ?? [];
+  const bList = b.saved_accounts ?? [];
+  if (aList.length !== bList.length) return false;
+  for (let i = 0; i < aList.length; i += 1) {
+    if (aList[i].id !== bList[i].id || aList[i].username !== bList[i].username) return false;
+  }
+  return true;
+}
 
 // chatMessageFromRow 在服务器消息进入界面时统一转换时间和多段内容，正常聊天与历史窗口共用。
 export function chatMessageFromRow(row: ChatMessageRow): ChatMessage {
@@ -113,6 +144,7 @@ export interface ChatSession {
   readonly signIn: (email: string, code: string) => Effect.Effect<void, ChatCommandError>;
   readonly devSignIn: Effect.Effect<void, ChatCommandError>;
   readonly signOut: Effect.Effect<void>;
+  readonly dismissPendingCredentialRequest: (requestID: string) => Effect.Effect<void>;
   readonly loadHistory: (older?: boolean) => Effect.Effect<void>;
   readonly searchMessages: (
     keyword: string,
@@ -203,6 +235,7 @@ export const makeChatSession: Effect.Effect<
       desktopAvailable: false,
       mainThinking: false,
       mainFailed: false,
+      pendingCredentialRequest: null,
       loadingHistory: false,
       hasMoreHistory: true,
       messages: [],
@@ -256,19 +289,29 @@ export const makeChatSession: Effect.Effect<
           }
           const nextThinking = event.main_thinking === true;
           const nextFailed = event.main_failed === true;
+          const hasPendingField = event.pending_credential_request !== undefined;
+          const nextPending = event.pending_credential_request ?? null;
           yield* updateState((state) => {
             const merged = mergeRows(state.messages, event);
+            const resolvedPending = hasPendingField
+              ? nextPending
+              : state.pendingCredentialRequest;
+            const pendingChanged =
+              hasPendingField &&
+              !samePendingCredentialRequest(state.pendingCredentialRequest, resolvedPending);
             const statusChanged =
               !state.connected ||
               state.mainThinking !== nextThinking ||
               state.mainFailed !== nextFailed ||
-              state.error !== null;
+              state.error !== null ||
+              pendingChanged;
             if (!statusChanged && !merged.changed) return state;
             return {
               ...state,
               connected: true,
               mainThinking: nextThinking,
               mainFailed: nextFailed,
+              pendingCredentialRequest: resolvedPending,
               error: null,
               messages: merged.messages,
             };
@@ -454,6 +497,7 @@ export const makeChatSession: Effect.Effect<
                 desktopAvailable: session.desktop_available,
                 mainThinking: initial.main_thinking,
                 mainFailed: initial.main_failed,
+                pendingCredentialRequest: initial.pending_credential_request ?? null,
                 error: null,
               },
               initial,
@@ -643,6 +687,13 @@ export const makeChatSession: Effect.Effect<
       }
     }),
 
+    dismissPendingCredentialRequest: (requestID: string) =>
+      updateState((state) =>
+        state.pendingCredentialRequest?.id === requestID
+          ? { ...state, pendingCredentialRequest: null }
+          : state,
+      ),
+
     loadHistory: (older = false) =>
       Effect.gen(function* () {
         const current = yield* getState;
@@ -667,6 +718,7 @@ export const makeChatSession: Effect.Effect<
                     ...state,
                     mainThinking: initial.main_thinking,
                     mainFailed: initial.main_failed,
+                    pendingCredentialRequest: initial.pending_credential_request ?? null,
                     error: null,
                   },
                   initial,

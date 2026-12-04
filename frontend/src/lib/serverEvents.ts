@@ -30,6 +30,24 @@ export const ChatSearchHitSchema = Schema.Struct({
 });
 export type ChatSearchHit = typeof ChatSearchHitSchema.Type;
 
+// PendingCredentialAccountSchema 描述待填凭据抽屉中同站点已保存账号的快选项（仅含 ID 与账号名）。
+export const PendingCredentialAccountSchema = Schema.Struct({
+  id: Schema.String,
+  username: Schema.String,
+});
+export type PendingCredentialAccount = typeof PendingCredentialAccountSchema.Type;
+
+// PendingCredentialRequestSchema 描述当前账号唯一的待填站点凭据请求，驱动输入框上方抽屉显隐。
+export const PendingCredentialRequestSchema = Schema.Struct({
+  id: Schema.String,
+  site: Schema.String,
+  site_name: Schema.String,
+  reason: Schema.String,
+  saved_accounts: Schema.NullOr(Schema.Array(PendingCredentialAccountSchema)),
+  created_at: Schema.String,
+});
+export type PendingCredentialRequest = typeof PendingCredentialRequestSchema.Type;
+
 // ServerEventSchema 联合后端聊天 WebSocket 下发的全部实时推送事件，用于运行时强校验解码。
 export const ServerEventSchema = Schema.Union([
   Schema.Struct({
@@ -42,6 +60,7 @@ export const ServerEventSchema = Schema.Union([
     change_cursor: Schema.optional(Schema.String),
     main_thinking: Schema.optional(Schema.Boolean),
     main_failed: Schema.optional(Schema.Boolean),
+    pending_credential_request: Schema.optional(Schema.NullOr(PendingCredentialRequestSchema)),
   }),
 ]);
 export type ServerEvent = typeof ServerEventSchema.Type;

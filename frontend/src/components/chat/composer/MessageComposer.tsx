@@ -23,6 +23,7 @@ import {
 import { FileTypeBadge } from '../attachments/FileAttachmentCard.js';
 import { ImagePreview } from '../attachments/ImagePreview.js';
 import { QuoteCommentPopover } from '../messages/QuoteSelection.js';
+import { CredentialRequestDrawer } from './CredentialRequestDrawer.js';
 
 const maxQuotesPerMessage = 20;
 const maxMessageCharacters = 64000;
@@ -243,6 +244,10 @@ export function MessageComposer({
   const token = useAtomValue(chatStateAtom, (state) => state.token);
   const connected = useAtomValue(chatStateAtom, (state) => state.connected);
   const desktopAvailable = useAtomValue(chatStateAtom, (state) => state.desktopAvailable);
+  const pendingCredentialRequest = useAtomValue(
+    chatStateAtom,
+    (state) => state.pendingCredentialRequest,
+  );
   const attachments = useAtomValue(composerAttachmentsAtom);
 
   const addAttachments = useAtomSet(addAttachmentsAtom);
@@ -488,12 +493,20 @@ export function MessageComposer({
           onClose={() => setEditingQuote(null)}
         />
       )}
-      <form
-        className={`composer${sending ? ' is-sending' : ''}`}
-        onSubmit={(event) => {
-          event.preventDefault();
-          void send();
-        }}
+      <div className="composer-drawer-unit">
+        {pendingCredentialRequest && token && (
+          <CredentialRequestDrawer
+            key={pendingCredentialRequest.id}
+            token={token}
+            request={pendingCredentialRequest}
+          />
+        )}
+        <form
+          className={`composer${sending ? ' is-sending' : ''}${pendingCredentialRequest && token ? ' has-credential-drawer' : ''}`}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void send();
+          }}
         onDragOver={(event) => {
           if (event.dataTransfer.types.includes('Files')) {
             event.preventDefault();
@@ -634,6 +647,7 @@ export function MessageComposer({
           </button>
         </div>
       </form>
+      </div>
     </div>
   );
 }

@@ -6,7 +6,12 @@ import { ApiClient } from './api.js';
 import type { ApiError } from './api.js';
 import { AuthError, DecodeError, HttpApiError, NetworkError } from './errors.js';
 import type { MessagePart } from './messageAttachments.js';
-import { ChatMessageRowSchema, ChatPageSchema, ChatSearchHitSchema } from './serverEvents.js';
+import {
+  ChatMessageRowSchema,
+  ChatPageSchema,
+  ChatSearchHitSchema,
+  PendingCredentialRequestSchema,
+} from './serverEvents.js';
 
 // AuthConfigSchema 描述未登录页所需的开发登录开关与生产 Turnstile 站点密钥。
 export const AuthConfigSchema = Schema.Struct({
@@ -29,12 +34,13 @@ export const AuthSessionSchema = Schema.Struct({
 });
 export type AuthSession = typeof AuthSessionSchema.Type;
 
-// InitialMessagesSchema 描述首屏拉取的最新一页历史、实时推送游标与 Main 运行态。
+// InitialMessagesSchema 描述首屏拉取的最新一页历史、实时推送游标、Main 运行态与待填凭据请求。
 export const InitialMessagesSchema = Schema.Struct({
   messages: Schema.NullOr(Schema.Array(ChatMessageRowSchema)),
   change_cursor: Schema.String,
   main_thinking: Schema.Boolean,
   main_failed: Schema.Boolean,
+  pending_credential_request: Schema.optional(Schema.NullOr(PendingCredentialRequestSchema)),
 });
 export type InitialMessages = typeof InitialMessagesSchema.Type;
 

@@ -18,6 +18,14 @@ import {
   deleteCollectorTokenEffect,
   fetchCollectorTokensEffect,
 } from './collector.js';
+import {
+  cancelCredentialRequestEffect,
+  deleteCredentialEffect,
+  fetchCredentialsEffect,
+  submitCredentialRequestEffect,
+  updateCredentialPasswordEffect,
+} from './credentials.js';
+import type { SubmitCredentialInput } from './credentials.js';
 import { getModelSettingsEffect, saveModelSettingsEffect } from './modelSettings.js';
 import type { ModelSelection } from './modelSettings.js';
 import {
@@ -367,3 +375,49 @@ export const deleteCollectorTokenAtom = appRuntime.fn<{
   readonly token: string;
   readonly tokenID: string;
 }>()((args) => deleteCollectorTokenEffect(args.token, args.tokenID));
+
+// ---- 已保存站点账号与凭据抽屉 Atom ----
+
+export const savedCredentialsAtom = Atom.family((token: string) =>
+  appRuntime.atom(fetchCredentialsEffect(token)),
+);
+
+export const updateCredentialPasswordAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly credentialID: string;
+  readonly password: string;
+}>()((args) => updateCredentialPasswordEffect(args.token, args.credentialID, args.password));
+
+export const deleteCredentialAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly credentialID: string;
+}>()((args) => deleteCredentialEffect(args.token, args.credentialID));
+
+export const submitCredentialRequestAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly requestID: string;
+  readonly input: SubmitCredentialInput;
+}>()((args, get) =>
+  Effect.gen(function* () {
+    yield* submitCredentialRequestEffect(args.token, args.requestID, args.input);
+    yield* withChatSession(get, (session) =>
+      session.dismissPendingCredentialRequest(args.requestID),
+    );
+  }),
+);
+
+export const cancelCredentialRequestAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly requestID: string;
+}>()((args, get) =>
+  Effect.gen(function* () {
+    yield* cancelCredentialRequestEffect(args.token, args.requestID);
+    yield* withChatSession(get, (session) =>
+      session.dismissPendingCredentialRequest(args.requestID),
+    );
+  }),
+);
+
+export const dismissPendingCredentialRequestAtom = appRuntime.fn<string>()((requestID, get) =>
+  withChatSession(get, (session) => session.dismissPendingCredentialRequest(requestID)),
+);
