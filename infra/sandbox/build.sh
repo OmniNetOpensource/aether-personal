@@ -372,7 +372,7 @@ chmod 755 /opt/aether/skills/slides/render_slides.cjs /opt/aether/skills/slides/
 
 # 写入 30 FPS H.264 桌面流与键鼠/中文输入服务端脚本，确保 Docker 与 FC 模板快照构建共用同一份实现。
 cat <<'EOF' > /opt/aether/desktop_stream.py
-#!/usr/bin/env python3
+#!/usr/bin/python3
 # 本脚本在沙箱内按需采集 X11 画面并编码为 30 FPS H.264 经 WebSocket 推送，同时通过 XTest 与 libxdo 注入键鼠、中文输入与剪贴板。
 
 import asyncio
@@ -955,7 +955,7 @@ chmod 755 /usr/local/bin/aiod /usr/local/bin/computer-use /opt/aether/start.sh /
 # 不用 grep -q，避免 set -o pipefail 下提前关闭管道触发 ffmpeg SIGPIPE (141)。
 ffmpeg -hide_banner -encoders | grep -w libx264 >/dev/null
 ffmpeg -hide_banner -devices | grep -w x11grab >/dev/null
-python3 -c 'import ctypes, websockets; ctypes.CDLL("libX11.so.6"); ctypes.CDLL("libXtst.so.6"); ctypes.CDLL("libxdo.so.3")'
+/usr/bin/python3 -c 'import ctypes, websockets; ctypes.CDLL("libX11.so.6"); ctypes.CDLL("libXtst.so.6"); ctypes.CDLL("libxdo.so.3")'
 
 # 主目录和显式浏览器配置都落在挂载点；保留基础镜像的旧主目录供运维查看。
 test "$(id -u user)" = 1000
