@@ -75,7 +75,7 @@
 | --- | --- | --- |
 | 数据库 | PostgreSQL 18（镜像暂留 `pgvector/pgvector:pg18`，向量扩展删除后换官方 `postgres:18`），主键 `uuidv7()` | [02](wiki/02-data-model.md#通用规则) |
 | 消息列表 | 只有 Agent 拥有消息列表，通信消息与上下文共用 `messages` 表；不建 `agents`、`runs`、`events`、`compactions` 表 | [02](wiki/02-data-model.md) |
-| 表 | `users`、`subagents`、`messages`、`steps`、`login_codes`、`sessions`、`oauth_clients`、`oauth_authorization_codes`、`oauth_tokens`、`collector_tokens`、`collector_events`、`memory_files`、`schedules`、`sandbox_workspaces`、`user_credentials`、`credential_requests`、`user_model_settings`、`chatgpt_oauth`、`chatgpt_oauth_flows`、`admin_sessions`（`model_calls` 于 2026-11-17 由 `00059` 移除；`model_settings`、`model_providers`、`service_settings` 于 2026-12-04 由 `00081` 移除） | [02](wiki/02-data-model.md#表关系) |
+| 表 | `users`、`subagents`、`messages`、`steps`、`login_codes`、`sessions`、`oauth_clients`、`oauth_authorization_codes`、`oauth_tokens`、`collector_tokens`、`collector_events`、`memory_files`、`schedules`、`sandbox_workspaces`、`user_credentials`、`credential_requests`、`user_model_settings`、`chatgpt_oauth`、`chatgpt_oauth_flows`（`model_calls` 于 2026-11-17 由 `00059` 移除；`model_settings`、`model_providers`、`service_settings` 于 2026-12-04 由 `00081` 移除；`admin_sessions`、`admin_login_attempts` 于 2026-12-04 由 `00083` 移除） | [02](wiki/02-data-model.md#表关系) |
 | 固定取值字段 | `text` + `CHECK`，不用枚举 | [02](wiki/02-data-model.md#通用规则) |
 | 排序 | 全局序列 `sequence`，所有消息入库即分配、不能为空；2026-11-02 去掉待读（原为空即待读、下次调用模型前补号），由 `00026` 补号后改为非空 | [02](wiki/02-data-model.md#排序规则) |
 | 外键 | 一律 `ON DELETE CASCADE` | [02](wiki/02-data-model.md#外键) |
@@ -98,7 +98,7 @@
 | 首版注册范围 | 2026-10-26 确认向公众开放注册，不要求邀请码或人工审核；2026-10-30 已部署生产登录防护，并通过真实 Turnstile、收信与验证码登录验收 | [03](wiki/03-auth.md#生产注册范围)、[09](wiki/09-deployment.md) |
 | 首版使用额度 | 2026-10-30 确认先无限额度开放，不设置每日输入次数、每用户模型费用额度或全站模型费用上限；保留验证码防刷和已有运行时约束 | [03](wiki/03-auth.md#生产注册范围) |
 | 验证码防刷实现 | PostgreSQL 共享 IP、邮箱与全站固定窗口；生产发信前校验 Turnstile 的 hostname 和 action，配置或验证失败不发码；不限制已登录聊天额度 | [03](wiki/03-auth.md#生产验证码防刷) |
-| 看板登录 | 仅输入独立管理员密码，无邮箱和验证码；使用独立管理会话，聊天账号不能访问管理接口 | [08](wiki/08-admin-observability.md#权限与-api) |
+| 看板登录 | 2026-12-04 确认彻底移除密码登录页与 `admin_sessions` 表，改由 Cloudflare Access（Zero Trust）在边缘托管认证，Go 后端校验 `Cf-Access-Jwt-Assertion`（RS256 + JWKS，标准库零新增依赖）；本地 `dev` 未配置时免认证直连 | [08](wiki/08-admin-observability.md#权限与-api) |
 | 登录凭证 | 随机令牌 + `sessions` 表，不用 JWT；聊天重连在 WebSocket `hello` 中携带 | [03](wiki/03-auth.md#登录凭证) |
 | 过期 | 滑动过期，30 天不活跃失效；允许多设备 | [03](wiki/03-auth.md#登录凭证) |
 | 验证码 | 6 位、10 分钟、60 秒重发间隔、最多 5 次 | [03](wiki/03-auth.md#验证码) |

@@ -10,7 +10,7 @@
 | Go API、Agent Runtime（`api-1`、`api-2` 双对等无状态容器） | 阿里云新加坡的应用主机 | `origin-aether.forkicks.fun`，要求源站凭证，由 Caddy 轮询与健康检查 |
 | PostgreSQL 18 | 应用主机的独立生产数据卷 | 不发布宿主机端口 |
 | Redis 8（纯内存无持久化） | 应用主机的内部容器网络 | 不发布宿主机端口，仅传递跨容器信号与临时租约 |
-| 管理看板 | 应用主机的独立 Node 容器（双后端上游自动故障切换） | `admin-aether.forkicks.fun`，独立管理员密码 |
+| 管理看板 | 应用主机的独立 Node 容器（双后端上游自动故障切换） | `admin-aether.forkicks.fun`，由 Cloudflare Access（Zero Trust）保护 |
 
 源站和管理子域名由部署实现选定。2026-10-30 已在维护者个人阿里云账号的新加坡轻量服务器部署，并连接 Cloudflare；实际验收进度见下方记录。这些域名不作为其他 fork 的默认生产入口。
 
@@ -34,7 +34,7 @@ PWA 的 `manifest.webmanifest` 与静态图标（`public/icons/`）包含在同�
 
 应用主机需要 Linux、Docker Engine 和 Docker Compose v2。入站开放 80、443，SSH 仅允许运维来源。应用、看板和数据库容器均不发布独立端口，只有 Caddy 对外监听。
 
-在 DNS 中将 `origin-aether.forkicks.fun` 和 `admin-aether.forkicks.fun` 的 A 记录指向应用主机。首版让这两个源站记录只解析 DNS，由 Caddy 申请证书。聊天域名由 Worker 的 Custom Domain 管理，不预先建立指向源站的同名记录。不要修改该域已有邮件记录。
+在 DNS 中将 `origin-aether.forkicks.fun` 的 A 记录设为 DNS-only 指向应用主机，由 Caddy 申请证书；将 `admin-aether.forkicks.fun` 的 A 记录设为 **Proxied（橙色小黄云）** 并配置 Cloudflare Access 保护（SSL/TLS 使用 `Full (strict)`）。聊天域名由 Worker 的 Custom Domain 管理，不预先建立指向源站的同名记录。不要修改该域已有邮件记录。
 
 在服务器源码目录创建生产配置：
 
@@ -49,13 +49,14 @@ chmod 600 infra/prod/.env
 
 在 Cloudflare 创建仅允许聊天域名的 Turnstile widget，把公开 site key、秘密 Key、聊天域名分别填入 `TURNSTILE_SITE_KEY`、`TURNSTILE_SECRET_KEY`、`TURNSTILE_HOSTNAME`。hostname 只填域名，不含协议和路径，例如 `aether.forkicks.fun`。缺少这些配置不阻止管理看板启动，但生产不发送登录验证码。不要将官方测试 Key 用于公开部署。验证与限流行为见 [03 生产验证码防刷](03-auth.md#生产验证码防刷)。
 
-为看板设置独立密码：
+在 Cloudflare Zero Trust → Access → Applications 为 `admin-aether.forkicks.fun` 创建 Self-hosted 应用（仅放行维护者邮箱，会话时长建议 1 个月），将团队域名和 Application Audience (AUD) Tag 写入 `infra/prod/.env`：
 
 ```sh
-python3 scripts/set-admin-password.py --env-file infra/prod/.env
+CF_ACCESS_TEAM_DOMAIN=your-team.cloudflareaccess.com
+CF_ACCESS_AUD=<application-aud-tag>
 ```
 
-哈希在 `.env` 中保留单引号，防止 `$` 被展开。留空会关闭后端管理入口。生产不使用 `--generate` 输出的开发密码文件。
+留空会关闭生产后端管理入口。若需从本机运行 `scripts/chatgpt-auth.py`，在同一 Access 应用中添加 Service Token 并通过 `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` 环境变量传入。
 
 将 `RELEASE_TAG` 设置为本次发布的提交 SHA 或唯一版本号。先构建、启动数据库，再单独迁移，最后启动服务：
 

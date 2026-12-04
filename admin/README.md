@@ -1,6 +1,6 @@
 # aether 管理看板
 
-本仓库 `admin/` 目录中的 Agent 运行过程观测后台，2026-11-27 起随聊天前端统一迁移为 Vite+ + TanStack Router + React 19 + TypeScript + Effect 4（`effect` + `@effect/atom-react`）纯静态 SPA（取代此前 2026-11-03 引入的 Rsbuild + TanStack Start），构建出静态产物后仍由本目录的零依赖 Node 服务 `server.mjs` 托管，并把管理 API 按固定白名单代理到 Go 后端。2026-12-04 起看板移除「配置」页，专注纯只读运行观测。看板独立于聊天客户端部署，通过管理员密码登录。
+本仓库 `admin/` 目录中的 Agent 运行过程观测后台，2026-11-27 起随聊天前端统一迁移为 Vite+ + TanStack Router + React 19 + TypeScript + Effect 4（`effect` + `@effect/atom-react`）纯静态 SPA，构建出静态产物后由本目录的零依赖 Node 服务 `server.mjs` 托管，并把管理 API 按固定白名单代理到 Go 后端。2026-12-04 起看板移除「配置」页与密码登录，改为极简单栏降序 Trace 阅读流，生产统一由 **Cloudflare Access（Zero Trust）** 在边缘完成身份认证。
 
 ## 本地启动
 
@@ -18,14 +18,9 @@ pnpm start
 
 仅开发看板页面时，先启动 8080 端口的后端，再在 `admin/` 执行 `pnpm run dev`，打开 http://127.0.0.1:5174 。Vite+ 开发服务器把 `/api` 去掉前缀后代理到后端，本机热更新不经过 `server.mjs`；正式运行与部署仍以构建产物 + `server.mjs` 为准。
 
-打开 http://127.0.0.1:5174 。仅输入管理员密码即可进入，无需邮箱或验证码。在仓库根目录执行 `python3 scripts/set-admin-password.py` 设置密码，完成迁移并重启 Go 后端。密码哈希只在后端 `.env` 的 `ADMIN_PASSWORD_HASH` 中配置，不放进看板前端。
+打开 http://127.0.0.1:5174 即可直接进入看板：本地 `APP_ENV=dev` 且未配置 `CF_ACCESS_*` 时免认证直连；生产环境在 Cloudflare Zero Trust 为看板域名启用 Access，并在后端 `.env` 配置 `CF_ACCESS_TEAM_DOMAIN` 与 `CF_ACCESS_AUD` 校验边缘注入的 `Cf-Access-Jwt-Assertion`（RS256）。`pnpm start` 实际执行 `node --env-file-if-exists=.env server.mjs`，自动加载本目录的 `.env`。也可直接配置进程环境变量后执行 `node server.mjs`。
 
-可用 `python3 scripts/set-admin-password.py --generate` 生成初始密码，明文保存到后端项目的 `backend/bin/admin-password.txt`，该文件不会提交。修改密码并重启后端后旧看板会话失效。未配置密码时关闭管理入口。
-
-看板令牌固定 12 小时有效，仅保存在当前标签页的 sessionStorage。退出立即撤销该会话。聊天继续使用邮箱验证码，两个入口的令牌互不通用。管理员密码是共享凭证，不能识别具体个人。后端全局每分钟最多接受 10 次登录尝试。
-`pnpm start` 实际执行 `node --env-file-if-exists=.env server.mjs`，自动加载本目录的 `.env`。也可直接配置进程环境变量后执行 `node server.mjs`。
-
-`API_UPSTREAM` 是服务端固定的 Go 后端源站（支持逗号分隔多个对等后端实例，单容器滚动重启连接失败时自动切换下一个实例）；不支持 URL 路径、凭证或任意目标代理。浏览器只访问同源 `/api`，不需要 CORS，也不包含 OpenRouter、数据库或供应商密钥。会话令牌保存在当前标签页的 sessionStorage，退出时撤销。
+`API_UPSTREAM` 是服务端固定的 Go 后端源站（支持逗号分隔多个对等后端实例，单容器滚动重启连接失败时自动切换下一个实例）；不支持 URL 路径、凭证或任意目标代理。浏览器只访问同源 `/api`，不需要 CORS，也不包含 OpenRouter、数据库或供应商密钥。
 
 ## 文件职责
 
@@ -35,9 +30,9 @@ pnpm start
 | `src/main.tsx`、`src/routeTree.gen.ts` | 浏览器入口、`RegistryProvider`、TanStack Router 挂载与自动生成的文件路由类型（不手改生成文件） |
 | `src/routes/__root.tsx`、`src/routes/index.tsx` | 根路由出口与看板首页路由 |
 | `src/api.ts`、`src/state.ts` | `Schema` 接口定义、`Data.TaggedError`、`effect/http` `AdminApi` 服务、全局 `Atom.runtime` 状态树与格式化工具 |
-| `src/AdminApp.tsx` | 管理员登录、侧边栏外壳、筛选与运行过程工作空间 |
-| `src/Timeline.tsx` | 运行过程观测页（含顶部用量汇总与 Main / Subagent 轨迹） |
-| `src/ui.tsx`、`src/style.css` | 共用小组件（徽章、面板、复制 ID、折叠长文本）与全局样式 |
+| `src/AdminApp.tsx` | 极简居中 Trace 控制台（顶部仅保留账号选择与刷新，认证托管给 Cloudflare Access） |
+| `src/Timeline.tsx` | 降序平权 Trace 阅读流（用户输入、模型回复、推理、工具参返、摘要与 `delegate_research` 子助手） |
+| `src/ui.tsx`、`src/style.css` | 共用小组件（空状态、轻量复制 ID、超长渐隐截断展开 `Clampable`）与 Forest Study 样式 |
 | `server.mjs` | 生产入口：托管 `build/web` 静态产物，按白名单流式／缓冲代理 `/api` 到 Go 后端，并统一安全响应头 |
 | `public/app-icon.png` | 产品图标，构建时复制进静态产物 |
 
@@ -45,7 +40,7 @@ pnpm start
 
 ## 部署
 
-将本目录按 `infra/prod/Dockerfile.admin` 构建镜像单独部署：构建阶段在镜像内 `pnpm install --frozen-lockfile && pnpm run build`，运行阶段只带 `server.mjs` 与 `build/web`，运行 `node server.mjs`，由 HTTPS 反向代理转发到 `127.0.0.1:5174`。配置 `HOST`、`PORT`、`API_UPSTREAM` 环境变量；密码哈希 `ADMIN_PASSWORD_HASH` 只存在后端环境。不要把 `.env` 作为静态资源发布。看板代码与后端位于同一 Git 仓库，独立运行，不嵌入聊天客户端构建产物。
+将本目录按 `infra/prod/Dockerfile.admin` 构建镜像单独部署：构建阶段在镜像内 `pnpm install --frozen-lockfile && pnpm run build`，运行阶段只带 `server.mjs` 与 `build/web`，运行 `node server.mjs`，由 HTTPS 反向代理转发到 `127.0.0.1:5174`，前层经 Cloudflare Access 代理保护。配置 `HOST`、`PORT`、`API_UPSTREAM` 环境变量；`CF_ACCESS_TEAM_DOMAIN` 与 `CF_ACCESS_AUD` 只存在后端环境。不要把 `.env` 作为静态资源发布。看板代码与后端位于同一 Git 仓库，独立运行，不嵌入聊天客户端构建产物。
 
 ## 数据口径
 
