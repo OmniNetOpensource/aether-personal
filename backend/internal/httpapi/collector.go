@@ -150,7 +150,7 @@ func (s *server) deleteCollectorToken(w http.ResponseWriter, r *http.Request, us
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ingestCollectorEvents 校验采集令牌后批量幂等写入外部事件，供每日 10:00/14:00/18:00/22:00 汇总唤醒 Main 或随时检索。
+// ingestCollectorEvents 校验采集令牌后批量幂等写入外部事件，供每日 10:00/13:00/16:00/19:00/22:00 汇总唤醒 Main 或随时检索。
 func (s *server) ingestCollectorEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)

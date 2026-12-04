@@ -1,4 +1,4 @@
-// 本文件实现采集事件的定时汇总投递：每天 10:00、14:00、18:00、22:00（Asia/Shanghai）将各用户截止该时刻尚未处理的外部事件打包成一条不可见系统触发消息并唤醒 Main。
+// 本文件实现采集事件的定时汇总投递：每天 10:00、13:00、16:00、19:00、22:00（Asia/Shanghai）将各用户截止该时刻尚未处理的外部事件打包成一条不可见系统触发消息并唤醒 Main。
 
 package scheduler
 
@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	// collectorDigestInterval 是扫描到期外部消息汇总的周期；触发时间固定为每日 10:00/14:00/18:00/22:00，30 秒精度足够且对库压力极小。
+	// collectorDigestInterval 是扫描到期外部消息汇总的周期；触发时间固定为每日 10:00/13:00/16:00/19:00/22:00，30 秒精度足够且对库压力极小。
 	collectorDigestInterval = 30 * time.Second
 	// maxDigestInlineEvents 限制单条汇总触发消息内联展示的最大事件条数，超量部分仍可通过 search_collector_events 检索。
 	maxDigestInlineEvents = 200
@@ -28,10 +28,10 @@ const (
 	maxDigestItemBodyRunes = 600
 )
 
-// collectorDigestHours 是每日固定汇总时刻列表（Asia/Shanghai 10:00、14:00、18:00、22:00），按升序排列。
-var collectorDigestHours = [...]int{10, 14, 18, 22}
+// collectorDigestHours 是每日固定汇总时刻列表（Asia/Shanghai 10:00、13:00、16:00、19:00、22:00），按升序排列。
+var collectorDigestHours = [...]int{10, 13, 16, 19, 22}
 
-// collectorDigestLocation 固定为东八区上海时区，与用户约定的「每天 10/14/18/22 点」保持一致。
+// collectorDigestLocation 固定为东八区上海时区，与用户约定的「每天 10/13/16/19/22 点」保持一致。
 var collectorDigestLocation = mustLoadShanghaiLocation()
 
 // collectorDigestItem 是写入触发消息 JSON 的单条外部事件摘要。
@@ -53,7 +53,7 @@ func mustLoadShanghaiLocation() *time.Location {
 	return loc
 }
 
-// latestCollectorDigestCutoff 计算当前时刻之前最近一个「东八区 10:00 / 14:00 / 18:00 / 22:00」截点（返回 UTC）。
+// latestCollectorDigestCutoff 计算当前时刻之前最近一个「东八区 10:00 / 13:00 / 16:00 / 19:00 / 22:00」截点（返回 UTC）。
 // 任何 received_at <= 该截点的 pending 事件都会在对应批次内一次性打包投递，之后入库的自动归入下一个定点批次。
 func latestCollectorDigestCutoff(now time.Time) time.Time {
 	localNow := now.In(collectorDigestLocation)
@@ -68,7 +68,7 @@ func latestCollectorDigestCutoff(now time.Time) time.Time {
 	return yesterdayCutoff.UTC()
 }
 
-// scanCollectorDigests 查找所有在最近一次 10:00/14:00/18:00/22:00 截点前存在未处理采集事件的用户并逐个投递。
+// scanCollectorDigests 查找所有在最近一次 10:00/13:00/16:00/19:00/22:00 截点前存在未处理采集事件的用户并逐个投递。
 func scanCollectorDigests(ctx context.Context, pool *pgxpool.Pool, manager *agent.Manager, now time.Time) {
 	cutoff := latestCollectorDigestCutoff(now)
 	queries := database.New(pool)
