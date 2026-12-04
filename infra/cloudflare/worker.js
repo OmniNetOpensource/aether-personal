@@ -18,11 +18,9 @@ export default {
     const isApiRoute = url.pathname.startsWith('/api/');
     const protocolMethod = isApiRoute ? undefined : protocolMethods.get(url.pathname);
     if (!isApiRoute && !protocolMethod) {
-      // 公开分享阅读页 /s/<token>、只读记忆查看页 /memories 与 OAuth 授权确认页 /oauth/authorize 复用 SPA 根外壳，缺失的静态资源路径仍原样返回 404。
+      // 公开分享阅读页 /s/<token> 与 OAuth 授权确认页 /oauth/authorize 复用 SPA 根外壳，缺失的静态资源路径仍原样返回 404。
       if (
-        (url.pathname === '/memories' ||
-          url.pathname === '/oauth/authorize' ||
-          /^\/s\/[^/]+$/.test(url.pathname)) &&
+        (url.pathname === '/oauth/authorize' || /^\/s\/[^/]+$/.test(url.pathname)) &&
         (request.method === 'GET' || request.method === 'HEAD')
       ) {
         return env.ASSETS.fetch(new Request(new URL('/', url.origin), request));

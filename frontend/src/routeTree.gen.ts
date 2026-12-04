@@ -10,17 +10,11 @@
 
 import { Route as rootRouteImport } from './routes/__root';
 import { Route as IndexRouteImport } from './routes/index';
-import { Route as MemoriesRouteImport } from './routes/memories';
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize';
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any);
-const MemoriesRoute = MemoriesRouteImport.update({
-  id: '/memories',
-  path: '/memories',
   getParentRoute: () => rootRouteImport,
 } as any);
 const OauthAuthorizeRoute = OauthAuthorizeRouteImport.update({
@@ -31,31 +25,27 @@ const OauthAuthorizeRoute = OauthAuthorizeRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute;
-  '/memories': typeof MemoriesRoute;
   '/oauth/authorize': typeof OauthAuthorizeRoute;
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute;
-  '/memories': typeof MemoriesRoute;
   '/oauth/authorize': typeof OauthAuthorizeRoute;
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport;
   '/': typeof IndexRoute;
-  '/memories': typeof MemoriesRoute;
   '/oauth/authorize': typeof OauthAuthorizeRoute;
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath;
-  fullPaths: '/' | '/memories' | '/oauth/authorize';
+  fullPaths: '/' | '/oauth/authorize';
   fileRoutesByTo: FileRoutesByTo;
-  to: '/' | '/memories' | '/oauth/authorize';
-  id: '__root__' | '/' | '/memories' | '/oauth/authorize';
+  to: '/' | '/oauth/authorize';
+  id: '__root__' | '/' | '/oauth/authorize';
   fileRoutesById: FileRoutesById;
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute;
-  MemoriesRoute: typeof MemoriesRoute;
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute;
 }
 
@@ -66,13 +56,6 @@ declare module '@tanstack/react-router' {
       path: '/';
       fullPath: '/';
       preLoaderRoute: typeof IndexRouteImport;
-      parentRoute: typeof rootRouteImport;
-    };
-    '/memories': {
-      id: '/memories';
-      path: '/memories';
-      fullPath: '/memories';
-      preLoaderRoute: typeof MemoriesRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     '/oauth/authorize': {
@@ -87,7 +70,6 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  MemoriesRoute: MemoriesRoute,
   OauthAuthorizeRoute: OauthAuthorizeRoute,
 };
 export const routeTree = rootRouteImport

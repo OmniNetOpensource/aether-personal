@@ -115,7 +115,7 @@ PostgreSQL 共享以下固定窗口，重连或重启不重置。每个窗口自
   - `POST /oauth/register`（RFC 7591 DCR）：仅允许 `https://` 或本机回环 `http://`（不含 fragment 与内嵌密码）的回调地址；生产环境复用 `login_rate_limits` 按 IP 与全局窗口限流。不启用 CIMD 远端拉取，避免引入 SSRF 攻击面。
 - **SPA 授权确认页（`/oauth/authorize`）**：因系统不使用 Cookie（登录态保存在 `localStorage`）且 Cloudflare Worker 拒绝源站 `3xx` 重定向，`/oauth/authorize` 由前端 SPA 渲染。页面先调用 `GET /oauth/authorize/context` 校验客户端与已注册回调（绝不向未验证回调地址重定向），未登录时就地复用现有 WebSocket 邮箱验证码/开发登录流程，登录后由用户点击“允许/拒绝”调用 `POST /oauth/authorize/decision`（经 `requireChatUser` 鉴权）换取带 `iss` 的回调地址并由浏览器跳转。
 - **授权码与令牌生命周期**：迁移 `00067_add_mcp_oauth.sql` 新增 `oauth_clients`、`oauth_authorization_codes` 与 `oauth_tokens`，授权码与访问/刷新令牌在数据库中一律只存 SHA-256 哈希。授权码有效期 5 分钟并在 `POST /oauth/token` 中单次原子删除消费且以恒定时间比对 PKCE `S256`；访问令牌有效期 1 小时，刷新令牌 90 天滑动有效并在每次刷新时单语句原子轮换。`/mcp/memory` 鉴权通过后以 5 分钟节流更新 `last_used_at`。
-- **撤销与管理**：提供 `POST /oauth/revoke`（RFC 7009）以及经 `requireChatUser` 保护的 `GET /oauth/connections` 与 `DELETE /oauth/connections/{id}`，用户在 `/memories` 页顶栏「MCP 接入」弹窗即可复制接入地址、查看已授权应用并随时一键撤销。
+- **撤销与管理**：提供 `POST /oauth/revoke`（RFC 7009）以及经 `requireChatUser` 保护的 `GET /oauth/connections` 与 `DELETE /oauth/connections/{id}`，用户在账号菜单「查看记忆 → MCP 接入」弹窗即可复制接入地址、查看已授权应用并随时一键撤销。
 
 ## 表结构
 

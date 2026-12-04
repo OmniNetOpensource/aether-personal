@@ -77,11 +77,11 @@ flowchart LR
 
 PWA 的清单位于 `frontend/public/manifest.webmanifest`，多尺寸图标（192px、512px、Apple 180px 与带安全边距的 maskable 512px）作为静态 PNG 保存在 `frontend/public/icons/`。2026-11-27，用户确认移除构建期 `sharp` 切图与 Service Worker 脚本（原 `frontend/scripts/build-pwa.mjs` 与 `src/components/PwaControls.tsx`）：理由是聊天本身强依赖联网，无需离线应用外壳与每分钟 SW 更新轮询，保留清单与静态图标即可满足 iOS/Android 添加到主屏幕独立窗口打开，同时省去原生二进制依赖与全量静态资源预缓存开销。入口 `/` 与 `/index.html` 通过 `frontend/public/_headers` 配置 `Cache-Control: no-cache`，刷新或重开即加载最新构建版本。
 
-右上角悬浮圆形入口统一排列，依次为按工作区绑定条件显示的「查看电脑」、「共享文件」（2026-12-02 确认新增：聊天内浮层集中查看双方收发的全部文件与图片，支持分类与文件名筛选、图片预览、原文件名下载与回溯原消息上下文）、「搜索历史聊天」以及点击展开邮箱、「模型设置」、「查看记忆」（跳转 `/memories` 只读记忆浏览器）与「退出登录」的账号浮层（2026-11-13 已移除「任务进展」入口与胶囊）。草稿按账号保存在 `sessionStorage`，刷新后恢复。Android 可使用浏览器安装入口，iPhone 与 iPad 在 Safari 的分享菜单中选择「添加到主屏幕」。PWA 安装依赖 HTTPS，本地 localhost 为开发例外。系统推送通知尚未实现。
+右上角悬浮圆形入口统一排列，依次为按工作区绑定条件显示的「查看电脑」、「共享文件」（2026-12-02 确认新增：聊天内浮层集中查看双方收发的全部文件与图片，支持分类与文件名筛选、图片预览、原文件名下载与回溯原消息上下文）、「搜索历史聊天」以及点击展开邮箱、「模型设置」、「查看记忆」（2026-12-04 确认由原 `/memories` 独立页改为聊天内双栏只读记忆弹窗，支持文件筛选、Markdown 预览复制与嵌套「MCP 接入」管理，打开不断开对话连接）、「消息采集」与「退出登录」的账号浮层（2026-11-13 已移除「任务进展」入口与胶囊）。草稿按账号保存在 `sessionStorage`，刷新后恢复。Android 可使用浏览器安装入口，iPhone 与 iPad 在 Safari 的分享菜单中选择「添加到主屏幕」。PWA 安装依赖 HTTPS，本地 localhost 为开发例外。系统推送通知尚未实现。
 
 2026-11-27，用户确认将 `frontend/` 与 `admin/` 一并从 Rsbuild 迁移至 **Vite+（`vite-plus`）+ TanStack Router（`@tanstack/react-router` + `@tanstack/router-plugin/vite`）** 纯静态 SPA，统一工具链与路由方式（此前的 2026-11-25 纯 Rsbuild 方案与 `admin/` 的 TanStack Start 预渲染方案由本条取代）。理由是两个前端的全部接口都在 Go 后端、没有 SSR 或 Server Functions 需求，只用 TanStack Router 即可在保持纯静态单一 `build/web` 产物（无 `build/server`、无构建期预渲染 preview server）的同时获得类型安全的文件路由与按路由自动代码分割，并收紧 `admin/server.mjs` 的 CSP（去除 `script-src 'unsafe-inline'`）；同时借助 Vite+ 统一打包（Rolldown）、静态检查（Oxlint + `tsrs` 类型检查）与代码格式化（Oxfmt）。
 
-代码位于 `frontend/src/`：`index.html` 维护元信息与 PWA 清单，`src/main.tsx` 在根节点挂载 `@effect/atom-react` 的 `RegistryProvider` 与 TanStack Router 实例（承载 `/`、`/memories` 与 `/oauth/authorize` 文件路由，按 `autoCodeSplitting: true` 自动分包）。
+代码位于 `frontend/src/`：`index.html` 维护元信息与 PWA 清单，`src/main.tsx` 在根节点挂载 `@effect/atom-react` 的 `RegistryProvider` 与 TanStack Router 实例（承载 `/` 与 `/oauth/authorize` 文件路由，按 `autoCodeSplitting: true` 自动分包）。2026-12-04 起，`frontend/` 通过 `@tailwindcss/vite` 渐进引入 Tailwind CSS v4，在 `src/styles/palette.css` 以 `@theme inline` 映射森林书房深浅色与排版语义令牌，新组件与改造弹窗可直接使用语义工具类，既有 CSS 继续共存。
 
 2026-11-27，用户确认将 `frontend/` 与 `admin/` 的业务与异步层全面迁至 **Effect 4（`effect`）+ `@effect/atom-react`**，理由是项目后续开发需求持续增长，并希望长期保持前沿（frontier）工程底座；同时因官方 `@effect/ui` 仍处于 Public Preview、尚未发 npm 正式版，且现有前端依赖 `@tanstack/react-virtual` 与 React Markdown 管线，因此现阶段保留 React 19 作为纯视图渲染壳，但把所有领域核心写成与 React 完全无关的纯 Effect Service + Layer，为未来平滑替换视图层留出清晰边界：
 

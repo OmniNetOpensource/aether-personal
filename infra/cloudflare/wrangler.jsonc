@@ -13,7 +13,7 @@
       "/api/*",
       "/.well-known/*", "/mcp/*", "/oauth/*",
       "/healthz", "/admin", "/admin/*",
-      "/memories", "/s/*"
+      "/s/*"
     ]
   },
   "vars": {

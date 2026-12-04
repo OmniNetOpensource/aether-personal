@@ -124,7 +124,6 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	// 兜底拦截未注册的 /api/* 路径，防止本地启用 FrontendDir 时落入下方静态文件服务器。
 	mux.Handle("/api/", http.NotFoundHandler())
 	if appConfig.FrontendDir != "" {
-		mux.HandleFunc("GET /memories", s.serveFrontendShell)
 		mux.HandleFunc("GET /oauth/authorize", s.serveFrontendShell)
 		mux.HandleFunc("GET /s/{token}", s.serveFrontendShell)
 		mux.Handle("GET /", http.FileServer(http.Dir(appConfig.FrontendDir)))

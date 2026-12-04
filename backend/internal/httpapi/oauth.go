@@ -57,7 +57,7 @@ type validatedAuthorizeRequest struct {
 	Resource      string
 }
 
-// oauthConnectionSummary 描述用户在 /memories 弹窗中看到的单个外部已授权应用。
+// oauthConnectionSummary 描述用户在站内记忆 MCP 弹窗中看到的单个外部已授权应用。
 type oauthConnectionSummary struct {
 	ID         uuid.UUID  `json:"id"`
 	ClientName string     `json:"client_name"`
@@ -482,7 +482,7 @@ func (s *server) oauthRevoke(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// listOAuthConnections 返回当前用户的远程记忆 MCP 地址和已授权的外部应用清单，供 /memories 弹窗展示。
+// listOAuthConnections 返回当前用户的远程记忆 MCP 地址和已授权的外部应用清单，供站内记忆 MCP 弹窗展示。
 func (s *server) listOAuthConnections(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	rows, err := s.queries.ListUserOAuthConnections(r.Context(), userID)
 	if err != nil {

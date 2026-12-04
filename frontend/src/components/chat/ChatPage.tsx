@@ -1,8 +1,7 @@
-// 本文件组合聊天列表、输入框、共享文件、历史搜索、实时桌面、模型设置与账号入口；状态通过 Effect Atom 细粒度订阅。
+// 本文件组合聊天列表、输入框、共享文件、历史搜索、实时桌面、模型设置、只读记忆与账号入口；状态通过 Effect Atom 细粒度订阅。
 
 import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
-import { Link } from '@tanstack/react-router';
 import { chatStateAtom, signOutAtom, speechPlayerStateAtom } from '../../lib/runtime.js';
 import type { MessageComposerHandle } from './composer/MessageComposer.js';
 import { ChatMessageList } from './messages/ChatMessageList.js';
@@ -12,6 +11,7 @@ import { ChatHistorySearch } from './history/ChatHistorySearch.js';
 import { DesktopViewer } from './desktop/DesktopViewer.js';
 import { ChatCollectorTokens } from './collector/ChatCollectorTokens.js';
 import { ChatSavedCredentials } from './credentials/ChatSavedCredentials.js';
+import { ChatMemories } from './memories/ChatMemories.js';
 import { ChatModelSettings } from './models/ChatModelSettings.js';
 
 // ChatPage 承载登录后的全屏对话界面与右上角悬浮操作入口。
@@ -30,6 +30,7 @@ export function ChatPage() {
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
+  const [memoriesOpen, setMemoriesOpen] = useState(false);
   const [collectorOpen, setCollectorOpen] = useState(false);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
   const accountButton = useRef<HTMLButtonElement>(null);
@@ -185,17 +186,20 @@ export function ChatPage() {
                 </svg>
                 <span>模型设置</span>
               </button>
-              <Link
-                to="/memories"
+              <button
+                type="button"
                 className="chat-account-item"
-                onClick={() => setAccountOpen(false)}
+                onClick={() => {
+                  setAccountOpen(false);
+                  setMemoriesOpen(true);
+                }}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5v-13Z" />
                   <path d="M8 7h8M8 11h6" />
                 </svg>
                 <span>查看记忆</span>
-              </Link>
+              </button>
               <button
                 type="button"
                 className="chat-account-item"
@@ -248,6 +252,15 @@ export function ChatPage() {
           token={token}
           onClose={() => {
             setModelsOpen(false);
+            requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
+          }}
+        />
+      )}
+      {memoriesOpen && token && (
+        <ChatMemories
+          token={token}
+          onClose={() => {
+            setMemoriesOpen(false);
             requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
           }}
         />
