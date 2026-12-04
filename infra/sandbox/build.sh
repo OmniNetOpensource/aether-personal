@@ -952,8 +952,9 @@ echo '7b8458e9e89ec6206eea36505efe55b8630e711adcff75afeca033029439405e  /usr/loc
 chmod 755 /usr/local/bin/aiod /usr/local/bin/computer-use /opt/aether/start.sh /opt/aether/desktop_stream.py
 
 # 构建期校验 30 FPS H.264 桌面流所需的编码器、采集器与 X11 输入动态库，避免坏模板进入生产。
-ffmpeg -hide_banner -encoders | grep -qw libx264
-ffmpeg -hide_banner -devices | grep -qw x11grab
+# 不用 grep -q，避免 set -o pipefail 下提前关闭管道触发 ffmpeg SIGPIPE (141)。
+ffmpeg -hide_banner -encoders | grep -w libx264 >/dev/null
+ffmpeg -hide_banner -devices | grep -w x11grab >/dev/null
 python3 -c 'import ctypes, websockets; ctypes.CDLL("libX11.so.6"); ctypes.CDLL("libXtst.so.6"); ctypes.CDLL("libxdo.so.3")'
 
 # 主目录和显式浏览器配置都落在挂载点；保留基础镜像的旧主目录供运维查看。
