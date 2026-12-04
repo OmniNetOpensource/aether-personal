@@ -10,7 +10,7 @@ import {
 } from '@effect/atom-react';
 import { Cause, Exit } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
-import { formatAdminCause, outcomeLabels } from './api.js';
+import { formatAdminCause } from './api.js';
 import { ChatGPTSubscriptionPage } from './ChatGPTSubscription.js';
 import { ModelProvidersPage } from './ModelProviders.js';
 import { RuntimeSettingsPage } from './RuntimeSettings.js';
@@ -25,6 +25,7 @@ import {
   draftFiltersAtom,
   knownUsersAtom,
   loadEarlierTimelineAtom,
+  loadSubagentTraceAtom,
   loadTimelineMessageAtom,
   loginAdminAtom,
   logoutAdminAtom,
@@ -35,6 +36,7 @@ import {
   serviceSettingsAtom,
   settingsBusyAtom,
   snapshotDataAtom,
+  subagentTracesAtom,
   submittedFiltersAtom,
   timelineAutoRefreshAtom,
   timelineDataAtom,
@@ -48,7 +50,7 @@ import { TimelinePage } from './Timeline.js';
 import { Empty } from './ui.js';
 
 const tabs: Record<AdminTab, [string, string]> = {
-  timeline: ['运行过程', '按时间查看 Main 与后台 Subagent 收到的输入、推理与工具调用。'],
+  timeline: ['运行过程', '按时间查看 Main 的输入、推理、工具调用，以及 delegate_research 的内嵌调研过程。'],
   settings: ['配置', '管理热压缩触发线、模型供应商和服务凭证。'],
 };
 const tabGlyphs: Record<AdminTab, string> = { timeline: '⋮', settings: '⚙' };
@@ -104,6 +106,7 @@ function AuthenticatedConsole({
   const snapshot = useAtomValue(snapshotDataAtom);
   const timeline = useAtomValue(timelineDataAtom);
   const fullItems = useAtomValue(timelineFullItemsAtom);
+  const subagentTraces = useAtomValue(subagentTracesAtom);
   const loadError = useAtomValue(timelineLoadErrorAtom);
   const browsingPages = useAtomValue(browsingPagesAtom);
   const updatedText = useAtomValue(updatedTextAtom);
@@ -111,6 +114,7 @@ function AuthenticatedConsole({
 
   const refreshTimelineResult = useAtomValue(refreshTimelineAtom);
   const triggerRefreshTimeline = useAtomSet(refreshTimelineAtom);
+  const triggerLoadSubagentTrace = useAtomSet(loadSubagentTraceAtom);
   const loadEarlier = useAtomSet(loadEarlierTimelineAtom, { mode: 'promiseExit' });
   const loadFullMessage = useAtomSet(loadTimelineMessageAtom, { mode: 'promiseExit' });
   const notify = useAtomSet(notifyToastAtom);
@@ -124,13 +128,13 @@ function AuthenticatedConsole({
     triggerRefreshTimeline(undefined);
   }, [tab, query, triggerRefreshTimeline]);
 
-  // selectSubagent 在当前选中用户下立即切换到指定 Subagent（空字符串回到 Main）。
-  const selectSubagent = useCallback(
+  // handleLoadSubagentTrace 按当前选中用户拉取单个 delegate_research 子助手的内部调研过程。
+  const handleLoadSubagentTrace = useCallback(
     (subagentID: string) => {
-      setFilters((previous) => ({ ...previous, subagent: subagentID }));
-      setQuery((previous) => ({ ...previous, subagent: subagentID }));
+      if (!query.user) return;
+      triggerLoadSubagentTrace({ userID: query.user, subagentID });
     },
-    [setFilters, setQuery],
+    [query.user, triggerLoadSubagentTrace],
   );
 
   // loadTimelineMessage 按条读取时间线全文与截图，成功后按钮自动消失，失败时恢复按钮。
@@ -161,7 +165,6 @@ function AuthenticatedConsole({
 
   const settingsPage = tab === 'settings';
   const timelineBusy = AsyncResult.isWaiting(refreshTimelineResult);
-  const subagentOptions = filters.user === query.user ? (snapshot?.subagents?.items ?? []) : [];
 
   return (
     <div className="layout">
@@ -244,29 +247,12 @@ function AuthenticatedConsole({
                 <select
                   id="user-filter"
                   value={filters.user}
-                  onChange={(event) =>
-                    setFilters({ ...filters, user: event.target.value, subagent: '' })
-                  }
+                  onChange={(event) => setFilters({ ...filters, user: event.target.value })}
                 >
                   <option value="">请选择用户</option>
                   {[...knownUsers].map(([id, email]) => (
                     <option key={id} value={id}>
                       {email}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Agent
-                <select
-                  value={filters.subagent}
-                  disabled={!filters.user}
-                  onChange={(event) => setFilters({ ...filters, subagent: event.target.value })}
-                >
-                  <option value="">Main（主对话）</option>
-                  {subagentOptions.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {`[${outcomeLabels[item.status] || item.status}] ${item.title} (${item.id.slice(0, 8)})`}
                     </option>
                   ))}
                 </select>
@@ -327,12 +313,12 @@ function AuthenticatedConsole({
             ) : (
               <TimelinePage
                 user={query.user}
-                subagent={query.subagent}
                 snapshot={snapshot}
                 timeline={timeline}
                 openState={timelineOpen.current}
                 fullItems={fullItems}
-                onSelectSubagent={selectSubagent}
+                subagentTraces={subagentTraces}
+                onLoadSubagentTrace={handleLoadSubagentTrace}
                 onLoadFull={(id, button) => void handleLoadFull(id, button)}
                 onLoadEarlier={(button) => void handleLoadEarlier(button)}
                 notify={notify}

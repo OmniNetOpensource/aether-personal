@@ -1,4 +1,4 @@
-// 本文件实现管理看板的基础只读接口：解析共用的时间与筛选条件，返回用户列表、筛选窗口内的步骤用量汇总，以及选中用户的 Main 与近期 Subagent 状态。
+// 本文件实现管理看板的基础只读接口：解析共用的时间与筛选条件，返回用户列表、筛选窗口内的步骤用量汇总，以及选中用户的 Main 运行状态。
 
 package httpapi
 
@@ -37,14 +37,19 @@ type adminAgentStatus struct {
 	Status string    `json:"status"`
 }
 
-// adminSubagent 是选中用户的单个后台 Subagent 状态摘要，供看板运行过程页切换查看。
+// adminSubagent 是 delegate_research 关联的调研子助手状态与用量摘要，供 Main 工具卡片直接展示具体过程。
 type adminSubagent struct {
-	ID         uuid.UUID  `json:"id"`
-	Title      string     `json:"title"`
-	Status     string     `json:"status"`
-	Error      *string    `json:"error,omitempty"`
-	StartedAt  time.Time  `json:"started_at"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	ID           uuid.UUID        `json:"id"`
+	Title        string           `json:"title"`
+	Status       string           `json:"status"`
+	Error        *string          `json:"error,omitempty"`
+	StartedAt    time.Time        `json:"started_at"`
+	FinishedAt   *time.Time       `json:"finished_at,omitempty"`
+	StepsCount   int64            `json:"steps_count"`
+	InputTokens  int64            `json:"input_tokens"`
+	OutputTokens int64            `json:"output_tokens"`
+	Cost         *decimal.Decimal `json:"cost"`
+	CostSteps    int64            `json:"cost_steps"`
 }
 
 // adminStepUsage 是当前筛选窗口内的步骤用量汇总，供看板顶部指标卡展示。
@@ -125,7 +130,7 @@ func writeAdminJSON(w http.ResponseWriter, value any) {
 	json.NewEncoder(w).Encode(value)
 }
 
-// adminSnapshot 返回看板筛选栏所需的用户列表，以及当前选中用户的 Main 与近期 Subagent 状态。
+// adminSnapshot 返回看板筛选栏所需的用户列表、筛选窗口内的步骤用量汇总，以及当前选中用户的 Main 状态。
 func (s *server) adminSnapshot(w http.ResponseWriter, r *http.Request) {
 	filter, err := parseAdminFilters(r)
 	if err != nil {
@@ -151,7 +156,6 @@ func (s *server) adminSnapshot(w http.ResponseWriter, r *http.Request) {
 		users = append(users, adminUser{ID: row.ID, Email: row.Email, CreatedAt: row.CreatedAt})
 	}
 	agents := []adminAgentStatus{}
-	subagents := []adminSubagent{}
 	if filter.UserID != nil {
 		agent, err := queries.GetAdminAgentStatus(ctx, *filter.UserID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -161,26 +165,11 @@ func (s *server) adminSnapshot(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			agents = append(agents, adminAgentStatus{UserID: agent.UserID, Email: agent.Email, Status: agent.Status})
 		}
-		subagentRows, err := queries.ListAdminSubagents(ctx, *filter.UserID)
-		if err != nil {
-			internalError(w, "read admin subagents failed", err)
-			return
-		}
-		for _, row := range subagentRows {
-			subagents = append(subagents, adminSubagent{
-				ID:         row.ID,
-				Title:      row.Title,
-				Status:     row.Status,
-				StartedAt:  row.StartedAt,
-				FinishedAt: row.FinishedAt,
-			})
-		}
 	}
 	usageRow, err := queries.GetAdminStepUsage(ctx, database.GetAdminStepUsageParams{
-		FromAt:     filter.From,
-		ToAt:       filter.To,
-		UserID:     filter.UserID,
-		SubagentID: filter.SubagentID,
+		FromAt: filter.From,
+		ToAt:   filter.To,
+		UserID: filter.UserID,
 	})
 	if err != nil {
 		internalError(w, "read admin step usage failed", err)
@@ -208,7 +197,6 @@ func (s *server) adminSnapshot(w http.ResponseWriter, r *http.Request) {
 		"generated_at": time.Now().UTC(),
 		"users":        map[string]any{"items": users},
 		"agents":       map[string]any{"items": agents},
-		"subagents":    map[string]any{"items": subagents},
 		"usage":        usage,
 	})
 }

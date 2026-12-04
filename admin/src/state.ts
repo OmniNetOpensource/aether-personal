@@ -40,10 +40,16 @@ export type AdminTab = 'timeline' | 'settings';
 export interface TimelineFilters {
   readonly hours: number;
   readonly user: string;
-  readonly subagent: string;
 }
 
-export const defaultFilters: TimelineFilters = { hours: 24, user: '', subagent: '' };
+export const defaultFilters: TimelineFilters = { hours: 24, user: '' };
+
+// SubagentTraceState 描述单个 delegate_research 卡片内嵌调研过程的加载与刷新状态。
+export interface SubagentTraceState {
+  readonly status: 'loading' | 'loaded' | 'refreshing' | 'error';
+  readonly data: Timeline | null;
+  readonly error: string;
+}
 
 // AdminAccessState 描述看板当前的访问阶段：启动核验、未登录、无权限或已登录。
 export type AdminAccessState =
@@ -66,6 +72,7 @@ export const knownUsersAtom = Atom.make<ReadonlyMap<string, string>>(new Map());
 export const snapshotDataAtom = Atom.make<Snapshot | null>(null);
 export const timelineDataAtom = Atom.make<(Timeline & { readonly key: string }) | null>(null);
 export const timelineFullItemsAtom = Atom.make<ReadonlyMap<string, TimelineItem>>(new Map());
+export const subagentTracesAtom = Atom.make<ReadonlyMap<string, SubagentTraceState>>(new Map());
 export const timelineWindowAtom = Atom.make<{ readonly from: string; readonly to: string } | null>(
   null,
 );
@@ -74,11 +81,16 @@ export const browsingPagesAtom = Atom.make(false);
 export const updatedTextAtom = Atom.make('尚未刷新');
 export const toastMessageAtom = Atom.make('');
 
+// subagentRequestVersions 为每个子助手记录最新请求代际，防止并发或慢响应乱序覆盖新结果。
+const subagentRequestVersions = new Map<string, number>();
+
 // resetDashboardData 清空当前账号在内存中的所有看板缓存与筛选条件。
 function resetDashboardData(registry: AtomRegistry.AtomRegistry) {
   registry.set(snapshotDataAtom, null);
   registry.set(timelineDataAtom, null);
   registry.set(timelineFullItemsAtom, new Map());
+  registry.set(subagentTracesAtom, new Map());
+  subagentRequestVersions.clear();
   registry.set(draftFiltersAtom, defaultFilters);
   registry.set(submittedFiltersAtom, defaultFilters);
   registry.set(knownUsersAtom, new Map());
@@ -113,7 +125,6 @@ function buildTimelineQuery(
 ): string {
   const params = new URLSearchParams(windowRange ?? {});
   if (filters.user) params.set('user_id', filters.user);
-  if (filters.subagent) params.set('subagent_id', filters.subagent);
   for (const [key, value] of Object.entries(extra)) {
     if (value != null) params.set(key, value);
   }
@@ -194,7 +205,6 @@ export const refreshTimelineAtom = adminRuntime.fn((_arg: void, get) =>
 
     const snapshotQuery = new URLSearchParams(windowRange);
     if (filters.user) snapshotQuery.set('user_id', filters.user);
-    if (filters.user && filters.subagent) snapshotQuery.set('subagent_id', filters.subagent);
     const timelineQuery = buildTimelineQuery(filters, windowRange);
 
     const [loadedSnapshot, loadedTimeline] = yield* Effect.all(
@@ -215,16 +225,19 @@ export const refreshTimelineAtom = adminRuntime.fn((_arg: void, get) =>
       }),
     );
 
+    const previousTimeline = get(timelineDataAtom);
+    if (previousTimeline && previousTimeline.key !== filters.user) {
+      get.set(subagentTracesAtom, new Map());
+      subagentRequestVersions.clear();
+    }
+
     get.set(snapshotDataAtom, loadedSnapshot);
     const nextUsers = new Map(get(knownUsersAtom));
     for (const item of loadedSnapshot.users.items) {
       nextUsers.set(item.id, item.email);
     }
     get.set(knownUsersAtom, nextUsers);
-    get.set(
-      timelineDataAtom,
-      loadedTimeline ? { ...loadedTimeline, key: `${filters.user}:${filters.subagent}` } : null,
-    );
+    get.set(timelineDataAtom, loadedTimeline ? { ...loadedTimeline, key: filters.user } : null);
     get.set(updatedTextAtom, `${formatTime(loadedSnapshot.generated_at)} 已更新`);
     get.set(timelineLoadErrorAtom, '');
   }),
@@ -279,6 +292,71 @@ export const loadTimelineMessageAtom = adminRuntime.fn<string>()(
       nextFull.set(id, full);
       get.set(timelineFullItemsAtom, nextFull);
       return full;
+    }),
+  { concurrent: true },
+);
+
+// loadSubagentTraceAtom 按子助手 ID 并发拉取 delegate_research 的完整内部过程；保留旧数据无闪烁刷新并按代际防乱序。
+export const loadSubagentTraceAtom = adminRuntime.fn<{
+  readonly userID: string;
+  readonly subagentID: string;
+}>()(
+  ({ userID, subagentID }, get) =>
+    Effect.gen(function* () {
+      const api = yield* AdminApi;
+      const version = (subagentRequestVersions.get(subagentID) ?? 0) + 1;
+      subagentRequestVersions.set(subagentID, version);
+
+      const previous = get(subagentTracesAtom).get(subagentID);
+      const starting = new Map(get(subagentTracesAtom));
+      starting.set(subagentID, {
+        status: previous?.data ? 'refreshing' : 'loading',
+        data: previous?.data ?? null,
+        error: '',
+      });
+      get.set(subagentTracesAtom, starting);
+
+      const params = new URLSearchParams({ user_id: userID, subagent_id: subagentID });
+      const result = yield* api
+        .getJson(`/admin/timeline?${params}`, TimelineSchema)
+        .pipe(Effect.result);
+
+      if (result._tag === 'Failure') {
+        const error = result.failure;
+        if (error._tag === 'AdminAuthError' || error._tag === 'AdminForbiddenError') {
+          yield* applyAccessLost(get.registry, error);
+          return;
+        }
+        if (
+          subagentRequestVersions.get(subagentID) !== version ||
+          get(submittedFiltersAtom).user !== userID
+        ) {
+          return;
+        }
+        const current = get(subagentTracesAtom).get(subagentID);
+        const failed = new Map(get(subagentTracesAtom));
+        failed.set(subagentID, {
+          status: 'error',
+          data: current?.data ?? previous?.data ?? null,
+          error: error.message,
+        });
+        get.set(subagentTracesAtom, failed);
+        return;
+      }
+
+      if (
+        subagentRequestVersions.get(subagentID) !== version ||
+        get(submittedFiltersAtom).user !== userID
+      ) {
+        return;
+      }
+      const loaded = new Map(get(subagentTracesAtom));
+      loaded.set(subagentID, {
+        status: 'loaded',
+        data: result.success,
+        error: '',
+      });
+      get.set(subagentTracesAtom, loaded);
     }),
   { concurrent: true },
 );

@@ -58,7 +58,7 @@ In-App Browser 已验证只剩三个导航入口、旧日志显示未记录、�
 - 失败、中断和进行中的请求不产生消息，只在 `model_calls` 中。按开始时间插入时间线；别人发来的消息到达早、读取晚，合并位置使用不回退的消息时间。
 - 压缩摘要作为单独节点显示；原始历史不删除，压缩前后都能看到。
 - 工具结果、推理和参数超过 4000 字符时截断，截图只计数。节点上的“加载全文”按消息 ID 单独读取全文与图片。
-- 2026-12-03 起，时间线中 `delegate_research` 工具卡片提供一键跳转查看对应只读子助手的完整调研轨迹，同时向下兼容历史 `spawn_subagent`、`forward_subagent`、`cancel_subagent` 与 `subagent_event` 节点。
+- 2026-12-04 起，运行过程页移除独立的 Agent 下拉筛选器与整页跳转，改为在 Main 时间线的 `delegate_research` 工具卡片内直接内嵌展示调研子助手的具体过程：后端在读取 Main 时间线时按 `(parent_step_id, tool_call_id)` 批量挂载关联子助手的状态、步骤数与 Token/费用摘要（运行中尚未写入回执时即可关联），前端在卡片内按时间正序展开子助手的每轮推理、正文与只读工具调用（运行中默认展开并随 15 秒自动刷新更新，已结束默认折叠为用量汇总条点击原地展开）。
 - 不可见指令在消息表，取该 Agent 最近一份 `name = instructions` 的落库原文，置顶并注明它在同一世代内不改动；指令行本身不重复出现在消息节点里。当前时间另以不可见 user 消息留在时间线中。2026-11-02 运行循环简化后，指令、当前时间与进度提醒都不再落库：置顶的指令改为直接展示代码常量 `MainInstructions`，注明「每次请求的第一条 user 消息，不落库，随部署生效」；时间与提醒只存在于实际请求中，可在模型调用的请求详情里查看。
 
 用户确认不显示待读消息（尚未被 Agent 读取；2026-11-02 起已无此状态）和估算的工具执行时长。工具调用与它的结果合并成一张卡片。
@@ -98,8 +98,8 @@ In-App Browser 已验证只剩三个导航入口、旧日志显示未记录、�
 | `POST /admin/login` | 校验 `{password}` 并返回管理令牌 |
 | `POST /admin/logout` | 撤销当前管理会话 |
 | `GET /admin/me` | 当前共享管理员名称 |
-| `GET /admin/snapshot` | 用户下拉列表、筛选窗口内的 `steps` 用量汇总（`usage`：步骤数、输入/缓存/输出 Token、缓存统计覆盖与总费用），以及当前选中用户的 Main 状态与近期后台 Subagent 列表（2026-11-11 删除页面合并后不再读取的趋势/工具/旧步骤聚合；2026-11-12 增加 `subagents`；2026-11-17 随 `model_calls` 删除移除 `models` 候选；2026-11-25 新增 `usage`） |
-| `GET /admin/timeline` | `user_id`（及可选 `subagent_id`）的一页运行时间线；`before` 游标翻到更早，首页附带对应角色的不可见指令（Main 或 Subagent），模型回复与压缩摘要节点附带关联 `steps` 的单步模型、输入/缓存/输出 Token 与费用，Main 时间线上的 `spawn_subagent`、`forward_subagent`、`cancel_subagent` 与 `subagent_event` 节点支持一键跳转查看该 Subagent 轨迹 |
+| `GET /admin/snapshot` | 用户下拉列表、筛选窗口内的 `steps` 用量汇总（`usage`：步骤数、输入/缓存/输出 Token、缓存统计覆盖与总费用；选定用户时汇总该用户的 Main 与调研子助手全部步骤），以及当前选中用户的 Main 状态（2026-12-04 随内嵌 `delegate_research` 过程移除原 `subagents` 下拉列表） |
+| `GET /admin/timeline` | 不传 `subagent_id` 时返回选中用户 Main 的一页运行时间线（`before` 游标翻到更早，首页附带 Main 不可见指令），模型回复与压缩摘要节点附带关联 `steps` 的单步模型、输入/缓存/输出 Token 与费用，并按 `(parent_step_id, tool_call_id)` 批量将 `delegate_research` 关联子助手的状态与用量摘要挂到对应工具调用上；传入 `subagent_id` 时按 `sequence` 正序直接返回该子助手的完整内部过程与状态摘要，供 `delegate_research` 卡片原地展开与刷新 |
 | `GET /admin/timeline/messages/{id}` | 单条消息的全文与私有 OSS 签名截图，供时间线展开截断内容（`admin/server.mjs` CSP `img-src` 放行 `https://*.aliyuncs.com`） |
 | `GET /admin/quotas` | 各服务的剩余额度，后端用部署配置的 Key 并行向供应商查询，见下文额度面板 |
 

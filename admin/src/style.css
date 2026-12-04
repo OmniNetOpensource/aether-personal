@@ -1485,6 +1485,21 @@ dialog::backdrop {
 .tool-card > .copy-id, .timeline-node > .copy-id { margin-top:8px; }
 .tool-card-head strong { font:600 12px ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--accent-text); }
 .tool-links { display:flex; flex-wrap:wrap; gap:4px 14px; margin-top:6px; }
+.tool-card-chips { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; margin-top:8px; }
+/* delegate_research 卡片内嵌的调研过程：遵循 DESIGN.md 纯 CSS 变量体系，与外层卡片形成清晰浅深层次。 */
+.research-process { margin-top:10px; overflow:hidden; }
+.research-process > summary { align-items:center; }
+.research-summary-meta { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:var(--text-muted); font-variant-numeric:tabular-nums; } /* enter-guard-allow: DESIGN.md vanilla CSS token */
+.research-summary-status { margin-left:auto; flex:none; font-size:11px; color:var(--warning); } /* enter-guard-allow: DESIGN.md vanilla CSS token */
+.research-process-body { border-top:1px solid var(--line); padding:6px 12px 10px; background:var(--canvas); } /* enter-guard-allow: DESIGN.md vanilla CSS token */
+.subagent-timeline { padding:2px 2px 4px 28px; }
+.subagent-timeline:before { left:12px; bottom:10px; }
+.subagent-timeline > .timeline-node { padding:10px 0 12px; }
+.subagent-timeline > .timeline-node:before { left:-20px; top:15px; box-shadow:0 0 0 3px var(--canvas); } /* enter-guard-allow: DESIGN.md vanilla CSS token */
+.subagent-timeline > .timeline-node:last-child { border-bottom:0; padding-bottom:4px; }
+.subagent-timeline .timeline-node.call.in_flight:before { box-shadow:0 0 0 3px var(--canvas); } /* enter-guard-allow: DESIGN.md vanilla CSS token */
+.research-inline-status { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px; margin:6px 0; padding:8px 10px; border-radius:7px; background:var(--error-soft); color:var(--error); font-size:11px; line-height:1.6; } /* enter-guard-allow: DESIGN.md vanilla CSS token */
+.research-error { margin:8px 0 2px; padding:8px 10px; border-radius:7px; background:var(--error-soft); color:var(--error); font-size:11px; line-height:1.6; overflow-wrap:anywhere; } /* enter-guard-allow: DESIGN.md vanilla CSS token */
 .timeline-images { display:flex; flex-wrap:wrap; gap:10px; margin-top:8px; }
 .timeline-images img { max-width:min(100%,520px); border:1px solid var(--line); border-radius:8px; }
 .timeline-load { display:inline-block; margin-top:6px; }

@@ -95,15 +95,21 @@ export const SnapshotAgentSchema = Schema.Struct({
 });
 export type SnapshotAgent = typeof SnapshotAgentSchema.Type;
 
-export const SnapshotSubagentSchema = Schema.Struct({
+// TimelineSubagentSchema 是 Main 的 delegate_research 工具调用关联的调研子助手状态与用量摘要。
+export const TimelineSubagentSchema = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   status: Schema.String,
   error: Schema.optional(Schema.String),
   started_at: Schema.String,
   finished_at: Schema.optional(Schema.String),
+  steps_count: Schema.Number,
+  input_tokens: Schema.Number,
+  output_tokens: Schema.Number,
+  cost: Schema.NullOr(Schema.String),
+  cost_steps: Schema.Number,
 });
-export type SnapshotSubagent = typeof SnapshotSubagentSchema.Type;
+export type TimelineSubagent = typeof TimelineSubagentSchema.Type;
 
 // SnapshotUsageSchema 是当前筛选窗口内的步骤用量与费用汇总。
 export const SnapshotUsageSchema = Schema.Struct({
@@ -124,7 +130,6 @@ export const SnapshotSchema = Schema.Struct({
   generated_at: Schema.String,
   users: Schema.Struct({ items: Schema.Array(SnapshotUserSchema) }),
   agents: Schema.Struct({ items: Schema.Array(SnapshotAgentSchema) }),
-  subagents: Schema.optional(Schema.Struct({ items: Schema.Array(SnapshotSubagentSchema) })),
   usage: Schema.optional(SnapshotUsageSchema),
 });
 export type Snapshot = typeof SnapshotSchema.Type;
@@ -144,6 +149,7 @@ export const TimelineToolCallSchema = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   arguments: Schema.String,
+  subagent: Schema.optional(TimelineSubagentSchema),
 });
 export type TimelineToolCall = typeof TimelineToolCallSchema.Type;
 
@@ -177,7 +183,7 @@ export const TimelineSchema = Schema.Struct({
   items: Schema.Array(TimelineItemSchema),
   next_cursor: Schema.NullOr(Schema.String),
   system_prompt: Schema.NullOr(Schema.Struct({ text: Schema.String })),
-  subagent: Schema.optional(SnapshotSubagentSchema),
+  subagent: Schema.optional(TimelineSubagentSchema),
 });
 export type Timeline = typeof TimelineSchema.Type;
 
@@ -471,6 +477,22 @@ export function stepUsageMeta(usage: TimelineUsage): string {
   const outputText = `输出 ${usage.output_tokens == null ? '未知' : formatNumber(usage.output_tokens)}`;
   const costText = usage.cost == null ? '费用 未知' : formatMoney(usage.cost);
   return `${shortModel(usage.model)} · ${inputText} · ${outputText} · ${costText}`;
+}
+
+// subagentSummaryMeta 把单个 delegate_research 子助手的步骤数、Token 与费用整理成折叠条摘要。
+export function subagentSummaryMeta(subagent: TimelineSubagent): string {
+  if (subagent.steps_count <= 0) {
+    return subagent.status === 'running' ? '等待首个模型步骤…' : '0 步';
+  }
+  const parts = [
+    `${formatNumber(subagent.steps_count)} 步`,
+    `输入 ${formatCompact(subagent.input_tokens)}`,
+    `输出 ${formatCompact(subagent.output_tokens)}`,
+  ];
+  if (subagent.cost != null) {
+    parts.push(formatMoney(subagent.cost));
+  }
+  return parts.join(' · ');
 }
 
 // quotaAmount 按供应商的计价单位格式化一个额度数字，未知时不显示成 0。
