@@ -23,6 +23,8 @@ erDiagram
     users ||--o{ schedules : "定时任务"
     users ||--o{ collector_tokens : "采集令牌"
     users ||--o{ collector_events : "外部采集事件"
+    users ||--o{ user_credentials : "加密站点凭据"
+    users ||--o{ credential_requests : "待填凭据抽屉请求"
     users ||--o{ steps : "产生"
     steps ||--o{ messages : "step_id：模型输出"
     login_codes
@@ -40,6 +42,8 @@ erDiagram
 | `collector_tokens` | 外部消息采集器专用的 Bearer 令牌 SHA-256 哈希、名称与最后上报时间（`00079`），见 [10](10-schedules.md#外部消息采集与每日汇总2026-12-03) | `开发中` |
 | `collector_events` | 通用多源外部采集事件流（来源、应用、群/会话、正文、时间与 `pending`/`delivered` 状态，按 `(user_id, source, external_id)` 幂等去重，`00079`），见 [10](10-schedules.md#外部消息采集与每日汇总2026-12-03) | `开发中` |
 | `sandbox_workspaces` | 用户与独立 AgenticFS 工作区的绑定及加密的当前实例令牌/流量令牌，见 [07](07-sandbox.md) | `已实现` |
+| `user_credentials` | 用户加密保存的第三方站点登录凭据（归一化站点标识、展示名、账号名与 AES-GCM 密码密文，`00082`），见 [07](07-sandbox.md#站点凭据抽屉与旁路代填2026-12-04) | `已实现` |
+| `credential_requests` | Agent 按需唤起输入框上方凭据抽屉的持久化请求（每用户至多一条 `pending`，`00082`），见 [07](07-sandbox.md#站点凭据抽屉与旁路代填2026-12-04) | `已实现` |
 | `steps` | 逻辑执行步骤，包含模型回复与工具执行 | `已实现` |
 | `login_codes` | 待验证的登录验证码，见 [03 认证](03-auth.md#表结构) | `已实现` |
 | `sessions` | 登录令牌，见 [03 认证](03-auth.md#表结构) | `已实现` |

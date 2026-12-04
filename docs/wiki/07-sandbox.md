@@ -35,3 +35,17 @@
    - aether 在 `/mnt/workspace` 中生成最终交付物（报告、表格、压缩包、代码或图表）后，显式调用 `sandbox_send_file(path="/mnt/workspace/...")`；中间草稿与临时文件留在工作区不打扰用户。
    - 后端校验路径位于 `/mnt/workspace` 内且为非空普通文件（`<= 50 MiB`）：对 `<= 20 MiB` 的文件先嗅探前 512 字节魔数，若确认是受支持的 PNG/JPEG/GIF/WebP，则读入完整字节存入图片路径并在聊天中生成可放大预览的独立图片气泡；否则通过 `io.MultiReader` 保持流式存入 `files/` 路径并在聊天中生成带文件名、体积和下载按钮的独立文件气泡（避免大体积非图文件整块读入内存）。
    - 该独立气泡直接复用 `sandbox_send_file` 自身的 `role = 'tool'` 回执记录（标为 `sender = 'main'`、`visible = true`，并在 JSON 中附带展示用的 `parts`）：请求组装时自动剥离 `parts`，模型上下文仍只看到标准文本回执，不破坏 `main_work` 尾部判断，且进程重启恢复时天然幂等、不会重复发送。
+
+## 站点凭据抽屉与旁路代填（2026-12-04）
+
+为解决在个人 Linux 沙箱电脑中登录网站时反复接管 VNC 桌面以及无法自动安全保存账号密码的问题，新增**「加密凭据库 + 输入框上方滑出抽屉 + 后端旁路代填」**机制，全程保持密码明文绝不进入 `messages`、记忆、日志或模型上下文：
+
+- **数据与加密边界（`00082_add_user_credentials.sql`）**：
+  - `user_credentials` 按 `(user_id, site, username)` 唯一存储归一化站点标识（小写主机名去 `www.`）、站点展示名、账号名及经 `SERVICE_ENCRYPTION_KEY` AES-GCM 加密的 `password_ciphertext`（AAD 绑定 `"credential:<user_id>:<id>"`，同站同账号再提交自动覆盖更新，同站多账号可共存）。
+  - `credential_requests` 通过部分唯一索引保证每用户至多一条 `pending` 请求（新请求同事务将旧 `pending` 标为 `superseded`），确保刷新页面、滚动重启与多端在线时抽屉状态完全一致。
+- **Agent 工具与静默复用**：
+  - 延迟检索工具 `credentials`（`list` / `request` / `delete`）让 Main 在无需启动电脑时即可查询站点/账号元数据（绝无密码）或按用户要求删除旧凭据；沙箱内遇到登录页时优先 `list` 检查该站点——命中唯一已保存账号即直接调用随 `launch_sandbox` 下发的 `sandbox_fill_credential(credential_id, field, press_enter)` 静默代填，无需打扰用户；无记录、登录失败或同站多账号时调用 `credentials(request)` 唤起抽屉并结束本轮，释放租约与并发槽位。
+  - `sandbox.Store.FillCredential` 校验桌面接管锁与归属后，仅在后端内存短暂解密密码并直接向 `aiod` 发送 `TYPING`（可选紧跟 `Enter`），工具回执只返回状态文案而不携带任何明文；提示词约束模型仅在确认焦点位于掩码密码框后才填写密码。
+- **前端抽屉与账号管理弹层**：
+  - 平时聊天输入框保持极简不露入口；首屏 `GET /api/messages` 与 WebSocket `messages` 推送在存在 `pending` 请求时同步 `pending_credential_request`，在聊天输入框正上方以一体式滑出抽屉呈现（支持顶部拉手折叠成窄索引条、一键选用同站已有账号或填写新账号密码自动加密保存、取消与多端 409 静默收起），提交/取消后后端在用户消息锁内写入不可见 `credential_event` 唤醒 Main 并广播收起各端抽屉。
+  - 右上角账号菜单新增「已保存账号」弹层（`GET /api/credentials`、`PATCH /api/credentials/{id}`、`DELETE /api/credentials/{id}`），仅展示站点、账号名与更新时间，不回显密码，支持行内覆盖更新密码与删除，不提供手动新建。
