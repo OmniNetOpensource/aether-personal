@@ -1,52 +1,24 @@
-// 本文件是管理看板的共用小组件：状态徽章、面板、空状态、ID 复制与长文本折叠，各页面拼装时复用。
+// 本文件是管理看板的共用小组件：空状态、轻量 ID 复制按钮，以及默认直展、仅超长时柔和截断的 Clampable 容器。
 
-import { useRef, useState, type ReactNode } from 'react';
-import { outcomeLabels } from './api.js';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
-// Pill 是结果状态徽章，样式类名直接沿用结果取值。
-export function Pill({ status }: { status: string }) {
-  return <span className={`pill ${status}`}>{outcomeLabels[status] || status}</span>;
-}
+const clampHeights: Record<'prose' | 'code', number> = {
+  prose: 168,
+  code: 156,
+};
 
-// Empty 是列表为空时的占位说明。
+// Empty 是列表为空或尚未选择账号时的占位说明。
 export function Empty({ title, description }: { title: string; description: string }) {
   return (
     <div className="empty">
-      <div className="empty-icon">◇</div>
       <h3>{title}</h3>
       <p>{description}</p>
     </div>
   );
 }
 
-// Panel 是带标题与说明的内容面板，右侧可放一个操作控件。
-export function Panel({
-  title,
-  description,
-  right,
-  children,
-}: {
-  title: string;
-  description?: string;
-  right?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section className="panel">
-      <div className="panel-head">
-        <div>
-          <h2>{title}</h2>
-          {description ? <p>{description}</p> : null}
-        </div>
-        {right}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-// CopyChip 把一条 ID 显示在按钮外面，点击「复制」写入完整值，不必从长 JSON 里挑选。
-export function CopyChip({
+// CopyButton 将原始 ID 收进角落轻量按钮，悬停可看完整值，点击直接写入剪贴板。
+export function CopyButton({
   label,
   value,
   notify,
@@ -74,7 +46,7 @@ export function CopyChip({
     };
     const finish = (ok: boolean) => {
       if (!ok) {
-        notify('无法写入剪贴板，请手动选择 ID');
+        notify('无法写入剪贴板，请稍后重试');
         return;
       }
       setCopied(true);
@@ -92,42 +64,68 @@ export function CopyChip({
   }
 
   return (
-    <span className="copy-id">
-      <span className="copy-id-label">{label}</span>
-      <code className="copy-id-value">{value}</code>
-      <button type="button" className="copy-id-button" aria-label={`复制${label}`} onClick={copy}>
-        {copied ? '已复制' : '复制'}
-      </button>
-    </span>
+    <button
+      type="button"
+      className="subtle-action"
+      title={value}
+      aria-label={`复制${label}`}
+      onClick={copy}
+    >
+      {copied ? '已复制' : label}
+    </button>
   );
 }
 
-// Foldable 把长文本放进可折叠区域；展开状态按 storageKey 记在外部 Map 里，自动刷新重绘后保持不变。短文本默认展开。
-export function Foldable({
+// Clampable 默认完整展示内容，仅当真实渲染高度超出阈值时渐隐截断并提供「展开全部 / 收起」；展开状态跨自动刷新保持。
+export function Clampable({
   storageKey,
-  label,
-  text,
-  className = '',
+  variant = 'prose',
   openState,
+  children,
 }: {
   storageKey: string;
-  label: string;
-  text: string;
-  className?: string;
+  variant?: 'prose' | 'code';
   openState: Map<string, boolean>;
+  children: ReactNode;
 }) {
-  const preview = text.replace(/\s+/g, ' ').slice(0, 120);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(() => openState.get(storageKey) ?? false);
+  const [overflows, setOverflows] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = innerRef.current;
+    if (!el) return;
+    const limit = clampHeights[variant];
+    const measure = () => {
+      setOverflows(el.scrollHeight > limit + 8);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [variant, children]);
+
+  const toggle = () => {
+    const next = !expanded;
+    openState.set(storageKey, next);
+    setExpanded(next);
+  };
+
+  const clamped = overflows && !expanded;
+
   return (
-    <details
-      className={`timeline-fold ${className}`}
-      open={openState.get(storageKey) ?? text.length <= 280}
-      onToggle={(event) => openState.set(storageKey, (event.target as HTMLDetailsElement).open)}
-    >
-      <summary>
-        <span className="fold-label">{label}</span>
-        <span className="fold-preview">{preview}</span>
-      </summary>
-      <pre className="timeline-text">{text}</pre>
-    </details>
+    <>
+      <div className={`clamp clamp-${variant}${clamped ? ' is-clamped' : ''}`}>
+        <div ref={innerRef} className="clamp-inner">
+          {children}
+        </div>
+      </div>
+      {overflows ? (
+        <button type="button" className="expand-link" onClick={toggle}>
+          {expanded ? '收起' : '展开全部'}
+        </button>
+      ) : null}
+    </>
   );
 }

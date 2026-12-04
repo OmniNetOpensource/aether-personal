@@ -1,23 +1,24 @@
-// 本文件是管理看板的运行过程页：顶部汇总筛选窗口内的步骤 Token、缓存命中率与费用，下方按时间从新到旧渲染 Main 的输入、推理、工具调用，并在 delegate_research 卡片内直接展示调研子助手的具体过程。
+// 本文件是管理看板的降序 Trace 阅读流：平权展示单用户的输入、模型回复、推理、工具调用、摘要与 subagent 子代理过程，默认直展、仅超长内容截断展开。
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  formatCacheRate,
   formatCompact,
   formatMoney,
   formatNumber,
   formatTime,
-  stepUsageMeta,
-  subagentSummaryMeta,
+  outcomeLabels,
+  shortModel,
   type Snapshot,
-  type SnapshotUsage,
   type Timeline,
   type TimelineItem,
   type TimelineSubagent,
+  type TimelineUsage,
 } from './api.js';
 import type { SubagentTraceState } from './state.js';
-import { CopyChip, Empty, Foldable, Panel, Pill } from './ui.js';
+import { Clampable, CopyButton, Empty } from './ui.js';
 
-// TimelineViewProps 承载时间线渲染所需的外部状态与按需加载回调，自动刷新重绘后展开状态、全文与内嵌子过程不丢失。
+// TimelineViewProps 承载降序 Trace 渲染所需的外部状态与按需加载回调，自动刷新重绘后展开状态、全文与内嵌子过程不丢失。
 export interface TimelineViewProps {
   user: string;
   snapshot: Snapshot;
@@ -31,7 +32,7 @@ export interface TimelineViewProps {
   notify: (message: string) => void;
 }
 
-// pairToolResults 将一条时间线里的 tool 回执按 tool_call_id 索引，并标记已被对应调用卡片认领的回执。
+// pairToolResults 将一条时间线里的 tool 回执按 tool_call_id 索引，并标记已被对应调用认领的回执。
 function pairToolResults(items: readonly TimelineItem[]) {
   const results = new Map(
     items.filter((item) => item.role === 'tool').map((item) => [item.tool_call_id, item]),
@@ -55,166 +56,163 @@ function pickEffectiveSubagent(
   return fromTrace;
 }
 
-// UsageSummary 展示当前筛选范围的步骤数、输入 Token、缓存命中率、输出 Token 与总费用。
-function UsageSummary({ usage }: { usage?: SnapshotUsage }) {
-  if (!usage) return null;
-  const hitRate =
-    usage.cached_steps > 0 && usage.cached_measured_input_tokens > 0
-      ? `${((usage.cached_input_tokens / usage.cached_measured_input_tokens) * 100).toFixed(1)}%`
-      : '—';
-  const cacheNote =
-    usage.cached_steps > 0
-      ? `已缓存 ${formatCompact(usage.cached_input_tokens)} · 覆盖 ${formatNumber(usage.cached_steps)} 步`
-      : '暂无缓存统计';
+// prettyArguments 尝试把工具参数格式化成缩进 JSON，失败时原样返回。
+function prettyArguments(text: string): string {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
+}
+
+// countLines 返回非空文本的行数，用于在较长工具输出右上角给出轻量尺度提示。
+function countLines(text: string): number {
+  if (!text) return 0;
+  return text.split('\n').length;
+}
+
+// StepUsage 以单行等宽排版展示单步模型名、Token、缓存命中率与费用。
+function StepUsage({ usage }: { usage: TimelineUsage }) {
+  const cacheRate = formatCacheRate(usage);
+  const inputTitle =
+    usage.input_tokens != null
+      ? usage.cached_input_tokens != null
+        ? `输入 ${formatNumber(usage.input_tokens)}（缓存 ${formatNumber(usage.cached_input_tokens)}）`
+        : `输入 ${formatNumber(usage.input_tokens)}`
+      : undefined;
 
   return (
-    <section className="metrics" aria-label="用量汇总">
-      <div className="metric-card">
-        <span className="metric-label">步骤数</span>
-        <strong className="metric-value">{formatNumber(usage.steps_count)}</strong>
-        <span className="metric-note">{`含压缩 ${formatNumber(usage.compact_steps)} · 失败 ${formatNumber(usage.failed_steps)}`}</span>
+    <div className="item-usage">
+      <span className="u-model">{shortModel(usage.model)}</span>
+      {usage.input_tokens != null ? (
+        <>
+          <span className="u-sep" aria-hidden="true">
+            ·
+          </span>
+          <span title={inputTitle}>
+            {`${formatCompact(usage.input_tokens)} in`}
+            {cacheRate ? <span className="u-cache">{` (${cacheRate})`}</span> : null}
+          </span>
+        </>
+      ) : null}
+      {usage.output_tokens != null ? (
+        <>
+          <span className="u-sep" aria-hidden="true">
+            ·
+          </span>
+          <span title={`输出 ${formatNumber(usage.output_tokens)}`}>
+            {`${formatCompact(usage.output_tokens)} out`}
+          </span>
+        </>
+      ) : null}
+      {usage.cost != null ? (
+        <>
+          <span className="u-sep" aria-hidden="true">
+            ·
+          </span>
+          <span className="u-cost">{formatMoney(usage.cost)}</span>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+// SubagentUsage 以单行等宽排版展示调研子助手的步骤数、Token 与费用汇总。
+function SubagentUsage({ subagent }: { subagent: TimelineSubagent }) {
+  if (subagent.steps_count <= 0) {
+    return (
+      <div className="item-usage">
+        <span>{subagent.status === 'running' ? '等待首个模型步骤…' : '0 步'}</span>
       </div>
-      <div className="metric-card">
-        <span className="metric-label">输入 Token</span>
-        <strong className="metric-value">{formatCompact(usage.input_tokens)}</strong>
-        <span className="metric-note">{`${formatNumber(usage.input_tokens)} Token`}</span>
-      </div>
-      <div className="metric-card">
-        <span className="metric-label">缓存命中率</span>
-        <strong className="metric-value">{hitRate}</strong>
-        <span className="metric-note">{cacheNote}</span>
-      </div>
-      <div className="metric-card">
-        <span className="metric-label">输出 Token</span>
-        <strong className="metric-value">{formatCompact(usage.output_tokens)}</strong>
-        <span className="metric-note">{`${formatNumber(usage.output_tokens)} Token`}</span>
-      </div>
-      <div className="metric-card cost-card">
-        <span className="metric-label">费用</span>
-        <strong className="metric-value">{formatMoney(usage.cost, true)}</strong>
-        <span className="metric-note">{`已计费 ${formatNumber(usage.cost_steps)} / ${formatNumber(usage.steps_count)} 步`}</span>
-      </div>
+    );
+  }
+  return (
+    <div className="item-usage">
+      <span>{`${formatNumber(subagent.steps_count)} 步`}</span>
+      <span className="u-sep" aria-hidden="true">
+        ·
+      </span>
+      <span title={`输入 ${formatNumber(subagent.input_tokens)}`}>
+        {`${formatCompact(subagent.input_tokens)} in`}
+      </span>
+      <span className="u-sep" aria-hidden="true">
+        ·
+      </span>
+      <span title={`输出 ${formatNumber(subagent.output_tokens)}`}>
+        {`${formatCompact(subagent.output_tokens)} out`}
+      </span>
+      {subagent.cost != null ? (
+        <>
+          <span className="u-sep" aria-hidden="true">
+            ·
+          </span>
+          <span className="u-cost">{formatMoney(subagent.cost)}</span>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+// TimelinePage 按时间降序渲染单个用户的运行过程：最新在上，所有节点平权直展，末尾支持游标加载更早记录。
+export function TimelinePage(props: TimelineViewProps) {
+  const { user, timeline } = props;
+  if (!user) {
+    return (
+      <Empty title="选择一个账号" description="在上方选择用户账号，按时间降序查看运行过程。" />
+    );
+  }
+  if (!timeline || timeline.key !== user) {
+    return <div className="loading-card">正在读取运行过程…</div>;
+  }
+
+  const { results, paired } = pairToolResults(timeline.items);
+  const reversed = [...timeline.items].reverse();
+
+  return (
+    <section className="stream" aria-label="运行过程">
+      {reversed.map((item, index) => {
+        if (item.role === 'assistant') {
+          return <AssistantNode key={item.id ?? index} item={item} results={results} {...props} />;
+        }
+        if (item.role === 'tool') {
+          if (item.tool_call_id && paired.has(item.tool_call_id)) return null;
+          return <ToolResultNode key={item.id ?? index} item={item} {...props} />;
+        }
+        return <InputNode key={item.id ?? index} item={item} {...props} />;
+      })}
+      {!reversed.length ? (
+        <Empty title="暂无运行记录" description="该账号在最近 30 天内没有可展示的 Trace。" />
+      ) : null}
+      {timeline.next_cursor ? (
+        <div className="stream-more">
+          <button
+            type="button"
+            className="load-more-btn"
+            onClick={(event) => props.onLoadEarlier(event.currentTarget)}
+          >
+            加载更早的记录
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }
 
-// TimelinePage 按时间降序渲染 Main 的运行时间线：最新在上，工具结果并入调用卡片，delegate_research 直接在卡片内嵌调研过程。
-export function TimelinePage(props: TimelineViewProps) {
-  const { user, snapshot, timeline } = props;
-  if (!user)
-    return (
-      <>
-        <UsageSummary usage={snapshot.usage} />
-        <Empty
-          title="选择一个用户"
-          description="在上方选择用户并点击查询，查看该用户的运行过程与 delegate_research 调研细节。"
-        />
-      </>
-    );
-  if (!timeline || timeline.key !== user)
-    return (
-      <>
-        <UsageSummary usage={snapshot.usage} />
-        <div className="loading-card">正在读取运行过程…</div>
-      </>
-    );
-
-  const summary = snapshot.agents.items[0];
-  const email = snapshot.users.items.find((item) => item.id === user)?.email ?? user;
-  const { results, paired } = pairToolResults(timeline.items);
-
-  return (
-    <>
-      <UsageSummary usage={snapshot.usage} />
-      <Panel
-        title={`Main · ${email}`}
-        description="最新在上；按时间范围显示消息、推理与工具调用，delegate_research 卡片内可直接查看完整调研过程。"
-        right={summary ? <Pill status={summary.status} /> : null}
-      >
-        <ol className="timeline">
-          {timeline.system_prompt ? (
-            <TimelineNode kind="runtime" title="不可见指令" at={null}>
-              <span className="timeline-meta">每次请求的系统指令，不落库，随部署生效</span>
-              <Foldable
-                storageKey="main:instructions"
-                label="展开查看"
-                text={timeline.system_prompt.text}
-                openState={props.openState}
-              />
-            </TimelineNode>
-          ) : null}
-          {[...timeline.items].reverse().map((item, index) => {
-            if (item.role === 'assistant')
-              return (
-                <AssistantNode key={item.id ?? index} item={item} results={results} {...props} />
-              );
-            if (item.role === 'tool') {
-              if (item.tool_call_id && paired.has(item.tool_call_id)) return null;
-              return <ToolResultNode key={item.id ?? index} item={item} {...props} />;
-            }
-            return <InputNode key={item.id ?? index} item={item} {...props} />;
-          })}
-          {!timeline.items.length ? (
-            <li className="timeline-empty">没有符合查询条件的运行记录。</li>
-          ) : null}
-          {timeline.next_cursor ? (
-            <li className="timeline-more">
-              <button
-                type="button"
-                className="button"
-                onClick={(event) => props.onLoadEarlier(event.currentTarget)}
-              >
-                加载更早的记录
-              </button>
-            </li>
-          ) : null}
-        </ol>
-      </Panel>
-    </>
-  );
-}
-
-// TimelineNode 是时间线上一个节点的外框：标题行显示名称、时间与附加信息。
-function TimelineNode({
-  kind,
-  title,
-  at,
-  extras,
-  children,
-}: {
-  kind: string;
-  title: string;
-  at: string | null;
-  extras?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <li className={`timeline-node ${kind}`}>
-      <div className="timeline-head">
-        <span className="timeline-title">{title}</span>
-        <time className="timeline-time">{formatTime(at)}</time>
-        {extras}
-      </div>
-      {children}
-    </li>
-  );
-}
-
-// fullView 优先使用已加载的全文版本。
+// fullView 优先使用已按需加载的全文版本。
 function fullView(item: TimelineItem, fullItems: ReadonlyMap<string, TimelineItem>): TimelineItem {
   return (item.id ? fullItems.get(item.id) : undefined) ?? item;
 }
 
-// LoadFullButton 在节点仍被截断时提供按条加载全文（与截图）的入口。
+// LoadFullButton 在后端返回截断内容或未附签名图片时提供按条加载全文与截图的入口。
 function LoadFullButton({ item, ...props }: { item: TimelineItem } & TimelineViewProps) {
   if (!item.truncated || !item.id || props.fullItems.has(item.id)) return null;
   return (
     <button
       type="button"
-      className="text-button timeline-load"
+      className="expand-link load-full-link"
       onClick={(event) => props.onLoadFull(item.id!, event.currentTarget)}
     >
-      {item.image_count ? '加载全文与截图' : '加载全文'}
+      {item.image_count ? '加载全文与截图' : '加载完整内容'}
     </button>
   );
 }
@@ -228,7 +226,7 @@ function TimelineImages({ item }: { item: TimelineItem }) {
       ))}
     </div>
   ) : item.image_count ? (
-    <p className="timeline-muted">{`包含 ${item.image_count} 张截图`}</p>
+    <p className="muted-note">{`包含 ${item.image_count} 张截图`}</p>
   ) : null;
 }
 
@@ -244,50 +242,64 @@ const triggerTitles: Record<string, string> = {
   unknown_unknowns: '闲置未知探索',
 };
 
-// InputNode 是用户输入、定时触发、外部事件汇总与压缩摘要节点的渲染。
-function InputNode({ item, ...props }: { item: TimelineItem } & TimelineViewProps) {
+// InputNode 是用户输入、定时/外部触发与上下文压缩摘要节点的平权卡片渲染。
+function InputNode({
+  item,
+  nested = false,
+  ...props
+}: {
+  item: TimelineItem;
+  nested?: boolean;
+} & TimelineViewProps) {
   const view = fullView(item, props.fullItems);
-  const senders: Record<string, [string, string]> = {
-    user: ['input', '用户输入'],
-    main: ['input', '来自 Main'],
-    system: ['runtime', '系统通知'],
-  };
   const triggerTitle = item.name ? triggerTitles[item.name] : undefined;
-  const [kind, title] = item.is_summary
-    ? ['summary', item.usage?.purpose === 'hot_compact' ? '热压缩摘要' : '上下文压缩摘要']
+  const isUser =
+    !item.is_summary && !triggerTitle && (item.sender === 'user' || item.sender === 'main');
+  const title = item.is_summary
+    ? item.usage?.purpose === 'hot_compact'
+      ? '热压缩摘要'
+      : '上下文压缩摘要'
     : triggerTitle
-      ? ['runtime', triggerTitle]
-      : (senders[item.sender ?? ''] ?? ['runtime', '运行时提示']);
-  const summaryUsage = item.is_summary ? item.usage : undefined;
+      ? triggerTitle
+      : item.sender === 'user'
+        ? '用户输入'
+        : item.sender === 'main'
+          ? '来自 Main'
+          : item.sender === 'system'
+            ? '系统通知'
+            : '运行时提示';
+
+  const cardClass = nested ? 'sub-step' : `trace-item${isUser ? ' is-user' : ' is-summary'}`;
 
   return (
-    <TimelineNode
-      kind={kind}
-      title={title}
-      at={item.at}
-      extras={
-        summaryUsage ? (
-          <span className="timeline-meta">{stepUsageMeta(summaryUsage)}</span>
-        ) : undefined
-      }
-    >
-      {item.is_summary || item.name === 'subagent_event' ? (
-        <Foldable
-          storageKey={`${item.id}:text`}
-          label={item.is_summary ? '摘要内容' : '回报详情'}
-          text={view.text ?? ''}
-          openState={props.openState}
-        />
-      ) : view.text ? (
-        <div className="timeline-bubble">{view.text}</div>
-      ) : null}
-      <TimelineImages item={view} />
-      <LoadFullButton item={item} {...props} />
-    </TimelineNode>
+    <article className={cardClass}>
+      <header className={nested ? 'sub-step-head' : 'item-header'}>
+        <div className="item-who">
+          <span className="item-role">{title}</span>
+          <time className="item-time">{formatTime(item.at)}</time>
+        </div>
+        {item.is_summary && item.usage ? <StepUsage usage={item.usage} /> : null}
+      </header>
+      <div className="item-blocks">
+        {view.text ? (
+          <div>
+            <Clampable
+              storageKey={`${item.id ?? item.at}:text`}
+              variant="prose"
+              openState={props.openState}
+            >
+              <div className="prose">{view.text}</div>
+            </Clampable>
+          </div>
+        ) : null}
+        <TimelineImages item={view} />
+        <LoadFullButton item={item} {...props} />
+      </div>
+    </article>
   );
 }
 
-// AssistantNode 是一次模型回复：推理、正文与它提出的工具调用卡片；嵌套在调研过程内时显示对应正文标签。
+// AssistantNode 渲染一次模型回复：有推理则展示推理，正文与工具调用平权直展，不输出空推理噪音。
 function AssistantNode({
   item,
   results,
@@ -299,66 +311,61 @@ function AssistantNode({
   nested?: boolean;
 } & TimelineViewProps) {
   const view = fullView(item, props.fullItems);
-  const textLabel = nested ? '正文（调研产出）' : '正文（直接发给用户）';
+  const hasReasoning = view.reasoning?.state === 'text' && Boolean(view.reasoning.text?.trim());
+  const roleLabel = nested ? (view.tool_calls?.length ? '调研步骤' : '调研产出') : '模型回复';
+
   return (
-    <TimelineNode
-      kind="assistant"
-      title="模型回复"
-      at={item.at}
-      extras={
-        item.usage ? <span className="timeline-meta">{stepUsageMeta(item.usage)}</span> : undefined
-      }
-    >
-      {view.reasoning?.state === 'text' ? (
-        <Foldable
-          storageKey={`${item.id}:reasoning`}
-          label="推理过程"
-          text={view.reasoning.text ?? ''}
-          className="reasoning"
-          openState={props.openState}
-        />
-      ) : (
-        <p className="timeline-muted">
-          {view.reasoning?.state === 'encrypted'
-            ? '推理已加密，供应商未返回原文'
-            : '模型未返回推理'}
-        </p>
-      )}
-      {view.text ? (
-        <Foldable
-          storageKey={`${item.id}:text`}
-          label={textLabel}
-          text={view.text}
-          openState={props.openState}
-        />
-      ) : null}
-      {(view.tool_calls ?? []).map((toolCall) => (
-        <ToolCard
-          key={toolCall.id}
-          toolCallId={toolCall.id}
-          name={toolCall.name}
-          args={toolCall.arguments}
-          subagent={nested ? undefined : toolCall.subagent}
-          result={results.get(toolCall.id)}
-          {...props}
-        />
-      ))}
-      <LoadFullButton item={item} {...props} />
-    </TimelineNode>
+    <article className={nested ? 'sub-step' : 'trace-item'}>
+      <header className={nested ? 'sub-step-head' : 'item-header'}>
+        <div className="item-who">
+          <span className="item-role">{roleLabel}</span>
+          <time className="item-time">{formatTime(item.at)}</time>
+        </div>
+        {item.usage ? <StepUsage usage={item.usage} /> : null}
+      </header>
+      <div className="item-blocks">
+        {hasReasoning ? (
+          <div className="reasoning-block">
+            <div className="block-label">推理</div>
+            <Clampable
+              storageKey={`${item.id ?? item.at}:reasoning`}
+              variant="prose"
+              openState={props.openState}
+            >
+              <div className="prose">{view.reasoning?.text ?? ''}</div>
+            </Clampable>
+          </div>
+        ) : null}
+        {view.text ? (
+          <div>
+            <Clampable
+              storageKey={`${item.id ?? item.at}:text`}
+              variant="prose"
+              openState={props.openState}
+            >
+              <div className="prose">{view.text}</div>
+            </Clampable>
+          </div>
+        ) : null}
+        {(view.tool_calls ?? []).map((toolCall) => (
+          <ToolCallBlock
+            key={toolCall.id}
+            toolCallId={toolCall.id}
+            name={toolCall.name}
+            args={toolCall.arguments}
+            subagent={nested ? undefined : toolCall.subagent}
+            result={results.get(toolCall.id)}
+            {...props}
+          />
+        ))}
+        <LoadFullButton item={item} {...props} />
+      </div>
+    </article>
   );
 }
 
-// prettyArguments 尝试把工具参数格式化成缩进 JSON，失败时原样返回。
-function prettyArguments(text: string): string {
-  try {
-    return JSON.stringify(JSON.parse(text), null, 2);
-  } catch {
-    return text;
-  }
-}
-
-// DelegateResearchProcess 在 delegate_research 卡片内按时间正序渲染调研子助手的每轮推理与工具调用，运行中默认展开并随主时间线自动刷新。
-function DelegateResearchProcess({
+// SubagentBlock 在 subagent（含历史 delegate_research）调用内直接展开子代理的步骤过程，并在运行中随主时间线自动刷新。
+function SubagentBlock({
   subagent,
   ...props
 }: {
@@ -368,17 +375,12 @@ function DelegateResearchProcess({
   const storageKey = `subagent:${subagent.id}:process`;
   const trace = props.subagentTraces.get(subagent.id);
   const effectiveSubagent = pickEffectiveSubagent(subagent, trace?.data?.subagent);
-  const [isOpen, setIsOpen] = useState(
-    () => openState.get(storageKey) ?? subagent.status === 'running',
-  );
+  const [isOpen, setIsOpen] = useState(() => openState.get(storageKey) ?? true);
   const lastRefreshToken = useRef<string | null>(null);
   const refreshToken = props.snapshot.generated_at;
 
   useEffect(() => {
     if (!isOpen) return;
-    if (openState.get(storageKey) === undefined) {
-      openState.set(storageKey, true);
-    }
     const refreshChanged = lastRefreshToken.current !== refreshToken;
     lastRefreshToken.current = refreshToken;
 
@@ -398,21 +400,18 @@ function DelegateResearchProcess({
   }, [
     isOpen,
     refreshToken,
-    openState,
     onLoadSubagentTrace,
-    storageKey,
     subagent.id,
     subagent.status,
     subagent.steps_count,
     trace,
   ]);
 
-  const handleToggle = (event: React.SyntheticEvent<HTMLDetailsElement>) => {
-    const nextOpen = event.currentTarget.open;
-    if (nextOpen === isOpen) return;
-    props.openState.set(storageKey, nextOpen);
-    setIsOpen(nextOpen);
-    if (nextOpen) {
+  const toggleOpen = () => {
+    const next = !isOpen;
+    openState.set(storageKey, next);
+    setIsOpen(next);
+    if (next) {
       const shouldFetch =
         !trace ||
         trace.status === 'error' ||
@@ -420,7 +419,7 @@ function DelegateResearchProcess({
         trace.data?.subagent?.status === 'running' ||
         (trace.data?.subagent != null && trace.data.subagent.steps_count !== subagent.steps_count);
       if (shouldFetch && trace?.status !== 'loading' && trace?.status !== 'refreshing') {
-        props.onLoadSubagentTrace(subagent.id);
+        onLoadSubagentTrace(subagent.id);
       }
     }
   };
@@ -439,45 +438,51 @@ function DelegateResearchProcess({
     effectiveSubagent.status === 'running' && processItems.length > 0 && !hasPendingToolCall;
 
   return (
-    <details className="timeline-fold research-process" open={isOpen} onToggle={handleToggle}>
-      <summary>
-        <span className="fold-label">调研过程</span>
-        <span className="research-summary-meta">{subagentSummaryMeta(effectiveSubagent)}</span>
-        {trace?.status === 'refreshing' ? (
-          <span className="research-summary-status">更新中…</span>
-        ) : null}
-      </summary>
-      <div className="research-process-body">
-        {!trace || (trace.status === 'loading' && !trace.data) ? (
-          <p className="timeline-muted">正在加载调研过程…</p>
-        ) : trace.status === 'error' && !trace.data ? (
-          <div className="research-inline-status" role="alert">
-            <span>{`加载调研过程失败：${trace.error}`}</span>
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => props.onLoadSubagentTrace(subagent.id)}
-            >
-              重试
-            </button>
-          </div>
-        ) : (
-          <>
-            {trace.status === 'error' ? (
-              <div className="research-inline-status" role="alert">
-                <span>{`刷新失败：${trace.error}（当前保留上次数据）`}</span>
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() => props.onLoadSubagentTrace(subagent.id)}
-                >
-                  重试
-                </button>
-              </div>
-            ) : null}
-            <ol className="timeline subagent-timeline">
+    <div className="subagent-well">
+      <div className={`subagent-header${isOpen ? '' : ' is-collapsed'}`}>
+        <div className="subagent-title-row">
+          <span className="subagent-title">{effectiveSubagent.title || '子代理任务'}</span>
+          {trace?.status === 'refreshing' ? <span className="muted-note">更新中…</span> : null}
+        </div>
+        <div className="subagent-meta-row">
+          <SubagentUsage subagent={effectiveSubagent} />
+          <button type="button" className="subtle-action" onClick={toggleOpen}>
+            {isOpen ? '收起' : '展开'}
+          </button>
+        </div>
+      </div>
+
+      {isOpen ? (
+        <div className="subagent-steps">
+          {!trace || (trace.status === 'loading' && !trace.data) ? (
+            <p className="muted-note">正在加载执行过程…</p>
+          ) : trace.status === 'error' && !trace.data ? (
+            <div className="error-note" role="alert">
+              <span>{`加载执行过程失败：${trace.error}`}</span>
+              <button
+                type="button"
+                className="expand-link"
+                onClick={() => onLoadSubagentTrace(subagent.id)}
+              >
+                重试
+              </button>
+            </div>
+          ) : (
+            <>
+              {trace.status === 'error' ? (
+                <div className="error-note" role="alert">
+                  <span>{`刷新失败：${trace.error}（当前保留上次数据）`}</span>
+                  <button
+                    type="button"
+                    className="expand-link"
+                    onClick={() => onLoadSubagentTrace(subagent.id)}
+                  >
+                    重试
+                  </button>
+                </div>
+              ) : null}
               {processItems.map((item, index) => {
-                if (item.role === 'assistant')
+                if (item.role === 'assistant') {
                   return (
                     <AssistantNode
                       key={item.id ?? index}
@@ -487,41 +492,38 @@ function DelegateResearchProcess({
                       {...props}
                     />
                   );
+                }
                 if (item.role === 'tool') {
                   if (item.tool_call_id && paired.has(item.tool_call_id)) return null;
-                  return <ToolResultNode key={item.id ?? index} item={item} {...props} />;
+                  return <ToolResultNode key={item.id ?? index} item={item} nested {...props} />;
                 }
-                return <InputNode key={item.id ?? index} item={item} {...props} />;
+                return <InputNode key={item.id ?? index} item={item} nested {...props} />;
               })}
               {!processItems.length ? (
-                <li className="timeline-empty">
+                <p className="muted-note">
                   {effectiveSubagent.status === 'running'
-                    ? '调研子助手运行中，正在等待首个模型步骤返回…'
+                    ? '子代理运行中，正在等待首个模型步骤返回…'
                     : '没有记录到中间步骤。'}
-                </li>
+                </p>
               ) : null}
               {isWaitingForModel ? (
-                <li className="timeline-node call in_flight">
-                  <div className="timeline-head">
-                    <span className="timeline-meta pending">子助手正在思考下一步…</span>
-                  </div>
-                </li>
+                <p className="muted-note pending">子代理正在思考下一步…</p>
               ) : null}
-            </ol>
-          </>
-        )}
-        {effectiveSubagent.status === 'failed' && effectiveSubagent.error ? (
-          <div className="research-error" role="alert">
-            {`调研失败：${effectiveSubagent.error}`}
-          </div>
-        ) : null}
-      </div>
-    </details>
+            </>
+          )}
+          {effectiveSubagent.status === 'failed' && effectiveSubagent.error ? (
+            <div className="error-note" role="alert">
+              {`执行失败：${effectiveSubagent.error}`}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
-// ToolCard 把一次工具调用与它的结果放在一起；delegate_research 关联到子助手时直接在卡片内嵌完整调研过程。
-function ToolCard({
+// ToolCallBlock 在模型回复卡片内以细分隔线自然衔接一次工具调用与它的参数、子助手过程及结果。
+function ToolCallBlock({
   toolCallId,
   name,
   args,
@@ -541,74 +543,116 @@ function ToolCard({
     ? pickEffectiveSubagent(subagent, trace?.data?.subagent)
     : undefined;
   const finishedAt = result?.at ?? effectiveSubagent?.finished_at;
+  const formattedArgs = prettyArguments(args);
+  const resultText = view?.text ?? '';
+  const resultLines = countLines(resultText);
 
   return (
-    <div className="tool-card">
-      <div className="tool-card-head">
-        <strong>{name}</strong>
-        <div className="refresh-group">
-          {effectiveSubagent ? <Pill status={effectiveSubagent.status} /> : null}
-          {finishedAt ? (
-            <span className="timeline-meta">{formatTime(finishedAt)}</span>
-          ) : !effectiveSubagent ? (
-            <span className="timeline-meta pending">尚未返回结果</span>
+    <div className="tool-call">
+      <div className="tool-header">
+        <div className="tool-title-group">
+          <span className="tool-name">{name}</span>
+          {effectiveSubagent ? (
+            <span className={`status-dot ${effectiveSubagent.status}`}>
+              {outcomeLabels[effectiveSubagent.status] || effectiveSubagent.status}
+            </span>
+          ) : !result ? (
+            <span className="status-dot running">等待返回</span>
+          ) : null}
+          {finishedAt ? <time className="item-time">{formatTime(finishedAt)}</time> : null}
+        </div>
+        <div className="tool-actions">
+          {effectiveSubagent ? (
+            <CopyButton label="子助手 ID" value={effectiveSubagent.id} notify={props.notify} />
+          ) : null}
+          {toolCallId ? (
+            <CopyButton label="调用 ID" value={toolCallId} notify={props.notify} />
           ) : null}
         </div>
       </div>
-      {toolCallId || effectiveSubagent ? (
-        <div className="tool-card-chips">
-          {toolCallId ? (
-            <CopyChip label="工具调用 ID" value={toolCallId} notify={props.notify} />
-          ) : null}
-          {effectiveSubagent ? (
-            <CopyChip label="子助手 ID" value={effectiveSubagent.id} notify={props.notify} />
-          ) : null}
-        </div>
-      ) : null}
-      <Foldable
-        storageKey={`${toolCallId}:args`}
-        label="参数"
-        text={prettyArguments(args)}
-        openState={props.openState}
-      />
-      {subagent ? <DelegateResearchProcess subagent={subagent} {...props} /> : null}
-      {result && view ? (
-        <>
-          <Foldable
-            storageKey={`${toolCallId}:result`}
-            label="结果"
-            text={view.text ?? ''}
-            openState={props.openState}
-          />
-          <TimelineImages item={view} />
-          <LoadFullButton item={result} {...props} />
-        </>
-      ) : null}
+
+      <div className="tool-io">
+        {formattedArgs.trim() ? (
+          <div className="code-well">
+            <div className="block-label">参数</div>
+            <Clampable storageKey={`${toolCallId}:args`} variant="code" openState={props.openState}>
+              <pre className="code-text">{formattedArgs}</pre>
+            </Clampable>
+          </div>
+        ) : null}
+
+        {subagent ? <SubagentBlock subagent={subagent} {...props} /> : null}
+
+        {result && view ? (
+          <div className="code-well">
+            <div className="block-label">
+              <span>结果</span>
+              {resultLines > 1 ? <span>{`${resultLines} 行`}</span> : null}
+            </div>
+            {resultText ? (
+              <Clampable
+                storageKey={`${toolCallId}:result`}
+                variant="code"
+                openState={props.openState}
+              >
+                <pre className="code-text">{resultText}</pre>
+              </Clampable>
+            ) : null}
+            <TimelineImages item={view} />
+            <LoadFullButton item={result} {...props} />
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }
 
 // ToolResultNode 是找不到对应调用卡片时单独出现的工具结果。
-function ToolResultNode({ item, ...props }: { item: TimelineItem } & TimelineViewProps) {
+function ToolResultNode({
+  item,
+  nested = false,
+  ...props
+}: {
+  item: TimelineItem;
+  nested?: boolean;
+} & TimelineViewProps) {
   const view = fullView(item, props.fullItems);
+  const resultText = view.text ?? '';
+  const resultLines = countLines(resultText);
+
   return (
-    <TimelineNode
-      kind="tool"
-      title="工具结果"
-      at={item.at}
-      extras={<span className="timeline-meta">对应的调用在更早的记录中</span>}
-    >
-      {item.tool_call_id ? (
-        <CopyChip label="工具调用 ID" value={item.tool_call_id} notify={props.notify} />
-      ) : null}
-      <Foldable
-        storageKey={`${item.id}:text`}
-        label="结果"
-        text={view.text ?? ''}
-        openState={props.openState}
-      />
-      <TimelineImages item={view} />
-      <LoadFullButton item={item} {...props} />
-    </TimelineNode>
+    <article className={nested ? 'sub-step' : 'trace-item'}>
+      <header className={nested ? 'sub-step-head' : 'item-header'}>
+        <div className="item-who">
+          <span className="item-role">工具结果</span>
+          <time className="item-time">{formatTime(item.at)}</time>
+        </div>
+        <div className="tool-actions">
+          <span className="muted-note">对应调用在更早记录中</span>
+          {item.tool_call_id ? (
+            <CopyButton label="调用 ID" value={item.tool_call_id} notify={props.notify} />
+          ) : null}
+        </div>
+      </header>
+      <div className="tool-io">
+        <div className="code-well">
+          <div className="block-label">
+            <span>结果</span>
+            {resultLines > 1 ? <span>{`${resultLines} 行`}</span> : null}
+          </div>
+          {resultText ? (
+            <Clampable
+              storageKey={`${item.id ?? item.at}:text`}
+              variant="code"
+              openState={props.openState}
+            >
+              <pre className="code-text">{resultText}</pre>
+            </Clampable>
+          ) : null}
+          <TimelineImages item={view} />
+          <LoadFullButton item={item} {...props} />
+        </div>
+      </div>
+    </article>
   );
 }

@@ -1,15 +1,11 @@
-// 本文件是管理看板的纯 Effect 数据层：用 Schema 定义后端观测与认证接口结构、用 TaggedError 分流权限与请求错误，并提供共用格式化工具。
+// 本文件是管理看板的纯 Effect 数据层：用 Schema 定义后端观测接口结构、用 TaggedError 分流认证与请求错误，并提供共用格式化工具。
 
 import { Cause, Context, Data, Effect, Layer, Option, Schema } from 'effect';
-import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest } from 'effect/http';
+import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 
-// ---- 类型化错误（替代手写 ApiError 与状态码散落判断） ----
+// ---- 类型化错误 ----
 
 export class AdminAuthError extends Data.TaggedError('AdminAuthError')<{
-  readonly message: string;
-}> {}
-
-export class AdminForbiddenError extends Data.TaggedError('AdminForbiddenError')<{
   readonly message: string;
 }> {}
 
@@ -28,12 +24,7 @@ export class AdminDecodeError extends Data.TaggedError('AdminDecodeError')<{
   readonly cause?: unknown;
 }> {}
 
-export type AdminError =
-  | AdminAuthError
-  | AdminForbiddenError
-  | AdminHttpError
-  | AdminNetworkError
-  | AdminDecodeError;
+export type AdminError = AdminAuthError | AdminHttpError | AdminNetworkError | AdminDecodeError;
 
 // formatAdminCause 将 Effect Cause 转换为适合管理看板直接展示的中文提示。
 export function formatAdminCause(
@@ -51,15 +42,6 @@ export function formatAdminCause(
 
 // ---- 后端返回的数据 Schema（与 backend/internal/httpapi 的管理接口一一对应） ----
 
-export const AdminMeSchema = Schema.Struct({
-  name: Schema.String,
-});
-export type AdminMe = typeof AdminMeSchema.Type;
-
-export const AdminLoginSchema = Schema.Struct({
-  token: Schema.String,
-});
-
 export const SnapshotUserSchema = Schema.Struct({
   id: Schema.String,
   email: Schema.String,
@@ -74,7 +56,7 @@ export const SnapshotAgentSchema = Schema.Struct({
 });
 export type SnapshotAgent = typeof SnapshotAgentSchema.Type;
 
-// TimelineSubagentSchema 是 Main 的 delegate_research 工具调用关联的调研子助手状态与用量摘要。
+// TimelineSubagentSchema 是 Main 的 subagent 工具调用关联的子代理状态与用量摘要。
 export const TimelineSubagentSchema = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
@@ -166,47 +148,11 @@ export const TimelineSchema = Schema.Struct({
 });
 export type Timeline = typeof TimelineSchema.Type;
 
-// ---- 令牌存储与同源 /api 请求服务 ----
-
-const adminTokenStorageKey = 'aether_admin_token';
-
-// AdminTokenStorage 抽象当前标签页管理员令牌的读写，不落盘到任何持久存储。
-export class AdminTokenStorage extends Context.Service<
-  AdminTokenStorage,
-  {
-    readonly getToken: Effect.Effect<string | null>;
-    readonly setToken: (token: string | null) => Effect.Effect<void>;
-  }
->()('@aether-admin/AdminTokenStorage') {}
-
-// AdminTokenStorageLive 使用内存缓存 + sessionStorage 维护当前标签页会话令牌。
-export const AdminTokenStorageLive = Layer.sync(AdminTokenStorage, () => {
-  let cachedToken: string | null = (() => {
-    try {
-      return sessionStorage.getItem(adminTokenStorageKey);
-    } catch {
-      return null;
-    }
-  })();
-
-  return AdminTokenStorage.of({
-    getToken: Effect.sync(() => cachedToken),
-    setToken: (token) =>
-      Effect.sync(() => {
-        cachedToken = token;
-        try {
-          if (token) sessionStorage.setItem(adminTokenStorageKey, token);
-          else sessionStorage.removeItem(adminTokenStorageKey);
-        } catch {
-          // 禁用 sessionStorage 时仍保留内存中的令牌。
-        }
-      }),
-  });
-});
+// ---- 同源 /api 请求服务（由 Cloudflare Access 统一鉴权，浏览器自动携带会话 Cookie） ----
 
 export type AdminJsonDecoder<A = unknown> = Schema.Decoder<A, never>;
 
-// AdminApi 封装全部经 /api 代理的管理接口请求，统一附带管理员令牌、状态码映射与 Schema 解码。
+// AdminApi 封装全部经 /api 代理的管理接口只读请求，统一做状态码映射与 Schema 解码。
 export class AdminApi extends Context.Service<
   AdminApi,
   {
@@ -214,27 +160,15 @@ export class AdminApi extends Context.Service<
       path: string,
       schema: S,
     ) => Effect.Effect<S['Type'], AdminError>;
-    readonly postJson: <S extends AdminJsonDecoder>(
-      path: string,
-      body: unknown,
-      schema: S,
-    ) => Effect.Effect<S['Type'], AdminError>;
-    readonly postVoid: (path: string) => Effect.Effect<void, AdminError>;
   }
 >()('@aether-admin/AdminApi') {}
 
 // statusError 将非 2xx HTTP 状态码映射为结构化的领域错误与中文文案。
-function statusError(
-  path: string,
-  status: number,
-): AdminAuthError | AdminForbiddenError | AdminHttpError {
-  if (status === 401) {
+function statusError(status: number): AdminAuthError | AdminHttpError {
+  if (status === 401 || status === 403) {
     return new AdminAuthError({
-      message: path === '/admin/login' ? '密码错误，请重试。' : '登录已过期，请重新登录。',
+      message: 'Cloudflare Access 会话已失效或无权限，请刷新页面重新认证。',
     });
-  }
-  if (status === 403) {
-    return new AdminForbiddenError({ message: '管理权限已不可用，请重新登录。' });
   }
   const message =
     status === 429
@@ -242,7 +176,7 @@ function statusError(
       : status === 502 || status === 503
         ? '暂时无法连接后端，请检查服务状态。'
         : status === 400
-          ? '请求未通过校验，请检查输入或筛选条件。'
+          ? '请求未通过校验，请检查筛选条件。'
           : '加载失败，请稍后重试。';
   return new AdminHttpError({ status, message });
 }
@@ -251,24 +185,18 @@ const BrowserHttpClientLive = FetchHttpClient.layer.pipe(
   Layer.provide(Layer.succeed(HttpClient.TracerPropagationEnabled, false)),
 );
 
-// AdminApiLive 组合浏览器 FetchHttpClient 与令牌存储，提供完整的管理接口调用能力。
+// AdminApiLive 组合浏览器 FetchHttpClient，提供管理接口只读请求能力。
 export const AdminApiLive = Layer.effect(
   AdminApi,
   Effect.gen(function* () {
     const httpClient = yield* HttpClient.HttpClient;
-    const tokenStorage = yield* AdminTokenStorage;
 
-    const execute = (method: 'GET' | 'POST', path: string, body?: unknown) =>
+    const getJson = <S extends AdminJsonDecoder>(
+      path: string,
+      schema: S,
+    ): Effect.Effect<S['Type'], AdminError> =>
       Effect.gen(function* () {
-        const token = yield* tokenStorage.getToken;
-        let request = HttpClientRequest.make(method)(`/api${path}`);
-        if (token) {
-          request = HttpClientRequest.bearerToken(request, token);
-        }
-        if (body !== undefined) {
-          request = HttpClientRequest.setBody(request, HttpBody.jsonUnsafe(body));
-        }
-
+        const request = HttpClientRequest.make('GET')(`/api${path}`);
         const response = yield* httpClient.execute(request).pipe(
           Effect.timeoutOrElse({
             duration: '20 seconds',
@@ -283,19 +211,8 @@ export const AdminApiLive = Layer.effect(
         );
 
         if (response.status < 200 || response.status >= 300) {
-          return yield* Effect.fail(statusError(path, response.status));
+          return yield* Effect.fail(statusError(response.status));
         }
-        return response;
-      });
-
-    const decodeJson = <S extends AdminJsonDecoder>(
-      method: 'GET' | 'POST',
-      path: string,
-      schema: S,
-      body?: unknown,
-    ): Effect.Effect<S['Type'], AdminError> =>
-      Effect.gen(function* () {
-        const response = yield* execute(method, path, body);
         const payload = yield* response.json.pipe(
           Effect.mapError(
             (cause) => new AdminDecodeError({ message: '响应数据格式无效。', cause }),
@@ -308,11 +225,7 @@ export const AdminApiLive = Layer.effect(
         );
       });
 
-    return AdminApi.of({
-      getJson: (path, schema) => decodeJson('GET', path, schema),
-      postJson: (path, body, schema) => decodeJson('POST', path, schema, body),
-      postVoid: (path) => execute('POST', path).pipe(Effect.asVoid),
-    });
+    return AdminApi.of({ getJson });
   }),
 ).pipe(Layer.provide(BrowserHttpClientLive));
 
@@ -357,33 +270,10 @@ export const shortModel = (value: string | null | undefined) => {
   return withoutProvider.split('/').slice(1).join('/') || withoutProvider;
 };
 
-// stepUsageMeta 把单步模型名、输入/缓存/输出 Token 与费用整理成时间线标题行摘要。
-export function stepUsageMeta(usage: TimelineUsage): string {
-  const inputText =
-    usage.input_tokens == null
-      ? '输入 未知'
-      : usage.cached_input_tokens != null
-        ? usage.input_tokens > 0
-          ? `输入 ${formatNumber(usage.input_tokens)}（缓存 ${formatNumber(usage.cached_input_tokens)} / ${((usage.cached_input_tokens / usage.input_tokens) * 100).toFixed(1)}%）`
-          : `输入 0（缓存 ${formatNumber(usage.cached_input_tokens)}）`
-        : `输入 ${formatNumber(usage.input_tokens)}`;
-  const outputText = `输出 ${usage.output_tokens == null ? '未知' : formatNumber(usage.output_tokens)}`;
-  const costText = usage.cost == null ? '费用 未知' : formatMoney(usage.cost);
-  return `${shortModel(usage.model)} · ${inputText} · ${outputText} · ${costText}`;
-}
-
-// subagentSummaryMeta 把单个 delegate_research 子助手的步骤数、Token 与费用整理成折叠条摘要。
-export function subagentSummaryMeta(subagent: TimelineSubagent): string {
-  if (subagent.steps_count <= 0) {
-    return subagent.status === 'running' ? '等待首个模型步骤…' : '0 步';
+// formatCacheRate 计算单步缓存命中率百分比文本；未统计缓存时返回 null。
+export function formatCacheRate(usage: TimelineUsage): string | null {
+  if (usage.input_tokens == null || usage.cached_input_tokens == null || usage.input_tokens <= 0) {
+    return null;
   }
-  const parts = [
-    `${formatNumber(subagent.steps_count)} 步`,
-    `输入 ${formatCompact(subagent.input_tokens)}`,
-    `输出 ${formatCompact(subagent.output_tokens)}`,
-  ];
-  if (subagent.cost != null) {
-    parts.push(formatMoney(subagent.cost));
-  }
-  return parts.join(' · ');
+  return `${Math.round((usage.cached_input_tokens / usage.input_tokens) * 100)}%`;
 }

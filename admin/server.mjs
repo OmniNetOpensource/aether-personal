@@ -49,9 +49,6 @@ const contentTypes = new Map([
 ]);
 const apiMethods = new Map(
   [
-    ['/admin/login', 'POST'],
-    ['/admin/logout', 'POST'],
-    ['/admin/me', 'GET'],
     ['/admin/snapshot', 'GET'],
     ['/admin/timeline', 'GET'],
     // ChatGPT 订阅授权由维护者本机 scripts/chatgpt-auth.py 经看板域名调用，前端页面不暴露配置入口。
@@ -84,7 +81,10 @@ async function proxy(request, response, url) {
     chunks.push(chunk);
   }
   const headers = { Accept: 'application/json' };
-  if (request.headers.authorization) headers.Authorization = request.headers.authorization;
+  // 透传 Cloudflare Access 注入的签名 JWT 给后端验签。
+  if (request.headers['cf-access-jwt-assertion']) {
+    headers['Cf-Access-Jwt-Assertion'] = request.headers['cf-access-jwt-assertion'];
+  }
   if (request.headers['content-type']) headers['Content-Type'] = request.headers['content-type'];
   const body = Buffer.concat(chunks);
   const startIndex = nextUpstream;
