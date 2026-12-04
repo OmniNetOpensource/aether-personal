@@ -1,24 +1,31 @@
 // 本文件展示聊天共享文件浮层：支持按类型筛选、文件名搜索、图片预览、原文件名下载、游标翻页与回溯原消息上下文。
 
 import { useEffect, useRef, useState } from 'react';
-import { useAtomSet } from '@effect/atom-react';
+import { useAtomSet, useAtomValue } from '@effect/atom-react';
 import { Cause, Effect, Exit, Fiber } from 'effect';
+import { AsyncResult } from 'effect/reactivity';
 import type { ChatSharedFile, ChatSharedFileKind } from '../../../lib/chatApi.js';
 import { formatCauseError } from '../../../lib/errors.js';
 import { formatFileSize } from '../../../lib/messageAttachments.js';
-import { listChatFilesAtom } from '../../../lib/runtime.js';
+import { chatSessionAtom, chatStateAtom, listChatFilesAtom } from '../../../lib/runtime.js';
 import { ModalDialog } from '../../ModalDialog.js';
 import { ChatHistoryContext } from '../history/ChatHistoryContext.js';
 import '../history/chatSearch.css';
 import './chatFiles.css';
 
-// SharedFilesState 记录最近一次已完成请求对应的查询键、结果与翻页态，翻页出错时保留已展示的附件。
+// SharedFilesState 记录最近一次异步请求对应的列表、翻页与错误态，翻页或后台静默刷新出错时保留已展示的附件。
 type SharedFilesState =
-  | { readonly status: 'idle'; readonly queryKey: '' }
-  | { readonly status: 'error'; readonly queryKey: string; readonly error: string }
+  | { readonly status: 'idle'; readonly cacheKey: ''; readonly requestKey: '' }
+  | {
+      readonly status: 'error';
+      readonly cacheKey: string;
+      readonly requestKey: string;
+      readonly error: string;
+    }
   | {
       readonly status: 'ready';
-      readonly queryKey: string;
+      readonly cacheKey: string;
+      readonly requestKey: string;
       readonly files: readonly ChatSharedFile[];
       readonly nextBefore?: string;
       readonly loadingMore: boolean;
@@ -40,17 +47,28 @@ export function ChatSharedFiles({
   onLatest: () => void;
 }) {
   const fetchFiles = useAtomSet(listChatFilesAtom, { mode: 'promiseExit' });
+  const sessionResult = useAtomValue(chatSessionAtom);
+  const session = AsyncResult.isSuccess(sessionResult) ? sessionResult.value : null;
+  const filesVersion = useAtomValue(chatStateAtom, (chat) => chat.filesVersion);
   const input = useRef<HTMLInputElement>(null);
   const triggerButton = useRef<HTMLButtonElement | null>(null);
   const composing = useRef(false);
-  const activeQueryKey = useRef('');
+  const activeRequestKey = useRef('');
   const previousKeyword = useRef('');
+  const handledForceNonce = useRef(0);
 
   const [kind, setKind] = useState<ChatSharedFileKind>('all');
   const [text, setText] = useState('');
   const [keyword, setKeyword] = useState('');
-  const [retry, setRetry] = useState(0);
-  const [state, setState] = useState<SharedFilesState>({ status: 'idle', queryKey: '' });
+  const [forcedRefresh, setForcedRefresh] = useState<{
+    readonly cacheKey: string;
+    readonly nonce: number;
+  }>({ cacheKey: '', nonce: 0 });
+  const [state, setState] = useState<SharedFilesState>({
+    status: 'idle',
+    cacheKey: '',
+    requestKey: '',
+  });
   const [selected, setSelected] = useState<{
     readonly messageID: string;
     readonly name: string;
@@ -62,16 +80,31 @@ export function ChatSharedFiles({
 
   const trimmedKeyword = keyword.trim();
   const keywordTooLong = Array.from(trimmedKeyword).length > 200;
-  const queryKey = `${kind}\0${trimmedKeyword}\0${retry}`;
+  const cacheKey = `${kind}\0${trimmedKeyword}`;
+  const currentForceNonce = forcedRefresh.cacheKey === cacheKey ? forcedRefresh.nonce : 0;
+  const requestKey = `${cacheKey}\0${filesVersion}\0${currentForceNonce}`;
+  const cached =
+    !keywordTooLong && session
+      ? session.getCachedChatFiles(kind, trimmedKeyword)
+      : ({ status: 'miss' } as const);
 
-  // 切换分类立即拉取，输入关键词时经 Effect Fiber 防抖 250ms 并自动中断旧请求，防止迟到响应覆盖最新筛选。
+  // 优先复用会话内新鲜缓存；新附件到达或显式强制刷新时走 SWR（保留旧列表后台静默拉取），关键词变化走 250ms 防抖并自动中断旧请求。
   useEffect(() => {
     const keywordChanged = previousKeyword.current !== trimmedKeyword;
     previousKeyword.current = trimmedKeyword;
-    activeQueryKey.current = queryKey;
+    const isForced = currentForceNonce > handledForceNonce.current;
+    if (isForced) handledForceNonce.current = currentForceNonce;
+    activeRequestKey.current = requestKey;
     if (keywordTooLong) return;
 
-    const delay = keywordChanged ? Effect.sleep('250 millis') : Effect.void;
+    const lookup = session
+      ? session.getCachedChatFiles(kind, trimmedKeyword)
+      : ({ status: 'miss' } as const);
+
+    if (!isForced && lookup.status === 'fresh') return;
+
+    const hasCachedFallback = lookup.status !== 'miss';
+    const delay = keywordChanged && !hasCachedFallback ? Effect.sleep('250 millis') : Effect.void;
     const fiber = Effect.runFork(
       delay.pipe(
         Effect.andThen(
@@ -81,22 +114,37 @@ export function ChatSharedFiles({
         ),
         Effect.tap((exit) =>
           Effect.sync(() => {
-            if (activeQueryKey.current !== queryKey) return;
+            if (activeRequestKey.current !== requestKey) return;
             if (Exit.isSuccess(exit)) {
               setState({
                 status: 'ready',
-                queryKey,
+                cacheKey,
+                requestKey,
                 files: exit.value.files,
                 nextBefore: exit.value.next_before,
                 loadingMore: false,
                 error: null,
               });
             } else if (!Cause.hasInterruptsOnly(exit.cause)) {
-              setState({
-                status: 'error',
-                queryKey,
-                error: formatCauseError(exit.cause, '共享文件加载失败，请重试'),
-              });
+              const errorMessage = formatCauseError(exit.cause, '共享文件加载失败，请重试');
+              if (hasCachedFallback) {
+                setState({
+                  status: 'ready',
+                  cacheKey,
+                  requestKey,
+                  files: lookup.entry.files,
+                  nextBefore: lookup.entry.nextBefore,
+                  loadingMore: false,
+                  error: errorMessage,
+                });
+              } else {
+                setState({
+                  status: 'error',
+                  cacheKey,
+                  requestKey,
+                  error: errorMessage,
+                });
+              }
             }
           }),
         ),
@@ -106,26 +154,60 @@ export function ChatSharedFiles({
     return () => {
       Effect.runFork(Fiber.interrupt(fiber));
     };
-  }, [fetchFiles, kind, trimmedKeyword, keywordTooLong, queryKey]);
+  }, [
+    fetchFiles,
+    session,
+    kind,
+    trimmedKeyword,
+    keywordTooLong,
+    cacheKey,
+    requestKey,
+    currentForceNonce,
+  ]);
 
-  const activeState = state.queryKey === queryKey ? state : null;
+  const hasCurrentResult = state.requestKey === requestKey;
+  const refreshing =
+    !hasCurrentResult &&
+    cached.status !== 'miss' &&
+    (cached.status === 'stale' || currentForceNonce > 0);
+  const activeState: SharedFilesState | null = hasCurrentResult
+    ? state
+    : cached.status !== 'miss'
+      ? {
+          status: 'ready',
+          cacheKey,
+          requestKey,
+          files: cached.entry.files,
+          nextBefore: cached.entry.nextBefore,
+          loadingMore: false,
+          error: null,
+        }
+      : null;
 
-  // 翻页沿用服务端返回的 (message_id, part_index) 复合游标，确保多附件消息跨页不漏项、不重复。
+  // 翻页沿用服务端返回的 (message_id, part_index) 复合游标，确保多附件消息跨页不漏项、不重复，并避免与首页静默刷新并发错位。
   const loadMore = async () => {
-    if (activeState?.status !== 'ready' || activeState.loadingMore || !activeState.nextBefore) {
+    if (
+      activeState?.status !== 'ready' ||
+      activeState.loadingMore ||
+      refreshing ||
+      !activeState.nextBefore
+    ) {
       return;
     }
-    const targetQueryKey = queryKey;
+    const targetRequestKey = requestKey;
+    const requestedBefore = activeState.nextBefore;
     setState({ ...activeState, loadingMore: true, error: null });
     const exit = await fetchFiles({
       kind,
       keyword: trimmedKeyword ? trimmedKeyword : undefined,
-      before: activeState.nextBefore,
+      before: requestedBefore,
     });
-    if (activeQueryKey.current !== targetQueryKey) return;
+    if (activeRequestKey.current !== targetRequestKey) return;
     if (Exit.isSuccess(exit)) {
       setState((current) =>
-        current.status === 'ready' && current.queryKey === targetQueryKey
+        current.status === 'ready' &&
+        current.requestKey === targetRequestKey &&
+        current.nextBefore === requestedBefore
           ? {
               ...current,
               files: [...current.files, ...exit.value.files],
@@ -137,7 +219,9 @@ export function ChatSharedFiles({
       );
     } else if (!Cause.hasInterruptsOnly(exit.cause)) {
       setState((current) =>
-        current.status === 'ready' && current.queryKey === targetQueryKey
+        current.status === 'ready' &&
+        current.requestKey === targetRequestKey &&
+        current.nextBefore === requestedBefore
           ? {
               ...current,
               loadingMore: false,
@@ -191,7 +275,10 @@ export function ChatSharedFiles({
               event.preventDefault();
               if (!composing.current) {
                 setKeyword(text);
-                setRetry((value) => value + 1);
+                setForcedRefresh((current) => ({
+                  cacheKey: `${kind}\0${text.trim()}`,
+                  nonce: current.nonce + 1,
+                }));
               }
             }}
           >
@@ -241,6 +328,7 @@ export function ChatSharedFiles({
           className="history-search-results"
           aria-busy={
             (!keywordTooLong && activeState === null) ||
+            refreshing ||
             (activeState?.status === 'ready' && activeState.loadingMore)
           }
         >
@@ -255,7 +343,12 @@ export function ChatSharedFiles({
           ) : activeState.status === 'error' ? (
             <div className="history-search-empty" role="alert">
               <p>{activeState.error}</p>
-              <button type="button" onClick={() => setRetry((value) => value + 1)}>
+              <button
+                type="button"
+                onClick={() =>
+                  setForcedRefresh((current) => ({ cacheKey, nonce: current.nonce + 1 }))
+                }
+              >
                 重试
               </button>
             </div>
@@ -297,7 +390,7 @@ export function ChatSharedFiles({
                 <button
                   type="button"
                   className="history-search-more"
-                  disabled={activeState.loadingMore}
+                  disabled={activeState.loadingMore || refreshing}
                   onClick={() => void loadMore()}
                 >
                   {activeState.loadingMore
