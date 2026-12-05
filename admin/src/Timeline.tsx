@@ -1,4 +1,4 @@
-// 本文件是管理看板的降序 Trace 阅读流：平权展示单用户的输入、模型回复、推理、工具调用与摘要，默认直展、仅超长内容截断展开。
+// 本文件是管理看板的轮次降序 Trace 阅读流：轮次之间最新在上，单轮内多步模型输出横向并列，默认直展、仅超长内容截断展开。
 
 import {
   formatCacheRate,
@@ -98,7 +98,95 @@ function StepUsage({ usage }: { usage: TimelineUsage }) {
   );
 }
 
-// TimelinePage 按时间降序渲染单个用户的运行过程：最新在上，所有节点平权直展，末尾支持游标加载更早记录。
+// TurnStep 是单轮横向列表中的一项：模型回复带从 1 开始的步号，孤立工具结果不编号。
+interface TurnStep {
+  readonly item: TimelineItem;
+  readonly stepNumber: number | null;
+}
+
+// TimelineBlock 表示按轮次切分后的顶层展示单元：一轮对话（锚点输入与横向步骤）或独立压缩摘要。
+type TimelineBlock =
+  | { readonly kind: 'summary'; readonly key: string; readonly item: TimelineItem }
+  | {
+      readonly kind: 'turn';
+      readonly key: string;
+      readonly anchor: TimelineItem | null;
+      readonly steps: TurnStep[];
+    };
+
+// groupTurns 在原始时间升序列表上按输入锚点切分轮次，摘要独立成块，最终倒序输出使最新轮次在上、轮内步骤从左到右。
+function groupTurns(items: readonly TimelineItem[], paired: ReadonlySet<string>): TimelineBlock[] {
+  const blocks: TimelineBlock[] = [];
+  let currentTurn: Extract<TimelineBlock, { kind: 'turn' }> | null = null;
+  let assistantStepNumber = 0;
+
+  const ensureTurn = (fallbackKey: string) => {
+    if (!currentTurn) {
+      currentTurn = { kind: 'turn', key: fallbackKey, anchor: null, steps: [] };
+      assistantStepNumber = 0;
+      blocks.push(currentTurn);
+    }
+    return currentTurn;
+  };
+
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index]!;
+    if (item.role === 'tool') {
+      if (item.tool_call_id && paired.has(item.tool_call_id)) continue;
+      ensureTurn(item.id ?? `orphan-tool:${item.at}:${index}`).steps.push({
+        item,
+        stepNumber: null,
+      });
+      continue;
+    }
+    if (item.role === 'assistant') {
+      const turn = ensureTurn(item.id ?? `orphan-step:${item.at}:${index}`);
+      assistantStepNumber += 1;
+      turn.steps.push({ item, stepNumber: assistantStepNumber });
+      continue;
+    }
+    if (item.is_summary) {
+      currentTurn = null;
+      assistantStepNumber = 0;
+      blocks.push({ kind: 'summary', key: item.id ?? `summary:${item.at}:${index}`, item });
+      continue;
+    }
+    currentTurn = {
+      kind: 'turn',
+      key: item.id ?? `turn:${item.at}:${index}`,
+      anchor: item,
+      steps: [],
+    };
+    assistantStepNumber = 0;
+    blocks.push(currentTurn);
+  }
+
+  return blocks.reverse();
+}
+
+// formatTurnSummary 汇总单轮的模型步数与累计费用，供锚点卡片右上角轻量展示。
+function formatTurnSummary(steps: readonly TurnStep[]): string | null {
+  let assistantSteps = 0;
+  let totalCost = 0;
+  let hasCost = false;
+  for (const { item } of steps) {
+    if (item.role !== 'assistant') continue;
+    assistantSteps += 1;
+    if (item.usage?.cost != null) {
+      const value = Number(item.usage.cost);
+      if (Number.isFinite(value)) {
+        totalCost += value;
+        hasCost = true;
+      }
+    }
+  }
+  if (assistantSteps === 0) return null;
+  return hasCost
+    ? `${assistantSteps} 步 · ${formatMoney(totalCost, true)}`
+    : `${assistantSteps} 步`;
+}
+
+// TimelinePage 按轮次降序渲染单个用户的运行过程：最新轮次在上，单轮内多步模型输出从左到右横向并列。
 export function TimelinePage(props: TimelineViewProps) {
   const { user, timeline } = props;
   if (!user) {
@@ -111,21 +199,25 @@ export function TimelinePage(props: TimelineViewProps) {
   }
 
   const { results, paired } = pairToolResults(timeline.items);
-  const reversed = [...timeline.items].reverse();
+  const blocks = groupTurns(timeline.items, paired);
 
   return (
     <section className="stream" aria-label="运行过程">
-      {reversed.map((item, index) => {
-        if (item.role === 'assistant') {
-          return <AssistantNode key={item.id ?? index} item={item} results={results} {...props} />;
+      {blocks.map((block) => {
+        if (block.kind === 'summary') {
+          return <InputNode key={block.key} item={block.item} {...props} />;
         }
-        if (item.role === 'tool') {
-          if (item.tool_call_id && paired.has(item.tool_call_id)) return null;
-          return <ToolResultNode key={item.id ?? index} item={item} {...props} />;
-        }
-        return <InputNode key={item.id ?? index} item={item} {...props} />;
+        return (
+          <TurnSection
+            key={block.key}
+            anchor={block.anchor}
+            steps={block.steps}
+            results={results}
+            {...props}
+          />
+        );
       })}
-      {!reversed.length ? (
+      {!blocks.length ? (
         <Empty title="暂无运行记录" description="该账号在最近 30 天内没有可展示的 Trace。" />
       ) : null}
       {timeline.next_cursor ? (
@@ -137,6 +229,44 @@ export function TimelinePage(props: TimelineViewProps) {
           >
             加载更早的记录
           </button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+// TurnSection 将单轮触发输入与本轮按执行顺序横排的步骤卡片组合为一个清晰区块。
+function TurnSection({
+  anchor,
+  steps,
+  results,
+  ...props
+}: {
+  anchor: TimelineItem | null;
+  steps: readonly TurnStep[];
+  results: Map<string | undefined, TimelineItem>;
+} & TimelineViewProps) {
+  const summary = formatTurnSummary(steps);
+
+  return (
+    <section className="turn">
+      {anchor ? <InputNode item={anchor} turnSummary={summary} {...props} /> : null}
+      {steps.length ? (
+        <div className={steps.length === 1 ? 'steps-row is-single' : 'steps-row'}>
+          {steps.map(({ item, stepNumber }, index) => {
+            if (item.role === 'assistant' && stepNumber != null) {
+              return (
+                <AssistantNode
+                  key={item.id ?? index}
+                  item={item}
+                  stepNumber={stepNumber}
+                  results={results}
+                  {...props}
+                />
+              );
+            }
+            return <ToolResultNode key={item.id ?? index} item={item} {...props} />;
+          })}
         </div>
       ) : null}
     </section>
@@ -188,7 +318,11 @@ const triggerTitles: Record<string, string> = {
 };
 
 // InputNode 是用户输入、定时/外部触发与上下文压缩摘要节点的平权卡片渲染。
-function InputNode({ item, ...props }: { item: TimelineItem } & TimelineViewProps) {
+function InputNode({
+  item,
+  turnSummary,
+  ...props
+}: { item: TimelineItem; turnSummary?: string | null } & TimelineViewProps) {
   const view = fullView(item, props.fullItems);
   const triggerTitle = item.name ? triggerTitles[item.name] : undefined;
   const isUser =
@@ -207,7 +341,7 @@ function InputNode({ item, ...props }: { item: TimelineItem } & TimelineViewProp
             ? '系统通知'
             : '运行时提示';
 
-  const cardClass = `trace-item${isUser ? ' is-user' : ' is-summary'}`;
+  const cardClass = `trace-item turn-anchor${isUser ? ' is-user' : ' is-summary'}`;
 
   return (
     <article className={cardClass}>
@@ -216,7 +350,11 @@ function InputNode({ item, ...props }: { item: TimelineItem } & TimelineViewProp
           <span className="item-role">{title}</span>
           <time className="item-time">{formatTime(item.at)}</time>
         </div>
-        {item.is_summary && item.usage ? <StepUsage usage={item.usage} /> : null}
+        {item.is_summary && item.usage ? (
+          <StepUsage usage={item.usage} />
+        ) : turnSummary ? (
+          <span className="turn-meta">{turnSummary}</span>
+        ) : null}
       </header>
       <div className="item-blocks">
         {view.text ? (
@@ -237,27 +375,29 @@ function InputNode({ item, ...props }: { item: TimelineItem } & TimelineViewProp
   );
 }
 
-// AssistantNode 渲染一次模型回复：有推理则展示推理，正文与工具调用平权直展，不输出空推理噪音。
+// AssistantNode 渲染单轮内的一步模型回复卡片：有推理则展示推理，正文与工具调用平权直展，不输出空推理噪音。
 function AssistantNode({
   item,
+  stepNumber,
   results,
   ...props
 }: {
   item: TimelineItem;
+  stepNumber: number;
   results: Map<string | undefined, TimelineItem>;
 } & TimelineViewProps) {
   const view = fullView(item, props.fullItems);
   const hasReasoning = view.reasoning?.state === 'text' && Boolean(view.reasoning.text?.trim());
 
   return (
-    <article className="trace-item">
-      <header className="item-header">
+    <article className="trace-item step-card">
+      <header className="item-header step-header">
         <div className="item-who">
-          <span className="item-role">模型回复</span>
+          <span className="item-role">{`第 ${stepNumber} 步`}</span>
           <time className="item-time">{formatTime(item.at)}</time>
         </div>
-        {item.usage ? <StepUsage usage={item.usage} /> : null}
       </header>
+      {item.usage ? <StepUsage usage={item.usage} /> : null}
       <div className="item-blocks">
         {hasReasoning ? (
           <div className="reasoning-block">
@@ -373,7 +513,7 @@ function ToolResultNode({ item, ...props }: { item: TimelineItem } & TimelineVie
   const resultLines = countLines(resultText);
 
   return (
-    <article className="trace-item">
+    <article className="trace-item step-card">
       <header className="item-header">
         <div className="item-who">
           <span className="item-role">工具结果</span>

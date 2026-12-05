@@ -128,7 +128,7 @@ Spacing follows a **4px micro-unit and 8px primary rhythm**.
 
 - **Chat PWA (`@frontend/src/styles/style.css`)**: Anchored to the live Visual Viewport (`100dvh` + `env(safe-area-inset-*)`) so mobile keyboards never clip the composer. The message feed scrolls smoothly behind a floating centered composer (max width `1040px`); assistant bubbles shrink-wrap content up to a comfortable `780px` reading measure, and user bubbles cap at `min(82%, 680px)` (`88%` below `700px`). Consecutive messages by the same speaker tighten to `4px`, while speaker switches breathe at `14px`.
 - **Memories Dialog**: Clean two-column "Forest Study notebook" hosted inside a wide `.aether-dialog` modal (`<= 1040px × 820px` on desktop, full visual viewport on mobile) — filterable file list on a warm muted sidebar with rounded paper-card active selection on the left (toggled on mobile), and a centered tactile paper Markdown card (`<= 780px`) resting on the parchment/moss canvas on the right, without nested tabs, breadcrumbs, or source editors.
-- **Admin Console (`@admin/src/style.css`)**: Single-column centered reading stream (`<= 780px`) on the parchment/moss canvas with a minimal sticky account selector and refresh bar above reverse-chronological tactile paper trace cards.
+- **Admin Console (`@admin/src/style.css`)**: Wide turn-grouped trace console (`<= 1280px`) on the parchment/moss canvas with a minimal sticky account selector and refresh bar above reverse-chronological turns. Each turn pairs a bounded input anchor (`<= 780px`) with side-by-side chronological step cards (horizontally scrollable when 4+ steps, expanding to `<= 780px` for single-step turns).
 
 ```yaml
 spacing:

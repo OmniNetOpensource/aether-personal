@@ -1,4 +1,4 @@
-/* 本文件是管理看板的全局样式：遵循 DESIGN.md Forest Study 暖松绿与米白纸面体系，定义极简居中降序 Trace 阅读流的深浅色外观。 */
+/* 本文件是管理看板的全局样式：遵循 DESIGN.md Forest Study 暖松绿与米白纸面体系，定义轮次降序、轮内步骤横向并列的 Trace 阅读流深浅色外观。 */
 :root {
   color-scheme: light;
   --forest: #204b32; /* enter-guard-allow: DESIGN.md vanilla CSS token */
@@ -102,14 +102,14 @@ h3,
 p {
   margin: 0;
 }
-/* ---- 极简居中 Trace 控制台（单栏阅读流，仅保留账号选择与刷新） ---- */
+/* ---- 极简 Trace 控制台（轮次降序、单轮步骤横向并列，顶部仅保留账号选择与刷新） ---- */
 .console-page {
   min-height: 100vh;
   background: var(--canvas); /* enter-guard-allow: DESIGN.md vanilla CSS token */
   padding: 24px 20px 40px;
 }
 .console-shell {
-  max-width: 780px;
+  max-width: 1280px;
   margin: 0 auto;
 }
 .toolbar {
@@ -268,17 +268,63 @@ p {
     flex: 1;
     max-width: none;
   }
-  .trace-item {
-    padding: 14px 15px;
-    border-radius: 12px;
-  }
 }
 
-/* ---- 降序 Trace 纸面卡片流（遵循 DESIGN.md 暖纸分层，无左侧彩条、无多层硬边框） ---- */
+/* ---- 轮次降序、轮内横排纸面卡片流（遵循 DESIGN.md 暖纸分层，无左侧彩条、无多层硬边框） ---- */
 .stream {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 24px;
+}
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.turn-anchor {
+  width: 100%;
+  max-width: 780px;
+}
+.steps-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  overflow-x: auto;
+  padding: 2px 2px 10px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent; /* enter-guard-allow: DESIGN.md vanilla CSS token */
+}
+.steps-row::-webkit-scrollbar {
+  height: 7px;
+}
+.steps-row::-webkit-scrollbar-thumb {
+  background: var(--line-strong); /* enter-guard-allow: DESIGN.md vanilla CSS token */
+  border-radius: 999px;
+}
+.step-card {
+  flex: 1 0 360px;
+  max-width: 560px;
+  min-width: 0;
+}
+.steps-row.is-single .step-card {
+  flex: 0 1 780px;
+  width: 100%;
+  max-width: 780px;
+}
+.step-header {
+  margin-bottom: 6px;
+}
+.step-card > .item-usage {
+  margin-bottom: 12px;
+}
+.turn-meta {
+  font-size: 12px;
+  font-family: var(--mono); /* enter-guard-allow: DESIGN.md vanilla CSS token */
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted); /* enter-guard-allow: DESIGN.md vanilla CSS token */
+}
+.trace-item.is-user .turn-meta {
+  color: var(--text-secondary); /* enter-guard-allow: DESIGN.md vanilla CSS token */
 }
 .trace-item {
   background: var(--surface); /* enter-guard-allow: DESIGN.md vanilla CSS token */
@@ -297,6 +343,24 @@ p {
   background: var(--code-surface); /* enter-guard-allow: DESIGN.md vanilla CSS token */
   border: 1px dashed var(--line-strong); /* enter-guard-allow: DESIGN.md vanilla CSS token */
   box-shadow: none;
+}
+@media (max-width: 640px) {
+  .trace-item {
+    padding: 14px 15px;
+    border-radius: 12px;
+  }
+  .steps-row {
+    scroll-snap-type: x proximity;
+  }
+  .step-card {
+    flex: 0 0 86vw;
+    max-width: none;
+    scroll-snap-align: start;
+  }
+  .steps-row.is-single .step-card {
+    flex: 1 1 100%;
+    max-width: none;
+  }
 }
 .item-header {
   display: flex;
