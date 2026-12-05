@@ -11,5 +11,4 @@ frontend/build
 frontend/dist
 admin/build
 infra/sandbox/.local
-docs/experiments
 collector

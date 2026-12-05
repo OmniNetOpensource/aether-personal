@@ -26,11 +26,11 @@
 | 验证码邮件 | Resend |
 | 首次登录 | 新邮箱验证成功后自动创建用户 |
 | Main Agent | 每用户固定一个逻辑 Main，按用户串行运行，状态持久化到 PostgreSQL |
-| 调度与停机 | 对等无状态后端容器经 Redis 竞争消费与续期租约、以 `users.main_lease_epoch` 校验写库防脑裂；停机信号一到即取消本地运行、释放租约并重入队由存活容器接手，见 [对等多实例调度与停机交接](docs/wiki/05-main-runtime.md#对等多实例调度与停机交接2026-11-11) |
+| 调度与停机 | 对等无状态后端容器经 Redis 竞争消费与续期租约、以 `users.main_lease_epoch` 校验写库防脑裂；停机信号一到即取消本地运行、释放租约并重入队由存活容器接手 |
 | 需求队列与并行 Subagent | `tasks` 持久化需求，支持多项独立的调研与分析任务同时标为 `in_progress` 并交由独立上下文的后台 Subagent 异步并行执行，跑完后经 `subagent_event` 唤醒 Main，由 `forward_subagent` 零改写损耗直发聊天并结项（个人沙箱电脑任务仍由 Main 单线程串行执行）；前端通过输入框上方胶囊与右上角浮层实时展示任务进展 |
 | 主对话上下文 | 每用户一条长期主对话，使用同一份 `messageList` |
 | 主题记忆 | 不自动注入记忆，Main 需要时通过 `memory` 先读根索引、再读相关主题；明确的长期偏好与约定默认自动维护，详细主题通过单一 `memory` 工具按需读写 |
-| Linux 沙盒工作环境 | 阿里云 FC Agent Sandbox + AgenticFS 持久 `/mnt/workspace`，支持只读实时桌面观看与 50 MB 聊天双向文件互传，见 [沙盒与文件流转](docs/wiki/07-sandbox.md) |
+| Linux 沙盒工作环境 | 阿里云 FC Agent Sandbox + AgenticFS 持久 `/mnt/workspace`，支持只读实时桌面观看与 50 MB 聊天双向文件互传 |
 | 处理中收到新消息 | 当前模型请求或工具调用结束后，在下一次模型调用前加入新消息 |
 | 环境 | 实现时同时考虑 dev 和 prod |
 
@@ -39,7 +39,7 @@
 - Web/PWA Main 聊天界面：主页打开即建 WebSocket，登录、历史、收发全走同一连接，支持断线恢复。
 - Go API：聊天 WebSocket（认证、历史、收发与推送）、管理与健康检查 HTTP 接口。
 - 消息服务：消息路由、持久化、保存后直接触发接收方。
-- PostgreSQL：agent 身份、消息历史、Run 状态和执行轨迹；表结构见[数据模型](docs/wiki/02-data-model.md)。
+- PostgreSQL：agent 身份、消息历史、Run 状态和执行轨迹。
 - Main Runtime：`messageList` 上下文，按用户串行处理。
 - Main 直接使用联网执行工具完成任务。
 - Main 在耗时任务中用正文汇报进度，完成后用正文给结果；连续 5 轮只有工具调用时，运行时插入一条用户看不见的提醒。历史检索 `search_message`、`read_message` 已实现：Main 可搜该用户全部消息记录。
@@ -49,7 +49,7 @@
 - 搜索、HTTP API、MCP 等外部服务调用。
 - dev/prod 环境配置及对应的验证。
 
-上述范围不代表各项已经实现，当前状态见架构 Wiki。技术实现由开发者判断，影响用户体验和产品范围的决定先与用户确认。
+上述范围不代表各项已经实现，实际实现以仓库代码为准。技术实现由开发者判断，影响用户体验和产品范围的决定先与用户确认。
 
 ## 仓库目录
 
@@ -61,7 +61,6 @@
 | `frontend/` | React Web/PWA 工程 |
 | `admin/` | Vite+ + TanStack Router 管理看板与 Node 同源代理，独立运行 |
 | `infra/` | dev/prod 环境和部署配置 |
-| `docs/` | 架构图、架构 Wiki 与决策总览 |
 
 后端内部目录组织：
 
@@ -94,7 +93,7 @@ make dev
 
 打开 [本地聊天](http://127.0.0.1:8080)。`make dev` 构建 Web/PWA、启动数据库、执行迁移并运行 Go；Go 根据 `FRONTEND_DIR` 同源提供页面与 WebSocket。页面打开后先显示 loading，WebSocket 就绪后本地 dev 自动进入固定 mock 用户 `dev@example.com`，无需点击登录、输入邮箱或验证码。
 
-在 `backend/.env` 设置 `OPENROUTER_API_KEY`，启动或重启后端后即可使用 App 的模型设置。其他服务凭证在 [管理看板](http://127.0.0.1:5174) 的「配置」页填写。另开终端运行 `make admin` 启动看板。看板保存的凭证从下一次请求生效。已有 `.env` 的升级方式见 [服务凭证管理](docs/wiki/08-admin-observability.md#服务凭证管理2026-10-30)。
+在 `backend/.env` 设置 `OPENROUTER_API_KEY`，启动或重启后端后即可使用 App 的模型设置。其他服务凭证在 [管理看板](http://127.0.0.1:5174) 的「配置」页填写。另开终端运行 `make admin` 启动看板。看板保存的凭证从下一次请求生效。
 
 运行编译与静态类型检查（仓库不保留或运行任何本地测试类脚本）：
 
@@ -116,7 +115,7 @@ make db-down   # 停止本地容器
 
 | 环境变量 | 说明 |
 | --- | --- |
-| `ADMIN_PASSWORD_HASH` | 管理看板密码哈希，用 `python3 scripts/set-admin-password.py` 设置；留空关闭管理入口。见 [08](docs/wiki/08-admin-observability.md) |
+| `ADMIN_PASSWORD_HASH` | 管理看板密码哈希，用 `python3 scripts/set-admin-password.py` 设置；留空关闭管理入口 |
 | `APP_ENV` | 必填，`dev` 或 `prod`；决定日志格式（dev 文本，prod JSON） |
 | `DATABASE_URL` | 必填，PostgreSQL 连接串 |
 | `REDIS_URL` | 服务进程必填，Redis 连接串（本地示例 `redis://localhost:6379/0`，生产 Compose 自动注入） |
@@ -129,22 +128,18 @@ make db-down   # 停止本地容器
 
 本地 dev 打开聊天页面即自动使用 `dev@example.com` 登录，自动登录失败时可点击「开发测试登录」重试；prod 不开放此入口。只模拟用户身份，模型和工具仍真实运行。
 
-登录、历史与收发都走主页建立的聊天 WebSocket，没有对应的 HTTP 接口：页面在收到后端 `ready` 事件前显示 loading，dev 随即在同一连接上自动完成开发登录，prod 在同一连接上发送邮箱与验证码命令（dev 不发邮件，验证码打印在后端日志的 `login code` 一行）。协议见 [消息与实时通信](docs/wiki/04-messaging.md#websocket)。
+登录、历史与收发都走主页建立的聊天 WebSocket，没有对应的 HTTP 接口：页面在收到后端 `ready` 事件前显示 loading，dev 随即在同一连接上自动完成开发登录，prod 在同一连接上发送邮箱与验证码命令（dev 不发邮件，验证码打印在后端日志的 `login code` 一行）。
 
-在 App 右上角打开「账号 → 模型设置」，为当前账号选择模型。默认使用 OpenRouter 免费路由。见 [App 模型设置](docs/wiki/05-main-runtime.md#app-模型设置)。
+在 App 右上角打开「账号 → 模型设置」，为当前账号选择模型。默认使用 OpenRouter 免费路由。
 
-## 项目资料
+## 生产部署
 
-生产部署配置位于 `infra/prod/` 和 `infra/cloudflare/`，首次安装与更新步骤见 [Web 生产部署](docs/wiki/09-deployment.md)。维护者聊天域名为 `aether.forkicks.fun`，公众开放注册，首版无限额度开放。
+生产部署配置位于 `infra/prod/` 和 `infra/cloudflare/`。维护者聊天域名为 `aether.forkicks.fun`，公众开放注册，首版无限额度开放。
 
-仓库通过 GitHub Actions 自动发布：配置 `production` 环境的 SSH 与 Cloudflare 部署凭证后，push 到 `main` 即自动检查、推送镜像到 `ghcr.io`，在阿里云主机完成在线热备、数据库迁移与双后端零停机滚动更新（并自动保留最近 3 份备份、清理旧镜像），随后原子发布 Cloudflare Worker 与前端静态产物并验收公网。详见 [Push 后自动发布](docs/wiki/09-deployment.md#push-后自动发布ghcr--固定目录滚动更新)。
-
-- [架构 Wiki](docs/wiki/README.md)：按主题完整说明架构与设计，包括每项决定的理由和各部分的实现状态。
-- [架构图](docs/architecture.mmd)：Mermaid 格式的三层架构图。
-- [决策总览](docs/decisions.md)：已确认选择的一览表及待确认问题。
+仓库通过 GitHub Actions 自动发布：配置 `production` 环境的 SSH 与 Cloudflare 部署凭证后，push 到 `main` 即自动检查、推送镜像到 `ghcr.io`，在阿里云主机完成在线热备、数据库迁移与双后端零停机滚动更新（并自动保留最近 3 份备份、清理旧镜像），随后原子发布 Cloudflare Worker 与前端静态产物并验收公网。
 
 ## 管理看板（开发中）
 
 看板代码位于本仓库的 [`admin/`](admin/README.md)，在仓库根目录运行 `make admin`（自动安装依赖、构建并启动），打开 [管理看板](http://127.0.0.1:5174)。看板采用 Vite+ + TanStack Router + React + TypeScript 的纯静态 SPA，需要 Node.js `22.18+` / `24.11+`（建议 Node 24）；构建产物由本目录的 Node 服务托管并代理管理 API。在本仓库根目录执行 `python3 scripts/set-admin-password.py` 设置管理员密码，后端执行 `make migrate` 并重启。看板只需输入密码，聊天继续使用邮箱验证码。也可执行 `./start.sh` 统一启动聊天前后端与看板。
 
-看板合并为「运行过程」与「配置」两页：可按用户、Agent（Main 或任一后台 Subagent）、时间范围查看输入、推理、工具调用与截图、压缩摘要和单步用量；「配置」页管理热压缩触发线、自定义模型供应商、服务凭证和额度。部署与统计口径见 [管理看板说明](docs/wiki/08-admin-observability.md)。
+看板合并为「运行过程」与「配置」两页：可按用户、Agent（Main 或任一后台 Subagent）、时间范围查看输入、推理、工具调用与截图、压缩摘要和单步用量；「配置」页管理热压缩触发线、自定义模型供应商、服务凭证和额度。

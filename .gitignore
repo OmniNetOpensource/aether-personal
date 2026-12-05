@@ -23,10 +23,6 @@
 # 本地上下文合并草稿
 /backend/internal/agent/merged_context.go
 
-# 本地实验生成的回答与原始执行记录
-/docs/experiments/main-role-ab/
-/docs/experiments/agent-research/
-
 # 生产数据库本地备份
 /infra/prod/.local/
 

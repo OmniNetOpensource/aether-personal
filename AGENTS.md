@@ -1,13 +1,12 @@
 # aether-personal
 
-以维护者自用为主的开源 personal agent：首要目标是维护者自己长期使用，其他人也可以自行部署，或使用维护者向公众开放的实例。架构图见 `docs/architecture.mmd`；架构与设计的完整说明（含每项决定的理由）见 `docs/wiki/`，已确认选择的一览表与待确认问题见 `docs/decisions.md`。动手前先读相关页面。
+以维护者自用为主的开源 personal agent：首要目标是维护者自己长期使用，其他人也可以自行部署，或使用维护者向公众开放的实例。
 
 ## 协作约束
 
 - 默认直接在 `main` 分支开发，不自行创建独立开发分支；每次开始前先获取远端最新 `main` 并同步。用户另有明确要求时按用户要求执行。
 - 产品决策询问用户，一次讨论一个问题。命名、依赖、表结构、接口形状等技术实现由代理判断，不逐项询问；代码修改仍须遵守下一条的事前确认要求。
 - 修改代码之前，必须先完成调查，向用户说明调查结论、拟修改的内容与影响范围，并取得用户对该修改方案的明确确认后再动手。用户提出修改需求不等于已确认具体方案。已确认范围内的实现细节无需逐项询问，超出该范围时须重新确认。已确认的代码修改可以同时更新与之对应的文档，使文档与实现保持一致；与本次改动无关的文档不改。单独修改文档仍须用户明确要求。这是用户在 2026-11-12 明确更新的协作方式。
-- 用户确认的决定写入 `docs/wiki/` 对应主题页，写明选择与理由，再更新 `docs/decisions.md` 的一览表（必要时同步 README）。
 - 维护者正通过本项目学习 Go 与后端知识。解释时说清楚背后的知识点，不要只给结论；涉及 Go 语言特性、标准库、并发、HTTP、数据库等概念时，结合本项目的具体代码讲清其作用与取舍，避免默认维护者已熟悉相关概念，也不要脱离当前任务展开无关教学。
 - 推送到 GitHub（公开仓库）前需用户同意。
 
@@ -27,13 +26,13 @@
 
 ## 界面与视觉设计
 
-- 根目录 `DESIGN.md` 是本项目前端（`frontend/`）与管理看板（`admin/`）的统一视觉设计单一真相源，遵循 Google Labs `DESIGN.md` 规范（本地参考见 `docs/design-md/spec.md` 与 `docs/design-md/PHILOSOPHY.md`）。
+- 根目录 `DESIGN.md` 是本项目前端（`frontend/`）与管理看板（`admin/`）的统一视觉设计单一真相源，遵循 Google Labs `DESIGN.md` 规范。
 - 凡涉及页面视觉设计、布局调整、新增或重构组件、配色、排版、圆角、阴影、动效或界面文案改动，动手前必须先读 `DESIGN.md`，严格遵守其中的设计理念、深浅色 token、对比度要求与 Do's and Don'ts；不要在组件中硬编码脱离配色变量的色值或引入违背设计语言的装饰样式。
 - 调整全局视觉 token、新增跨页面共享视觉模式或重设界面视觉方向时，同步更新 `DESIGN.md` 使其与 `frontend/src/styles/palette.css`、`frontend/src/styles/style.css` 及 `admin/src/style.css` 保持一致；修改 `DESIGN.md` 后运行 `npx -y @google/design.md lint DESIGN.md` 确认校验通过。
 
 ## Agent loop 三阶段
 
-核心是 `backend/internal/agent/` 的 agent loop，每一轮依次走三个阶段，说明见 `docs/wiki/05-main-runtime.md` 的「Agent loop 三阶段」：
+核心是 `backend/internal/agent/` 的 agent loop，每一轮依次走三个阶段：
 
 - 请求前 `before_request.go`：整理状态并产出请求——清理上次进程退出的残留、补跑缺回执的工具、读个人模型设置、开步骤、组装请求。
 - 请求 `request.go`：发出请求并收回完整回复——发前在用户消息锁内校验租约与新输入并占位，发出后不再中断。
@@ -65,7 +64,7 @@ go build ./... && go vet ./... && go test ./...
 
 ## 排查生产
 
-接到线上排查任务时，从仓库根目录调用 `python3 infra/prod/inspect-prod.py`。CLI 读取 `.local/publish.json` 中的公网地址和 SSH 配置。接入方式见[生产部署](docs/wiki/09-deployment.md#线上排查配置)。
+接到线上排查任务时，从仓库根目录调用 `python3 infra/prod/inspect-prod.py`。CLI 读取 `.local/publish.json` 中的公网地址和 SSH 配置。
 
 - 用 `python3 infra/prod/inspect-prod.py health` 查公网 `/healthz` 的 HTTP 状态和正文。这个端点检查 PostgreSQL 和 Redis 的连通性。
 - 用 `python3 infra/prod/inspect-prod.py status` 查生产容器状态、健康检查结果和镜像版本。输出为 JSON Lines。
