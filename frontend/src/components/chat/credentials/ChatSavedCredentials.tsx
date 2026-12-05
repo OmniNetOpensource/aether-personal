@@ -98,9 +98,7 @@ export function ChatSavedCredentials({ token, onClose }: { token: string; onClos
     }
   }
 
-  const loadError = AsyncResult.isFailure(result)
-    ? '暂时无法读取已保存账号列表，请稍后重试。'
-    : '';
+  const loadError = AsyncResult.isFailure(result) ? '暂时无法读取已保存账号列表，请稍后重试。' : '';
   const error = actionError || loadError;
 
   return (
