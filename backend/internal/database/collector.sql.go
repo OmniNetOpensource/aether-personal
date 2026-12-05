@@ -81,6 +81,21 @@ func (q *Queries) GetCollectorTokenByHash(ctx context.Context, tokenHash []byte)
 	return i, err
 }
 
+const hasCollectorAccess = `-- name: HasCollectorAccess :one
+SELECT (
+    EXISTS (SELECT 1 FROM collector_tokens WHERE user_id = $1::uuid)
+    OR EXISTS (SELECT 1 FROM collector_events WHERE user_id = $1::uuid)
+)::boolean
+`
+
+// 判断用户是否配置过采集令牌或存有历史采集事件，用于决定是否向 Main 暴露采集检索工具。
+func (q *Queries) HasCollectorAccess(ctx context.Context, userID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasCollectorAccess, userID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const insertCollectorEvent = `-- name: InsertCollectorEvent :execrows
 INSERT INTO collector_events (
     user_id, source, app, channel, sender, body, metadata, external_id, occurred_at

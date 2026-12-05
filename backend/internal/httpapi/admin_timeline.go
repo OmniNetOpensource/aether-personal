@@ -285,14 +285,19 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 		item.Usage = buildTimelineStepUsage(row.StepModel, row.StepPurpose, row.StepInputTokens, row.StepCachedInputTokens, row.StepOutputTokens, row.StepCost)
 		items = append(items, item)
 	}
+	// 固定指令由代码注入，首页展示该用户当前实际生效的系统指令原文。
+	var systemPrompt any
+	if r.URL.Query().Get("before") == "" {
+		hasCollector, err := queries.HasCollectorAccess(ctx, *filter.UserID)
+		if err != nil {
+			internalError(w, "check user collector access failed", err)
+			return
+		}
+		systemPrompt = map[string]any{"text": agent.MainInstructionsFor(hasCollector)}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		internalError(w, "commit admin timeline failed", err)
 		return
-	}
-	// 固定指令由代码注入，首页展示 Main 的当前部署原文。
-	var systemPrompt any
-	if r.URL.Query().Get("before") == "" {
-		systemPrompt = map[string]any{"text": agent.MainInstructions}
 	}
 	writeAdminJSON(w, map[string]any{
 		"items":         items,

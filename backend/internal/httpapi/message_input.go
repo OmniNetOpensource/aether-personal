@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
+	_ "time/tzdata"
 	"unicode/utf8"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
@@ -35,6 +37,7 @@ type sendMessageRequest struct {
 	ClientMessageID uuid.UUID      `json:"client_message_id"`
 	Text            string         `json:"text"`
 	Parts           []messagePart  `json:"parts"`
+	Timezone        string         `json:"timezone,omitempty"`
 	Quotes          []messageQuote `json:"-"`
 	Images          []messageImage `json:"-"`
 	Files           []messageFile  `json:"-"`
@@ -87,8 +90,21 @@ func validMessageInput(input sendMessageRequest, userID uuid.UUID) bool {
 	return attachmentTotal <= images.MaxFileBytes
 }
 
+// normalizeTimezone 校验客户端上报的 IANA 时区名；空值、Local 或无法识别的值忽略，避免因客户端环境异常阻断发消息。
+func normalizeTimezone(raw string) string {
+	timezone := strings.TrimSpace(raw)
+	if timezone == "" || timezone == "Local" {
+		return ""
+	}
+	if _, err := time.LoadLocation(timezone); err != nil {
+		return ""
+	}
+	return timezone
+}
+
 // normalizeMessageInput 只从 parts 推导文字与附件，避免客户端发送两份互相矛盾的数据；纯文本请求仍可只带 text。
 func normalizeMessageInput(input sendMessageRequest) (sendMessageRequest, bool) {
+	input.Timezone = normalizeTimezone(input.Timezone)
 	if input.Parts == nil {
 		input.Parts = []messagePart{{Type: "text", Text: input.Text}}
 	}
@@ -164,6 +180,10 @@ func userMessageContent(input sendMessageRequest) json.RawMessage {
 	if len(input.Parts) == 1 && input.Parts[0].Type == "text" {
 		content = input.Text
 	}
-	raw, _ := json.Marshal(map[string]any{"role": "user", "content": content, "user_text": input.Text, "parts": persisted})
+	payload := map[string]any{"role": "user", "content": content, "user_text": input.Text, "parts": persisted}
+	if input.Timezone != "" {
+		payload["timezone"] = input.Timezone
+	}
+	raw, _ := json.Marshal(payload)
 	return raw
 }

@@ -314,7 +314,7 @@ func (s *server) submitCredentialRequest(w http.ResponseWriter, r *http.Request,
 		messageContent, err := json.Marshal(map[string]string{
 			"role":    "user",
 			"name":    agent.CredentialEventMessageName,
-			"content": "The user submitted login credentials via the secure drawer (password is stored encrypted and omitted). Continue logging in with sandbox_fill_credential using this credential_id:\n" + string(eventPayload),
+			"content": agent.CredentialSubmittedPrompt + "\n" + string(eventPayload),
 		})
 		if err != nil {
 			return err
@@ -379,7 +379,7 @@ func (s *server) cancelCredentialRequest(w http.ResponseWriter, r *http.Request,
 		messageContent, err := json.Marshal(map[string]string{
 			"role":    "user",
 			"name":    agent.CredentialEventMessageName,
-			"content": "The user cancelled the credential drawer request. Do not re-open it unless asked; acknowledge briefly or proceed without logging in:\n" + string(eventPayload),
+			"content": agent.CredentialCancelledPrompt + "\n" + string(eventPayload),
 		})
 		if err != nil {
 			return err

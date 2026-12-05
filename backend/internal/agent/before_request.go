@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
@@ -65,8 +66,12 @@ func (r *Runner) beforeRequest(ctx, budget context.Context, through *int64) (mod
 			*through = max(*through, row.Sequence)
 		}
 	}
-	// 在开步骤前确定本轮模型，同一份选择用于步骤与普通请求。
+	// 在开步骤前确定本轮模型与采集能力可见性，同一份选择用于步骤与普通请求。
 	settings, err := modelsettings.LoadUser(budget, queries, r.userID)
+	if err != nil {
+		return modelRequest{}, uuid.Nil, err
+	}
+	hasCollector, err := queries.HasCollectorAccess(budget, r.userID)
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
@@ -87,7 +92,7 @@ func (r *Runner) beforeRequest(ctx, budget context.Context, through *int64) (mod
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
-	request := r.buildAgentRequest(rows, model)
+	request := r.buildAgentRequest(rows, model, hasCollector)
 	*through = request.InputSequence
 	return request, stepID, nil
 }
@@ -100,6 +105,7 @@ type parsedContextMessage struct {
 	Name       string          `json:"name"`
 	Role       string          `json:"role"`
 	Content    json.RawMessage `json:"content"`
+	Timezone   string          `json:"timezone"`
 	ToolCalls  []toolCall      `json:"tool_calls"`
 	ToolCallID string          `json:"tool_call_id"`
 }
@@ -117,7 +123,7 @@ func runtimeMessage(name, content string) json.RawMessage {
 	return raw
 }
 
-// requestMessage 把一条已存消息转成请求中的原生消息：只删前端展示字段，正文、工具调用与渠道原生字段原样保留。
+// requestMessage 把一条已存消息转成请求中的原生消息：只删前端展示与时区元信息字段，正文、工具调用与渠道原生字段原样保留。
 func requestMessage(row database.ListAgentContextRowsRow) json.RawMessage {
 	var message map[string]json.RawMessage
 	_ = json.Unmarshal(row.Content, &message)
@@ -125,8 +131,19 @@ func requestMessage(row database.ListAgentContextRowsRow) json.RawMessage {
 	delete(message, "quotes")
 	delete(message, "image_names")
 	delete(message, "parts")
+	delete(message, "timezone")
 	raw, _ := json.Marshal(message)
 	return raw
+}
+
+// formatCurrentTime 按消息记录时的 IANA 时区格式化当前时间标记；旧消息或无时区时保持 UTC，避免破坏存量前缀缓存。
+func formatCurrentTime(createdAt time.Time, timezone string) string {
+	if timezone != "" && timezone != "Local" {
+		if loc, err := time.LoadLocation(timezone); err == nil {
+			return fmt.Sprintf(currentLocalTimePrompt, createdAt.In(loc).Format(time.RFC3339), timezone)
+		}
+	}
+	return fmt.Sprintf(currentTimePrompt, createdAt.UTC().Format(time.RFC3339))
 }
 
 // assembleMessages 按组装规则把当前世代的消息排成请求顺序，普通请求与压缩请求共用：
@@ -148,7 +165,7 @@ func assembleMessages(rows []database.ListAgentContextRowsRow) []json.RawMessage
 		case "user":
 			messages = append(messages, requestMessage(row))
 			if row.Sender != nil && *row.Sender == "user" {
-				messages = append(messages, runtimeMessage(currentTimeMessageName, fmt.Sprintf(currentTimePrompt, row.CreatedAt.UTC().Format(time.RFC3339))))
+				messages = append(messages, runtimeMessage(currentTimeMessageName, formatCurrentTime(row.CreatedAt, message.Timezone)))
 				silentToolRounds = 0
 			}
 		case "assistant":
@@ -187,18 +204,18 @@ func (r *Runner) requestSessionID(rows []database.ListAgentContextRowsRow) strin
 }
 
 // buildAgentRequest 填充 Main 系统提示词、对话历史与常驻工具定义，打包成完整请求。
-func (r *Runner) buildAgentRequest(rows []database.ListAgentContextRowsRow, model string) modelRequest {
+func (r *Runner) buildAgentRequest(rows []database.ListAgentContextRowsRow, model string, hasCollector bool) modelRequest {
 	var inputSequence int64
 	for _, row := range rows {
 		inputSequence = max(inputSequence, row.Sequence)
 	}
 	return modelRequest{
 		InputSequence: inputSequence,
-		System:        MainInstructions,
+		System:        MainInstructionsFor(hasCollector),
 		SessionID:     r.requestSessionID(rows),
 		Model:         model,
 		Messages:      assembleMessages(rows),
-		Tools:         tools.Definitions(),
+		Tools:         tools.Definitions(hasCollector),
 	}
 }
 

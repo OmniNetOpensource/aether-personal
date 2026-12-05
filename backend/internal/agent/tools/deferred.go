@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/prompts"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/google/uuid"
 )
@@ -20,25 +21,38 @@ const (
 	CallToolName = "call_tool"
 )
 
-// scheduleGuidelines 在检索到 schedule 工具时附带下发，说明时区与触发事件语义。
-const scheduleGuidelines = `Schedule rules:
-- Write context for your future self: when it fires you see only that context and the conversation, so include what to do, needed background, and how to deliver the result.
-- Give one-time times with an explicit offset and recurring rules with an explicit IANA timezone. current_time markers are UTC; check memory for the person's timezone, or ask when unknown.
-- A user-role message named schedule_event is that saved context arriving when due, not a new message from the person; follow the instructions inside it.`
+// toolSearchDefinitionWithCollector 与 toolSearchDefinitionWithoutCollector 按用户是否启用外部采集提供对应的工具描述，
+// 未启用采集时不暴露 search_collector_events，避免模型在普通问答里误搜空表。
+var (
+	toolSearchDefinitionWithCollector    = json.RawMessage(`{"type":"function","function":{"name":"tool_search","description":"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), Twitter/X search (search_twitter), collected external notifications/messages search (search_collector_events), and saved website login credentials (credentials). For personal Linux computer and browser tools, call launch_sandbox directly instead. Pass space-separated keywords (e.g. 'schedule', 'twitter', 'collector', 'credentials') or '*' to list all searchable deferred tools.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","description":"Keywords, exact tool name, category ('schedule', 'twitter', 'collector', 'credentials'), or '*' for a compact catalog of searchable deferred tools."}},"required":["query"]}}}`)
+	toolSearchDefinitionWithoutCollector = json.RawMessage(`{"type":"function","function":{"name":"tool_search","description":"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), Twitter/X search (search_twitter), and saved website login credentials (credentials). For personal Linux computer and browser tools, call launch_sandbox directly instead. Pass space-separated keywords (e.g. 'schedule', 'twitter', 'credentials') or '*' to list all searchable deferred tools.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","description":"Keywords, exact tool name, category ('schedule', 'twitter', 'credentials'), or '*' for a compact catalog of searchable deferred tools."}},"required":["query"]}}}`)
+)
+
+// toolSearchDefinition 按用户是否启用采集返回对应的 tool_search 工具定义。
+func toolSearchDefinition(hasCollector bool) json.RawMessage {
+	if hasCollector {
+		return toolSearchDefinitionWithCollector
+	}
+	return toolSearchDefinitionWithoutCollector
+}
 
 // toolSearchTool 供 Main 按关键词检索非电脑低频延迟工具的完整参数 Schema，结果追加在对话尾部而不改动顶层 tools 前缀。
 var toolSearchTool = Tool{
 	Name:               ToolSearchName,
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"tool_search","description":"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), Twitter/X search (search_twitter), collected external notifications/messages search (search_collector_events), and saved website login credentials (credentials). For personal Linux computer and browser tools, call launch_sandbox directly instead. Pass space-separated keywords (e.g. 'schedule', 'twitter', 'collector', 'credentials') or '*' to list all searchable deferred tools.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","description":"Keywords, exact tool name, category ('schedule', 'twitter', 'collector', 'credentials'), or '*' for a compact catalog of searchable deferred tools."}},"required":["query"]}}}`),
+	Definition:         toolSearchDefinitionWithCollector,
 	OutsideTransaction: true,
-	Execute: func(_ context.Context, _ Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
+	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {
 		var parsed struct {
 			Query string `json:"query"`
 		}
 		if err := json.Unmarshal([]byte(arguments), &parsed); err != nil {
 			return "Error: arguments must be JSON with a query string", nil
 		}
-		return searchDeferredTools(parsed.Query), nil
+		hasCollector, err := database.New(deps.DatabasePool).HasCollectorAccess(ctx, userID)
+		if err != nil {
+			return "", err
+		}
+		return searchDeferredTools(parsed.Query, hasCollector), nil
 	},
 }
 
@@ -137,16 +151,32 @@ func isSandboxQuery(tokens []string) bool {
 	return false
 }
 
+// searchableDeferredToolsFor 返回当前用户可见的非电脑延迟工具列表；未启用采集时排除 search_collector_events。
+func searchableDeferredToolsFor(hasCollector bool) []Tool {
+	if hasCollector {
+		return searchableDeferredTools
+	}
+	filtered := make([]Tool, 0, len(searchableDeferredTools))
+	for _, tool := range searchableDeferredTools {
+		if tool.Name == searchCollectorEventsTool.Name {
+			continue
+		}
+		filtered = append(filtered, tool)
+	}
+	return filtered
+}
+
 // searchDeferredTools 按关键词检索非电脑延迟工具并返回完整参数定义，同时按类别附带必要操作守则。
-func searchDeferredTools(query string) string {
+func searchDeferredTools(query string, hasCollector bool) string {
+	candidates := searchableDeferredToolsFor(hasCollector)
 	trimmed := strings.TrimSpace(strings.ToLower(query))
 	if trimmed == "" || trimmed == "*" || trimmed == "all" {
 		type summary struct {
 			Name        string `json:"name"`
 			Description string `json:"description"`
 		}
-		items := make([]summary, 0, len(searchableDeferredTools))
-		for _, tool := range searchableDeferredTools {
+		items := make([]summary, 0, len(candidates))
+		for _, tool := range candidates {
 			meta := extractToolMeta(tool.Definition)
 			items = append(items, summary{Name: meta.Name, Description: meta.Description})
 		}
@@ -164,7 +194,7 @@ func searchDeferredTools(query string) string {
 		index int
 	}
 	matches := []scored{}
-	for idx, tool := range searchableDeferredTools {
+	for idx, tool := range candidates {
 		meta := extractToolMeta(tool.Definition)
 		nameLower := strings.ToLower(meta.Name)
 		haystack := strings.ToLower(meta.Name + " " + meta.Description + " " + deferredKeywords(meta.Name))
@@ -193,8 +223,8 @@ func searchDeferredTools(query string) string {
 		if isSandboxQuery(tokens) {
 			return "Sandbox and desktop (computer_use) tools are unlocked by calling launch_sandbox directly (not tool_search). Call launch_sandbox first, then invoke the returned sandbox_* or computer_use tools via call_tool."
 		}
-		names := make([]string, 0, len(searchableDeferredTools))
-		for _, tool := range searchableDeferredTools {
+		names := make([]string, 0, len(candidates))
+		for _, tool := range candidates {
 			names = append(names, tool.Name)
 		}
 		return "No deferred tools matched. Available searchable deferred tools: " + strings.Join(names, ", ") + ". For personal Linux computer and browser tools, call launch_sandbox directly."
@@ -213,7 +243,7 @@ func searchDeferredTools(query string) string {
 		"usage": "Invoke any matched tool via call_tool with {\"name\": \"<tool_name>\", \"arguments\": { ... }}.",
 	}
 	if hasSchedule {
-		payload["guidelines"] = scheduleGuidelines
+		payload["guidelines"] = prompts.ScheduleGuidelines
 	}
 	encoded, _ := json.Marshal(payload)
 	return string(encoded)

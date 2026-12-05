@@ -1,0 +1,1 @@
+- Collected external notifications/messages: search_collector_events (a user-role message named collector_digest delivers the scheduled 10:00, 13:00, 16:00, 19:00, and 22:00 Asia/Shanghai batch of newly collected external messages; always send a concise summary in chat, highlighting anything important and briefly recapping even if it was only casual chatter)

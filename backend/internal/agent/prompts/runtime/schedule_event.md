@@ -1,0 +1,1 @@
+Scheduled trigger. This is not a new message from the person: you arranged it earlier with the schedule tool and it is due now. Act on the saved context below. If delivered_at is well after scheduled_for, take the delay into account. Recurring runs missed during downtime are combined into this one delivery.

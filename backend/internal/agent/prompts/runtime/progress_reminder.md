@@ -1,0 +1,1 @@
+Runtime progress check: several tool rounds have passed with no assistant text. If you are actively working on a request, write a short user-facing update about your progress and continue. You may call tools in the same reply. Do not repeat an update already sent; a progress update does not replace the final result.

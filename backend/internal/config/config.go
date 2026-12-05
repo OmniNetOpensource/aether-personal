@@ -1,4 +1,4 @@
-// 本文件读取基础设施、全局运行参数、第三方服务凭证与加密主密钥等部署环境变量，供后端启动时统一装配。
+// 本文件读取基础设施、第三方服务凭证与加密主密钥等部署环境变量，供后端启动时统一装配。
 
 package config
 
@@ -17,9 +17,6 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// DefaultHotCompactAtTokens 是未配置 HOT_COMPACT_AT_TOKENS 时的默认热压缩触发线。
-const DefaultHotCompactAtTokens int32 = 60000
-
 type Config struct {
 	Sandbox              sandbox.Config
 	R2                   images.R2Config
@@ -37,7 +34,6 @@ type Config struct {
 	RedisURL             string
 	DatabaseMaxConns     int32
 	AgentCapacity        int32
-	HotCompactAtTokens   int32
 	FrontendDir          string
 }
 
@@ -162,16 +158,6 @@ func Load() (Config, error) {
 		}
 	}
 
-	// 回复后热压缩触发线由部署环境变量控制，默认 60000 Token。
-	hotCompactAtTokens := DefaultHotCompactAtTokens
-	if value := strings.TrimSpace(os.Getenv("HOT_COMPACT_AT_TOKENS")); value != "" {
-		parsed, err := strconv.ParseInt(value, 10, 32)
-		if err != nil || parsed < 1000 || parsed > 2000000 {
-			return Config{}, fmt.Errorf("HOT_COMPACT_AT_TOKENS must be between 1000 and 2000000, got %q", value)
-		}
-		hotCompactAtTokens = int32(parsed)
-	}
-
 	// 第三方服务凭证统一由部署环境变量提供；留空不阻止启动，调用对应能力时报未配置。
 	serviceConfig := services.StaticConfig{
 		OpenRouterAPIKey: strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY")),
@@ -226,7 +212,6 @@ func Load() (Config, error) {
 		RedisURL:             redisURL,
 		DatabaseMaxConns:     databaseMaxConns,
 		AgentCapacity:        agentCapacity,
-		HotCompactAtTokens:   hotCompactAtTokens,
 		FrontendDir:          os.Getenv("FRONTEND_DIR"),
 	}, nil
 }

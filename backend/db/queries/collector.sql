@@ -55,6 +55,13 @@ SET status = 'delivered',
     trigger_sequence = sqlc.arg(trigger_sequence)
 WHERE id = ANY(sqlc.arg(ids)::uuid[]);
 
+-- name: HasCollectorAccess :one
+-- 判断用户是否配置过采集令牌或存有历史采集事件，用于决定是否向 Main 暴露采集检索工具。
+SELECT (
+    EXISTS (SELECT 1 FROM collector_tokens WHERE user_id = sqlc.arg(user_id)::uuid)
+    OR EXISTS (SELECT 1 FROM collector_events WHERE user_id = sqlc.arg(user_id)::uuid)
+)::boolean;
+
 -- name: SearchCollectorEvents :many
 SELECT id, source, app, channel, sender, body, occurred_at, status
 FROM collector_events

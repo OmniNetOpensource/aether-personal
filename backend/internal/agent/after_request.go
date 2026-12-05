@@ -111,10 +111,13 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 	return nil
 }
 
+// hotCompactAtTokens 是回复后触发热压缩的输入 Token 阈值；属于 Agent 运行时策略常量，不经环境变量配置。
+const hotCompactAtTokens int32 = 60000
+
 // maybeHotCompact 在 Main 交付最终回答后检查是否达到热压缩阈值；未收到取消信号时直接在当前租约内复用热前缀生成摘要。
 // 失败只记日志，不影响已交付的回复与后续新消息。
 func (r *Runner) maybeHotCompact(ctx context.Context, stepID, replyID uuid.UUID, inputTokens int32) {
-	if ctx.Err() != nil || inputTokens < r.manager.hotCompactAtTokens {
+	if ctx.Err() != nil || inputTokens < hotCompactAtTokens {
 		return
 	}
 	compactCtx, cancel := context.WithTimeout(ctx, modelRequestTimeout)
@@ -148,10 +151,14 @@ func (r *Runner) maybeHotCompact(ctx context.Context, stepID, replyID uuid.UUID,
 // compactContext 在当前 Main 租约保护下复用旧世代前缀生成热压缩摘要，并与步骤用量原子提交。
 func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentContextRowsRow, through int64, model string) error {
 	queries := database.New(r.databasePool)
-	request := r.buildAgentRequest(rows, model)
+	hasCollector, err := queries.HasCollectorAccess(ctx, r.userID)
+	if err != nil {
+		return err
+	}
+	request := r.buildAgentRequest(rows, model, hasCollector)
 	request.Messages = append(request.Messages, runtimeMessage("compaction", compactInstructions+"\n\n"+compactPrompt))
 	var compactStepID uuid.UUID
-	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		txQueries := database.New(tx)
 		if err := r.lockAndVerifyLease(ctx, txQueries); err != nil {
 			return err
@@ -185,7 +192,7 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 	if summary == "" || len(parseContextMessage(message).ToolCalls) > 0 {
 		return errors.New("compact response must contain summary text without tool calls")
 	}
-	summaryJSON, _ := json.Marshal(map[string]any{"role": "user", "name": "context_summary", "content": contextSummaryPrompt + summary})
+	summaryJSON, _ := json.Marshal(map[string]any{"role": "user", "name": "context_summary", "content": contextSummaryPrompt + "\n\n" + summary})
 	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		q := database.New(tx)
 		if err := r.lockAndVerifyLease(ctx, q); err != nil {

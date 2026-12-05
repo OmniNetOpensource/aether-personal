@@ -280,10 +280,15 @@ export function sendMessageEffect(
 ): Effect.Effect<CreateMessageResponse, ApiError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     return yield* api.requestJson('/api/messages', token, CreateMessageResponseSchema, {
       method: 'POST',
       headers: { Accept: 'application/json' },
-      body: HttpBody.jsonUnsafe({ client_message_id: clientMessageID, parts }),
+      body: HttpBody.jsonUnsafe({
+        client_message_id: clientMessageID,
+        parts,
+        ...(timezone ? { timezone } : {}),
+      }),
       fallbackError: '发送失败，请稍后重试',
     });
   });
