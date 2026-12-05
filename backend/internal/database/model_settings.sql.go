@@ -13,37 +13,31 @@ import (
 
 const getUserModelSettings = `-- name: GetUserModelSettings :one
 
-SELECT main_model, subagent_model
+SELECT main_model
 FROM user_model_settings
 WHERE user_id = $1
 `
 
-type GetUserModelSettingsRow struct {
-	MainModel     string
-	SubagentModel *string
-}
-
-// 本文件读取和初始化账号个人模型选择；每个账号创建时写入默认模型，后续按需直接在数据库中调整。
-func (q *Queries) GetUserModelSettings(ctx context.Context, userID uuid.UUID) (GetUserModelSettingsRow, error) {
+// 本文件读取和初始化账号个人模型选择；每个账号创建时写入默认主对话模型，后续按需直接在数据库中调整。
+func (q *Queries) GetUserModelSettings(ctx context.Context, userID uuid.UUID) (string, error) {
 	row := q.db.QueryRow(ctx, getUserModelSettings, userID)
-	var i GetUserModelSettingsRow
-	err := row.Scan(&i.MainModel, &i.SubagentModel)
-	return i, err
+	var main_model string
+	err := row.Scan(&main_model)
+	return main_model, err
 }
 
 const initUserModelSettings = `-- name: InitUserModelSettings :exec
-INSERT INTO user_model_settings (user_id, main_model, subagent_model)
-VALUES ($1, $2, NULLIF($3::text, ''))
+INSERT INTO user_model_settings (user_id, main_model)
+VALUES ($1, $2)
 ON CONFLICT (user_id) DO NOTHING
 `
 
 type InitUserModelSettingsParams struct {
-	UserID        uuid.UUID
-	MainModel     string
-	SubagentModel string
+	UserID    uuid.UUID
+	MainModel string
 }
 
 func (q *Queries) InitUserModelSettings(ctx context.Context, arg InitUserModelSettingsParams) error {
-	_, err := q.db.Exec(ctx, initUserModelSettings, arg.UserID, arg.MainModel, arg.SubagentModel)
+	_, err := q.db.Exec(ctx, initUserModelSettings, arg.UserID, arg.MainModel)
 	return err
 }

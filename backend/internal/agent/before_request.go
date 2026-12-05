@@ -1,5 +1,5 @@
-// 本文件是 agent loop 的请求前阶段：按 Main 或 Subagent 隔离收拾上次中断残留、补跑缺回执的工具，
-// 再读对应角色模型设置、开步骤，并组装这一次的模型请求。
+// 本文件是 agent loop 的请求前阶段：收拾上次中断残留、补跑缺回执的工具，
+// 再读账号个人模型设置、开步骤，并组装这一次的模型请求。
 
 package agent
 
@@ -9,13 +9,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
-// beforeRequest 是请求前阶段的入口：把当前 Agent 的数据库状态整理到可以发请求，开一条步骤，再产出这一次的请求。
+// beforeRequest 是请求前阶段的入口：把 Main 的数据库状态整理到可以发请求，开一条步骤，再产出这一次的请求。
 // through 随本轮实际读到的消息更新，失败时由请求后阶段据此停住；准备失败时已开的步骤交给失败收尾结束。
 func (r *Runner) beforeRequest(ctx, budget context.Context, through *int64) (modelRequest, uuid.UUID, error) {
 	queries := database.New(r.databasePool)
@@ -26,11 +27,11 @@ func (r *Runner) beforeRequest(ctx, budget context.Context, through *int64) (mod
 		if err := r.lockAndVerifyLease(ctx, txQueries); err != nil {
 			return err
 		}
-		if err := txQueries.DiscardGeneratingReply(ctx, database.DiscardGeneratingReplyParams{UserID: r.userID, SubagentID: r.subagentID}); err != nil {
+		if err := txQueries.DiscardGeneratingReply(ctx, r.userID); err != nil {
 			return fmt.Errorf("recover incomplete reply: %w", err)
 		}
 		interrupted := "interrupted before the step finished"
-		if err := txQueries.FailUnfinishedSteps(ctx, database.FailUnfinishedStepsParams{UserID: r.userID, SubagentID: r.subagentID, Error: &interrupted}); err != nil {
+		if err := txQueries.FailUnfinishedSteps(ctx, database.FailUnfinishedStepsParams{UserID: r.userID, Error: &interrupted}); err != nil {
 			return fmt.Errorf("recover unfinished steps: %w", err)
 		}
 		return nil
@@ -39,7 +40,7 @@ func (r *Runner) beforeRequest(ctx, budget context.Context, through *int64) (mod
 		return modelRequest{}, uuid.Nil, err
 	}
 	// 进程中断时可能停在一批工具中间：先补跑没有回执的工具，请求里才不会出现没有回执的调用。
-	rows, err := queries.ListAgentContextRows(ctx, database.ListAgentContextRowsParams{UserID: r.userID, SubagentID: r.subagentID})
+	rows, err := queries.ListAgentContextRows(ctx, r.userID)
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
@@ -47,11 +48,6 @@ func (r *Runner) beforeRequest(ctx, budget context.Context, through *int64) (mod
 		*through = max(*through, row.Sequence)
 	}
 	if calls, stepID := pendingToolCalls(rows); len(calls) > 0 {
-		if r.subagentID == nil {
-			if err := r.cleanupOrphanSubagents(ctx, stepID, calls); err != nil {
-				return modelRequest{}, uuid.Nil, err
-			}
-		}
 		for _, row := range rows {
 			if row.StepID != nil && *row.StepID == stepID && parseContextMessage(row.Content).Role == "assistant" {
 				*through = row.Sequence
@@ -61,16 +57,12 @@ func (r *Runner) beforeRequest(ctx, budget context.Context, through *int64) (mod
 		if err := r.executeToolCalls(ctx, stepID, calls); err != nil {
 			return modelRequest{}, uuid.Nil, err
 		}
-		rows, err = queries.ListAgentContextRows(ctx, database.ListAgentContextRowsParams{UserID: r.userID, SubagentID: r.subagentID})
+		rows, err = queries.ListAgentContextRows(ctx, r.userID)
 		if err != nil {
 			return modelRequest{}, uuid.Nil, err
 		}
 		for _, row := range rows {
 			*through = max(*through, row.Sequence)
-		}
-	} else if r.subagentID == nil {
-		if err := r.cleanupOrphanSubagents(ctx, uuid.Nil, nil); err != nil {
-			return modelRequest{}, uuid.Nil, err
 		}
 	}
 	// 在开步骤前确定本轮模型，同一份选择用于步骤与普通请求。
@@ -79,9 +71,6 @@ func (r *Runner) beforeRequest(ctx, budget context.Context, through *int64) (mod
 		return modelRequest{}, uuid.Nil, err
 	}
 	model := settings.MainModel
-	if r.subagentID != nil && settings.SubagentModel != "" {
-		model = settings.SubagentModel
-	}
 	var stepID uuid.UUID
 	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		txQueries := database.New(tx)
@@ -90,9 +79,8 @@ func (r *Runner) beforeRequest(ctx, budget context.Context, through *int64) (mod
 		}
 		var err error
 		stepID, err = txQueries.StartStep(ctx, database.StartStepParams{
-			UserID:     r.userID,
-			SubagentID: r.subagentID,
-			Model:      model,
+			UserID: r.userID,
+			Model:  model,
 		})
 		return err
 	})
@@ -129,7 +117,7 @@ func runtimeMessage(name, content string) json.RawMessage {
 	return raw
 }
 
-// requestMessage 把一条已存消息转成请求中的原生消息：只删前端展示字段（包括 forward_subagent 的 parts），正文、工具调用与渠道原生字段原样保留。
+// requestMessage 把一条已存消息转成请求中的原生消息：只删前端展示字段，正文、工具调用与渠道原生字段原样保留。
 func requestMessage(row database.ListAgentContextRowsRow) json.RawMessage {
 	var message map[string]json.RawMessage
 	_ = json.Unmarshal(row.Content, &message)
@@ -142,8 +130,8 @@ func requestMessage(row database.ListAgentContextRowsRow) json.RawMessage {
 }
 
 // assembleMessages 按组装规则把当前世代的消息排成请求顺序，普通请求与压缩请求共用：
-// 每个工具调用的回执紧跟在它的 assistant 之后；Main 在用户本人消息后附时间、连续 4 轮无正文工具调用后插进度提醒，Subagent 不插聊天进度提醒。
-func assembleMessages(rows []database.ListAgentContextRowsRow, includeProgressReminders bool) []json.RawMessage {
+// 每个工具调用的回执紧跟在它的 assistant 之后；用户本人消息后附时间，连续 4 轮无正文工具调用后插进度提醒。
+func assembleMessages(rows []database.ListAgentContextRowsRow) []json.RawMessage {
 	results := map[string]json.RawMessage{}
 	for _, row := range rows {
 		if message := parseContextMessage(row.Content); message.Role == "tool" {
@@ -167,9 +155,6 @@ func assembleMessages(rows []database.ListAgentContextRowsRow, includeProgressRe
 			messages = append(messages, requestMessage(row))
 			for _, call := range message.ToolCalls {
 				messages = append(messages, results[call.ID])
-			}
-			if !includeProgressReminders {
-				continue
 			}
 			if AssistantTextToUser(row.Content) != "" {
 				silentToolRounds = 0
@@ -196,32 +181,24 @@ func contextGeneration(rows []database.ListAgentContextRowsRow) int64 {
 	return 0
 }
 
-// requestSessionID 按 Agent 身份与上下文世代生成稳定的 OpenRouter 会话 ID。
+// requestSessionID 按用户与上下文世代生成稳定的 OpenRouter 会话 ID。
 func (r *Runner) requestSessionID(rows []database.ListAgentContextRowsRow) string {
-	generation := contextGeneration(rows)
-	if r.subagentID != nil {
-		return fmt.Sprintf("subagent:%s:%d", r.subagentID.String(), generation)
-	}
-	return fmt.Sprintf("main:%s:%d", r.userID.String(), generation)
+	return fmt.Sprintf("main:%s:%d", r.userID.String(), contextGeneration(rows))
 }
 
-// buildAgentRequest 按身份填充系统提示词与对话历史，并附上当前角色允许的工具定义打包成完整请求。
+// buildAgentRequest 填充 Main 系统提示词、对话历史与常驻工具定义，打包成完整请求。
 func (r *Runner) buildAgentRequest(rows []database.ListAgentContextRowsRow, model string) modelRequest {
-	system := MainInstructions
-	if r.subagentID != nil {
-		system = SubagentInstructions
-	}
 	var inputSequence int64
 	for _, row := range rows {
 		inputSequence = max(inputSequence, row.Sequence)
 	}
 	return modelRequest{
 		InputSequence: inputSequence,
-		System:        system,
+		System:        MainInstructions,
 		SessionID:     r.requestSessionID(rows),
 		Model:         model,
-		Messages:      assembleMessages(rows, r.subagentID == nil),
-		Tools:         r.toolDefinitions(),
+		Messages:      assembleMessages(rows),
+		Tools:         tools.Definitions(),
 	}
 }
 

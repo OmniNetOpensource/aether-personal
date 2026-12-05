@@ -1,32 +1,24 @@
-// 本文件是管理看板的降序 Trace 阅读流：平权展示单用户的输入、模型回复、推理、工具调用、摘要与 subagent 子代理过程，默认直展、仅超长内容截断展开。
+// 本文件是管理看板的降序 Trace 阅读流：平权展示单用户的输入、模型回复、推理、工具调用与摘要，默认直展、仅超长内容截断展开。
 
-import { useEffect, useRef, useState } from 'react';
 import {
   formatCacheRate,
   formatCompact,
   formatMoney,
   formatNumber,
   formatTime,
-  outcomeLabels,
   shortModel,
-  type Snapshot,
   type Timeline,
   type TimelineItem,
-  type TimelineSubagent,
   type TimelineUsage,
 } from './api.js';
-import type { SubagentTraceState } from './state.js';
 import { Clampable, CopyButton, Empty } from './ui.js';
 
-// TimelineViewProps 承载降序 Trace 渲染所需的外部状态与按需加载回调，自动刷新重绘后展开状态、全文与内嵌子过程不丢失。
+// TimelineViewProps 承载降序 Trace 渲染所需的外部状态与按需加载回调，自动刷新重绘后展开状态与全文不丢失。
 export interface TimelineViewProps {
   user: string;
-  snapshot: Snapshot;
   timeline: (Timeline & { key: string }) | null;
   openState: Map<string, boolean>;
   fullItems: ReadonlyMap<string, TimelineItem>;
-  subagentTraces: ReadonlyMap<string, SubagentTraceState>;
-  onLoadSubagentTrace: (subagentID: string) => void;
   onLoadFull: (id: string, button: HTMLButtonElement) => void;
   onLoadEarlier: (button: HTMLButtonElement) => void;
   notify: (message: string) => void;
@@ -43,17 +35,6 @@ function pairToolResults(items: readonly TimelineItem[]) {
       .filter((id) => results.has(id)),
   );
   return { results, paired };
-}
-
-// pickEffectiveSubagent 在 Main 快照摘要与内嵌子轨迹返回的最新摘要之间取更新的一份。
-function pickEffectiveSubagent(
-  fromMain: TimelineSubagent,
-  fromTrace: TimelineSubagent | undefined,
-): TimelineSubagent {
-  if (!fromTrace) return fromMain;
-  if (fromMain.status !== 'running' && fromTrace.status === 'running') return fromMain;
-  if (fromMain.steps_count > fromTrace.steps_count) return fromMain;
-  return fromTrace;
 }
 
 // prettyArguments 尝试把工具参数格式化成缩进 JSON，失败时原样返回。
@@ -111,42 +92,6 @@ function StepUsage({ usage }: { usage: TimelineUsage }) {
             ·
           </span>
           <span className="u-cost">{formatMoney(usage.cost)}</span>
-        </>
-      ) : null}
-    </div>
-  );
-}
-
-// SubagentUsage 以单行等宽排版展示调研子助手的步骤数、Token 与费用汇总。
-function SubagentUsage({ subagent }: { subagent: TimelineSubagent }) {
-  if (subagent.steps_count <= 0) {
-    return (
-      <div className="item-usage">
-        <span>{subagent.status === 'running' ? '等待首个模型步骤…' : '0 步'}</span>
-      </div>
-    );
-  }
-  return (
-    <div className="item-usage">
-      <span>{`${formatNumber(subagent.steps_count)} 步`}</span>
-      <span className="u-sep" aria-hidden="true">
-        ·
-      </span>
-      <span title={`输入 ${formatNumber(subagent.input_tokens)}`}>
-        {`${formatCompact(subagent.input_tokens)} in`}
-      </span>
-      <span className="u-sep" aria-hidden="true">
-        ·
-      </span>
-      <span title={`输出 ${formatNumber(subagent.output_tokens)}`}>
-        {`${formatCompact(subagent.output_tokens)} out`}
-      </span>
-      {subagent.cost != null ? (
-        <>
-          <span className="u-sep" aria-hidden="true">
-            ·
-          </span>
-          <span className="u-cost">{formatMoney(subagent.cost)}</span>
         </>
       ) : null}
     </div>
@@ -243,14 +188,7 @@ const triggerTitles: Record<string, string> = {
 };
 
 // InputNode 是用户输入、定时/外部触发与上下文压缩摘要节点的平权卡片渲染。
-function InputNode({
-  item,
-  nested = false,
-  ...props
-}: {
-  item: TimelineItem;
-  nested?: boolean;
-} & TimelineViewProps) {
+function InputNode({ item, ...props }: { item: TimelineItem } & TimelineViewProps) {
   const view = fullView(item, props.fullItems);
   const triggerTitle = item.name ? triggerTitles[item.name] : undefined;
   const isUser =
@@ -269,11 +207,11 @@ function InputNode({
             ? '系统通知'
             : '运行时提示';
 
-  const cardClass = nested ? 'sub-step' : `trace-item${isUser ? ' is-user' : ' is-summary'}`;
+  const cardClass = `trace-item${isUser ? ' is-user' : ' is-summary'}`;
 
   return (
     <article className={cardClass}>
-      <header className={nested ? 'sub-step-head' : 'item-header'}>
+      <header className="item-header">
         <div className="item-who">
           <span className="item-role">{title}</span>
           <time className="item-time">{formatTime(item.at)}</time>
@@ -303,22 +241,19 @@ function InputNode({
 function AssistantNode({
   item,
   results,
-  nested = false,
   ...props
 }: {
   item: TimelineItem;
   results: Map<string | undefined, TimelineItem>;
-  nested?: boolean;
 } & TimelineViewProps) {
   const view = fullView(item, props.fullItems);
   const hasReasoning = view.reasoning?.state === 'text' && Boolean(view.reasoning.text?.trim());
-  const roleLabel = nested ? (view.tool_calls?.length ? '调研步骤' : '调研产出') : '模型回复';
 
   return (
-    <article className={nested ? 'sub-step' : 'trace-item'}>
-      <header className={nested ? 'sub-step-head' : 'item-header'}>
+    <article className="trace-item">
+      <header className="item-header">
         <div className="item-who">
-          <span className="item-role">{roleLabel}</span>
+          <span className="item-role">模型回复</span>
           <time className="item-time">{formatTime(item.at)}</time>
         </div>
         {item.usage ? <StepUsage usage={item.usage} /> : null}
@@ -353,7 +288,6 @@ function AssistantNode({
             toolCallId={toolCall.id}
             name={toolCall.name}
             args={toolCall.arguments}
-            subagent={nested ? undefined : toolCall.subagent}
             result={results.get(toolCall.id)}
             {...props}
           />
@@ -364,185 +298,21 @@ function AssistantNode({
   );
 }
 
-// SubagentBlock 在 subagent（含历史 delegate_research）调用内直接展开子代理的步骤过程，并在运行中随主时间线自动刷新。
-function SubagentBlock({
-  subagent,
-  ...props
-}: {
-  subagent: TimelineSubagent;
-} & TimelineViewProps) {
-  const { openState, onLoadSubagentTrace } = props;
-  const storageKey = `subagent:${subagent.id}:process`;
-  const trace = props.subagentTraces.get(subagent.id);
-  const effectiveSubagent = pickEffectiveSubagent(subagent, trace?.data?.subagent);
-  const [isOpen, setIsOpen] = useState(() => openState.get(storageKey) ?? true);
-  const lastRefreshToken = useRef<string | null>(null);
-  const refreshToken = props.snapshot.generated_at;
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const refreshChanged = lastRefreshToken.current !== refreshToken;
-    lastRefreshToken.current = refreshToken;
-
-    if (trace?.status === 'loading' || trace?.status === 'refreshing') return;
-    if (!trace) {
-      onLoadSubagentTrace(subagent.id);
-      return;
-    }
-    if (!refreshChanged) return;
-    const needsRefresh =
-      subagent.status === 'running' ||
-      trace.data?.subagent?.status === 'running' ||
-      (trace.data?.subagent != null && trace.data.subagent.steps_count !== subagent.steps_count);
-    if (needsRefresh) {
-      onLoadSubagentTrace(subagent.id);
-    }
-  }, [
-    isOpen,
-    refreshToken,
-    onLoadSubagentTrace,
-    subagent.id,
-    subagent.status,
-    subagent.steps_count,
-    trace,
-  ]);
-
-  const toggleOpen = () => {
-    const next = !isOpen;
-    openState.set(storageKey, next);
-    setIsOpen(next);
-    if (next) {
-      const shouldFetch =
-        !trace ||
-        trace.status === 'error' ||
-        subagent.status === 'running' ||
-        trace.data?.subagent?.status === 'running' ||
-        (trace.data?.subagent != null && trace.data.subagent.steps_count !== subagent.steps_count);
-      if (shouldFetch && trace?.status !== 'loading' && trace?.status !== 'refreshing') {
-        onLoadSubagentTrace(subagent.id);
-      }
-    }
-  };
-
-  const traceItems = trace?.data?.items ?? [];
-  const { results, paired } = pairToolResults(traceItems);
-  // 首条 sender='main' 的指派消息与上方工具参数完全一致，内嵌过程跳过重复展示。
-  const processItems = traceItems.filter(
-    (item, index) => !(index === 0 && item.role === 'user' && item.sender === 'main'),
-  );
-  const lastAssistant = [...processItems].reverse().find((item) => item.role === 'assistant');
-  const hasPendingToolCall = Boolean(
-    lastAssistant?.tool_calls?.some((call) => !results.has(call.id)),
-  );
-  const isWaitingForModel =
-    effectiveSubagent.status === 'running' && processItems.length > 0 && !hasPendingToolCall;
-
-  return (
-    <div className="subagent-well">
-      <div className={`subagent-header${isOpen ? '' : ' is-collapsed'}`}>
-        <div className="subagent-title-row">
-          <span className="subagent-title">{effectiveSubagent.title || '子代理任务'}</span>
-          {trace?.status === 'refreshing' ? <span className="muted-note">更新中…</span> : null}
-        </div>
-        <div className="subagent-meta-row">
-          <SubagentUsage subagent={effectiveSubagent} />
-          <button type="button" className="subtle-action" onClick={toggleOpen}>
-            {isOpen ? '收起' : '展开'}
-          </button>
-        </div>
-      </div>
-
-      {isOpen ? (
-        <div className="subagent-steps">
-          {!trace || (trace.status === 'loading' && !trace.data) ? (
-            <p className="muted-note">正在加载执行过程…</p>
-          ) : trace.status === 'error' && !trace.data ? (
-            <div className="error-note" role="alert">
-              <span>{`加载执行过程失败：${trace.error}`}</span>
-              <button
-                type="button"
-                className="expand-link"
-                onClick={() => onLoadSubagentTrace(subagent.id)}
-              >
-                重试
-              </button>
-            </div>
-          ) : (
-            <>
-              {trace.status === 'error' ? (
-                <div className="error-note" role="alert">
-                  <span>{`刷新失败：${trace.error}（当前保留上次数据）`}</span>
-                  <button
-                    type="button"
-                    className="expand-link"
-                    onClick={() => onLoadSubagentTrace(subagent.id)}
-                  >
-                    重试
-                  </button>
-                </div>
-              ) : null}
-              {processItems.map((item, index) => {
-                if (item.role === 'assistant') {
-                  return (
-                    <AssistantNode
-                      key={item.id ?? index}
-                      item={item}
-                      results={results}
-                      nested
-                      {...props}
-                    />
-                  );
-                }
-                if (item.role === 'tool') {
-                  if (item.tool_call_id && paired.has(item.tool_call_id)) return null;
-                  return <ToolResultNode key={item.id ?? index} item={item} nested {...props} />;
-                }
-                return <InputNode key={item.id ?? index} item={item} nested {...props} />;
-              })}
-              {!processItems.length ? (
-                <p className="muted-note">
-                  {effectiveSubagent.status === 'running'
-                    ? '子代理运行中，正在等待首个模型步骤返回…'
-                    : '没有记录到中间步骤。'}
-                </p>
-              ) : null}
-              {isWaitingForModel ? (
-                <p className="muted-note pending">子代理正在思考下一步…</p>
-              ) : null}
-            </>
-          )}
-          {effectiveSubagent.status === 'failed' && effectiveSubagent.error ? (
-            <div className="error-note" role="alert">
-              {`执行失败：${effectiveSubagent.error}`}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-// ToolCallBlock 在模型回复卡片内以细分隔线自然衔接一次工具调用与它的参数、子助手过程及结果。
+// ToolCallBlock 在模型回复卡片内以细分隔线自然衔接一次工具调用与它的参数及结果。
 function ToolCallBlock({
   toolCallId,
   name,
   args,
-  subagent,
   result,
   ...props
 }: {
   toolCallId: string;
   name: string;
   args: string;
-  subagent?: TimelineSubagent;
   result?: TimelineItem;
 } & TimelineViewProps) {
   const view = result ? fullView(result, props.fullItems) : null;
-  const trace = subagent ? props.subagentTraces.get(subagent.id) : undefined;
-  const effectiveSubagent = subagent
-    ? pickEffectiveSubagent(subagent, trace?.data?.subagent)
-    : undefined;
-  const finishedAt = result?.at ?? effectiveSubagent?.finished_at;
+  const finishedAt = result?.at;
   const formattedArgs = prettyArguments(args);
   const resultText = view?.text ?? '';
   const resultLines = countLines(resultText);
@@ -552,19 +322,10 @@ function ToolCallBlock({
       <div className="tool-header">
         <div className="tool-title-group">
           <span className="tool-name">{name}</span>
-          {effectiveSubagent ? (
-            <span className={`status-dot ${effectiveSubagent.status}`}>
-              {outcomeLabels[effectiveSubagent.status] || effectiveSubagent.status}
-            </span>
-          ) : !result ? (
-            <span className="status-dot running">等待返回</span>
-          ) : null}
+          {!result ? <span className="status-dot running">等待返回</span> : null}
           {finishedAt ? <time className="item-time">{formatTime(finishedAt)}</time> : null}
         </div>
         <div className="tool-actions">
-          {effectiveSubagent ? (
-            <CopyButton label="子助手 ID" value={effectiveSubagent.id} notify={props.notify} />
-          ) : null}
           {toolCallId ? (
             <CopyButton label="调用 ID" value={toolCallId} notify={props.notify} />
           ) : null}
@@ -580,8 +341,6 @@ function ToolCallBlock({
             </Clampable>
           </div>
         ) : null}
-
-        {subagent ? <SubagentBlock subagent={subagent} {...props} /> : null}
 
         {result && view ? (
           <div className="code-well">
@@ -608,21 +367,14 @@ function ToolCallBlock({
 }
 
 // ToolResultNode 是找不到对应调用卡片时单独出现的工具结果。
-function ToolResultNode({
-  item,
-  nested = false,
-  ...props
-}: {
-  item: TimelineItem;
-  nested?: boolean;
-} & TimelineViewProps) {
+function ToolResultNode({ item, ...props }: { item: TimelineItem } & TimelineViewProps) {
   const view = fullView(item, props.fullItems);
   const resultText = view.text ?? '';
   const resultLines = countLines(resultText);
 
   return (
-    <article className={nested ? 'sub-step' : 'trace-item'}>
-      <header className={nested ? 'sub-step-head' : 'item-header'}>
+    <article className="trace-item">
+      <header className="item-header">
         <div className="item-who">
           <span className="item-role">工具结果</span>
           <time className="item-time">{formatTime(item.at)}</time>

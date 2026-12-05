@@ -18,9 +18,8 @@ import (
 
 // adminFilters 是快照与运行时间线共用的查询条件。
 type adminFilters struct {
-	From, To   time.Time
-	UserID     *uuid.UUID
-	SubagentID *uuid.UUID
+	From, To time.Time
+	UserID   *uuid.UUID
 }
 
 // adminUser 是快照接口返回给看板下拉框的用户摘要。
@@ -37,21 +36,6 @@ type adminAgentStatus struct {
 	Status   string    `json:"status"`
 }
 
-// adminSubagent 是 delegate_research 关联的调研子助手状态与用量摘要，供 Main 工具卡片直接展示具体过程。
-type adminSubagent struct {
-	ID           uuid.UUID        `json:"id"`
-	Title        string           `json:"title"`
-	Status       string           `json:"status"`
-	Error        *string          `json:"error,omitempty"`
-	StartedAt    time.Time        `json:"started_at"`
-	FinishedAt   *time.Time       `json:"finished_at,omitempty"`
-	StepsCount   int64            `json:"steps_count"`
-	InputTokens  int64            `json:"input_tokens"`
-	OutputTokens int64            `json:"output_tokens"`
-	Cost         *decimal.Decimal `json:"cost"`
-	CostSteps    int64            `json:"cost_steps"`
-}
-
 // adminStepUsage 是当前筛选窗口内的步骤用量汇总，供看板顶部指标卡展示。
 type adminStepUsage struct {
 	StepsCount                int64            `json:"steps_count"`
@@ -66,7 +50,7 @@ type adminStepUsage struct {
 	CostSteps                 int64            `json:"cost_steps"`
 }
 
-// parseAdminFilters 校验看板提交的时间窗口、用户与 Subagent 筛选参数。
+// parseAdminFilters 校验看板提交的时间窗口与用户筛选参数。
 func parseAdminFilters(r *http.Request) (adminFilters, error) {
 	values := r.URL.Query()
 	filter := adminFilters{To: time.Now().UTC()}
@@ -94,13 +78,6 @@ func parseAdminFilters(r *http.Request) (adminFilters, error) {
 			return filter, fmt.Errorf("invalid user_id")
 		}
 		filter.UserID = &id
-	}
-	if value := values.Get("subagent_id"); value != "" {
-		id, err := uuid.Parse(value)
-		if err != nil {
-			return filter, fmt.Errorf("invalid subagent_id")
-		}
-		filter.SubagentID = &id
 	}
 	return filter, nil
 }

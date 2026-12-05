@@ -1,5 +1,4 @@
-// 本文件跨后端实例对等调度 Main：Redis 传递去重唤醒队列与临时租约，PostgreSQL 保存全部持久状态；
-// 同时提供独立的同步调研子助手总名额池，避免子助手与 Main 争抢同一槽位池而死锁。
+// 本文件跨后端实例对等调度 Main：Redis 传递去重唤醒队列与临时租约，PostgreSQL 保存全部持久状态。
 
 package agent
 
@@ -78,7 +77,7 @@ func (m *Manager) HasActiveLease(ctx context.Context, userID uuid.UUID) bool {
 	return err == nil && count > 0
 }
 
-// Manager 在对等实例内管理 Main 与同步调研子助手各自的独立并发名额池，以及本机活跃的 Main Runner。
+// Manager 在对等实例内管理 Main 的并发名额池以及本机活跃的 Runner。
 type Manager struct {
 	databasePool       *pgxpool.Pool
 	redisClient        *redis.Client
@@ -87,13 +86,12 @@ type Manager struct {
 	services           *services.Store
 	hotCompactAtTokens int32
 	slots              chan struct{}
-	helperSlots        chan struct{}
 	mutex              sync.Mutex
 	runners            map[uuid.UUID]*Runner
 	running            sync.WaitGroup
 }
 
-// NewManager 创建对等实例内的调度器；Main 与同步调研子助手各自使用独立名额池，避免互相等待死锁。
+// NewManager 创建对等实例内的调度器。
 func NewManager(pool *pgxpool.Pool, redisClient *redis.Client, settings config.Config, serviceSettings *services.Store, imageStore *images.Store) *Manager {
 	capacity := int(settings.AgentCapacity)
 	if capacity == 0 {
@@ -123,9 +121,8 @@ func NewManager(pool *pgxpool.Pool, redisClient *redis.Client, settings config.C
 				}
 			},
 		},
-		slots:       make(chan struct{}, capacity),
-		helperSlots: make(chan struct{}, capacity),
-		runners:     map[uuid.UUID]*Runner{},
+		slots:   make(chan struct{}, capacity),
+		runners: map[uuid.UUID]*Runner{},
 	}
 }
 
@@ -139,7 +136,7 @@ func (m *Manager) Wake(ctx context.Context, userID uuid.UUID) {
 }
 
 // Start 启动恢复持久待办并并行运行周期补偿与 Main 队列消费；
-// 收到停机上下文取消时立刻打断所有在飞 Main 与子助手，待其释放租约并重入队交棒后退出。
+// 收到停机上下文取消时立刻打断所有在飞 Main，待其释放租约并重入队交棒后退出。
 func (m *Manager) Start(ctx context.Context) error {
 	if err := m.recoverPending(ctx); err != nil {
 		if ctx.Err() != nil {

@@ -6,7 +6,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -32,27 +31,23 @@ func (r *Runner) sendRequest(ctx, budget context.Context, stepID uuid.UUID, requ
 		if err := r.lockAndVerifyLease(ctx, q); err != nil {
 			return err
 		}
-		if r.subagentID == nil {
-			newer, err := q.HasNewMainInput(ctx, database.HasNewMainInputParams{UserID: r.userID, Through: request.InputSequence})
-			if err != nil {
-				return err
-			}
-			if newer {
-				return errNewInput
-			}
+		newer, err := q.HasNewMainInput(ctx, database.HasNewMainInputParams{UserID: r.userID, Through: request.InputSequence})
+		if err != nil {
+			return err
 		}
-		var err error
+		if newer {
+			return errNewInput
+		}
 		replyID, err = q.ReserveMainReply(ctx, database.ReserveMainReplyParams{
-			UserID:     r.userID,
-			SubagentID: r.subagentID,
-			StepID:     &stepID,
+			UserID: r.userID,
+			StepID: &stepID,
 		})
 		return err
 	})
 	if err != nil {
 		return uuid.Nil, chatResponse{}, false, err
 	}
-	response, retryable, err := r.sendModelRequest(budget, request, "agent")
+	response, retryable, err := r.sendModelRequest(budget, request)
 	if err != nil {
 		return uuid.Nil, response, retryable, err
 	}
@@ -60,7 +55,7 @@ func (r *Runner) sendRequest(ctx, budget context.Context, stepID uuid.UUID, requ
 }
 
 // sendModelRequest 发送一次已组装好的模型请求并返回结果：先按模型标识解析出供应商配置，再交由协议无关的 llm 包发包和解码。
-func (r *Runner) sendModelRequest(ctx context.Context, prepared modelRequest, purpose string) (response chatResponse, retryable bool, err error) {
+func (r *Runner) sendModelRequest(ctx context.Context, prepared modelRequest) (response chatResponse, retryable bool, err error) {
 	// 先过滤系统提示词与请求消息中的文本，再展开图片并转换为对应协议。普通请求与压缩请求共用这条路径。
 	prepared.System = modelTextReplacer.Replace(prepared.System)
 	filtered, err := filterModelMessages(prepared.Messages)
@@ -137,10 +132,6 @@ func (r *Runner) sendModelRequest(ctx context.Context, prepared modelRequest, pu
 	}
 	if json.Unmarshal(response.Choices[0].Message, &message) != nil || message.Role != "assistant" {
 		return response, false, fmt.Errorf("model provider returned invalid assistant message")
-	}
-	// Subagent 的职责是交付完整调研回答，不允许以无工具且空白的正文静默收尾；空结果按可重试处理。
-	if r.subagentID != nil && purpose == "agent" && len(message.ToolCalls) == 0 && AssistantTextToUser(response.Choices[0].Message) == "" {
-		return response, true, errors.New("subagent returned empty final answer")
 	}
 	return response, false, nil
 }

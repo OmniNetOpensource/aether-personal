@@ -34,8 +34,7 @@ erDiagram
 | 表 | 用途 | 状态 |
 | --- | --- | --- |
 | `users` | 用户；每个用户即一个长期 Main | `已实现` |
-| `subagents` | 同步只读调研子助手（`delegate_research`）记录：关联的 Main 步骤与调用 ID、标题、状态、栅栏代数、最终输出或错误、起止时间（`00055`、`00080`） | `已实现` |
-| `messages` | Main 与各 Subagent 的上下文列表（`subagent_id` 为空即 Main，非空受约束必为 `visible = false`） | `已实现` |
+| `messages` | 每个用户唯一 Main 的对话与工具上下文列表 | `已实现` |
 | `memory_files` | 用户私有 `/memories` 文本文件，包含 `memory.md` 根和详细主题 | `开发中` |
 | `schedules` | 定时任务：标题、到点交给 Main 的上下文、可空的 `cron` 与 `timezone`（同时为空即一次性）和下次触发时间，见 [10](10-schedules.md) | `开发中` |
 | `collector_tokens` | 外部消息采集器专用的 Bearer 令牌 SHA-256 哈希、名称与最后上报时间（`00079`），见 [10](10-schedules.md#外部消息采集与每日汇总2026-12-03) | `开发中` |
@@ -48,7 +47,7 @@ erDiagram
 | `oauth_clients` | 远程记忆 MCP 动态注册（DCR）的第三方 OAuth 客户端（`00067`），见 [03 认证](03-auth.md#远程记忆-mcp-oauth-212026-11-25) | `已实现` |
 | `oauth_authorization_codes` | 5 分钟有效、单次消费的 PKCE 授权码哈希（`00067`） | `已实现` |
 | `oauth_tokens` | 外部 MCP 客户端访问 `/mcp/memory` 的访问/刷新令牌哈希与最近使用时间（`00067`） | `已实现` |
-| `user_model_settings` | 每个账号的 Main、Subagent 和压缩模型、已知输入容量与保存版本（`00057`） | `已实现` |
+| `user_model_settings` | 每个账号的 Main 模型配置（`00057` 引入，`00085`、`00086` 精简为 `(user_id, main_model)`） | `已实现` |
 | `model_settings` | 全局热压缩触发线（`00076` 移除 `compact_at_tokens`）。旧版全局模型列保留供回滚 | `已实现` |
 | `model_providers` | 管理看板配置的自定义模型供应商名称、协议（`openai` / `openai_responses` / `gemini` / `claude`）、Base URL 与加密 API Key（`00071`、`00072`） | `已实现` |
 | `chatgpt_oauth` | 单行部署级 Sign in with ChatGPT 凭据：持久化 `host_id`、动态签发 `client_id`、账号展示信息与 AES-GCM 加密的访问/刷新令牌（`00072`） | `已实现` |
@@ -73,9 +72,9 @@ erDiagram
 | `main_lease_epoch` | bigint | 单调递增的 Main 执行代数（默认 0，`00052`）；每次实例抢占用户租约后原子递增，Runner 所有写库事务核对该代数防止跨实例脑裂覆盖 |
 | `created_at` | timestamptz | 注册时间 |
 
-### `subagents`
+### `subagents`（已于 2026-12-05 移除）
 
-2026-11-02 曾由 `00025` 删除早期原型；2026-11-12 由 `00055_add_subagents` 重新设计引入；2026-12-03 由 `00080_subagent_sync_delegate` 演进为同步只读调研工具 `delegate_research` 的持久化与断点续跑载体（见 [05](05-main-runtime.md#同步只读调研-delegate_research-与延迟工具加载2026-12-03-更新)）：
+2026-11-02 曾由 `00025` 删除早期原型；2026-11-12 由 `00055_add_subagents` 重新引入；2026-12-03 由 `00080_subagent_sync_delegate` 演进为同步子代理载体；**2026-12-05 由 `00086_remove_subagents.sql` 再次整体删除**，清理 `messages` / `steps` 中 `subagent_id IS NOT NULL` 的子代理内部记录，删除 `subagents` 表、各表 `subagent_id` 列及 `user_model_settings.subagent_model`，回归单一 Main Agent 架构（详见 [05 单一 Agent 结构](05-main-runtime.md#单一-agent-结构2026-12-05-移除-subagent)）。以下字段说明留作历史记录：
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -240,7 +239,7 @@ compact 保留普通 Main 的固定指令和待压历史原顺序，包括曾主
 
 ## 外键
 
-所有外键使用 `ON DELETE CASCADE`：删除一个用户时，其 `messages`、`memory_files`、`schedules`、`steps`、`sessions`、`oauth_authorization_codes`、`oauth_tokens`、`subagents`、`sandbox_workspaces`、`user_model_settings` 随之自动删除，不留残余数据。涉及的外键：`schedules → users`、`messages → users`、`memory_files → users`、`messages.step_id → steps`、`steps → users`、`sessions → users`、`oauth_authorization_codes → users/oauth_clients`、`oauth_tokens → users/oauth_clients`、`subagents → users`。误删由“仅管理员可删除”与数据库备份防范。
+所有外键使用 `ON DELETE CASCADE`：删除一个用户时，其 `messages`、`memory_files`、`schedules`、`steps`、`sessions`、`oauth_authorization_codes`、`oauth_tokens`、`sandbox_workspaces`、`user_credentials`、`credential_requests`、`user_model_settings` 随之自动删除，不留残余数据。涉及的外键：`schedules → users`、`messages → users`、`memory_files → users`、`messages.step_id → steps`、`steps → users`、`sessions → users`、`oauth_authorization_codes → users/oauth_clients`、`oauth_tokens → users/oauth_clients`。误删由“仅管理员可删除”与数据库备份防范。
 
 ## 索引
 
@@ -307,6 +306,7 @@ compact 保留普通 Main 的固定指令和待压历史原顺序，包括曾主
 | `00071_model_providers.sql` | 新增 `model_providers` 自定义模型供应商表，移除 `service_settings` 的 `ikun` 渠道并扩充 `user_model_settings` 模型 ID 长度上限至 256 | `已实现` |
 | `00072_chatgpt_oauth.sql` | 新增部署级 `chatgpt_oauth` 与 `chatgpt_oauth_flows` 表，并扩充 `model_providers.protocol` 约束加入 `openai_responses` | `已实现` |
 | `00074_add_gemini_service.sql` | 扩充 `service_settings.service` 约束加入 `gemini`，支持在看板直接管理官方 Google Gemini API Key | `已实现` |
+| `00086_remove_subagents.sql` | 清理子代理内部消息与步骤，重建不依赖 `subagent_id` 的 `main_work` 视图与索引，删除 `subagents` 表、`messages.subagent_id`、`steps.subagent_id` 与 `user_model_settings.subagent_model`，回归单一 Main Agent 架构 | `已实现` |
 
 - 迁移工具使用 goose `v3.29.0`，以 `go tool` 方式固定在 `go.mod` 中，clone 后无需另外安装；命令行工具附带的其他数据库驱动只进入 `go.mod` / `go.sum`，不编入后端程序。
 - 迁移作为单独命令执行，不在后端启动时自动执行：本地为 `make migrate`，部署时在启动新版本前执行。迁移失败不影响正在运行的旧版本。

@@ -95,7 +95,6 @@ SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
     coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor
 FROM messages AS m
 WHERE m.user_id = $1
-    AND m.subagent_id IS NULL
     AND m.visible
     AND NOT m.generating
     AND m.id = ANY($2::uuid[])
@@ -152,7 +151,6 @@ SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
 FROM message_share_items AS i
 JOIN messages AS m ON m.id = i.message_id
 WHERE i.share_id = $1
-    AND m.subagent_id IS NULL
     AND m.visible
     AND NOT m.generating
 ORDER BY m.id

@@ -1,4 +1,4 @@
-// 本文件是 Main 与同步只读子助手共用的 agent loop 主体：每一轮依次走请求前、请求、请求后三个阶段，主体自己只判断还有没有活。
+// 本文件是 Main 的 agent loop 主体：每一轮依次走请求前、请求、请求后三个阶段，主体自己只判断还有没有活。
 // 三个阶段分别在 before_request.go、request.go、after_request.go，阶段之间只通过 modelRequest 与 chatResponse 交接。
 
 package agent
@@ -28,8 +28,7 @@ var errModelRetryTimeout = errors.New("model request and retries exceeded 10 min
 // errLostLease 表示当前 Agent 的执行租约已被新实例接管或已被取消，本 Runner 应立即静默停止且不记为运行失败。
 var errLostLease = errors.New("agent execution lease was superseded")
 
-// Runner 是单个 Main（subagentID == nil）或单个同步只读子助手（subagentID != nil）在本进程内的一次执行者：
-// 每次写库校验各自的 leaseEpoch 防止跨实例覆盖。
+// Runner 是单个用户 Main 在本进程内的一次执行者：每次写库校验 leaseEpoch 防止跨实例覆盖。
 type Runner struct {
 	manager      *Manager
 	databasePool *pgxpool.Pool
@@ -38,27 +37,11 @@ type Runner struct {
 	toolDeps     tools.Dependencies
 	services     *services.Store
 	userID       uuid.UUID
-	subagentID   *uuid.UUID
-	startedAt    time.Time
 	leaseEpoch   int64
 }
 
-// lockAndVerifyLease 按身份获取对应的事务锁并核对执行代数：Main 锁用户消息并核对 main_lease_epoch，
-// Subagent 锁自身记录并核对仍处于 running 且 lease_epoch 未变。
+// lockAndVerifyLease 获取用户消息事务锁并核对 main_lease_epoch 未被新实例递增取代。
 func (r *Runner) lockAndVerifyLease(ctx context.Context, queries *database.Queries) error {
-	if r.subagentID != nil {
-		if err := queries.LockSubagent(ctx, *r.subagentID); err != nil {
-			return err
-		}
-		state, err := queries.GetSubagentLeaseState(ctx, *r.subagentID)
-		if err != nil {
-			return err
-		}
-		if state.Status != "running" || state.LeaseEpoch != r.leaseEpoch {
-			return errLostLease
-		}
-		return nil
-	}
 	if err := queries.LockUserMessages(ctx, r.userID); err != nil {
 		return err
 	}
@@ -72,13 +55,9 @@ func (r *Runner) lockAndVerifyLease(ctx context.Context, queries *database.Queri
 	return nil
 }
 
-// hasWork 判断当前 Runner 对应的 Main 或 Subagent 是否还有待处理工作。
+// hasWork 判断当前用户的 Main 是否还有待处理工作。
 func (r *Runner) hasWork(ctx context.Context) (bool, error) {
-	queries := database.New(r.databasePool)
-	if r.subagentID != nil {
-		return queries.HasSubagentWork(ctx, *r.subagentID)
-	}
-	return queries.HasMainWork(ctx, r.userID)
+	return database.New(r.databasePool).HasMainWork(ctx, r.userID)
 }
 
 // notifyChat 使用独立短超时向 Redis 广播聊天状态更新，唤醒持有该用户 WebSocket 的实例查表推送。
@@ -122,19 +101,13 @@ const (
 // run 是 agent loop：一轮轮执行三个阶段，直到当前 Agent 没有活、租约失效或进程收到停机取消信号。
 // 每一步的结果都先落库，下一轮再从数据库读，所以进程中断或重启交棒后从任何一步都能接着走。
 // Main 启动与结束时的聊天通知由 Manager 调度层在租约生效后与释放后统一触发。
-func (r *Runner) run(parent context.Context) error {
-	hasWork, err := r.hasWork(parent)
+func (r *Runner) run(ctx context.Context) error {
+	hasWork, err := r.hasWork(ctx)
 	if err != nil {
 		return fmt.Errorf("check agent work: %w", err)
 	}
 	if !hasWork {
 		return nil
-	}
-	runCtx := parent
-	var cancelTimeout context.CancelFunc
-	if r.subagentID != nil {
-		runCtx, cancelTimeout = context.WithDeadlineCause(parent, r.startedAt.Add(subagentRunTimeout), errSubagentRunTimeout)
-		defer cancelTimeout()
 	}
 	// through 是 Main 失败时停住的边界，由请求前阶段按本轮实际读到的消息更新。
 	var through int64
@@ -145,20 +118,20 @@ func (r *Runner) run(parent context.Context) error {
 		}
 	}()
 	for {
-		if runCtx.Err() != nil {
+		if ctx.Err() != nil {
 			return nil
 		}
 		if retry.budget == nil {
-			retry.budget, retry.cancel = context.WithDeadlineCause(runCtx, time.Now().Add(modelRequestTimeout), errModelRetryTimeout)
+			retry.budget, retry.cancel = context.WithDeadlineCause(ctx, time.Now().Add(modelRequestTimeout), errModelRetryTimeout)
 		}
-		request, stepID, err := r.beforeRequest(runCtx, retry.budget, &through)
+		request, stepID, err := r.beforeRequest(ctx, retry.budget, &through)
 		var replyID uuid.UUID
 		var response chatResponse
 		retryable := false
 		if err == nil {
-			replyID, response, retryable, err = r.sendRequest(runCtx, retry.budget, stepID, request)
+			replyID, response, retryable, err = r.sendRequest(ctx, retry.budget, stepID, request)
 		}
-		end, err := r.afterRequest(runCtx, &retry, through, stepID, replyID, response, retryable, err)
+		end, err := r.afterRequest(ctx, &retry, through, stepID, replyID, response, retryable, err)
 		if err != nil {
 			return err
 		}
@@ -168,10 +141,10 @@ func (r *Runner) run(parent context.Context) error {
 		if end == roundRetry {
 			continue
 		}
-		if runCtx.Err() != nil {
+		if ctx.Err() != nil {
 			return nil
 		}
-		hasWork, err := r.hasWork(runCtx)
+		hasWork, err := r.hasWork(ctx)
 		if err != nil {
 			return fmt.Errorf("check agent work: %w", err)
 		}

@@ -111,7 +111,7 @@ PWA 的清单位于 `frontend/public/manifest.webmanifest`，多尺寸图标（1
 
 | 服务 | 用途 | 状态 |
 | --- | --- | --- |
-| OpenRouter 及自定义模型供应商（OpenAI 兼容 / Gemini / Claude） | Main 与 Subagent 对话及上下文压缩模型 | `已实现` |
+| OpenRouter、官方 Gemini 与部署级 ChatGPT 订阅 | Main 对话及回复后热压缩模型 | `已实现` |
 | Resend | 发送验证码邮件（仅 `prod`） | `已实现` |
 | `search`、`search_twitter`、`fetch_url`、`read_image` | Serper、Parallel、EveryInfra 与直接图片读取，见 [05](05-main-runtime.md#search-与-fetch_url-已实现) | `已实现` |
 | 私有 Cloudflare R2 | 聊天图片与 50 MiB 工作区文件的预签名直传、流式存取与并发读取 | `已实现` |
@@ -176,7 +176,7 @@ PWA 的清单位于 `frontend/public/manifest.webmanifest`，多尺寸图标（1
 | `backend/internal/config/` | 启动时一次性读取环境变量 |
 | `backend/internal/httpapi/` | HTTP 路由、WebSocket 聊天（登录、历史与收发）、服务器事件定义 |
 | `backend/internal/llm/` | 与具体供应商无关的模型协议包：统一实现 OpenAI 兼容、Gemini 原生与 Claude 原生协议的请求、流式解码与模型目录 |
-| `backend/internal/agent/` | Main 与 Subagent 运行时：三阶段运行循环、系统提示词与工具定义 |
+| `backend/internal/agent/` | Main 运行时：三阶段运行循环、系统提示词与工具定义 |
 | `backend/internal/database/` | sqlc 生成的数据库访问代码（不要手改） |
 | `backend/db/migrations/` | goose 迁移文件 |
 | `backend/db/queries/` | 手写 SQL，sqlc 据此生成代码 |

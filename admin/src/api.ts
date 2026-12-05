@@ -56,22 +56,6 @@ export const SnapshotAgentSchema = Schema.Struct({
 });
 export type SnapshotAgent = typeof SnapshotAgentSchema.Type;
 
-// TimelineSubagentSchema 是 Main 的 subagent 工具调用关联的子代理状态与用量摘要。
-export const TimelineSubagentSchema = Schema.Struct({
-  id: Schema.String,
-  title: Schema.String,
-  status: Schema.String,
-  error: Schema.optional(Schema.String),
-  started_at: Schema.String,
-  finished_at: Schema.optional(Schema.String),
-  steps_count: Schema.Number,
-  input_tokens: Schema.Number,
-  output_tokens: Schema.Number,
-  cost: Schema.NullOr(Schema.String),
-  cost_steps: Schema.Number,
-});
-export type TimelineSubagent = typeof TimelineSubagentSchema.Type;
-
 // SnapshotUsageSchema 是当前筛选窗口内的步骤用量与费用汇总。
 export const SnapshotUsageSchema = Schema.Struct({
   steps_count: Schema.Number,
@@ -110,7 +94,6 @@ export const TimelineToolCallSchema = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   arguments: Schema.String,
-  subagent: Schema.optional(TimelineSubagentSchema),
 });
 export type TimelineToolCall = typeof TimelineToolCallSchema.Type;
 
@@ -144,7 +127,6 @@ export const TimelineSchema = Schema.Struct({
   items: Schema.Array(TimelineItemSchema),
   next_cursor: Schema.NullOr(Schema.String),
   system_prompt: Schema.NullOr(Schema.Struct({ text: Schema.String })),
-  subagent: Schema.optional(TimelineSubagentSchema),
 });
 export type Timeline = typeof TimelineSchema.Type;
 
@@ -230,15 +212,6 @@ export const AdminApiLive = Layer.effect(
 ).pipe(Layer.provide(BrowserHttpClientLive));
 
 // ---- 全看板共用的显示格式化 ----
-
-export const outcomeLabels: Record<string, string> = {
-  processing: '处理中',
-  running: '运行中',
-  completed: '已完成',
-  cancelled: '已取消',
-  idle: '空闲',
-  failed: '失败',
-};
 
 export const formatNumber = (value: number | null | undefined) =>
   new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format(value ?? 0);

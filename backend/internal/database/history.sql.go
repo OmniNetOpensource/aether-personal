@@ -16,7 +16,6 @@ const getHistoryMessage = `-- name: GetHistoryMessage :one
 SELECT m.id, m.role, m.sender, m.is_summary, m.sequence, m.created_at, m.search_text
 FROM messages AS m
 WHERE m.user_id = $1
- AND m.subagent_id IS NULL
  AND m.id = $2
 `
 
@@ -61,7 +60,6 @@ SELECT m.id, m.role, m.sender, m.is_summary, m.sequence, m.created_at,
         ELSE substring(m.search_text FROM greatest(1, strpos(lower(m.search_text), lower($1::text)) - 200) FOR 600) END::text AS excerpt
 FROM messages AS m
 WHERE m.user_id = $2
- AND m.subagent_id IS NULL
  AND m.search_text <> ''
  AND ($1::text = '' OR strpos(lower(m.search_text), lower($1::text)) > 0)
  AND ($3::text = 'any'
@@ -89,7 +87,7 @@ type SearchMessagesByKeywordRow struct {
 	Excerpt     string
 }
 
-// 本文件是历史检索的查询集合：在当前用户的主对话消息记录（不含 Subagent 内部中间过程）中做关键词搜索，并按 ID 读回原文。
+// 本文件是历史检索的查询集合：在当前用户的对话消息记录中做关键词搜索，并按 ID 读回原文。
 // 关键词路：精确子串命中（中文不分词，靠 search_text 上的 pg_trgm 索引加速），按命中次数与新旧排序。
 func (q *Queries) SearchMessagesByKeyword(ctx context.Context, arg SearchMessagesByKeywordParams) ([]SearchMessagesByKeywordRow, error) {
 	rows, err := q.db.Query(ctx, searchMessagesByKeyword,

@@ -261,9 +261,9 @@ Main 不做正文内容的交付检查。正文在助手消息落库时成为用
 
 2026-12-05，用户确认移除 App 内的「模型设置」入口与 `GET/PUT /api/model-settings`（及仅供前端目录使用的上游 `ListModels` 代码），改为直接通过 PostgreSQL `user_model_settings` 表为每个用户单独配置模型，理由是简化前端界面并由维护者统一在数据库层面把控各账号所用模型。
 
-- **表结构与迁移（`00085_init_user_model_settings.sql`）**：表精简为 `(user_id, main_model, subagent_model)`（移除不再由前端维护的 `main_context_length`、`subagent_context_length`、`version` 列），并为尚无记录的存量用户补写初始配置。
-- **新建账号初始值**：注册（`registerAuthAccount`）与本地开发登录（`devLogin`）在创建用户的同一事务内调用 `InitUserModelSettings`，自动写入 `main_model = 'gemini:gemini-4-neon'` 与 `subagent_model = 'gemini:gemini-4-hydrogen'`（`ON CONFLICT (user_id) DO NOTHING`，不覆盖已有配置）。
-- **运行时读取**：请求前阶段按账号从 `user_model_settings` 读取一次模型配置，用同一份配置创建执行步骤并组装请求；`subagent_model` 为 `NULL` 时 Subagent 跟随 `main_model`，压缩始终沿用发起步骤的模型。直接在数据库更新该表后，下一次准备模型请求时生效（历史记录：2026-11-12 至 2026-12-04 曾在 App 内提供模型选择器并默认 `openrouter/free`）。
+- **表结构与迁移（`00085_init_user_model_settings.sql`、`00086_remove_subagents.sql`）**：表精简为 `(user_id, main_model)`（`00085` 移除前端维护的容量与版本列并为存量用户补写初始配置，`00086` 随 Subagent 移除一并删除 `subagent_model` 列）。
+- **新建账号初始值**：注册（`registerAuthAccount`）与本地开发登录（`devLogin`）在创建用户的同一事务内调用 `InitUserModelSettings`，自动写入 `main_model = 'gemini:gemini-4-neon'`（`ON CONFLICT (user_id) DO NOTHING`，不覆盖已有配置）。
+- **运行时读取**：请求前阶段按账号从 `user_model_settings` 读取一次 `main_model`，用同一份配置创建执行步骤并组装请求；回复后热压缩始终沿用发起步骤的模型。直接在数据库更新该表后，下一次准备模型请求时生效（历史记录：2026-11-12 至 2026-12-04 曾在 App 内提供模型选择器并默认 `openrouter/free`）。
 
 ### 模型接入历史
 
@@ -313,7 +313,27 @@ Main 不做正文内容的交付检查。正文在助手消息落库时成为用
 - 临时性错误（网络错误、超时、限流 429、服务端 5xx）最多重试 3 次，间隔为 1、2、4 秒。每轮模型调用从上下文准备开始计时，包含可能触发的压缩、全部尝试和退避，共用 10 分钟总预算；重试不重置截止时间。预算耗尽即取消请求并结束本轮，数据库收尾使用独立于该预算的上下文；模型请求日志保留实际耗时并记为传输失败。若进程退出先发生，仍按外部中断处理。独立发起的压缩请求同样使用模型客户端的 10 分钟单次上限。
 - 失败收尾时若已有请求未覆盖的新输入，则继续调度；否则记下当时的最大序号，Main 停住不再重试；失败前的消息留在上下文中，用户下次发消息时，Main 会一并看到之前未回复的消息。
 
-## 同步通用子代理 `subagent` 与延迟工具加载（2026-12-04 更新）
+## 单一 Agent 结构（2026-12-05 移除 Subagent）
+
+2026-12-05，结合线上实测表现，用户决定彻底移除 `subagent` 并回归**单一 Main Agent 结构**。用户原话：
+
+> 我觉得subagent没啥用除了可能并行效率高，但是实际上效果并不好而且浪费钱，不少信息还需要agent自己再看一遍。我打算去掉subagent了
+> 顺便记下来背后的思考：单一agent结构，通过compact和中间产物传递上下文。
+
+核心设计取舍：
+
+1. **为什么放弃 Subagent**：实际复杂任务中，Subagent 在隔离上下文里抓回的摘要往往存在细节丢失或口径偏差，Main 对关键结论仍需二次抓取原始页面核对，导致既消耗双份 Token 与等待时间、又没能真正保护主上下文；而多路信息检索的并行收益本身就能通过 Main 单轮并发工具调用（`executeToolCalls` 用 `sync.WaitGroup` 并行执行同轮多个 `search` / `fetch_url` / `read_image`）直接获得。
+2. **单一 Agent 如何处理长上下文与复杂任务**：
+   - **通过 `compact`（回复后热压缩）传递对话上下文**：每轮最终回复落库后，若输入达到 `HOT_COMPACT_AT_TOKENS` 则在当前 Main 租约内复用热缓存生成续接摘要，保持长期对话简洁且不断片。
+   - **通过中间产物传递工作上下文**：复杂调研、数据处理或长链路电脑任务把中间笔记、数据与产物落盘到持久化 `/mnt/workspace/...`，跨压缩世代直接按路径读取复用，最终成品通过 `sandbox_send_file` 交付给用户。
+3. **清理范围（迁移 `00086_remove_subagents.sql`）**：
+   - 数据库：清理 `messages` 与 `steps` 中 `subagent_id IS NOT NULL` 的历史子代理内部记录（Main 主对话历史与压缩摘要均完整保留），重建不依赖 `subagent_id` 的 `main_work` 视图与索引，删除 `subagents` 表、`messages.subagent_id`、`steps.subagent_id` 与 `user_model_settings.subagent_model`。
+   - 后端运行时与工具：删除 `backend/internal/agent/subagent.go`、`backend/internal/agent/tools/subagents.go`、`backend/db/queries/subagents.sql`、Subagent 专用提示词与工具表、`Manager.helperSlots` 双槽位池，精简 `runner.go`、`before_request.go`、`request.go`、`after_request.go` 与 `modelsettings` 为纯 Main 路径；Main 常驻工具收敛为 9 个核心工具（`search_message`、`read_message`、`memory`、`search`、`fetch_url`、`read_image`、`launch_sandbox`、`tool_search`、`call_tool`），延迟工具继续按需加载。
+   - 管理看板：移除 `GET /admin/timeline` 的 `subagent_id` 分支与子代理摘要挂载，清理 `admin/src/` 中的 `SubagentBlock`、`SubagentUsage`、`subagentTracesAtom` 与对应样式。
+
+以下为 2026-12-04 及更早期的 Subagent 演进历史记录。
+
+### 同步通用子代理 `subagent` 与延迟工具加载（2026-12-04，历史记录）
 
 2026-12-04，用户反馈 Subagent 无法操控电脑导致代码执行、数据处理、幻灯片制作与登录态网页操作全部被迫留在 Main 长上下文里、极易污染主对话，对照前沿实践（Claude Code `general-purpose`、LangChain Deep Agents、OpenAI Codex CLI、OpenClaw 与 Cognition）后确认将 `delegate_research(question)` 升级为同步通用子代理 **`subagent(task)`**：
 

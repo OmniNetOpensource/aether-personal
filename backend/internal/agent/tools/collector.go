@@ -1,4 +1,4 @@
-// 本文件实现 search_collector_events 只读工具：按来源、应用、群名、关键词或时间范围查询当前用户已采集的外部事件，供 Main 与 Subagent 按需回查原文。
+// 本文件实现 search_collector_events 只读工具：按来源、应用、群名、关键词或时间范围查询当前用户已采集的外部事件，供 Main 按需回查原文。
 
 package tools
 

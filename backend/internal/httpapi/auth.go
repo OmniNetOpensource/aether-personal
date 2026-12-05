@@ -141,9 +141,8 @@ func (s *server) registerAuthAccount(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if err := queries.InitUserModelSettings(ctx, database.InitUserModelSettingsParams{
-			UserID:        userID,
-			MainModel:     modelsettings.DefaultMainModel,
-			SubagentModel: modelsettings.DefaultSubagentModel,
+			UserID:    userID,
+			MainModel: modelsettings.DefaultMainModel,
 		}); err != nil {
 			return err
 		}
@@ -332,9 +331,8 @@ func (s *server) devLogin(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if err := queries.InitUserModelSettings(ctx, database.InitUserModelSettingsParams{
-			UserID:        userID,
-			MainModel:     modelsettings.DefaultMainModel,
-			SubagentModel: modelsettings.DefaultSubagentModel,
+			UserID:    userID,
+			MainModel: modelsettings.DefaultMainModel,
 		}); err != nil {
 			return err
 		}

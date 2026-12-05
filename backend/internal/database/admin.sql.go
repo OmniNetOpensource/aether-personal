@@ -17,7 +17,7 @@ const getAdminAgentStatus = `-- name: GetAdminAgentStatus :one
 SELECT u.id AS user_id, u.username,
 	CASE
 		WHEN EXISTS (SELECT 1 FROM main_work w WHERE w.user_id = u.id) THEN 'processing'
-		WHEN u.main_failed_through_sequence >= (SELECT max(m.sequence) FROM messages m WHERE m.user_id = u.id AND m.subagent_id IS NULL) THEN 'failed'
+		WHEN u.main_failed_through_sequence >= (SELECT max(m.sequence) FROM messages m WHERE m.user_id = u.id) THEN 'failed'
 		ELSE 'idle'
 	END::text AS status
 FROM users u
@@ -30,7 +30,7 @@ type GetAdminAgentStatusRow struct {
 	Status   string
 }
 
-// 返回选中用户 Main 的当前运行状态（同步子助手运行期间 Main 自身处于处理中）。
+// 返回选中用户 Main 的当前运行状态。
 func (q *Queries) GetAdminAgentStatus(ctx context.Context, selectedUserID uuid.UUID) (GetAdminAgentStatusRow, error) {
 	row := q.db.QueryRow(ctx, getAdminAgentStatus, selectedUserID)
 	var i GetAdminAgentStatusRow
@@ -76,8 +76,8 @@ type GetAdminStepUsageRow struct {
 	CostSteps                 int64
 }
 
-// 本文件是管理看板的查询集合：提供用户列表、步骤用量汇总、Main 状态、Main 与内嵌调研子助手的时间线及单条消息详情（sqlc 据此生成代码）。
-// 汇总筛选窗口内的步骤数、输入/缓存/输出 Token 与费用；未选用户时汇总全站，选用户后汇总该用户的 Main 与调研子助手全部步骤。
+// 本文件是管理看板的查询集合：提供用户列表、步骤用量汇总、Main 状态、运行时间线及单条消息详情（sqlc 据此生成代码）。
+// 汇总筛选窗口内的步骤数、输入/缓存/输出 Token 与费用；未选用户时汇总全站，选用户后汇总该用户的全部步骤。
 func (q *Queries) GetAdminStepUsage(ctx context.Context, arg GetAdminStepUsageParams) (GetAdminStepUsageRow, error) {
 	row := q.db.QueryRow(ctx, getAdminStepUsage, arg.FromAt, arg.ToAt, arg.UserID)
 	var i GetAdminStepUsageRow
@@ -89,65 +89,6 @@ func (q *Queries) GetAdminStepUsage(ctx context.Context, arg GetAdminStepUsagePa
 		&i.CachedInputTokens,
 		&i.CachedMeasuredInputTokens,
 		&i.CachedSteps,
-		&i.OutputTokens,
-		&i.Cost,
-		&i.CostSteps,
-	)
-	return i, err
-}
-
-const getAdminSubagentSummary = `-- name: GetAdminSubagentSummary :one
-SELECT
-	sa.id,
-	sa.title,
-	sa.status,
-	sa.error,
-	sa.started_at,
-	sa.finished_at,
-	count(s.id)::bigint AS steps_count,
-	coalesce(sum(s.input_tokens), 0)::bigint AS input_tokens,
-	coalesce(sum(s.output_tokens), 0)::bigint AS output_tokens,
-	coalesce(sum(s.cost), 0)::numeric AS cost,
-	count(s.cost)::bigint AS cost_steps
-FROM subagents sa
-LEFT JOIN steps s ON s.subagent_id = sa.id
-WHERE sa.user_id = $1::uuid
-	AND sa.id = $2::uuid
-GROUP BY sa.id
-`
-
-type GetAdminSubagentSummaryParams struct {
-	UserID     uuid.UUID
-	SubagentID uuid.UUID
-}
-
-type GetAdminSubagentSummaryRow struct {
-	ID           uuid.UUID
-	Title        string
-	Status       string
-	Error        *string
-	StartedAt    time.Time
-	FinishedAt   *time.Time
-	StepsCount   int64
-	InputTokens  int64
-	OutputTokens int64
-	Cost         decimal.Decimal
-	CostSteps    int64
-}
-
-// 读取单个调研子助手的状态与步骤用量汇总，供 delegate_research 卡片内嵌过程刷新时同步最新元信息。
-func (q *Queries) GetAdminSubagentSummary(ctx context.Context, arg GetAdminSubagentSummaryParams) (GetAdminSubagentSummaryRow, error) {
-	row := q.db.QueryRow(ctx, getAdminSubagentSummary, arg.UserID, arg.SubagentID)
-	var i GetAdminSubagentSummaryRow
-	err := row.Scan(
-		&i.ID,
-		&i.Title,
-		&i.Status,
-		&i.Error,
-		&i.StartedAt,
-		&i.FinishedAt,
-		&i.StepsCount,
-		&i.InputTokens,
 		&i.OutputTokens,
 		&i.Cost,
 		&i.CostSteps,
@@ -171,162 +112,11 @@ func (q *Queries) GetAdminTimelineMessage(ctx context.Context, id uuid.UUID) (Ge
 	return i, err
 }
 
-const listAdminSubagentTimeline = `-- name: ListAdminSubagentTimeline :many
-SELECT m.id, m.sequence::bigint AS sequence, m.created_at AS at,
-	m.role, m.content, m.sender, m.is_summary,
-	s.model AS step_model, s.purpose AS step_purpose,
-	s.input_tokens AS step_input_tokens, s.cached_input_tokens AS step_cached_input_tokens,
-	s.output_tokens AS step_output_tokens, s.cost AS step_cost
-FROM messages m
-LEFT JOIN steps s ON (m.role = 'assistant' OR m.is_summary) AND s.id = m.step_id
-WHERE m.user_id = $1::uuid
-	AND m.subagent_id = $2::uuid
-	AND NOT m.generating
-ORDER BY m.sequence ASC, m.id ASC
-LIMIT $3::integer
-`
-
-type ListAdminSubagentTimelineParams struct {
-	UserID     uuid.UUID
-	SubagentID uuid.UUID
-	PageLimit  int32
-}
-
-type ListAdminSubagentTimelineRow struct {
-	ID                    uuid.UUID
-	Sequence              int64
-	At                    time.Time
-	Role                  string
-	Content               []byte
-	Sender                *string
-	IsSummary             bool
-	StepModel             *string
-	StepPurpose           *string
-	StepInputTokens       *int32
-	StepCachedInputTokens *int32
-	StepOutputTokens      *int32
-	StepCost              *decimal.Decimal
-}
-
-// 按时间正序读取单个调研子助手的完整消息轨迹与单步用量，直接命中 messages_subagent_sequence_idx 且不受主时间线窗口截断。
-func (q *Queries) ListAdminSubagentTimeline(ctx context.Context, arg ListAdminSubagentTimelineParams) ([]ListAdminSubagentTimelineRow, error) {
-	rows, err := q.db.Query(ctx, listAdminSubagentTimeline, arg.UserID, arg.SubagentID, arg.PageLimit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListAdminSubagentTimelineRow
-	for rows.Next() {
-		var i ListAdminSubagentTimelineRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Sequence,
-			&i.At,
-			&i.Role,
-			&i.Content,
-			&i.Sender,
-			&i.IsSummary,
-			&i.StepModel,
-			&i.StepPurpose,
-			&i.StepInputTokens,
-			&i.StepCachedInputTokens,
-			&i.StepOutputTokens,
-			&i.StepCost,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listAdminSubagentsByParentSteps = `-- name: ListAdminSubagentsByParentSteps :many
-SELECT
-	sa.id,
-	sa.parent_step_id,
-	sa.tool_call_id,
-	sa.title,
-	sa.status,
-	sa.error,
-	sa.started_at,
-	sa.finished_at,
-	count(s.id)::bigint AS steps_count,
-	coalesce(sum(s.input_tokens), 0)::bigint AS input_tokens,
-	coalesce(sum(s.output_tokens), 0)::bigint AS output_tokens,
-	coalesce(sum(s.cost), 0)::numeric AS cost,
-	count(s.cost)::bigint AS cost_steps
-FROM subagents sa
-LEFT JOIN steps s ON s.subagent_id = sa.id
-WHERE sa.user_id = $1::uuid
-	AND sa.parent_step_id = ANY($2::uuid[])
-GROUP BY sa.id
-`
-
-type ListAdminSubagentsByParentStepsParams struct {
-	UserID        uuid.UUID
-	ParentStepIds []uuid.UUID
-}
-
-type ListAdminSubagentsByParentStepsRow struct {
-	ID           uuid.UUID
-	ParentStepID *uuid.UUID
-	ToolCallID   *string
-	Title        string
-	Status       string
-	Error        *string
-	StartedAt    time.Time
-	FinishedAt   *time.Time
-	StepsCount   int64
-	InputTokens  int64
-	OutputTokens int64
-	Cost         decimal.Decimal
-	CostSteps    int64
-}
-
-// 按 Main 当页涉及 delegate_research 的步骤 ID 批量查询关联的子助手状态与步骤用量汇总，避免逐条卡片 N+1 查询。
-func (q *Queries) ListAdminSubagentsByParentSteps(ctx context.Context, arg ListAdminSubagentsByParentStepsParams) ([]ListAdminSubagentsByParentStepsRow, error) {
-	rows, err := q.db.Query(ctx, listAdminSubagentsByParentSteps, arg.UserID, arg.ParentStepIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListAdminSubagentsByParentStepsRow
-	for rows.Next() {
-		var i ListAdminSubagentsByParentStepsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.ParentStepID,
-			&i.ToolCallID,
-			&i.Title,
-			&i.Status,
-			&i.Error,
-			&i.StartedAt,
-			&i.FinishedAt,
-			&i.StepsCount,
-			&i.InputTokens,
-			&i.OutputTokens,
-			&i.Cost,
-			&i.CostSteps,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listAdminTimeline = `-- name: ListAdminTimeline :many
 WITH user_messages AS MATERIALIZED (
-	SELECT m.id, m.user_id, m.sequence, m.role, m.content, m.sender, m.step_id, m.is_summary, m.created_at, m.client_message_id, m.summary_through_sequence, m.search_text, m.visible, m.generating, m.chat_updated_sequence, m.subagent_id, max(m.created_at) OVER (ORDER BY m.sequence) AS order_at
+	SELECT m.id, m.user_id, m.sequence, m.role, m.content, m.sender, m.step_id, m.is_summary, m.created_at, m.client_message_id, m.summary_through_sequence, m.search_text, m.visible, m.generating, m.chat_updated_sequence, max(m.created_at) OVER (ORDER BY m.sequence) AS order_at
 	FROM messages m
 	WHERE m.user_id = $7::uuid
-		AND m.subagent_id IS NULL
 		AND NOT m.generating
 )
 SELECT m.id, m.sequence::bigint AS sequence, m.created_at AS at, m.order_at::timestamptz AS order_at,
@@ -370,7 +160,7 @@ type ListAdminTimelineRow struct {
 	StepCost              *decimal.Decimal
 }
 
-// 读取选中用户 Main 的消息时间线并关联单步用量，显式过滤 subagent_id IS NULL 以命中部分索引，使用单调不回退的 order_at 与序号游标翻页。
+// 读取选中用户 Main 的消息时间线并关联单步用量，使用单调不回退的 order_at 与序号游标翻页。
 func (q *Queries) ListAdminTimeline(ctx context.Context, arg ListAdminTimelineParams) ([]ListAdminTimelineRow, error) {
 	rows, err := q.db.Query(ctx, listAdminTimeline,
 		arg.FromAt,

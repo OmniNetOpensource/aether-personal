@@ -19,7 +19,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// readImageTool 登记 read_image：Main 与 Subagent 共用，支持公网 HTTP(S) 图片与 /mnt/workspace 工作区图片；读取发生在事务外，回执单独提交。
+// readImageTool 登记 read_image：支持公网 HTTP(S) 图片与 /mnt/workspace 工作区图片；读取发生在事务外，回执单独提交。
 var readImageTool = Tool{
 	Name:               "read_image",
 	Definition:         json.RawMessage(`{"type":"function","function":{"name":"read_image","description":"Read the visual content of one JPEG, PNG, GIF, or WebP image (up to 20 MiB) from either a direct HTTP(S) URL or an absolute file path inside /mnt/workspace. Returns the image itself to your vision context without sending it to chat. Use fetch_url for webpages.","parameters":{"type":"object","additionalProperties":false,"properties":{"source":{"type":"string","description":"Direct HTTP(S) image URL, or an absolute file path inside /mnt/workspace (for example /mnt/workspace/preview/thumbnails.png)"}},"required":["source"]}}}`),

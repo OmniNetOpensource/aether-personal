@@ -520,64 +520,6 @@ p {
   overflow-wrap: anywhere;
 }
 
-/* subagent 子代理内嵌过程 */
-.subagent-well {
-  background: var(--canvas); /* enter-guard-allow: DESIGN.md vanilla CSS token */
-  border-radius: 11px;
-  padding: 12px 15px;
-}
-.subagent-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px 12px;
-  flex-wrap: wrap;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--line); /* enter-guard-allow: DESIGN.md vanilla CSS token */
-}
-.subagent-header.is-collapsed {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-.subagent-title-row,
-.subagent-meta-row {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.subagent-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text); /* enter-guard-allow: DESIGN.md vanilla CSS token */
-}
-.subagent-steps {
-  display: flex;
-  flex-direction: column;
-}
-.sub-step {
-  padding: 12px 0;
-  border-bottom: 1px solid var(--line-subtle); /* enter-guard-allow: DESIGN.md vanilla CSS token */
-}
-.sub-step:last-child {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-.sub-step-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 8px;
-}
-.sub-step .prose {
-  font-size: 13.5px;
-}
-.sub-step .code-text {
-  font-size: 12px;
-}
-
 /* 图片、状态提示与游标翻页 */
 .timeline-images {
   display: flex;

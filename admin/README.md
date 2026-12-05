@@ -31,7 +31,7 @@ pnpm start
 | `src/routes/__root.tsx`、`src/routes/index.tsx` | 根路由出口与看板首页路由 |
 | `src/api.ts`、`src/state.ts` | `Schema` 接口定义、`Data.TaggedError`、`effect/http` `AdminApi` 服务、全局 `Atom.runtime` 状态树与格式化工具 |
 | `src/AdminApp.tsx` | 极简居中 Trace 控制台（顶部仅保留账号选择与刷新，认证托管给 Cloudflare Access） |
-| `src/Timeline.tsx` | 降序平权 Trace 阅读流（用户输入、模型回复、推理、工具参返、摘要与 `delegate_research` 子助手） |
+| `src/Timeline.tsx` | 降序平权 Trace 阅读流（用户输入、模型回复、推理、工具参返与压缩摘要） |
 | `src/ui.tsx`、`src/style.css` | 共用小组件（空状态、轻量复制 ID、超长渐隐截断展开 `Clampable`）与 Forest Study 样式 |
 | `server.mjs` | 生产入口：托管 `build/web` 静态产物，按白名单流式／缓冲代理 `/api` 到 Go 后端，并统一安全响应头 |
 | `public/app-icon.png` | 产品图标，构建时复制进静态产物 |
@@ -49,7 +49,7 @@ pnpm start
 - Token 缺失显示未知，明确返回的 0 才是已知 0。平均耗时只计算观测到完成的请求。
 - 工具分布是模型提出的工具调用名称，不能当作已经执行成功。
 - 历史步骤未接入调用日志时不回填，不混入新调用统计。
-- 仅提供「运行过程」观测页。选择用户后按时间降序展示 Main 的输入、推理、工具调用与结果（并在 `delegate_research` 卡片内嵌展示调研子助手过程），长内容可加载全文；分页浏览时暂停自动刷新，刷新或更改筛选条件后恢复。时间在界面按浏览器时区显示，请求使用 UTC。
+- 仅提供「运行过程」观测页。选择用户后按时间降序展示 Main 的输入、推理、工具调用与结果，长内容可加载全文；分页浏览时暂停自动刷新，刷新或更改筛选条件后恢复。时间在界面按浏览器时区显示，请求使用 UTC。
 - 验证：`pnpm run check`（`vp check --no-fmt` Oxlint + TypeScript 类型检查 + `server.mjs` 语法检查）；格式化：`pnpm run format`（`vp fmt`）。不包含测试文件。
 
 ## 配置与 ChatGPT 订阅授权

@@ -105,7 +105,6 @@ type Message struct {
 	Visible                bool
 	Generating             bool
 	ChatUpdatedSequence    *int64
-	SubagentID             *uuid.UUID
 }
 
 type MessageShare struct {
@@ -195,22 +194,7 @@ type Step struct {
 	StartedAt         time.Time
 	FinishedAt        *time.Time
 	Purpose           string
-	SubagentID        *uuid.UUID
 	CachedInputTokens *int32
-}
-
-type Subagent struct {
-	ID           uuid.UUID
-	UserID       uuid.UUID
-	Title        string
-	Status       string
-	LeaseEpoch   int64
-	Output       *string
-	Error        *string
-	StartedAt    time.Time
-	FinishedAt   *time.Time
-	ParentStepID *uuid.UUID
-	ToolCallID   *string
 }
 
 type User struct {
@@ -234,7 +218,6 @@ type UserCredential struct {
 }
 
 type UserModelSetting struct {
-	UserID        uuid.UUID
-	MainModel     string
-	SubagentModel *string
+	UserID    uuid.UUID
+	MainModel string
 }

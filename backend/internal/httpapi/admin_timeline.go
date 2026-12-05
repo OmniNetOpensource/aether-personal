@@ -1,4 +1,4 @@
-// 本文件实现管理看板的运行时间线：读取 Main 消息时间线并批量挂载 subagent（兼容历史 delegate_research）关联的子代理摘要，支持按子代理 ID 读取内嵌过程与单条消息全文。
+// 本文件实现管理看板的运行时间线：读取选中用户的 Main 消息时间线与单步用量，并支持按条展开截断全文与签名截图。
 
 package httpapi
 
@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -21,9 +20,8 @@ import (
 )
 
 const (
-	timelinePageSize         = 100
-	subagentTimelinePageSize = 200
-	timelineTextLimit        = 4000
+	timelinePageSize  = 100
+	timelineTextLimit = 4000
 )
 
 // timelineCursor 指向当前页最早的消息节点。
@@ -70,37 +68,9 @@ type timelineReasoning struct {
 }
 
 type timelineToolCall struct {
-	ID        string         `json:"id"`
-	Name      string         `json:"name"`
-	Arguments string         `json:"arguments"`
-	Subagent  *adminSubagent `json:"subagent,omitempty"`
-}
-
-// subagentCallKey 以 Main 的步骤 ID 与工具调用 ID 唯一标识一次 subagent 派生出的子代理。
-type subagentCallKey struct {
-	stepID     uuid.UUID
-	toolCallID string
-}
-
-// buildAdminSubagent 将数据库聚合出的子助手状态与用量整理成对外摘要，未计费步骤时不输出伪造的 0 费用。
-func buildAdminSubagent(id uuid.UUID, title, status string, errText *string, startedAt time.Time, finishedAt *time.Time, stepsCount, inputTokens, outputTokens int64, cost decimal.Decimal, costSteps int64) adminSubagent {
-	summary := adminSubagent{
-		ID:           id,
-		Title:        title,
-		Status:       status,
-		Error:        errText,
-		StartedAt:    startedAt,
-		FinishedAt:   finishedAt,
-		StepsCount:   stepsCount,
-		InputTokens:  inputTokens,
-		OutputTokens: outputTokens,
-		CostSteps:    costSteps,
-	}
-	if costSteps > 0 {
-		value := cost
-		summary.Cost = &value
-	}
-	return summary
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
 }
 
 // buildTimelineStepUsage 将消息关联的步骤用量转为时间线节点字段；没有关联步骤模型时返回 nil。
@@ -119,53 +89,6 @@ func buildTimelineStepUsage(model, purpose *string, inputTokens, cachedInputToke
 		CachedInputTokens: cachedInputTokens,
 		OutputTokens:      outputTokens,
 		Cost:              cost,
-	}
-}
-
-// isSubagentToolCallName 判断一次工具调用是否属于同步子代理派发（含历史 delegate_research 记录，供看板内嵌过程向后兼容）。
-func isSubagentToolCallName(name string) bool {
-	return name == tools.SubagentToolName || name == "delegate_research"
-}
-
-// collectSubagentSteps 从 Main 当页消息中收集含子代理调用的去重步骤 ID，供一次批量查询关联子代理。
-func collectSubagentSteps(items []timelineItem, stepIDs []*uuid.UUID) []uuid.UUID {
-	seen := map[uuid.UUID]struct{}{}
-	result := []uuid.UUID{}
-	for index, item := range items {
-		if item.Role != "assistant" || index >= len(stepIDs) || stepIDs[index] == nil {
-			continue
-		}
-		stepID := *stepIDs[index]
-		if _, exists := seen[stepID]; exists {
-			continue
-		}
-		for _, call := range item.ToolCalls {
-			if isSubagentToolCallName(call.Name) && call.ID != "" {
-				seen[stepID] = struct{}{}
-				result = append(result, stepID)
-				break
-			}
-		}
-	}
-	return result
-}
-
-// attachSubagents 按 (parent_step_id, tool_call_id) 将批量查到的子代理摘要挂载到对应的工具调用上。
-func attachSubagents(items []timelineItem, stepIDs []*uuid.UUID, byCall map[subagentCallKey]*adminSubagent) {
-	for index := range items {
-		if items[index].Role != "assistant" || index >= len(stepIDs) || stepIDs[index] == nil {
-			continue
-		}
-		stepID := *stepIDs[index]
-		for callIndex := range items[index].ToolCalls {
-			call := &items[index].ToolCalls[callIndex]
-			if !isSubagentToolCallName(call.Name) || call.ID == "" {
-				continue
-			}
-			if summary, ok := byCall[subagentCallKey{stepID: stepID, toolCallID: call.ID}]; ok {
-				call.Subagent = summary
-			}
-		}
 	}
 }
 
@@ -302,7 +225,7 @@ func timelineMessage(role string, content []byte, limit int) timelineItem {
 	return item
 }
 
-// adminTimeline 读取选中用户的 Main 时间线（并批量挂载 subagent 子代理摘要），或在传入 subagent_id 时读取该子代理的内嵌过程。
+// adminTimeline 读取选中用户的 Main 时间线，按游标翻页并附带首页系统提示词原文。
 func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 	filter, err := parseAdminFilters(r)
 	if err != nil {
@@ -315,62 +238,6 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-
-	// 传入 subagent_id 时直接读取该子代理的完整时间线，供 subagent 卡片内嵌展开与自动刷新。
-	if filter.SubagentID != nil {
-		tx, err := s.beginAdminRead(ctx)
-		if err != nil {
-			internalError(w, "begin admin subagent timeline failed", err)
-			return
-		}
-		defer tx.Rollback(ctx)
-		queries := s.queries.WithTx(tx)
-		summaryRow, err := queries.GetAdminSubagentSummary(ctx, database.GetAdminSubagentSummaryParams{
-			UserID:     *filter.UserID,
-			SubagentID: *filter.SubagentID,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			http.Error(w, "subagent not found", http.StatusNotFound)
-			return
-		}
-		if err != nil {
-			internalError(w, "read admin subagent summary failed", err)
-			return
-		}
-		rows, err := queries.ListAdminSubagentTimeline(ctx, database.ListAdminSubagentTimelineParams{
-			UserID:     *filter.UserID,
-			SubagentID: *filter.SubagentID,
-			PageLimit:  subagentTimelinePageSize,
-		})
-		if err != nil {
-			internalError(w, "read admin subagent timeline failed", err)
-			return
-		}
-		if err := tx.Commit(ctx); err != nil {
-			internalError(w, "commit admin subagent timeline failed", err)
-			return
-		}
-		items := make([]timelineItem, 0, len(rows))
-		for _, row := range rows {
-			item := timelineMessage(row.Role, row.Content, timelineTextLimit)
-			item.ID, item.Sequence, item.At = &row.ID, row.Sequence, row.At
-			item.Sender, item.IsSummary = row.Sender, row.IsSummary
-			item.Usage = buildTimelineStepUsage(row.StepModel, row.StepPurpose, row.StepInputTokens, row.StepCachedInputTokens, row.StepOutputTokens, row.StepCost)
-			items = append(items, item)
-		}
-		subagentSummary := buildAdminSubagent(
-			summaryRow.ID, summaryRow.Title, summaryRow.Status, summaryRow.Error,
-			summaryRow.StartedAt, summaryRow.FinishedAt,
-			summaryRow.StepsCount, summaryRow.InputTokens, summaryRow.OutputTokens, summaryRow.Cost, summaryRow.CostSteps,
-		)
-		writeAdminJSON(w, map[string]any{
-			"items":         items,
-			"next_cursor":   nil,
-			"system_prompt": nil,
-			"subagent":      subagentSummary,
-		})
-		return
-	}
 
 	params := database.ListAdminTimelineParams{
 		UserID: *filter.UserID, FromAt: filter.From, ToAt: filter.To,
@@ -411,37 +278,12 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 	// API 沿用从旧到新的返回顺序；前端统一倒序显示，加载更早记录时直接追加。
 	slices.Reverse(rows)
 	items := make([]timelineItem, 0, len(rows))
-	itemStepIDs := make([]*uuid.UUID, 0, len(rows))
 	for _, row := range rows {
 		item := timelineMessage(row.Role, row.Content, timelineTextLimit)
 		item.ID, item.Sequence, item.At = &row.ID, row.Sequence, row.At
 		item.Sender, item.IsSummary = row.Sender, row.IsSummary
 		item.Usage = buildTimelineStepUsage(row.StepModel, row.StepPurpose, row.StepInputTokens, row.StepCachedInputTokens, row.StepOutputTokens, row.StepCost)
 		items = append(items, item)
-		itemStepIDs = append(itemStepIDs, row.StepID)
-	}
-	if parentStepIDs := collectSubagentSteps(items, itemStepIDs); len(parentStepIDs) > 0 {
-		subagentRows, err := queries.ListAdminSubagentsByParentSteps(ctx, database.ListAdminSubagentsByParentStepsParams{
-			UserID:        *filter.UserID,
-			ParentStepIds: parentStepIDs,
-		})
-		if err != nil {
-			internalError(w, "read admin subagents failed", err)
-			return
-		}
-		byCall := make(map[subagentCallKey]*adminSubagent, len(subagentRows))
-		for _, row := range subagentRows {
-			if row.ParentStepID == nil || row.ToolCallID == nil {
-				continue
-			}
-			summary := buildAdminSubagent(
-				row.ID, row.Title, row.Status, row.Error,
-				row.StartedAt, row.FinishedAt,
-				row.StepsCount, row.InputTokens, row.OutputTokens, row.Cost, row.CostSteps,
-			)
-			byCall[subagentCallKey{stepID: *row.ParentStepID, toolCallID: *row.ToolCallID}] = &summary
-		}
-		attachSubagents(items, itemStepIDs, byCall)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		internalError(w, "commit admin timeline failed", err)

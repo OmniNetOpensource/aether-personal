@@ -44,35 +44,27 @@ func (q *Queries) CompleteMainReply(ctx context.Context, arg CompleteMainReplyPa
 const discardGeneratingReply = `-- name: DiscardGeneratingReply :exec
 DELETE FROM messages
 WHERE user_id = $1
-    AND subagent_id IS NOT DISTINCT FROM $2::uuid
     AND generating
 `
 
-type DiscardGeneratingReplyParams struct {
-	UserID     uuid.UUID
-	SubagentID *uuid.UUID
-}
-
-func (q *Queries) DiscardGeneratingReply(ctx context.Context, arg DiscardGeneratingReplyParams) error {
-	_, err := q.db.Exec(ctx, discardGeneratingReply, arg.UserID, arg.SubagentID)
+func (q *Queries) DiscardGeneratingReply(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, discardGeneratingReply, userID)
 	return err
 }
 
 const failUnfinishedSteps = `-- name: FailUnfinishedSteps :exec
 UPDATE steps SET error = $1, finished_at = now()
 WHERE user_id = $2
-  AND subagent_id IS NOT DISTINCT FROM $3::uuid
   AND finished_at IS NULL
 `
 
 type FailUnfinishedStepsParams struct {
-	Error      *string
-	UserID     uuid.UUID
-	SubagentID *uuid.UUID
+	Error  *string
+	UserID uuid.UUID
 }
 
 func (q *Queries) FailUnfinishedSteps(ctx context.Context, arg FailUnfinishedStepsParams) error {
-	_, err := q.db.Exec(ctx, failUnfinishedSteps, arg.Error, arg.UserID, arg.SubagentID)
+	_, err := q.db.Exec(ctx, failUnfinishedSteps, arg.Error, arg.UserID)
 	return err
 }
 
@@ -116,7 +108,7 @@ func (q *Queries) GetLatestChatChange(ctx context.Context, userID uuid.UUID) (in
 const getMainStatus = `-- name: GetMainStatus :one
 SELECT EXISTS (SELECT 1 FROM main_work WHERE user_id = $1::uuid)::boolean AS thinking,
     EXISTS (SELECT 1 FROM users WHERE id = $1::uuid
-        AND main_failed_through_sequence >= (SELECT max(sequence) FROM messages WHERE user_id = $1::uuid AND subagent_id IS NULL)) AS failed
+        AND main_failed_through_sequence >= (SELECT max(sequence) FROM messages WHERE user_id = $1::uuid)) AS failed
 `
 
 type GetMainStatusRow struct {
@@ -124,7 +116,7 @@ type GetMainStatusRow struct {
 	Failed   bool
 }
 
-// 同步模式下子助手随 Main 一起运行，聊天界面的处理中提示只需判断 Main 待办；失败判断同样只对照 Main 自己的消息序号。
+// 返回聊天界面所需的 Main 处理中与失败状态。
 func (q *Queries) GetMainStatus(ctx context.Context, userID uuid.UUID) (GetMainStatusRow, error) {
 	row := q.db.QueryRow(ctx, getMainStatus, userID)
 	var i GetMainStatusRow
@@ -167,7 +159,7 @@ func (q *Queries) HasMainWork(ctx context.Context, userID uuid.UUID) (bool, erro
 }
 
 const hasNewMainInput = `-- name: HasNewMainInput :one
-SELECT EXISTS(SELECT 1 FROM messages WHERE user_id = $1 AND subagent_id IS NULL
+SELECT EXISTS(SELECT 1 FROM messages WHERE user_id = $1
     AND role = 'user' AND NOT is_summary AND content ->> 'name' IS DISTINCT FROM 'memory_context' AND content ->> 'name' IS DISTINCT FROM 'compact_reminder'
     AND sequence > $2::bigint)
 `
@@ -177,7 +169,7 @@ type HasNewMainInputParams struct {
 	Through int64
 }
 
-// 只比较投给 Main 的实际输入，摘要、工具回执与 Subagent 消息不打断 Main 生成。
+// 只比较投给 Main 的实际输入，摘要与工具回执不打断 Main 生成。
 func (q *Queries) HasNewMainInput(ctx context.Context, arg HasNewMainInputParams) (bool, error) {
 	row := q.db.QueryRow(ctx, hasNewMainInput, arg.UserID, arg.Through)
 	var exists bool
@@ -186,24 +178,22 @@ func (q *Queries) HasNewMainInput(ctx context.Context, arg HasNewMainInputParams
 }
 
 const insertAgentMessage = `-- name: InsertAgentMessage :exec
-INSERT INTO messages (user_id, subagent_id, role, content, step_id, sender, visible)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO messages (user_id, role, content, step_id, sender, visible)
+VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type InsertAgentMessageParams struct {
-	UserID     uuid.UUID
-	SubagentID *uuid.UUID
-	Role       string
-	Content    []byte
-	StepID     *uuid.UUID
-	Sender     *string
-	Visible    bool
+	UserID  uuid.UUID
+	Role    string
+	Content []byte
+	StepID  *uuid.UUID
+	Sender  *string
+	Visible bool
 }
 
 func (q *Queries) InsertAgentMessage(ctx context.Context, arg InsertAgentMessageParams) error {
 	_, err := q.db.Exec(ctx, insertAgentMessage,
 		arg.UserID,
-		arg.SubagentID,
 		arg.Role,
 		arg.Content,
 		arg.StepID,
@@ -295,13 +285,11 @@ const listAgentContextRows = `-- name: ListAgentContextRows :many
 WITH summary AS (
  SELECT id, summary_through_sequence FROM messages
  WHERE user_id = $1
-   AND subagent_id IS NOT DISTINCT FROM $2::uuid
    AND is_summary
  ORDER BY sequence DESC LIMIT 1
 )
 SELECT m.id, m.sequence, m.content, m.is_summary, m.sender, m.step_id, m.created_at FROM messages AS m
 WHERE m.user_id = $1
- AND m.subagent_id IS NOT DISTINCT FROM $2::uuid
  AND NOT m.generating
  -- 旧原型的自动根快照与已移除的主动压缩提醒留作历史审计，不再进入普通请求或热压缩；主动读取记忆产生的工具回执仍正常保留。
  AND m.content ->> 'name' IS DISTINCT FROM 'memory_context'
@@ -313,11 +301,6 @@ WHERE m.user_id = $1
 ORDER BY m.is_summary DESC, m.sequence
 `
 
-type ListAgentContextRowsParams struct {
-	UserID     uuid.UUID
-	SubagentID *uuid.UUID
-}
-
 type ListAgentContextRowsRow struct {
 	ID        uuid.UUID
 	Sequence  int64
@@ -328,8 +311,8 @@ type ListAgentContextRowsRow struct {
 	CreatedAt time.Time
 }
 
-func (q *Queries) ListAgentContextRows(ctx context.Context, arg ListAgentContextRowsParams) ([]ListAgentContextRowsRow, error) {
-	rows, err := q.db.Query(ctx, listAgentContextRows, arg.UserID, arg.SubagentID)
+func (q *Queries) ListAgentContextRows(ctx context.Context, userID uuid.UUID) ([]ListAgentContextRowsRow, error) {
+	rows, err := q.db.Query(ctx, listAgentContextRows, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -465,7 +448,7 @@ const listMainWork = `-- name: ListMainWork :many
 SELECT user_id FROM main_work ORDER BY user_id
 `
 
-// 启动与周期补查只读取 Main 的业务待办，排除 Subagent 自己的内部消息。
+// 启动与周期补查读取当前有待办的 Main 用户。
 func (q *Queries) ListMainWork(ctx context.Context) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listMainWork)
 	if err != nil {
@@ -491,7 +474,7 @@ const lockUserMessages = `-- name: LockUserMessages :exec
 SELECT pg_advisory_xact_lock(hashtextextended('messages:' || $1::uuid::text, 0))
 `
 
-// 本文件提供 Main 与 Subagent 的消息写入、上下文隔离读取、步骤记账、租约代数和持久待办查询。
+// 本文件提供 Main 的消息写入、上下文读取、步骤记账、租约代数和持久待办查询。
 // 事务内持有，提交时释放：同一用户的插入与代数校验排队进行，保证顺序一致且不死锁。
 func (q *Queries) LockUserMessages(ctx context.Context, userID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, lockUserMessages, userID)
@@ -499,30 +482,29 @@ func (q *Queries) LockUserMessages(ctx context.Context, userID uuid.UUID) error 
 }
 
 const markMainFailed = `-- name: MarkMainFailed :exec
-UPDATE users SET main_failed_through_sequence = (SELECT max(m.sequence) FROM messages AS m WHERE m.user_id = $1::uuid AND m.subagent_id IS NULL)
+UPDATE users SET main_failed_through_sequence = (SELECT max(m.sequence) FROM messages AS m WHERE m.user_id = $1::uuid)
 WHERE id = $1::uuid
 `
 
-// 记下 Main 失败时自身最后一条消息的序号，之后有新的 Main 输入才再次运行。
+// 记下 Main 失败时最后一条消息的序号，之后有新的输入才再次运行。
 func (q *Queries) MarkMainFailed(ctx context.Context, userID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, markMainFailed, userID)
 	return err
 }
 
 const reserveMainReply = `-- name: ReserveMainReply :one
-INSERT INTO messages (user_id, subagent_id, role, content, step_id, generating)
-VALUES ($1, $2, 'assistant', '{"role":"assistant"}', $3, true) RETURNING id
+INSERT INTO messages (user_id, role, content, step_id, generating)
+VALUES ($1, 'assistant', '{"role":"assistant"}', $2, true) RETURNING id
 `
 
 type ReserveMainReplyParams struct {
-	UserID     uuid.UUID
-	SubagentID *uuid.UUID
-	StepID     *uuid.UUID
+	UserID uuid.UUID
+	StepID *uuid.UUID
 }
 
-// Main 与 Subagent 共用生成中占位（subagent_id 为空即 Main）；Subagent 最终结果永远保持 visible = false。
+// 为 Main 即将发出的模型请求写入生成中占位行。
 func (q *Queries) ReserveMainReply(ctx context.Context, arg ReserveMainReplyParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, reserveMainReply, arg.UserID, arg.SubagentID, arg.StepID)
+	row := q.db.QueryRow(ctx, reserveMainReply, arg.UserID, arg.StepID)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
@@ -546,19 +528,18 @@ func (q *Queries) StartCompactStep(ctx context.Context, arg StartCompactStepPara
 }
 
 const startStep = `-- name: StartStep :one
-INSERT INTO steps (user_id, subagent_id, model, started_at)
-VALUES ($1, $2, $3, now())
+INSERT INTO steps (user_id, model, started_at)
+VALUES ($1, $2, now())
 RETURNING id
 `
 
 type StartStepParams struct {
-	UserID     uuid.UUID
-	SubagentID *uuid.UUID
-	Model      string
+	UserID uuid.UUID
+	Model  string
 }
 
 func (q *Queries) StartStep(ctx context.Context, arg StartStepParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, startStep, arg.UserID, arg.SubagentID, arg.Model)
+	row := q.db.QueryRow(ctx, startStep, arg.UserID, arg.Model)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err

@@ -1,4 +1,4 @@
-// 本文件组装管理看板的 Effect Runtime 与全局 Atom 状态树：统一管理单用户降序运行过程的轮询、游标翻页、全文及子过程加载。
+// 本文件组装管理看板的 Effect Runtime 与全局 Atom 状态树：统一管理单用户降序运行过程的轮询、游标翻页与全文加载。
 
 import { Effect, Schedule } from 'effect';
 import { Atom } from 'effect/reactivity';
@@ -14,13 +14,6 @@ import type { Snapshot, Timeline, TimelineItem } from './api.js';
 // 默认按最近 30 天拉取（贴合后端 31 天单次窗口上限），更早记录通过游标向前翻页。
 const defaultWindowHours = 30 * 24;
 
-// SubagentTraceState 描述单个 subagent 卡片内嵌执行过程的加载与刷新状态。
-export interface SubagentTraceState {
-  readonly status: 'loading' | 'loaded' | 'refreshing' | 'error';
-  readonly data: Timeline | null;
-  readonly error: string;
-}
-
 // adminRuntime 装配管理看板的纯 Effect HTTP 服务层。
 export const adminRuntime = Atom.runtime(AdminApiLive);
 
@@ -31,7 +24,6 @@ export const knownUsersAtom = Atom.make<ReadonlyMap<string, string>>(new Map());
 export const snapshotDataAtom = Atom.make<Snapshot | null>(null);
 export const timelineDataAtom = Atom.make<(Timeline & { readonly key: string }) | null>(null);
 export const timelineFullItemsAtom = Atom.make<ReadonlyMap<string, TimelineItem>>(new Map());
-export const subagentTracesAtom = Atom.make<ReadonlyMap<string, SubagentTraceState>>(new Map());
 export const timelineWindowAtom = Atom.make<{ readonly from: string; readonly to: string } | null>(
   null,
 );
@@ -39,9 +31,6 @@ export const timelineLoadErrorAtom = Atom.make('');
 export const authExpiredAtom = Atom.make(false);
 export const browsingPagesAtom = Atom.make(false);
 export const toastMessageAtom = Atom.make('');
-
-// subagentRequestVersions 为每个子助手记录最新请求代际，防止并发或慢响应乱序覆盖新结果。
-const subagentRequestVersions = new Map<string, number>();
 
 // buildTimelineQuery 为首屏查询与游标翻页组装一致的时间窗口和用户参数。
 function buildTimelineQuery(
@@ -104,12 +93,6 @@ export const refreshTimelineAtom = adminRuntime.fn((_arg: void, get) =>
       }),
     );
 
-    const previousTimeline = get(timelineDataAtom);
-    if (previousTimeline && previousTimeline.key !== userID) {
-      get.set(subagentTracesAtom, new Map());
-      subagentRequestVersions.clear();
-    }
-
     get.set(authExpiredAtom, false);
     get.set(snapshotDataAtom, loadedSnapshot);
     const nextUsers = new Map(get(knownUsersAtom));
@@ -169,67 +152,6 @@ export const loadTimelineMessageAtom = adminRuntime.fn<string>()(
       nextFull.set(id, full);
       get.set(timelineFullItemsAtom, nextFull);
       return full;
-    }),
-  { concurrent: true },
-);
-
-// loadSubagentTraceAtom 按子代理 ID 并发拉取 subagent 的完整内部过程；保留旧数据无闪烁刷新并按代际防乱序。
-export const loadSubagentTraceAtom = adminRuntime.fn<{
-  readonly userID: string;
-  readonly subagentID: string;
-}>()(
-  ({ userID, subagentID }, get) =>
-    Effect.gen(function* () {
-      const api = yield* AdminApi;
-      const version = (subagentRequestVersions.get(subagentID) ?? 0) + 1;
-      subagentRequestVersions.set(subagentID, version);
-
-      const previous = get(subagentTracesAtom).get(subagentID);
-      const starting = new Map(get(subagentTracesAtom));
-      starting.set(subagentID, {
-        status: previous?.data ? 'refreshing' : 'loading',
-        data: previous?.data ?? null,
-        error: '',
-      });
-      get.set(subagentTracesAtom, starting);
-
-      const params = new URLSearchParams({ user_id: userID, subagent_id: subagentID });
-      const result = yield* api
-        .getJson(`/admin/timeline?${params}`, TimelineSchema)
-        .pipe(Effect.result);
-
-      if (result._tag === 'Failure') {
-        const error = result.failure;
-        if (error._tag === 'AdminAuthError') {
-          get.set(authExpiredAtom, true);
-        }
-        if (
-          subagentRequestVersions.get(subagentID) !== version ||
-          get(selectedUserAtom) !== userID
-        ) {
-          return;
-        }
-        const current = get(subagentTracesAtom).get(subagentID);
-        const failed = new Map(get(subagentTracesAtom));
-        failed.set(subagentID, {
-          status: 'error',
-          data: current?.data ?? previous?.data ?? null,
-          error: error.message,
-        });
-        get.set(subagentTracesAtom, failed);
-        return;
-      }
-
-      if (subagentRequestVersions.get(subagentID) !== version || get(selectedUserAtom) !== userID) {
-        return;
-      }
-      const loaded = new Map(get(subagentTracesAtom));
-      loaded.set(subagentID, {
-        status: 'loaded',
-        data: result.success,
-        error: '',
-      });
-      get.set(subagentTracesAtom, loaded);
     }),
   { concurrent: true },
 );

@@ -1,4 +1,4 @@
--- 本文件提供 Main 与 Subagent 的消息写入、上下文隔离读取、步骤记账、租约代数和持久待办查询。
+-- 本文件提供 Main 的消息写入、上下文读取、步骤记账、租约代数和持久待办查询。
 
 -- name: LockUserMessages :exec
 -- 事务内持有，提交时释放：同一用户的插入与代数校验排队进行，保证顺序一致且不死锁。
@@ -36,23 +36,23 @@ WHERE user_id = sqlc.arg(user_id) AND client_message_id = sqlc.arg(client_messag
     AND NOT EXISTS (SELECT 1 FROM inserted);
 
 -- name: ListMainWork :many
--- 启动与周期补查只读取 Main 的业务待办，排除 Subagent 自己的内部消息。
+-- 启动与周期补查读取当前有待办的 Main 用户。
 SELECT user_id FROM main_work ORDER BY user_id;
 
 -- name: InsertAgentMessage :exec
-INSERT INTO messages (user_id, subagent_id, role, content, step_id, sender, visible)
-VALUES ($1, $2, $3, $4, $5, $6, $7);
+INSERT INTO messages (user_id, role, content, step_id, sender, visible)
+VALUES ($1, $2, $3, $4, $5, $6);
 
 -- name: HasNewMainInput :one
--- 只比较投给 Main 的实际输入，摘要、工具回执与 Subagent 消息不打断 Main 生成。
-SELECT EXISTS(SELECT 1 FROM messages WHERE user_id = sqlc.arg(user_id) AND subagent_id IS NULL
+-- 只比较投给 Main 的实际输入，摘要与工具回执不打断 Main 生成。
+SELECT EXISTS(SELECT 1 FROM messages WHERE user_id = sqlc.arg(user_id)
     AND role = 'user' AND NOT is_summary AND content ->> 'name' IS DISTINCT FROM 'memory_context' AND content ->> 'name' IS DISTINCT FROM 'compact_reminder'
     AND sequence > sqlc.arg(through)::bigint);
 
 -- name: ReserveMainReply :one
--- Main 与 Subagent 共用生成中占位（subagent_id 为空即 Main）；Subagent 最终结果永远保持 visible = false。
-INSERT INTO messages (user_id, subagent_id, role, content, step_id, generating)
-VALUES ($1, $2, 'assistant', '{"role":"assistant"}', $3, true) RETURNING id;
+-- 为 Main 即将发出的模型请求写入生成中占位行。
+INSERT INTO messages (user_id, role, content, step_id, generating)
+VALUES ($1, 'assistant', '{"role":"assistant"}', $2, true) RETURNING id;
 
 -- name: CompleteMainReply :exec
 UPDATE messages SET content = $2, generating = false, visible = $3
@@ -61,7 +61,6 @@ WHERE id = $1 AND generating;
 -- name: DiscardGeneratingReply :exec
 DELETE FROM messages
 WHERE user_id = sqlc.arg(user_id)
-    AND subagent_id IS NOT DISTINCT FROM sqlc.narg(subagent_id)::uuid
     AND generating;
 
 -- name: HasMainWork :one
@@ -69,27 +68,25 @@ WHERE user_id = sqlc.arg(user_id)
 SELECT EXISTS (SELECT 1 FROM main_work WHERE user_id = sqlc.arg(user_id)::uuid);
 
 -- name: GetMainStatus :one
--- 同步模式下子助手随 Main 一起运行，聊天界面的处理中提示只需判断 Main 待办；失败判断同样只对照 Main 自己的消息序号。
+-- 返回聊天界面所需的 Main 处理中与失败状态。
 SELECT EXISTS (SELECT 1 FROM main_work WHERE user_id = sqlc.arg(user_id)::uuid)::boolean AS thinking,
     EXISTS (SELECT 1 FROM users WHERE id = sqlc.arg(user_id)::uuid
-        AND main_failed_through_sequence >= (SELECT max(sequence) FROM messages WHERE user_id = sqlc.arg(user_id)::uuid AND subagent_id IS NULL)) AS failed;
+        AND main_failed_through_sequence >= (SELECT max(sequence) FROM messages WHERE user_id = sqlc.arg(user_id)::uuid)) AS failed;
 
 -- name: MarkMainFailed :exec
--- 记下 Main 失败时自身最后一条消息的序号，之后有新的 Main 输入才再次运行。
-UPDATE users SET main_failed_through_sequence = (SELECT max(m.sequence) FROM messages AS m WHERE m.user_id = sqlc.arg(user_id)::uuid AND m.subagent_id IS NULL)
+-- 记下 Main 失败时最后一条消息的序号，之后有新的输入才再次运行。
+UPDATE users SET main_failed_through_sequence = (SELECT max(m.sequence) FROM messages AS m WHERE m.user_id = sqlc.arg(user_id)::uuid)
 WHERE id = sqlc.arg(user_id)::uuid;
 
 -- name: ListAgentContextRows :many
 WITH summary AS (
  SELECT id, summary_through_sequence FROM messages
  WHERE user_id = sqlc.arg(user_id)
-   AND subagent_id IS NOT DISTINCT FROM sqlc.narg(subagent_id)::uuid
    AND is_summary
  ORDER BY sequence DESC LIMIT 1
 )
 SELECT m.id, m.sequence, m.content, m.is_summary, m.sender, m.step_id, m.created_at FROM messages AS m
 WHERE m.user_id = sqlc.arg(user_id)
- AND m.subagent_id IS NOT DISTINCT FROM sqlc.narg(subagent_id)::uuid
  AND NOT m.generating
  -- 旧原型的自动根快照与已移除的主动压缩提醒留作历史审计，不再进入普通请求或热压缩；主动读取记忆产生的工具回执仍正常保留。
  AND m.content ->> 'name' IS DISTINCT FROM 'memory_context'
@@ -101,8 +98,8 @@ WHERE m.user_id = sqlc.arg(user_id)
 ORDER BY m.is_summary DESC, m.sequence;
 
 -- name: StartStep :one
-INSERT INTO steps (user_id, subagent_id, model, started_at)
-VALUES ($1, $2, $3, now())
+INSERT INTO steps (user_id, model, started_at)
+VALUES ($1, $2, now())
 RETURNING id;
 
 -- name: FinishStep :exec
@@ -112,7 +109,6 @@ WHERE id = $1 AND finished_at IS NULL;
 -- name: FailUnfinishedSteps :exec
 UPDATE steps SET error = sqlc.arg(error), finished_at = now()
 WHERE user_id = sqlc.arg(user_id)
-  AND subagent_id IS NOT DISTINCT FROM sqlc.narg(subagent_id)::uuid
   AND finished_at IS NULL;
 
 -- name: ListChatRowsAfter :many

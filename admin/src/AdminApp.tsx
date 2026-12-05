@@ -9,13 +9,11 @@ import {
   authExpiredAtom,
   knownUsersAtom,
   loadEarlierTimelineAtom,
-  loadSubagentTraceAtom,
   loadTimelineMessageAtom,
   notifyToastAtom,
   refreshTimelineAtom,
   selectedUserAtom,
   snapshotDataAtom,
-  subagentTracesAtom,
   timelineAutoRefreshAtom,
   timelineDataAtom,
   timelineFullItemsAtom,
@@ -34,14 +32,12 @@ export function AdminApp() {
   const snapshot = useAtomValue(snapshotDataAtom);
   const timeline = useAtomValue(timelineDataAtom);
   const fullItems = useAtomValue(timelineFullItemsAtom);
-  const subagentTraces = useAtomValue(subagentTracesAtom);
   const loadError = useAtomValue(timelineLoadErrorAtom);
   const authExpired = useAtomValue(authExpiredAtom);
   const toast = useAtomValue(toastMessageAtom);
 
   const refreshTimelineResult = useAtomValue(refreshTimelineAtom);
   const triggerRefreshTimeline = useAtomSet(refreshTimelineAtom);
-  const triggerLoadSubagentTrace = useAtomSet(loadSubagentTraceAtom);
   const loadEarlier = useAtomSet(loadEarlierTimelineAtom, { mode: 'promiseExit' });
   const loadFullMessage = useAtomSet(loadTimelineMessageAtom, { mode: 'promiseExit' });
   const notify = useAtomSet(notifyToastAtom);
@@ -53,15 +49,6 @@ export function AdminApp() {
   useEffect(() => {
     triggerRefreshTimeline(undefined);
   }, [selectedUser, triggerRefreshTimeline]);
-
-  // handleLoadSubagentTrace 按当前选中用户拉取单个 subagent 子代理的内部执行过程。
-  const handleLoadSubagentTrace = useCallback(
-    (subagentID: string) => {
-      if (!selectedUser) return;
-      triggerLoadSubagentTrace({ userID: selectedUser, subagentID });
-    },
-    [selectedUser, triggerLoadSubagentTrace],
-  );
 
   // handleLoadFull 按条读取时间线全文与截图，成功后按钮自动消失，失败时恢复按钮。
   const handleLoadFull = useCallback(
@@ -157,12 +144,9 @@ export function AdminApp() {
           ) : (
             <TimelinePage
               user={selectedUser}
-              snapshot={snapshot}
               timeline={timeline}
               openState={timelineOpen}
               fullItems={fullItems}
-              subagentTraces={subagentTraces}
-              onLoadSubagentTrace={handleLoadSubagentTrace}
               onLoadFull={(id, button) => void handleLoadFull(id, button)}
               onLoadEarlier={(button) => void handleLoadEarlier(button)}
               notify={notify}

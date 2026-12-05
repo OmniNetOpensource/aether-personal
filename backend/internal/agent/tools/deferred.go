@@ -51,15 +51,6 @@ var callTool = Tool{
 	},
 }
 
-// subagentCallTool 声明 Subagent 的代理调用入口，仅用于调用经 launch_sandbox 解锁的沙箱与桌面工具。
-var subagentCallTool = Tool{
-	Name:       CallToolName,
-	Definition: json.RawMessage(`{"type":"function","function":{"name":"call_tool","description":"Invoke a sandbox or computer_use tool (returned by launch_sandbox) by exact name and its arguments object.","parameters":{"type":"object","additionalProperties":false,"properties":{"name":{"type":"string","description":"Exact name of the deferred sandbox or computer_use tool to run"},"arguments":{"type":"object","description":"JSON arguments object matching the target tool's parameter schema"}},"required":["name","arguments"]}}}`),
-	Execute: func(_ context.Context, _ Dependencies, _ *database.Queries, _ uuid.UUID, _ string) (string, error) {
-		return "Error: call_tool must be dispatched through the agent runner", nil
-	},
-}
-
 // ParseDeferredCall 解包 call_tool 的参数，返回目标工具名与规范化后的 JSON 参数字符串；兼容 arguments 传对象、字符串或省略。
 func ParseDeferredCall(rawArguments string) (string, string, error) {
 	var parsed struct {
