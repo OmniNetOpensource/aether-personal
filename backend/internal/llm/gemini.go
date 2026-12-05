@@ -231,7 +231,7 @@ func geminiRequestBody(prepared Request) ([]byte, error) {
 	generation := map[string]any{}
 	model := prepared.Model
 	if strings.HasPrefix(model, "gemini-3") || strings.HasPrefix(model, "gemini-4") {
-		level := "MEDIUM"
+		level := "HIGH"
 		if prepared.Reasoning["effort"] == "low" {
 			level = "LOW"
 		}
