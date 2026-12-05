@@ -118,7 +118,7 @@ func decodeOpenAIStream(payloads [][]byte) (Response, bool, error) {
 	var response Response
 	var content strings.Builder
 	var reasoning strings.Builder
-	var reasoningDetails []json.RawMessage
+	var reasoningDetails reasoningDetailAccumulator
 	calls := map[int]*streamToolCall{}
 	finishReason := ""
 	sawDone := false
@@ -151,9 +151,11 @@ func decodeOpenAIStream(payloads [][]byte) (Response, bool, error) {
 				finishReason = choice.FinishReason
 			}
 			content.WriteString(streamContentText(choice.Delta.Content))
-			// 推理文本按流顺序拼接；详情分片保留原始顺序与字段，避免丢失加密签名或把同 index 的不同类型合并。
+			// 推理文本按流顺序拼接；相邻且元信息一致的 reasoning.text 增量合并成单块，避免逐 token 落库膨胀，同时保留加密块与不同类型分片原序。
 			reasoning.WriteString(choice.Delta.Reasoning)
-			reasoningDetails = append(reasoningDetails, choice.Delta.ReasoningDetails...)
+			for _, detail := range choice.Delta.ReasoningDetails {
+				reasoningDetails.append(detail)
+			}
 			for _, delta := range choice.Delta.ToolCalls {
 				call := calls[delta.Index]
 				if call == nil {
@@ -195,8 +197,9 @@ func decodeOpenAIStream(payloads [][]byte) (Response, bool, error) {
 	if reasoning.Len() > 0 {
 		messageFields["reasoning"] = reasoning.String()
 	}
-	if len(reasoningDetails) > 0 {
-		messageFields["reasoning_details"] = reasoningDetails
+	mergedDetails := reasoningDetails.finish()
+	if len(mergedDetails) > 0 {
+		messageFields["reasoning_details"] = mergedDetails
 	}
 	message, err := json.Marshal(messageFields)
 	if err != nil {
@@ -232,4 +235,107 @@ func streamContentText(raw json.RawMessage) string {
 		}
 	}
 	return combined.String()
+}
+
+// reasoningDetailAccumulator 在流式解码期间合并相邻的同元信息 reasoning.text 分片，
+// 保持 O(N) 文本拼接开销，避免把上千个单 token 分片原样存成独立 JSON 对象；加密块与其余类型原样按序保留。
+type reasoningDetailAccumulator struct {
+	items          []json.RawMessage
+	pending        map[string]json.RawMessage
+	pendingText    strings.Builder
+	hasPendingText bool
+	pendingSig     string
+}
+
+// append 接收一条流式 reasoning_details 分片：可合并的 reasoning.text 写入当前缓冲，其余情况先刷出缓冲再追加。
+func (a *reasoningDetailAccumulator) append(raw json.RawMessage) {
+	meta, text, hasText, sig, ok := parseReasoningTextDetail(raw)
+	if !ok {
+		a.flush()
+		a.items = append(a.items, raw)
+		return
+	}
+	if a.pending != nil && a.pendingSig == "" && sameJSONFields(a.pending, meta) {
+		a.pendingText.WriteString(text)
+		a.hasPendingText = a.hasPendingText || hasText
+		if sig != "" {
+			a.pendingSig = sig
+		}
+		return
+	}
+	a.flush()
+	a.pending = meta
+	a.pendingText.WriteString(text)
+	a.hasPendingText = hasText
+	a.pendingSig = sig
+}
+
+// flush 把当前累积中的 reasoning.text 编码回一条 JSON 对象并清空缓冲。
+func (a *reasoningDetailAccumulator) flush() {
+	if a.pending == nil {
+		return
+	}
+	if a.hasPendingText || a.pendingText.Len() > 0 {
+		a.pending["text"], _ = json.Marshal(a.pendingText.String())
+	}
+	if a.pendingSig != "" {
+		a.pending["signature"], _ = json.Marshal(a.pendingSig)
+	}
+	encoded, err := json.Marshal(a.pending)
+	if err == nil {
+		a.items = append(a.items, encoded)
+	}
+	a.pending = nil
+	a.pendingText.Reset()
+	a.hasPendingText = false
+	a.pendingSig = ""
+}
+
+// finish 刷出尾部缓冲并返回合并后的 reasoning_details 切片。
+func (a *reasoningDetailAccumulator) finish() []json.RawMessage {
+	a.flush()
+	return a.items
+}
+
+// parseReasoningTextDetail 识别可合并的 reasoning.text 对象，拆分出元信息字段、文本增量与可选签名。
+func parseReasoningTextDetail(raw json.RawMessage) (meta map[string]json.RawMessage, text string, hasText bool, sig string, ok bool) {
+	if err := json.Unmarshal(raw, &meta); err != nil || meta == nil {
+		return nil, "", false, "", false
+	}
+	var detailType string
+	if json.Unmarshal(meta["type"], &detailType) != nil || detailType != "reasoning.text" {
+		return nil, "", false, "", false
+	}
+	if rawText, exists := meta["text"]; exists {
+		if !bytes.Equal(bytes.TrimSpace(rawText), []byte("null")) {
+			if err := json.Unmarshal(rawText, &text); err != nil {
+				return nil, "", false, "", false
+			}
+			hasText = true
+		}
+		delete(meta, "text")
+	}
+	if rawSig, exists := meta["signature"]; exists {
+		if !bytes.Equal(bytes.TrimSpace(rawSig), []byte("null")) {
+			if err := json.Unmarshal(rawSig, &sig); err != nil {
+				return nil, "", false, "", false
+			}
+		}
+		delete(meta, "signature")
+	}
+	return meta, text, hasText, sig, true
+}
+
+// sameJSONFields 判断两个推理分片除去 text 与 signature 外的全部元信息字段是否完全一致。
+func sameJSONFields(a, b map[string]json.RawMessage) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key, av := range a {
+		bv, exists := b[key]
+		if !exists || !bytes.Equal(bytes.TrimSpace(av), bytes.TrimSpace(bv)) {
+			return false
+		}
+	}
+	return true
 }
