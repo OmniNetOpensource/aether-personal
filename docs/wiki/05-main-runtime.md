@@ -169,13 +169,11 @@ Runner 被唤醒后按下面的规则把消息展开成请求；固定指令、�
 
 2026-11-05，用户确认 Gemini 渠道改为按来源角色保留工具回执与新输入的边界：同批 `tool` 回执仍合并成一条原生 `role = user` 消息，紧接的用户输入另起一条 `role = user`，其后的时间标记仍与该输入合并；其他相邻同来源角色的消息沿用原有合并规则。理由是同一历史请求的真实模型对照中，原组装再次只回答旧问题，拆分后续接工具链则回答了两题。此次只调整消息边界，不保证回答顺序或分成两次回复；对照中模型先答新问题、再答旧问题，合在一条正文里。
 
-### 模型请求敏感词过滤
+### 模型请求敏感词过滤（2026-12-05 已移除）
 
-2026-11-14，ikun Gemini 因 X 搜索回执中的词拒绝请求，后续新消息又携带同一条历史回执。为避免历史中的已知敏感词持续阻断回复，所有渠道的普通请求与压缩请求在请求阶段共用一份词表。过滤指令、用户消息、助手正文、摘要和工具回执；普通文本与渠道原生正文都按字面匹配，命中片段替换为 `[已过滤]`。
+2026-12-05，维护者确认彻底移除模型请求敏感词过滤功能（删除 `backend/internal/agent/request_filter.go`、`model_filter_words.txt` 及 `request.go` 中的出站替换调用）；系统提示词与对话历史按原文发送，不再在请求阶段遍历改写正文。
 
-2026-11-16，维护者确认把命中片段替换为按音节分隔的拼音，以便模型理解原意。词表 `backend/internal/agent/model_filter_words.txt` 随 Go 后端构建发布，每行用制表符分隔原词和拼音，拼音音节之间用空格分隔。首批映射为「鸡巴」→ `ji ba`、「做爱」→ `zuo ai`、「交配」→ `jiao pei`、「讨厌中国人」→ `tao yan zhong guo ren`。
-
-过滤只修改本次发送的消息副本，调用日志保存实际发出的请求。已入库的消息也会在再次发送时经过过滤。图像、工具名和参数、调用 ID、推理块与签名沿用原值。
+以下为历史记录：2026-11-14 因 ikun Gemini 拒绝携带 X 搜索回执中特定词的请求，曾在请求阶段增加共用词表过滤（先替换为 `[已过滤]`，2026-11-16 改为替换为按音节分隔的拼音，仅修改出站副本、保留数据库原文）。
 
 ### 对等多实例调度与停机交接（2026-11-11）
 
@@ -253,7 +251,7 @@ Main 不做正文内容的交付检查。正文在助手消息落库时成为用
 2026-10-30，用户要求改为：供应商到后端流式、后端到前端一次性。两个渠道都逐块读 SSE 事件流，在内存里把正文增量与工具调用参数分片拼成一条完整回复，拼完才落库、发 NOTIFY，前端仍整条收到（本节即上文链接目标）：
 
 - OpenRouter 请求带 `stream: true`、`stream_options.include_usage` 与 `session_id`；用量在末尾分片，拿不到就记空、照常继续，不视为失败。2026-11-19 起按「Agent 身份 + 上下文世代（最新摘要 `sequence`，未压缩为 `0`）」在请求前阶段生成 `session_id`（`main:<user_id>:<摘要序号>` / `subagent:<subagent_id>:<摘要序号>`），普通请求与复用旧前缀的压缩请求共用同一世代 ID，压缩产生新摘要后自动切换，使 OpenRouter 从首轮成功请求起启用粘性路由并按世代汇总账单。
-- OpenAI 原生 Responses 协议（`openai_responses`，2026-11-28 新增，服务于 ChatGPT 订阅渠道与自定义 Responses 供应商）发往 `POST {BaseURL}/responses`，显式设置 `store: false`、`stream: true`、`include: ["reasoning.encrypted_content"]`，并在启用会话键时复用 `session_id` 作为 `prompt_cache_key`；原生 `output` 项随助手消息存入 `openai_responses_output`（附 `openai_responses_model`），同模型续接时原样回放以保留无状态加密推理连续性，切回 Chat Completions 时自动剥离。出站敏感词过滤同步覆盖 `openai_responses_output` 的正文块，不触碰 `encrypted_content`。
+- OpenAI 原生 Responses 协议（`openai_responses`，2026-11-28 新增，服务于 ChatGPT 订阅渠道与自定义 Responses 供应商）发往 `POST {BaseURL}/responses`，显式设置 `store: false`、`stream: true`、`include: ["reasoning.encrypted_content"]`，并在启用会话键时复用 `session_id` 作为 `prompt_cache_key`；原生 `output` 项随助手消息存入 `openai_responses_output`（附 `openai_responses_model`），同模型续接时原样回放以保留无状态加密推理连续性，切回 Chat Completions 时自动剥离。
 - Gemini 原生协议改用 `:streamGenerateContent?alt=sse`，分片合并成与非流式相同的响应形状后走原有解析；流式特有的「只有 thoughtSignature、正文为空」分片并入前一段，不独立存档（详见 [08](08-admin-observability.md#通用模型协议包与自定义供应商2026-11-27)）。2026-12-03 起，出站回传历史 `gemini_content` 时按 Google 官方 `gemini-cli` 做法过滤 `thought: true` 思考摘要分片（仅保留正文、`functionCall` 与 `thoughtSignature`，若思考分片本身附带签名则迁移到相邻非思考分片；入库原文不变，看板时间线仍可查看思考过程），并将 `gemini-3` / `gemini-4` 默认 `thinkingLevel` 由 `HIGH` 调为 `MEDIUM` 以降低输出思考成本并减少超时拖过隐式缓存窗口。
 - 失败约定（2026-10-30 用户确认）：流中途断开、或流结束却没有完成标记，按可重试的传输失败处理（沿用最多重试 3 次）；分片不是合法 JSON、工具调用缺名称等拼不出完整消息的情况按无效响应处理，不落库半成品。非 200 错误体仍整段读回取错误信息；分片累计沿用 8 MiB 上限。模型调用日志存档的是实际收到的原始分片。
 

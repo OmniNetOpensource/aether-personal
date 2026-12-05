@@ -1,5 +1,5 @@
 // 本文件是 agent loop 的请求阶段：先在用户消息锁内核对租约与新输入并插入占位，再发出请求前阶段组装好的请求并收回完整回复；
-// 普通与压缩请求共用出站文本过滤，请求一旦发出不再被新输入打断，完整回复由请求后阶段保存。
+// 请求一旦发出不再被新输入打断，完整回复由请求后阶段保存。
 
 package agent
 
@@ -54,15 +54,9 @@ func (r *Runner) sendRequest(ctx, budget context.Context, stepID uuid.UUID, requ
 	return replyID, response, false, nil
 }
 
-// sendModelRequest 发送一次已组装好的模型请求并返回结果：先按模型标识解析出供应商配置，再交由协议无关的 llm 包发包和解码。
+// sendModelRequest 发送一次已组装好的模型请求并返回结果：先展开图片引用并解析供应商配置，再交由协议无关的 llm 包发包和解码。
 func (r *Runner) sendModelRequest(ctx context.Context, prepared modelRequest) (response chatResponse, retryable bool, err error) {
-	// 先过滤系统提示词与请求消息中的文本，再展开图片并转换为对应协议。普通请求与压缩请求共用这条路径。
-	prepared.System = modelTextReplacer.Replace(prepared.System)
-	filtered, err := filterModelMessages(prepared.Messages)
-	if err != nil {
-		return response, false, err
-	}
-	resolved, err := r.toolDeps.Images.ResolveMessages(ctx, filtered)
+	resolved, err := r.toolDeps.Images.ResolveMessages(ctx, prepared.Messages)
 	if err != nil {
 		return response, false, err
 	}
