@@ -61,12 +61,19 @@ func (c *webClient) postJSON(ctx context.Context, endpoint, header, credential s
 			RequestID string `json:"request_id"`
 			RefID     string `json:"ref_id"`
 		} `json:"error"`
+		Message string `json:"message"`
 	}
 	json.Unmarshal(data, &failure)
 	if response.StatusCode < 200 || response.StatusCode >= 300 || failure.Error != nil {
 		details := ""
 		if failure.Error != nil {
 			details = boundedWebError(strings.Join([]string{failure.Error.Code, failure.Error.Message, failure.Error.RequestID, failure.Error.RefID}, " "))
+		}
+		if details == "" && failure.Message != "" {
+			details = boundedWebError(failure.Message)
+		}
+		if details == "" {
+			details = boundedWebError(string(data))
 		}
 		return fmt.Errorf("%s HTTP %d: %s", request.URL.Hostname(), response.StatusCode, details)
 	}
