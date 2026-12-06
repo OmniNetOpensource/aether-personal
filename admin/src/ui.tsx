@@ -17,15 +17,19 @@ export function Empty({ title, description }: { title: string; description: stri
   );
 }
 
-// CopyButton 将原始 ID 收进角落轻量按钮，悬停可看完整值，点击直接写入剪贴板。
+// CopyButton 将原始 ID 或代码文本收进角落轻量按钮，点击直接写入剪贴板。
 export function CopyButton({
   label,
   value,
   notify,
+  title = value,
+  ariaLabel = `复制${label}`,
 }: {
   label: string;
   value: string;
   notify: (message: string) => void;
+  title?: string;
+  ariaLabel?: string;
 }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -67,8 +71,8 @@ export function CopyButton({
     <button
       type="button"
       className="subtle-action"
-      title={value}
-      aria-label={`复制${label}`}
+      title={title}
+      aria-label={ariaLabel}
       onClick={copy}
     >
       {copied ? '已复制' : label}

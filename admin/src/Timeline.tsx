@@ -11,6 +11,7 @@ import {
   type TimelineItem,
   type TimelineUsage,
 } from './api.js';
+import { Markdown } from './Markdown.js';
 import { Clampable, CopyButton, Empty } from './ui.js';
 
 // TimelineViewProps 承载降序 Trace 渲染所需的外部状态与按需加载回调，自动刷新重绘后展开状态与全文不丢失。
@@ -418,7 +419,7 @@ function AssistantNode({
               variant="prose"
               openState={props.openState}
             >
-              <div className="prose">{view.text}</div>
+              <Markdown text={view.text} notify={props.notify} />
             </Clampable>
           </div>
         ) : null}

@@ -32,6 +32,7 @@ pnpm start
 | `src/api.ts`、`src/state.ts` | `Schema` 接口定义、`Data.TaggedError`、`effect/http` `AdminApi` 服务、全局 `Atom.runtime` 状态树与格式化工具 |
 | `src/AdminApp.tsx` | 极简居中 Trace 控制台（顶部仅保留账号选择与刷新，认证托管给 Cloudflare Access） |
 | `src/Timeline.tsx` | 轮次降序 Trace 阅读流（轮次之间最新在上，单轮内多步模型输出横向并列，涵盖用户输入、推理、工具参返与压缩摘要） |
+| `src/Markdown.tsx` | 助手回答的安全 Markdown 渲染器（remark/rehype + `rehype-sanitize`、GFM、中文标点优化、可滚动表格与可复制代码块） |
 | `src/ui.tsx`、`src/style.css` | 共用小组件（空状态、轻量复制 ID、超长渐隐截断展开 `Clampable`）与 Forest Study 样式 |
 | `server.mjs` | 生产入口：托管 `build/web` 静态产物，按白名单流式／缓冲代理 `/api` 到 Go 后端，并统一安全响应头 |
 | `public/app-icon.png` | 产品图标，构建时复制进静态产物 |
