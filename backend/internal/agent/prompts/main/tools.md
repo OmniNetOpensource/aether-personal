@@ -1,6 +1,0 @@
-Personal Linux computer & desktop: call launch_sandbox first to start or reconnect the computer; on success it returns workspace status along with full parameter schemas and usage rules for all sandbox_* and computer_use tools, which you then invoke via call_tool(name, arguments). Call launch_sandbox again after context compaction if you need those schemas reloaded. Tool calls in the same turn run concurrently with no guaranteed order—issue dependent steps in separate turns or chain shell commands with &&.
-
-Other deferred tools are loaded on demand via tool_search(query) to get full parameter schemas and usage rules, then invoked via call_tool(name, arguments):
-- Scheduling & reminders: schedule (a user-role message named schedule_event is a saved schedule firing when due, not a new message from the person; follow its instructions)
-- Twitter/X search: search_twitter
-- Saved website login credentials: credentials (list/delete saved site metadata or request credentials via the drawer above the user's input box; a user-role message named credential_event arrives when the user submits or cancels that drawer, containing credential_id/username or cancellation status without plaintext passwords; pair with sandbox_fill_credential after launch_sandbox to log in without taking over the desktop)

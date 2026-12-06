@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/prompts"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/google/uuid"
 )
@@ -20,6 +19,12 @@ const (
 	// CallToolName 是执行延迟工具的常驻代理工具名，由请求后阶段解包并沿用目标工具的运行时属性。
 	CallToolName = "call_tool"
 )
+
+// scheduleGuidelines 在检索到 schedule 工具时附带下发，说明时区与触发事件语义。
+const scheduleGuidelines = `Schedule rules:
+- Write context for your future self: when it fires you see only that context and the conversation, so include what to do, needed background, and how to deliver the result.
+- Give one-time times with an explicit offset and recurring rules with an explicit IANA timezone. current_time markers are UTC; check memory for the person's timezone, or ask when unknown.
+- A user-role message named schedule_event is that saved context arriving when due, not a new message from the person; follow the instructions inside it.`
 
 // toolSearchDefinitionWithCollector 与 toolSearchDefinitionWithoutCollector 按用户是否启用外部采集提供对应的工具描述，
 // 未启用采集时不暴露 search_collector_events，避免模型在普通问答里误搜空表。
@@ -243,7 +248,7 @@ func searchDeferredTools(query string, hasCollector bool) string {
 		"usage": "Invoke any matched tool via call_tool with {\"name\": \"<tool_name>\", \"arguments\": { ... }}.",
 	}
 	if hasSchedule {
-		payload["guidelines"] = prompts.ScheduleGuidelines
+		payload["guidelines"] = scheduleGuidelines
 	}
 	encoded, _ := json.Marshal(payload)
 	return string(encoded)
