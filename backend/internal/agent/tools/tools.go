@@ -65,10 +65,14 @@ var sandboxDeferredTools = sandboxTools()
 // all 是 Main 可执行的完整工具登记表（常驻 + 可检索延迟 + 沙箱延迟），供按名查找与调用日志归类使用。
 var all = append(append(append([]Tool{}, eagerMainTools...), searchableDeferredTools...), sandboxDeferredTools...)
 
-// Definitions 返回 Main 常驻核心工具的定义，顺序与 eagerMainTools 一致；按用户是否启用外部采集裁剪 tool_search 描述。
-func Definitions(hasCollector bool) []json.RawMessage {
+// Definitions 返回 Main 常驻核心工具的定义，顺序与 eagerMainTools 一致；
+// 首次压缩前隐藏归档历史检索工具，未启用外部采集时裁剪 tool_search 描述。
+func Definitions(hasCollector, hasArchivedHistory bool) []json.RawMessage {
 	definitions := make([]json.RawMessage, 0, len(eagerMainTools))
 	for _, tool := range eagerMainTools {
+		if !hasArchivedHistory && (tool.Name == searchMessageTool.Name || tool.Name == readMessageTool.Name) {
+			continue
+		}
 		if tool.Name == ToolSearchName {
 			definitions = append(definitions, toolSearchDefinition(hasCollector))
 			continue

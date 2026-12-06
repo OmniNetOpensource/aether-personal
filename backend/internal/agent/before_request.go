@@ -203,19 +203,21 @@ func (r *Runner) requestSessionID(rows []database.ListAgentContextRowsRow) strin
 	return fmt.Sprintf("main:%s:%d", r.userID.String(), contextGeneration(rows))
 }
 
-// buildAgentRequest 填充 Main 系统提示词、对话历史与常驻工具定义，打包成完整请求。
+// buildAgentRequest 填充 Main 系统提示词、对话历史与常驻工具定义，打包成完整请求；
+// 是否存在归档历史直接由当前世代判定，保证首次热压缩与前序请求前缀一致。
 func (r *Runner) buildAgentRequest(rows []database.ListAgentContextRowsRow, model string, hasCollector bool) modelRequest {
 	var inputSequence int64
 	for _, row := range rows {
 		inputSequence = max(inputSequence, row.Sequence)
 	}
+	hasArchivedHistory := contextGeneration(rows) > 0
 	return modelRequest{
 		InputSequence: inputSequence,
-		System:        MainInstructionsFor(hasCollector),
+		System:        MainInstructionsFor(hasCollector, hasArchivedHistory),
 		SessionID:     r.requestSessionID(rows),
 		Model:         model,
 		Messages:      assembleMessages(rows),
-		Tools:         tools.Definitions(hasCollector),
+		Tools:         tools.Definitions(hasCollector, hasArchivedHistory),
 	}
 }
 

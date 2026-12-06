@@ -57,38 +57,51 @@ var (
 	rawScheduleGuidelines string
 )
 
-// Main 的系统指令按是否启用外部消息采集预拼装两份，避免每次请求重复拼接且保持各用户前缀稳定。
-var (
-	mainInstructionsWithoutCollector = joinSections(
-		mainIdentity,
-		mainWorkflow,
-		mainMemory,
-		mainTools,
-		mainHistory,
-		mainStyle,
-		mainOutput,
-		mainWebResearch,
-		mainCompletion,
-	)
-	mainInstructionsWithCollector = joinSections(
-		mainIdentity,
-		mainWorkflow,
-		mainMemory,
-		strings.TrimSpace(mainTools)+"\n"+strings.TrimSpace(mainToolsCollector),
-		mainHistory,
-		mainStyle,
-		mainOutput,
-		mainWebResearch,
-		mainCompletion,
-	)
-)
+// Main 的系统指令按「是否启用外部采集 × 是否有已归档历史」在启动期预拼装四份，避免每次请求重复拼接且保持各用户前缀稳定。
+var mainInstructionsMatrix = [2][2]string{
+	0: {
+		0: buildMainInstructions(false, false),
+		1: buildMainInstructions(false, true),
+	},
+	1: {
+		0: buildMainInstructions(true, false),
+		1: buildMainInstructions(true, true),
+	},
+}
 
-// MainInstructionsFor 按用户是否启用外部消息采集返回对应系统指令，未启用时不向模型提及采集工具与定时汇总。
-func MainInstructionsFor(hasCollector bool) string {
+// buildMainInstructions 按功能可见性拼装 Main 的固定系统指令：未启用采集时不提采集能力，首次压缩前不提归档历史检索。
+func buildMainInstructions(hasCollector, hasArchivedHistory bool) string {
+	toolsSection := mainTools
 	if hasCollector {
-		return mainInstructionsWithCollector
+		toolsSection = strings.TrimSpace(mainTools) + "\n" + strings.TrimSpace(mainToolsCollector)
 	}
-	return mainInstructionsWithoutCollector
+	historySection := ""
+	if hasArchivedHistory {
+		historySection = mainHistory
+	}
+	return joinSections(
+		mainIdentity,
+		mainWorkflow,
+		mainMemory,
+		toolsSection,
+		historySection,
+		mainStyle,
+		mainOutput,
+		mainWebResearch,
+		mainCompletion,
+	)
+}
+
+// MainInstructionsFor 按用户是否启用外部消息采集与是否存在归档历史返回对应系统指令。
+func MainInstructionsFor(hasCollector, hasArchivedHistory bool) string {
+	collectorIdx, historyIdx := 0, 0
+	if hasCollector {
+		collectorIdx = 1
+	}
+	if hasArchivedHistory {
+		historyIdx = 1
+	}
+	return mainInstructionsMatrix[collectorIdx][historyIdx]
 }
 
 // 上下文压缩相关提示词：切换压缩职责、五段式续接摘要模板与落库摘要正文前缀。

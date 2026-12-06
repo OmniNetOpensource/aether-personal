@@ -114,7 +114,7 @@ func (q *Queries) GetAdminTimelineMessage(ctx context.Context, id uuid.UUID) (Ge
 
 const listAdminTimeline = `-- name: ListAdminTimeline :many
 WITH user_messages AS MATERIALIZED (
-	SELECT m.id, m.user_id, m.sequence, m.role, m.content, m.sender, m.step_id, m.is_summary, m.created_at, m.client_message_id, m.summary_through_sequence, m.search_text, m.visible, m.generating, m.chat_updated_sequence, max(m.created_at) OVER (ORDER BY m.sequence) AS order_at
+	SELECT m.id, m.user_id, m.sequence, m.role, m.content, m.sender, m.step_id, m.is_summary, m.created_at, m.client_message_id, m.summary_through_sequence, m.visible, m.generating, m.chat_updated_sequence, max(m.created_at) OVER (ORDER BY m.sequence) AS order_at
 	FROM messages m
 	WHERE m.user_id = $7::uuid
 		AND NOT m.generating

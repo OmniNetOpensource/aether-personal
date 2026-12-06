@@ -22,9 +22,9 @@ const currentTimePrompt = "Current time (UTC): %s"
 // currentLocalTimePrompt 紧跟带客户端时区的用户消息，同时提供本地 RFC3339 时间与 IANA 时区名。
 const currentLocalTimePrompt = "Current time: %s (%s)"
 
-// MainInstructionsFor 按用户是否启用外部消息采集返回对应系统指令，供请求前阶段、热压缩与管理看板共用。
-func MainInstructionsFor(hasCollector bool) string {
-	return prompts.MainInstructionsFor(hasCollector)
+// MainInstructionsFor 按用户是否启用外部消息采集与是否存在归档历史返回对应系统指令，供请求前阶段、热压缩与管理看板共用。
+func MainInstructionsFor(hasCollector, hasArchivedHistory bool) string {
+	return prompts.MainInstructionsFor(hasCollector, hasArchivedHistory)
 }
 
 // 对外与包内使用的固定提示词统一来自 prompts 子包嵌入的 Markdown 文件。

@@ -101,7 +101,6 @@ type Message struct {
 	CreatedAt              time.Time
 	ClientMessageID        *uuid.UUID
 	SummaryThroughSequence *int64
-	SearchText             string
 	Visible                bool
 	Generating             bool
 	ChatUpdatedSequence    *int64

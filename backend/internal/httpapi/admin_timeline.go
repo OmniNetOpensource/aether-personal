@@ -293,7 +293,12 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 			internalError(w, "check user collector access failed", err)
 			return
 		}
-		systemPrompt = map[string]any{"text": agent.MainInstructionsFor(hasCollector)}
+		hasArchivedHistory, err := queries.HasArchivedHistory(ctx, *filter.UserID)
+		if err != nil {
+			internalError(w, "check user archived history failed", err)
+			return
+		}
+		systemPrompt = map[string]any{"text": agent.MainInstructionsFor(hasCollector, hasArchivedHistory)}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		internalError(w, "commit admin timeline failed", err)
