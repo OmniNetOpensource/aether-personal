@@ -1950,37 +1950,51 @@
   color: inherit;
 }
 
-/* 助手气泡内联语音朗读入口与细微声波播放器：待机带顶部虚线并左对齐，展开后呈纸面内嵌胶囊。 */
-.speech-idle-bar {
+/* 助手气泡底部操作栏与内联语音朗读播放器：待机时在顶部虚线下并排展示朗读与复制，播放时声波胶囊占满首行、复制按钮自然换行左对齐。 */
+.bubble-action-bar {
   margin-top: 10px;
   padding-top: 8px;
   border-top: 1px dashed var(--line);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
+  gap: 6px 4px;
 }
-.speech-trigger-btn {
+.bubble-action-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 28px;
   padding: 0 10px 0 7px;
-  margin-left: -7px;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--text-muted);
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition:
     background-color 140ms ease,
     color 140ms ease;
 }
-.speech-trigger-btn:hover {
+.bubble-action-btn:first-child,
+.speech-inline-dock + .bubble-action-btn {
+  margin-left: -7px;
+}
+.bubble-action-btn:hover {
   background: var(--speech-surface);
   color: var(--accent-text);
 }
-.speech-trigger-btn svg {
+.bubble-action-btn.is-copied {
+  color: var(--accent-text);
+}
+.bubble-action-btn.is-error,
+.bubble-action-btn.is-error:hover {
+  color: var(--error);
+}
+.bubble-action-btn svg {
   width: 15px;
   height: 15px;
   fill: none;
@@ -1990,7 +2004,7 @@
   stroke-linejoin: round;
 }
 .speech-inline-dock {
-  margin-top: 11px;
+  flex: 1 0 100%;
   padding: 5px 7px 5px 5px;
   min-width: min(360px, 100%);
   border-radius: 999px;
@@ -2253,7 +2267,7 @@
   }
 }
 @media (pointer: coarse) {
-  .speech-trigger-btn {
+  .bubble-action-btn {
     min-height: 36px;
   }
 }
@@ -2952,6 +2966,7 @@
   .tray-overlay--failed,
   .tray-remove,
   .message-collapse-toggle,
+  .bubble-action-btn,
   .chat-action-btn,
   .chat-speech-jump-btn,
   .chat-account-item,

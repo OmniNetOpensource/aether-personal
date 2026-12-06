@@ -1,4 +1,4 @@
-// 本文件实现助手气泡底部的内联语音朗读入口与细微声波播放器：待机时左对齐并带顶部虚线，播放时原地展开可拖动声波胶囊。
+// 本文件实现助手气泡底部的内联语音朗读入口与细微声波播放器：待机时作为操作栏按钮展示，播放时原地展开可拖动声波胶囊。
 
 import { memo, useRef } from 'react';
 import type { PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
@@ -58,21 +58,19 @@ export const InlineSpeechPlayer = memo(function InlineSpeechPlayer({
 
   if (speech.status === 'idle') {
     return (
-      <div className="speech-idle-bar">
-        <button
-          type="button"
-          className="speech-trigger-btn"
-          aria-label="朗读这条消息"
-          onClick={startReadAloud}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M11 5 6 9H3v6h3l5 4V5Z" />
-            <path d="M15.5 8.5a5 5 0 0 1 0 7" />
-            <path d="M18.5 6a8.5 8.5 0 0 1 0 12" />
-          </svg>
-          <span>朗读</span>
-        </button>
-      </div>
+      <button
+        type="button"
+        className="bubble-action-btn"
+        aria-label="朗读这条消息"
+        onClick={startReadAloud}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M11 5 6 9H3v6h3l5 4V5Z" />
+          <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+          <path d="M18.5 6a8.5 8.5 0 0 1 0 12" />
+        </svg>
+        <span>朗读</span>
+      </button>
     );
   }
 
