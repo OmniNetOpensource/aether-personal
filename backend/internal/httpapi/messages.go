@@ -59,7 +59,7 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request, userID uui
 		}
 		page, err := s.historyPage(ctx, userID, before)
 		if err != nil {
-			internalError(w, "load message history page", err)
+			internalError(w, r, "load message history page", err)
 			return
 		}
 		writeAdminJSON(w, page)
@@ -69,22 +69,22 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request, userID uui
 	// 首屏先读取推送游标再取历史，期间并发落库的新消息在 WS 续推时由前端按 ID 幂等去重，不会遗漏。
 	changeCursor, err := s.queries.GetLatestChatChange(ctx, userID)
 	if err != nil {
-		internalError(w, "load latest chat change cursor", err)
+		internalError(w, r, "load latest chat change cursor", err)
 		return
 	}
 	page, err := s.historyPage(ctx, userID, uuid.Max)
 	if err != nil {
-		internalError(w, "load initial message history", err)
+		internalError(w, r, "load initial message history", err)
 		return
 	}
 	thinking, failed, err := s.loadMainStatus(ctx, userID)
 	if err != nil {
-		internalError(w, "load main status", err)
+		internalError(w, r, "load main status", err)
 		return
 	}
 	pendingCredential, err := s.loadPendingCredentialRequest(ctx, userID)
 	if err != nil {
-		internalError(w, "load pending credential request", err)
+		internalError(w, r, "load pending credential request", err)
 		return
 	}
 	writeAdminJSON(w, initialMessagesResponse{
@@ -125,7 +125,7 @@ func (s *server) createMessage(w http.ResponseWriter, r *http.Request, userID uu
 		return err
 	})
 	if err != nil {
-		internalError(w, "save user message", err)
+		internalError(w, r, "save user message", err)
 		return
 	}
 

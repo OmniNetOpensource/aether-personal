@@ -34,7 +34,7 @@ type userMemoryFileDetail struct {
 func (s *server) listMemoryFiles(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	rows, err := s.queries.ListUserMemoryFiles(r.Context(), userID)
 	if err != nil {
-		internalError(w, "list user memory files", err)
+		internalError(w, r, "list user memory files", err)
 		return
 	}
 	files := make([]userMemoryFileSummary, 0, len(rows))
@@ -68,7 +68,7 @@ func (s *server) getMemoryFileContent(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 	if err != nil {
-		internalError(w, "get user memory file", err)
+		internalError(w, r, "get user memory file", err)
 		return
 	}
 	writeAdminJSON(w, userMemoryFileDetail{

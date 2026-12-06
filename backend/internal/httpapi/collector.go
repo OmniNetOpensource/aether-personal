@@ -63,7 +63,7 @@ func (s *server) collectorIngestURL() string {
 func (s *server) listCollectorTokens(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	rows, err := s.queries.ListCollectorTokens(r.Context(), userID)
 	if err != nil {
-		internalError(w, "list collector tokens", err)
+		internalError(w, r, "list collector tokens", err)
 		return
 	}
 	tokens := make([]collectorTokenSummary, 0, len(rows))
@@ -106,7 +106,7 @@ func (s *server) createCollectorToken(w http.ResponseWriter, r *http.Request, us
 		TokenHash: tokenHash[:],
 	})
 	if err != nil {
-		internalError(w, "create collector token", err)
+		internalError(w, r, "create collector token", err)
 		return
 	}
 
@@ -140,7 +140,7 @@ func (s *server) deleteCollectorToken(w http.ResponseWriter, r *http.Request, us
 		ID:     tokenID,
 	})
 	if err != nil {
-		internalError(w, "delete collector token", err)
+		internalError(w, r, "delete collector token", err)
 		return
 	}
 	if deleted == 0 {
@@ -168,7 +168,7 @@ func (s *server) ingestCollectorEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		internalError(w, "lookup collector token", err)
+		internalError(w, r, "lookup collector token", err)
 		return
 	}
 
@@ -207,7 +207,7 @@ func (s *server) ingestCollectorEvents(w http.ResponseWriter, r *http.Request) {
 		return queries.TouchCollectorTokenUsed(ctx, tokenRow.ID)
 	})
 	if err != nil {
-		internalError(w, "ingest collector events", err)
+		internalError(w, withChatUserID(r, tokenRow.UserID), "ingest collector events", err)
 		return
 	}
 

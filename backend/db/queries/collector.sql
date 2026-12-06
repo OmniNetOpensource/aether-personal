@@ -34,6 +34,27 @@ INSERT INTO collector_events (
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (user_id, source, external_id) DO NOTHING;
 
+-- name: InsertServerErrorCollectorEvent :execrows
+-- 服务端错误监控写入指定接收人的采集事件：若错误关联具体用户，在同一次写入中解析其当前用户名作为 sender，避免额外查询。
+INSERT INTO collector_events (
+    user_id, source, app, channel, sender, body, metadata, external_id, occurred_at
+)
+VALUES (
+    sqlc.arg(user_id),
+    sqlc.arg(source),
+    sqlc.arg(app),
+    sqlc.arg(channel),
+    COALESCE(
+        (SELECT username FROM users WHERE id = sqlc.narg(actor_user_id)::uuid),
+        sqlc.arg(fallback_sender)::text
+    ),
+    sqlc.arg(body),
+    sqlc.arg(metadata),
+    sqlc.arg(external_id),
+    sqlc.arg(occurred_at)
+)
+ON CONFLICT (user_id, source, external_id) DO NOTHING;
+
 -- name: ListUsersWithDueCollectorEvents :many
 SELECT DISTINCT user_id
 FROM collector_events

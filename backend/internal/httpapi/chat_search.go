@@ -55,7 +55,7 @@ func (s *server) searchMessagesHandler(w http.ResponseWriter, r *http.Request, u
 	}
 	result, err := s.searchChatMessages(r.Context(), userID, keyword, before)
 	if err != nil {
-		internalError(w, "search chat messages", err)
+		internalError(w, r, "search chat messages", err)
 		return
 	}
 	writeAdminJSON(w, result)
@@ -79,7 +79,7 @@ func (s *server) messageContextHandler(w http.ResponseWriter, r *http.Request, u
 		return
 	}
 	if err != nil {
-		internalError(w, "load chat message context", err)
+		internalError(w, r, "load chat message context", err)
 		return
 	}
 	writeAdminJSON(w, result)

@@ -104,7 +104,7 @@ func (s *server) listChatFilesHandler(w http.ResponseWriter, r *http.Request, us
 		Pattern:         pattern,
 	})
 	if err != nil {
-		internalError(w, "list chat shared files", err)
+		internalError(w, r, "list chat shared files", err)
 		return
 	}
 

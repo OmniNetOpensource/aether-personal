@@ -34,7 +34,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, manager *agent.Manager) {
 		}
 		for _, schedule := range due {
 			if err := deliverSchedule(ctx, pool, manager, schedule.UserID, schedule.ID); err != nil && ctx.Err() == nil {
-				slog.Error("deliver schedule failed", "schedule_id", schedule.ID, "error", err)
+				slog.Error("deliver schedule failed", "user_id", schedule.UserID, "schedule_id", schedule.ID, "error", err)
 			}
 		}
 		now := time.Now()

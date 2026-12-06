@@ -268,7 +268,7 @@ func (m *Manager) tryStartRunner(ctx context.Context, userID uuid.UUID) {
 		if err != nil && ctx.Err() == nil {
 			slog.Error("claim user lease epoch failed", "user_id", userID, "error", err)
 		}
-		m.releaseKeyLease(key, leaseToken)
+		m.releaseKeyLease(userID, key, leaseToken)
 		if err == nil || ctx.Err() != nil {
 			m.requeueIfHasWork(userID)
 		}
@@ -314,7 +314,7 @@ func (m *Manager) tryStartRunner(ctx context.Context, userID uuid.UUID) {
 		m.mutex.Lock()
 		delete(m.runners, userID)
 		m.mutex.Unlock()
-		m.releaseKeyLease(key, leaseToken)
+		m.releaseKeyLease(userID, key, leaseToken)
 
 		runner.notifyChat()
 
@@ -356,11 +356,11 @@ func (m *Manager) keepKeyLeaseAlive(ctx context.Context, key, leaseToken string,
 }
 
 // releaseKeyLease 使用独立短超时释放当前实例持有的 Redis 租约，保证停机信号到达后也能立刻让位给存活实例。
-func (m *Manager) releaseKeyLease(key, leaseToken string) {
+func (m *Manager) releaseKeyLease(userID uuid.UUID, key, leaseToken string) {
 	cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := m.redisClient.Eval(cleanup, releaseLeaseLua, []string{key}, leaseToken).Err(); err != nil {
-		slog.Error("release agent lease failed", "lease_key", key, "error", err)
+		slog.Error("release agent lease failed", "user_id", userID, "lease_key", key, "error", err)
 	}
 }
 

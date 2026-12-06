@@ -56,7 +56,7 @@ func (s *server) messageSpeechHandler(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 	if err != nil {
-		internalError(w, "load chat message for speech", err)
+		internalError(w, r, "load chat message for speech", err)
 		return
 	}
 

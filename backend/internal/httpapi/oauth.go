@@ -249,7 +249,7 @@ func (s *server) oauthAuthorizeContext(w http.ResponseWriter, r *http.Request) {
 	}
 	validated, redirectErrURL, pageErr, err := s.validateAuthorizeParams(r.Context(), params)
 	if err != nil {
-		internalError(w, "validate oauth authorize context", err)
+		internalError(w, r, "validate oauth authorize context", err)
 		return
 	}
 	if pageErr != "" {
@@ -284,7 +284,7 @@ func (s *server) oauthAuthorizeDecision(w http.ResponseWriter, r *http.Request, 
 	}
 	validated, redirectErrURL, pageErr, err := s.validateAuthorizeParams(r.Context(), request.oauthAuthorizeParams)
 	if err != nil {
-		internalError(w, "validate oauth authorize decision", err)
+		internalError(w, r, "validate oauth authorize decision", err)
 		return
 	}
 	if pageErr != "" {
@@ -306,7 +306,7 @@ func (s *server) oauthAuthorizeDecision(w http.ResponseWriter, r *http.Request, 
 	}
 
 	if err := s.queries.DeleteExpiredOAuthAuthorizationCodes(r.Context()); err != nil {
-		internalError(w, "delete expired oauth authorization codes", err)
+		internalError(w, r, "delete expired oauth authorization codes", err)
 		return
 	}
 	rawCode, codeHash := generateOpaqueToken()
@@ -319,7 +319,7 @@ func (s *server) oauthAuthorizeDecision(w http.ResponseWriter, r *http.Request, 
 		Scope:         validated.Scope,
 		Resource:      validated.Resource,
 	}); err != nil {
-		internalError(w, "create oauth authorization code", err)
+		internalError(w, r, "create oauth authorization code", err)
 		return
 	}
 	redirectTo := buildOAuthRedirectURL(validated.RedirectURI, url.Values{
@@ -486,7 +486,7 @@ func (s *server) oauthRevoke(w http.ResponseWriter, r *http.Request) {
 func (s *server) listOAuthConnections(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	rows, err := s.queries.ListUserOAuthConnections(r.Context(), userID)
 	if err != nil {
-		internalError(w, "list user oauth connections", err)
+		internalError(w, r, "list user oauth connections", err)
 		return
 	}
 	connections := make([]oauthConnectionSummary, 0, len(rows))
@@ -520,7 +520,7 @@ func (s *server) deleteOAuthConnection(w http.ResponseWriter, r *http.Request, u
 		UserID: userID,
 	})
 	if err != nil {
-		internalError(w, "delete user oauth connection", err)
+		internalError(w, r, "delete user oauth connection", err)
 		return
 	}
 	if deleted == 0 {

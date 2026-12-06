@@ -25,6 +25,14 @@ import (
 
 const devUserUsername = "dev@example.com"
 
+// chatUserIDKey 作为 r.Context() 的私有键保存已鉴权用户 UUID，供 internalError 等统一日志出口自动归属错误来源。
+type chatUserIDKey struct{}
+
+// withChatUserID 将当前请求归属的用户 UUID 注入上下文，便于后续错误处理统一读取。
+func withChatUserID(r *http.Request, userID uuid.UUID) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), chatUserIDKey{}, userID))
+}
+
 // authConfigResponse 告诉未登录页当前环境是否开放开发登录，以及生产 Turnstile 公开站点密钥。
 type authConfigResponse struct {
 	DevLogin         bool   `json:"dev_login"`
@@ -65,9 +73,10 @@ func (s *server) requireChatSession(next func(http.ResponseWriter, *http.Request
 			return
 		}
 		if err != nil {
-			internalError(w, "read chat session", err)
+			internalError(w, r, "read chat session", err)
 			return
 		}
+		ctx = context.WithValue(ctx, chatUserIDKey{}, session.UserID)
 		next(w, r.WithContext(ctx), session)
 	}
 }
@@ -126,7 +135,7 @@ func (s *server) registerAuthAccount(w http.ResponseWriter, r *http.Request) {
 
 	passwordHash, err := hashPassword(body.Password)
 	if err != nil {
-		internalError(w, "hash register password", err)
+		internalError(w, r, "hash register password", err)
 		return
 	}
 
@@ -211,7 +220,7 @@ func (s *server) loginAuthAccount(w http.ResponseWriter, r *http.Request) {
 
 	token, err := createSessionForUser(ctx, s.queries, user.ID)
 	if err != nil {
-		slog.Error("create login session failed", "error", err)
+		slog.Error("create login session failed", "user_id", user.ID, "error", err)
 		http.Error(w, "服务暂时不可用，请稍后重试", http.StatusInternalServerError)
 		return
 	}
@@ -299,7 +308,7 @@ func (s *server) updateAuthAccount(w http.ResponseWriter, r *http.Request, sessi
 		return
 	}
 	if err != nil {
-		internalError(w, "update auth account", err)
+		internalError(w, r, "update auth account", err)
 		return
 	}
 	writeAdminJSON(w, authAccountResponse{Username: updatedUsername})
@@ -317,7 +326,7 @@ func (s *server) devLogin(w http.ResponseWriter, r *http.Request) {
 
 	devHash, err := hashPassword("dev-local-password")
 	if err != nil {
-		internalError(w, "hash dev password", err)
+		internalError(w, r, "hash dev password", err)
 		return
 	}
 	var token string
@@ -340,7 +349,7 @@ func (s *server) devLogin(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		internalError(w, "create dev session", err)
+		internalError(w, r, "create dev session", err)
 		return
 	}
 	writeAdminJSON(w, authTokenResponse{Token: token, Username: devUserUsername})
@@ -350,7 +359,7 @@ func (s *server) devLogin(w http.ResponseWriter, r *http.Request) {
 func (s *server) getAuthSession(w http.ResponseWriter, r *http.Request, session database.GetActiveSessionRow) {
 	desktopAvailable, err := s.sandbox.Available(r.Context(), session.UserID)
 	if err != nil {
-		internalError(w, "check desktop availability", err)
+		internalError(w, r, "check desktop availability", err)
 		return
 	}
 	writeAdminJSON(w, authSessionResponse{
@@ -362,7 +371,7 @@ func (s *server) getAuthSession(w http.ResponseWriter, r *http.Request, session 
 // logoutAuthSession 删除当前设备的会话记录，不影响同账号其他已登录设备。
 func (s *server) logoutAuthSession(w http.ResponseWriter, r *http.Request, session database.GetActiveSessionRow) {
 	if err := s.queries.DeleteSession(r.Context(), session.ID); err != nil {
-		internalError(w, "delete session", err)
+		internalError(w, r, "delete session", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -421,7 +430,12 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
-func internalError(w http.ResponseWriter, message string, err error) {
-	slog.Error(message, "error", err)
+// internalError 记录带请求路由与可选 user_id 的服务端错误日志，并统一向客户端返回 500。
+func internalError(w http.ResponseWriter, r *http.Request, message string, err error) {
+	attrs := []any{"method", r.Method, "path", r.URL.Path, "error", err}
+	if userID, ok := r.Context().Value(chatUserIDKey{}).(uuid.UUID); ok && userID != uuid.Nil {
+		attrs = append(attrs, "user_id", userID)
+	}
+	slog.Error(message, attrs...)
 	http.Error(w, "internal server error", http.StatusInternalServerError)
 }

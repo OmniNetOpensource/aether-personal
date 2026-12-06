@@ -97,7 +97,7 @@ func shareMessagePreview(message chatMessage) string {
 func (s *server) listShares(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	shares, err := s.listUserMessageShares(r.Context(), userID)
 	if err != nil {
-		internalError(w, "list message shares", err)
+		internalError(w, r, "list message shares", err)
 		return
 	}
 	writeAdminJSON(w, struct {
@@ -116,7 +116,7 @@ func (s *server) createShare(w http.ResponseWriter, r *http.Request, userID uuid
 	}
 	summary, ok, err := s.createMessageShare(r.Context(), userID, body.MessageIDs)
 	if err != nil {
-		internalError(w, "create message share", err)
+		internalError(w, r, "create message share", err)
 		return
 	}
 	if !ok {
@@ -140,7 +140,7 @@ func (s *server) deleteShare(w http.ResponseWriter, r *http.Request, userID uuid
 		UserID:  userID,
 	})
 	if err != nil {
-		internalError(w, "delete message share", err)
+		internalError(w, r, "delete message share", err)
 		return
 	}
 	if deleted == 0 {

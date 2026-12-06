@@ -20,7 +20,7 @@ func (s *server) adminChatGPT(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	info, err := s.services.ChatGPTStatus(ctx)
 	if err != nil {
-		internalError(w, "load chatgpt status failed", err)
+		internalError(w, r, "load chatgpt status failed", err)
 		return
 	}
 	writeAdminJSON(w, info)
@@ -32,7 +32,7 @@ func (s *server) startAdminChatGPT(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	started, err := s.services.StartChatGPTAuth(ctx)
 	if err != nil {
-		internalError(w, "start chatgpt auth failed", err)
+		internalError(w, r, "start chatgpt auth failed", err)
 		return
 	}
 	slog.Info("admin started chatgpt oauth flow", "admin_actor", adminActor(r.Context()))
@@ -61,7 +61,7 @@ func (s *server) completeAdminChatGPT(w http.ResponseWriter, r *http.Request) {
 			slog.Error("chatgpt oauth token exchange failed", "error", err)
 			http.Error(w, "failed to exchange token with OpenAI", http.StatusBadGateway)
 		default:
-			internalError(w, "complete chatgpt auth failed", err)
+			internalError(w, r, "complete chatgpt auth failed", err)
 		}
 		return
 	}
@@ -74,7 +74,7 @@ func (s *server) deleteAdminChatGPT(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	if err := s.services.DisconnectChatGPT(ctx); err != nil {
-		internalError(w, "disconnect chatgpt failed", err)
+		internalError(w, r, "disconnect chatgpt failed", err)
 		return
 	}
 	slog.Info("admin disconnected chatgpt subscription", "admin_actor", adminActor(r.Context()))

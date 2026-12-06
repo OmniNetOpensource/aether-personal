@@ -14,6 +14,7 @@ import (
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -35,6 +36,7 @@ type Config struct {
 	DatabaseMaxConns     int32
 	AgentCapacity        int32
 	FrontendDir          string
+	ErrorCollectorUserID *uuid.UUID
 }
 
 func Load() (Config, error) {
@@ -195,6 +197,16 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD must both be set or both be empty")
 	}
 
+	// 可选的服务端错误采集接收人：留空关闭，填错格式时在启动阶段立即失败。
+	var errorCollectorUserID *uuid.UUID
+	if raw := strings.TrimSpace(os.Getenv("ERROR_COLLECTOR_USER_ID")); raw != "" {
+		parsed, err := uuid.Parse(raw)
+		if err != nil || parsed == uuid.Nil {
+			return Config{}, fmt.Errorf("invalid ERROR_COLLECTOR_USER_ID %q", raw)
+		}
+		errorCollectorUserID = &parsed
+	}
+
 	return Config{
 		Sandbox:              sandboxConfig,
 		R2:                   r2Config,
@@ -213,5 +225,6 @@ func Load() (Config, error) {
 		DatabaseMaxConns:     databaseMaxConns,
 		AgentCapacity:        agentCapacity,
 		FrontendDir:          os.Getenv("FRONTEND_DIR"),
+		ErrorCollectorUserID: errorCollectorUserID,
 	}, nil
 }

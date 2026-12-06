@@ -130,7 +130,7 @@ func (s *server) requireMCPMemoryAuth(next http.Handler) http.Handler {
 			return
 		}
 		if err != nil {
-			internalError(recorder, "lookup oauth access token", err)
+			internalError(recorder, r, "lookup oauth access token", err)
 			return
 		}
 		if tokenRow.Scope != oauthMemoryScope || tokenRow.Resource != s.mcpMemoryResourceURL() {
@@ -138,7 +138,7 @@ func (s *server) requireMCPMemoryAuth(next http.Handler) http.Handler {
 			return
 		}
 		if err := s.queries.TouchOAuthTokenLastUsed(ctx, tokenRow.ID); err != nil {
-			internalError(recorder, "touch oauth token last used", err)
+			internalError(recorder, withChatUserID(r, tokenRow.UserID), "touch oauth token last used", err)
 			return
 		}
 		next.ServeHTTP(recorder, r.WithContext(context.WithValue(ctx, mcpUserIDKey{}, tokenRow.UserID)))

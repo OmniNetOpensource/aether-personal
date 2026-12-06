@@ -86,7 +86,7 @@ func (s *server) loadPendingCredentialRequest(ctx context.Context, userID uuid.U
 func (s *server) listUserCredentials(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	rows, err := s.queries.ListUserCredentials(r.Context(), userID)
 	if err != nil {
-		internalError(w, "list user credentials", err)
+		internalError(w, r, "list user credentials", err)
 		return
 	}
 	items := make([]savedCredentialSummary, 0, len(rows))
@@ -131,7 +131,7 @@ func (s *server) updateUserCredential(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 	if err != nil {
-		internalError(w, "load user credential for update", err)
+		internalError(w, r, "load user credential for update", err)
 		return
 	}
 
@@ -143,7 +143,7 @@ func (s *server) updateUserCredential(w http.ResponseWriter, r *http.Request, us
 		PasswordCiphertext: ciphertext,
 	})
 	if err != nil {
-		internalError(w, "update user credential password", err)
+		internalError(w, r, "update user credential password", err)
 		return
 	}
 	writeAdminJSON(w, savedCredentialSummary{
@@ -168,7 +168,7 @@ func (s *server) deleteUserCredential(w http.ResponseWriter, r *http.Request, us
 		UserID: userID,
 	})
 	if err != nil {
-		internalError(w, "delete user credential", err)
+		internalError(w, r, "delete user credential", err)
 		return
 	}
 	if deleted == 0 {
@@ -334,7 +334,7 @@ func (s *server) submitCredentialRequest(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if err != nil {
-		internalError(w, "submit credential request", err)
+		internalError(w, r, "submit credential request", err)
 		return
 	}
 
@@ -395,7 +395,7 @@ func (s *server) cancelCredentialRequest(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if err != nil {
-		internalError(w, "cancel credential request", err)
+		internalError(w, r, "cancel credential request", err)
 		return
 	}
 

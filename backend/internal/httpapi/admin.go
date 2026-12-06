@@ -113,14 +113,14 @@ func (s *server) adminSnapshot(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	tx, err := s.beginAdminRead(ctx)
 	if err != nil {
-		internalError(w, "begin admin snapshot failed", err)
+		internalError(w, r, "begin admin snapshot failed", err)
 		return
 	}
 	defer tx.Rollback(ctx)
 	queries := s.queries.WithTx(tx)
 	userRows, err := queries.ListAdminUsers(ctx, filter.UserID)
 	if err != nil {
-		internalError(w, "read admin users failed", err)
+		internalError(w, r, "read admin users failed", err)
 		return
 	}
 	users := make([]adminUser, 0, len(userRows))
@@ -131,7 +131,7 @@ func (s *server) adminSnapshot(w http.ResponseWriter, r *http.Request) {
 	if filter.UserID != nil {
 		agent, err := queries.GetAdminAgentStatus(ctx, *filter.UserID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			internalError(w, "read admin agent status failed", err)
+			internalError(w, r, "read admin agent status failed", err)
 			return
 		}
 		if err == nil {
@@ -144,7 +144,7 @@ func (s *server) adminSnapshot(w http.ResponseWriter, r *http.Request) {
 		UserID: filter.UserID,
 	})
 	if err != nil {
-		internalError(w, "read admin step usage failed", err)
+		internalError(w, r, "read admin step usage failed", err)
 		return
 	}
 	usage := adminStepUsage{
@@ -162,7 +162,7 @@ func (s *server) adminSnapshot(w http.ResponseWriter, r *http.Request) {
 		usage.Cost = &usageRow.Cost
 	}
 	if err := tx.Commit(ctx); err != nil {
-		internalError(w, "commit admin snapshot failed", err)
+		internalError(w, r, "commit admin snapshot failed", err)
 		return
 	}
 	writeAdminJSON(w, map[string]any{

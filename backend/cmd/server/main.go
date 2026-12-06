@@ -14,6 +14,7 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/config"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/errorcollector"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/httpapi"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/scheduler"
@@ -38,11 +39,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	var baseLogHandler slog.Handler
 	if appConfig.AppEnv == "prod" {
-		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+		baseLogHandler = slog.NewJSONHandler(os.Stdout, nil)
 	} else {
-		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, nil)))
+		baseLogHandler = slog.NewTextHandler(os.Stdout, nil)
 	}
+	slog.SetDefault(slog.New(baseLogHandler))
 
 	poolConfig, err := pgxpool.ParseConfig(appConfig.DatabaseURL)
 	if err != nil {
@@ -57,6 +60,12 @@ func main() {
 	}
 
 	defer databasePool.Close()
+	if appConfig.ErrorCollectorUserID != nil {
+		// 在 databasePool.Close() 之后注册 defer，利用 Go 后进先出顺序保证停机排空期间连接池仍可用。
+		handler, errorSink := errorcollector.New(baseLogHandler, databasePool, *appConfig.ErrorCollectorUserID, appConfig.AppEnv)
+		slog.SetDefault(slog.New(handler))
+		defer errorSink.Close()
+	}
 	if appConfig.RedisURL == "" {
 		slog.Error("REDIS_URL is required")
 		os.Exit(1)

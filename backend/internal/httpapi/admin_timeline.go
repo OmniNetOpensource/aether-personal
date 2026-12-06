@@ -256,7 +256,7 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 
 	tx, err := s.beginAdminRead(ctx)
 	if err != nil {
-		internalError(w, "begin admin timeline failed", err)
+		internalError(w, r, "begin admin timeline failed", err)
 		return
 	}
 	defer tx.Rollback(ctx)
@@ -264,7 +264,7 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := queries.ListAdminTimeline(ctx, params)
 	if err != nil {
-		internalError(w, "read admin timeline failed", err)
+		internalError(w, r, "read admin timeline failed", err)
 		return
 	}
 	var nextCursor *string
@@ -290,18 +290,18 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("before") == "" {
 		hasCollector, err := queries.HasCollectorAccess(ctx, *filter.UserID)
 		if err != nil {
-			internalError(w, "check user collector access failed", err)
+			internalError(w, r, "check user collector access failed", err)
 			return
 		}
 		hasArchivedHistory, err := queries.HasArchivedHistory(ctx, *filter.UserID)
 		if err != nil {
-			internalError(w, "check user archived history failed", err)
+			internalError(w, r, "check user archived history failed", err)
 			return
 		}
 		systemPrompt = map[string]any{"text": agent.MainInstructionsFor(hasCollector, hasArchivedHistory)}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		internalError(w, "commit admin timeline failed", err)
+		internalError(w, r, "commit admin timeline failed", err)
 		return
 	}
 	writeAdminJSON(w, map[string]any{
@@ -326,7 +326,7 @@ func (s *server) adminTimelineMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		internalError(w, "read admin timeline message failed", err)
+		internalError(w, r, "read admin timeline message failed", err)
 		return
 	}
 	item := timelineMessage(message.Role, message.Content, 0)
@@ -337,7 +337,7 @@ func (s *server) adminTimelineMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		preview, err := s.images.Preview(ctx, reference)
 		if err != nil {
-			internalError(w, "sign timeline image failed", err)
+			internalError(w, r, "sign timeline image failed", err)
 			return
 		}
 		item.Images[index] = preview

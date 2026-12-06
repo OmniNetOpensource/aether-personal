@@ -135,6 +135,60 @@ func (q *Queries) InsertCollectorEvent(ctx context.Context, arg InsertCollectorE
 	return result.RowsAffected(), nil
 }
 
+const insertServerErrorCollectorEvent = `-- name: InsertServerErrorCollectorEvent :execrows
+INSERT INTO collector_events (
+    user_id, source, app, channel, sender, body, metadata, external_id, occurred_at
+)
+VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    COALESCE(
+        (SELECT username FROM users WHERE id = $5::uuid),
+        $6::text
+    ),
+    $7,
+    $8,
+    $9,
+    $10
+)
+ON CONFLICT (user_id, source, external_id) DO NOTHING
+`
+
+type InsertServerErrorCollectorEventParams struct {
+	UserID         uuid.UUID
+	Source         string
+	App            string
+	Channel        string
+	ActorUserID    *uuid.UUID
+	FallbackSender string
+	Body           string
+	Metadata       []byte
+	ExternalID     string
+	OccurredAt     time.Time
+}
+
+// 服务端错误监控写入指定接收人的采集事件：若错误关联具体用户，在同一次写入中解析其当前用户名作为 sender，避免额外查询。
+func (q *Queries) InsertServerErrorCollectorEvent(ctx context.Context, arg InsertServerErrorCollectorEventParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertServerErrorCollectorEvent,
+		arg.UserID,
+		arg.Source,
+		arg.App,
+		arg.Channel,
+		arg.ActorUserID,
+		arg.FallbackSender,
+		arg.Body,
+		arg.Metadata,
+		arg.ExternalID,
+		arg.OccurredAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listCollectorTokens = `-- name: ListCollectorTokens :many
 SELECT id, name, last_used_at, created_at
 FROM collector_tokens
