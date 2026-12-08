@@ -36,11 +36,11 @@ func (t authenticatedTransport) RoundTrip(request *http.Request) (*http.Response
 	return http.DefaultTransport.RoundTrip(request)
 }
 
-// ConnectMCP 创建一次短生命周期会话；重试交给模型，避免重复执行有副作用的桌面操作。
+// ConnectMCP 创建一次短生命周期会话；超时统一由上层 ctx（如 Store.Call 的 4 分钟截止时间）控制，避免固定客户端超时提前掐断长命令。
 func ConnectMCP(ctx context.Context, endpoint, token, traffic string) (*mcp.ClientSession, error) {
 	client := mcp.NewClient(&mcp.Implementation{Name: "aether-personal", Version: "1"}, nil)
 	return client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint,
-		HTTPClient: &http.Client{Timeout: 120 * time.Second, Transport: authenticatedTransport{token: token, traffic: traffic}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		HTTPClient: &http.Client{Transport: authenticatedTransport{token: token, traffic: traffic}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		MaxRetries: -1, DisableStandaloneSSE: true}, nil)
 }
 
@@ -96,8 +96,8 @@ func (s *Store) Call(ctx context.Context, userID uuid.UUID, name, arguments stri
 	return string(encoded), err
 }
 
-// compactEditorOutput 裁剪 AIO 文件编辑工具中编辑类命令的冗余全文回执：移除 old_content 与 new_content，
-// 并将超长 output 按字符截断；view 命令与非 JSON 文本原样保留。
+// compactEditorOutput 裁剪 AIO 文件编辑工具的冗余全文回执：view 成功时直接解包返回纯文本 output，
+// 避免 old_content 与 output 双份重复及落库退化成转义 JSON；编辑类命令则移除 old_content/new_content 并截断超长 output。
 func compactEditorOutput(raw string) string {
 	var payload map[string]any
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
@@ -105,14 +105,23 @@ func compactEditorOutput(raw string) string {
 	}
 	command, _ := payload["command"].(string)
 	switch command {
+	case "view":
+		success, _ := payload["success"].(bool)
+		if success && payload["error"] == nil {
+			if output, ok := payload["output"].(string); ok && output != "" {
+				return output
+			}
+		}
+		delete(payload, "old_content")
+		delete(payload, "new_content")
 	case "create", "str_replace", "insert", "undo_edit":
+		delete(payload, "old_content")
+		delete(payload, "new_content")
+		if output, ok := payload["output"].(string); ok && utf8.RuneCountInString(output) > maxEditorOutputRunes {
+			payload["output"] = string([]rune(output)[:maxEditorOutputRunes]) + "\n[Truncated; use view to inspect more of the file if needed.]"
+		}
 	default:
 		return raw
-	}
-	delete(payload, "old_content")
-	delete(payload, "new_content")
-	if output, ok := payload["output"].(string); ok && utf8.RuneCountInString(output) > maxEditorOutputRunes {
-		payload["output"] = string([]rune(output)[:maxEditorOutputRunes]) + "\n[Truncated; use view to inspect more of the file if needed.]"
 	}
 	compacted, err := json.Marshal(payload)
 	if err != nil {

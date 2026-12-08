@@ -20,7 +20,7 @@
           "type": "boolean"
         },
         "timeout": {
-          "description": "Timeout in seconds (default 30)",
+          "description": "Timeout in seconds (default 30, max 210); pass an adequate timeout up front for long commands instead of backgrounding and polling with repeated sleep calls",
           "type": "integer"
         },
         "truncate": {
@@ -36,15 +36,15 @@
     "name": "sandbox_execute_bash"
   },
   {
-    "description": "View, create, or precisely edit text files in the sandbox: view, create, str_replace, insert, undo_edit.",
+    "description": "View, create, or precisely edit text files in the sandbox: view, create (new files only—fails if the file already exists), str_replace, insert, undo_edit. Use str_replace or insert for targeted edits to existing files instead of rewriting the whole file.",
     "inputSchema": {
       "properties": {
         "command": {
-          "description": "view | create | str_replace | insert | undo_edit",
+          "description": "view | create (new file only; fails if path exists) | str_replace | insert | undo_edit",
           "type": "string"
         },
         "file_text": {
-          "description": "File content for create",
+          "description": "File content for create (new files only)",
           "type": "string"
         },
         "insert_line": {
