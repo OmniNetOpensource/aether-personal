@@ -6,7 +6,7 @@ import { ApiClient } from './api.js';
 import type { ApiError } from './api.js';
 import type { AuthError, HttpApiError, NetworkError } from './errors.js';
 
-// ScheduleItemSchema 描述单条生效中的定时安排；一次性安排的 cron 与 timezone 为 null。
+// ScheduleItemSchema 描述单条定时安排；一次性安排的 cron 与 timezone 为空，paused 标识是否已暂停。
 export const ScheduleItemSchema = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
@@ -14,6 +14,7 @@ export const ScheduleItemSchema = Schema.Struct({
   cron: Schema.NullOr(Schema.String),
   timezone: Schema.NullOr(Schema.String),
   next_run_at: Schema.String,
+  paused: Schema.Boolean,
   created_at: Schema.String,
   updated_at: Schema.String,
 });
@@ -36,15 +37,21 @@ export type CreateScheduleInput =
       readonly timezone: string;
     };
 
-// UpdateScheduleInput 支持仅修改标题/上下文，或同时更新一次性/周期触发规则。
+// UpdateScheduleInput 支持仅修改标题/上下文/暂停状态，或同时更新一次性/周期触发规则。
 export type UpdateScheduleInput =
-  | { readonly title?: string; readonly context?: string }
-  | { readonly title?: string; readonly context?: string; readonly at: string }
+  | { readonly title?: string; readonly context?: string; readonly paused?: boolean }
+  | {
+      readonly title?: string;
+      readonly context?: string;
+      readonly at: string;
+      readonly paused?: boolean;
+    }
   | {
       readonly title?: string;
       readonly context?: string;
       readonly cron: string;
       readonly timezone: string;
+      readonly paused?: boolean;
     };
 
 // fetchSchedulesEffect 获取当前账号的全部生效定时安排。

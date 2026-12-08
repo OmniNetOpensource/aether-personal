@@ -1,4 +1,4 @@
-// 本文件实现聊天页内的定时安排（schedule）看板弹窗：支持筛选与搜索生效安排、查看触发规则与上下文，以及完整的新建、编辑与删除。
+// 本文件实现聊天页内的定时安排（schedule）看板弹窗：支持筛选与搜索安排、查看触发规则与上下文，以及完整的新建、编辑、暂停/恢复与删除。
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -19,12 +19,12 @@ import {
 } from '../../../lib/runtime.js';
 import { ModalDialog } from '../../ModalDialog.js';
 
-type FilterKind = 'all' | 'recurring' | 'once';
+type FilterKind = 'all' | 'recurring' | 'once' | 'paused';
 type TriggerKind = 'once' | 'recurring';
 type PanelMode =
   | { readonly kind: 'view' }
   | { readonly kind: 'create' }
-  | { readonly kind: 'edit'; readonly scheduleID: string };
+  | { readonly kind: 'edit'; readonly scheduleID: string; readonly resumeOnSave?: boolean };
 
 interface ScheduleFormDraft {
   readonly title: string;
@@ -128,10 +128,15 @@ function makeDefaultCreateDraft(): ScheduleFormDraft {
   };
 }
 
-// makeEditDraft 从已有定时安排构造编辑表单草稿。
-function makeEditDraft(item: ScheduleItem): ScheduleFormDraft {
+// makeEditDraft 从已有定时安排构造编辑表单草稿；若因过期一次性安排恢复进入编辑，默认预填一小时后的未来时间。
+function makeEditDraft(item: ScheduleItem, resetExpiredOnceAt = false): ScheduleFormDraft {
   const isRecurring = item.cron !== null;
-  const atLocal = isRecurring ? '' : isoToLocalInput(item.next_run_at);
+  let atLocal = isRecurring ? '' : isoToLocalInput(item.next_run_at);
+  if (!isRecurring && resetExpiredOnceAt) {
+    const oneHourLater = new Date(Date.now() + 60 * 60 * 1000);
+    oneHourLater.setSeconds(0, 0);
+    atLocal = dateToLocalInput(oneHourLater);
+  }
   const cron = item.cron ?? '0 9 * * *';
   const timezone = item.timezone ?? detectBrowserTimezone();
   return {
@@ -142,10 +147,17 @@ function makeEditDraft(item: ScheduleItem): ScheduleFormDraft {
     cron,
     timezone,
     initialTriggerKind: isRecurring ? 'recurring' : 'once',
-    initialAtLocal: atLocal,
+    initialAtLocal: isRecurring ? '' : isoToLocalInput(item.next_run_at),
     initialCron: item.cron ?? '',
     initialTimezone: item.timezone ?? '',
   };
+}
+
+// isExpiredPausedOneTime 判断一条已暂停的一次性安排是否已经过了原定触发时间。
+function isExpiredPausedOneTime(item: ScheduleItem, nowMs: number): boolean {
+  if (!item.paused || item.cron !== null) return false;
+  const targetMs = new Date(item.next_run_at).getTime();
+  return !Number.isNaN(targetMs) && targetMs <= nowMs;
 }
 
 // formatDateTime 将服务端 ISO 时间格式化为本地清晰中文时间。
@@ -246,6 +258,11 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
     ? schedulesResult.value.schedules
     : emptySchedules;
 
+  const pausedCount = useMemo(
+    () => schedules.filter((item) => item.paused).length,
+    [schedules],
+  );
+  const activeCount = schedules.length - pausedCount;
   const recurringCount = useMemo(
     () => schedules.filter((item) => item.cron !== null).length,
     [schedules],
@@ -257,6 +274,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
     return schedules.filter((item) => {
       if (filterKind === 'recurring' && item.cron === null) return false;
       if (filterKind === 'once' && item.cron !== null) return false;
+      if (filterKind === 'paused' && !item.paused) return false;
       if (!query) return true;
       return (
         item.title.toLowerCase().includes(query) ||
@@ -293,13 +311,13 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
     setMobileListOpen(false);
   };
 
-  const openEdit = (item: ScheduleItem) => {
+  const openEdit = (item: ScheduleItem, resumeOnSave = false) => {
     if (submitting) return;
     setActionError('');
     setNotice('');
     setConfirmDeleteID(null);
-    setDraft(makeEditDraft(item));
-    setMode({ kind: 'edit', scheduleID: item.id });
+    setDraft(makeEditDraft(item, resumeOnSave));
+    setMode({ kind: 'edit', scheduleID: item.id, resumeOnSave });
     setMobileListOpen(false);
   };
 
@@ -384,7 +402,9 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
 
       if (mode.kind === 'edit') {
         let input: UpdateScheduleInput;
+        const resumePatch = mode.resumeOnSave ? { paused: false } : {};
         const timingChanged =
+          Boolean(mode.resumeOnSave) ||
           draft.triggerKind !== draft.initialTriggerKind ||
           (draft.triggerKind === 'once'
             ? draft.atLocal !== draft.initialAtLocal
@@ -392,14 +412,14 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
               draft.timezone.trim() !== draft.initialTimezone);
 
         if (!timingChanged) {
-          input = { title, context };
+          input = { title, context, ...resumePatch };
         } else if (draft.triggerKind === 'once') {
           const at = localInputToRFC3339(draft.atLocal);
           if (!at) {
             setActionError('请选择有效的一次性触发时间');
             return;
           }
-          input = { title, context, at };
+          input = { title, context, at, ...resumePatch };
         } else {
           const cron = draft.cron.trim();
           const timezone = draft.timezone.trim();
@@ -411,7 +431,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
             setActionError('请填写有效的 IANA 时区（如 Asia/Shanghai）');
             return;
           }
-          input = { title, context, cron, timezone };
+          input = { title, context, cron, timezone, ...resumePatch };
         }
 
         const exit = await updateSchedule({ token, scheduleID: mode.scheduleID, input });
@@ -434,6 +454,60 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
         setNowMs(Date.now());
         refreshSchedules();
       }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // handleTogglePaused 暂停或恢复当前定时安排；已过期的暂停一次性安排直接引导进入重设时间并恢复的编辑态。
+  const handleTogglePaused = async (item: ScheduleItem) => {
+    if (submitting) return;
+    if (isExpiredPausedOneTime(item, Date.now())) {
+      openEdit(item, true);
+      return;
+    }
+    setSubmitting(true);
+    setActionError('');
+    setNotice('');
+    setConfirmDeleteID(null);
+    try {
+      const exit = await updateSchedule({
+        token,
+        scheduleID: item.id,
+        input: { paused: !item.paused },
+      });
+      if (Exit.isFailure(exit)) {
+        if (isAuthFailure(exit.cause)) {
+          setSubAuthExpired(true);
+          return;
+        }
+        if (isNotFoundCause(exit.cause)) {
+          setNotice('该定时安排已触发完成或已被删除，已为你刷新最新列表。');
+          refreshSchedules();
+          return;
+        }
+        // 服务端判定一次性安排原定时间已过时，直接切入重设时间并恢复。
+        const failure = Cause.findErrorOption(exit.cause);
+        if (
+          item.paused &&
+          item.cron === null &&
+          Option.isSome(failure) &&
+          failure.value instanceof HttpApiError &&
+          failure.value.status === 400
+        ) {
+          setDraft(makeEditDraft(item, true));
+          setMode({ kind: 'edit', scheduleID: item.id, resumeOnSave: true });
+          setMobileListOpen(false);
+          return;
+        }
+        setActionError(
+          formatCauseError(exit.cause, item.paused ? '恢复定时安排失败，请稍后重试' : '暂停定时安排失败，请稍后重试'),
+        );
+        return;
+      }
+      setSelectedID(exit.value.id);
+      setNowMs(Date.now());
+      refreshSchedules();
     } finally {
       setSubmitting(false);
     }
@@ -514,7 +588,9 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
             <p className="mt-0.5 text-[12.5px] leading-[18px] text-ink-muted truncate max-md:hidden">
               {hasLoaded
                 ? schedules.length > 0
-                  ? `当前生效 ${schedules.length} 项 · ${recurringCount} 项周期 · ${onceCount} 项一次性`
+                  ? pausedCount > 0
+                    ? `生效中 ${activeCount} 项 · 已暂停 ${pausedCount} 项 · ${recurringCount} 项周期 · ${onceCount} 项一次性`
+                    : `当前生效 ${activeCount} 项 · ${recurringCount} 项周期 · ${onceCount} 项一次性`
                   : '管理 aether 的一次性与周期定时安排'
                 : '管理 aether 的一次性与周期定时安排'}
             </p>
@@ -618,15 +694,16 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
           >
             <div className="flex-none px-3 pt-3 pb-2.5 border-b border-line flex flex-col gap-2.5">
               <div
-                className="grid grid-cols-3 gap-1 p-1 rounded-md bg-canvas border border-line"
+                className="grid grid-cols-4 gap-1 p-1 rounded-md bg-canvas border border-line"
                 role="tablist"
-                aria-label="按触发类型筛选"
+                aria-label="按触发类型与状态筛选"
               >
                 {(
                   [
                     { key: 'all', label: `全部 ${schedules.length}` },
                     { key: 'recurring', label: `周期 ${recurringCount}` },
                     { key: 'once', label: `单次 ${onceCount}` },
+                    { key: 'paused', label: `暂停 ${pausedCount}` },
                   ] as const
                 ).map((tab) => {
                   const active = filterKind === tab.key;
@@ -636,7 +713,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                       type="button"
                       role="tab"
                       aria-selected={active}
-                      className={`h-7 px-2 rounded-sm text-xs font-medium whitespace-nowrap transition-colors ${
+                      className={`h-7 px-1.5 rounded-sm text-xs font-medium whitespace-nowrap transition-colors ${
                         active
                           ? 'bg-surface text-ink font-semibold shadow-row'
                           : 'bg-transparent text-ink-muted hover:text-ink'
@@ -661,7 +738,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
             <div
               className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 pt-2.5 pb-4.5 max-md:pb-safe flex flex-col gap-1.5"
               role="listbox"
-              aria-label="生效中的定时安排"
+              aria-label="全部定时安排"
             >
               {schedules.length === 0 ? (
                 <p className="px-3.5 py-5 text-[13px] text-ink-muted text-center">
@@ -676,6 +753,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                   const isActive = mode.kind === 'view' && activeSchedule?.id === item.id;
                   const isEditingThis = mode.kind === 'edit' && mode.scheduleID === item.id;
                   const isRecurring = item.cron !== null;
+                  const expiredPaused = isExpiredPausedOneTime(item, nowMs);
                   return (
                     <button
                       key={item.id}
@@ -687,7 +765,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                         isActive || isEditingThis
                           ? 'bg-surface border-line text-ink shadow-row'
                           : 'bg-transparent border-transparent text-ink-secondary hover:bg-quote-surface hover:text-ink'
-                      }`}
+                      } ${item.paused && !isActive && !isEditingThis ? 'opacity-75' : ''}`}
                       onClick={() => {
                         setSelectedID(item.id);
                         setConfirmDeleteID(null);
@@ -701,22 +779,41 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                         <span className="flex-1 min-w-0 text-[13.5px] leading-5 font-semibold text-ink break-words line-clamp-2">
                           {item.title}
                         </span>
-                        <span
-                          className={`flex-none px-1.5 py-0.5 rounded-xs text-[11px] font-semibold leading-4 whitespace-nowrap ${
-                            isRecurring
-                              ? 'bg-surface-muted text-accent-text'
-                              : 'bg-gold-soft text-warning'
-                          }`}
-                        >
-                          {isRecurring ? '周期' : '单次'}
-                        </span>
+                        <div className="flex-none flex items-center gap-1">
+                          {item.paused && (
+                            <span className="px-1.5 py-0.5 rounded-xs border border-line bg-canvas text-ink-muted text-[11px] font-semibold leading-4 whitespace-nowrap">
+                              已暂停
+                            </span>
+                          )}
+                          <span
+                            className={`px-1.5 py-0.5 rounded-xs text-[11px] font-semibold leading-4 whitespace-nowrap ${
+                              isRecurring
+                                ? 'bg-surface-muted text-accent-text'
+                                : 'bg-gold-soft text-warning'
+                            }`}
+                          >
+                            {isRecurring ? '周期' : '单次'}
+                          </span>
+                        </div>
                       </div>
                       <div className="flex items-center justify-between gap-2 text-xs text-ink-muted">
-                        <span className="font-medium text-ink-secondary truncate">
-                          {formatRelativeCountdown(item.next_run_at, nowMs)}
+                        <span
+                          className={`truncate ${item.paused ? 'text-ink-muted' : 'font-medium text-ink-secondary'}`}
+                        >
+                          {item.paused
+                            ? expiredPaused
+                              ? '已暂停 · 原定时间已过'
+                              : '已暂停'
+                            : formatRelativeCountdown(item.next_run_at, nowMs)}
                         </span>
-                        <span className="flex-none font-mono text-[11.5px] tabular-nums">
-                          {formatShortDateTime(item.next_run_at)}
+                        <span
+                          className={`flex-none text-[11.5px] ${
+                            item.paused && isRecurring ? '' : 'font-mono tabular-nums'
+                          }`}
+                        >
+                          {item.paused && isRecurring
+                            ? '恢复后重算'
+                            : formatShortDateTime(item.next_run_at)}
                         </span>
                       </div>
                       {isRecurring && (
@@ -744,7 +841,11 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
               >
                 <div className="flex-none flex items-center justify-between gap-3 px-5 py-2.5 max-md:px-3.5 bg-surface border-b border-line">
                   <span className="text-sm font-semibold text-ink">
-                    {mode.kind === 'create' ? '新建定时安排' : '编辑定时安排'}
+                    {mode.kind === 'create'
+                      ? '新建定时安排'
+                      : mode.resumeOnSave
+                        ? '重设时间并恢复'
+                        : '编辑定时安排'}
                   </span>
                   <div className="flex items-center gap-2">
                     <button
@@ -764,13 +865,20 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                         ? '保存中…'
                         : mode.kind === 'create'
                           ? '创建安排'
-                          : '保存修改'}
+                          : mode.resumeOnSave
+                            ? '保存并恢复'
+                            : '保存修改'}
                     </button>
                   </div>
                 </div>
 
                 <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 pt-5 pb-9 max-md:px-3.5 max-md:pt-4 max-md:pb-safe">
                   <div className="max-w-[760px] mx-auto px-6 py-5 max-md:px-4 max-md:py-4 border border-line rounded-lg max-md:rounded-md bg-surface shadow-card flex flex-col gap-5">
+                    {mode.kind === 'edit' && mode.resumeOnSave && (
+                      <p className="m-0 px-3.5 py-2.5 rounded-sm bg-gold-soft text-[13px] text-warning">
+                        该一次性安排的原定触发时间已过，请重新选择未来时间（或改为周期安排）后保存以恢复。
+                      </p>
+                    )}
                     {actionError && (
                       <p
                         className="m-0 px-3.5 py-2.5 rounded-sm bg-error-soft text-[13px] text-error"
@@ -1030,8 +1138,15 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                     >
                       {activeSchedule.cron !== null ? '周期安排' : '一次性安排'}
                     </span>
+                    {activeSchedule.paused && (
+                      <span className="flex-none px-2 py-0.5 rounded-xs border border-line bg-canvas text-ink-muted text-xs font-semibold whitespace-nowrap">
+                        已暂停
+                      </span>
+                    )}
                     <span className="text-xs text-ink-muted truncate">
-                      {formatRelativeCountdown(activeSchedule.next_run_at, nowMs)}
+                      {activeSchedule.paused
+                        ? '已暂停，不会触发'
+                        : formatRelativeCountdown(activeSchedule.next_run_at, nowMs)}
                     </span>
                   </div>
 
@@ -1058,6 +1173,18 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                       </>
                     ) : (
                       <>
+                        <button
+                          type="button"
+                          className={
+                            activeSchedule.paused
+                              ? 'aether-btn-primary min-h-[34px] px-3 py-1 text-[13px]'
+                              : 'aether-btn-secondary min-h-[34px] px-3 py-1 text-[13px]'
+                          }
+                          disabled={submitting}
+                          onClick={() => void handleTogglePaused(activeSchedule)}
+                        >
+                          {activeSchedule.paused ? '恢复' : '暂停'}
+                        </button>
                         <button
                           type="button"
                           className="aether-btn-secondary min-h-[34px] px-3 py-1 text-[13px]"
@@ -1106,7 +1233,17 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                       <div className="flex flex-col gap-0.5">
                         <dt className="text-xs font-medium text-ink-muted">下次触发</dt>
                         <dd className="m-0 font-mono text-[13.5px] font-semibold text-ink tabular-nums">
-                          {formatDateTime(activeSchedule.next_run_at)}
+                          {activeSchedule.paused ? (
+                            <span className="font-sans font-medium text-ink-secondary">
+                              {activeSchedule.cron !== null
+                                ? '已暂停（恢复后按 Cron 重算）'
+                                : isExpiredPausedOneTime(activeSchedule, nowMs)
+                                  ? `已暂停（原定 ${formatDateTime(activeSchedule.next_run_at)} 已过，恢复需重设时间）`
+                                  : `已暂停（原定 ${formatDateTime(activeSchedule.next_run_at)}）`}
+                            </span>
+                          ) : (
+                            formatDateTime(activeSchedule.next_run_at)
+                          )}
                         </dd>
                       </div>
 
