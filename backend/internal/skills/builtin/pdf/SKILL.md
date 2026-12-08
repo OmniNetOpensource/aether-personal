@@ -38,10 +38,13 @@ Choose the cleanest rendering path:
 
 ## 3. Mandatory Visual QA Loop
 Before delivering any generated or edited PDF:
-1. Check page count with `pdfinfo output.pdf` (ensure no unintended blank trailing page).
-2. Render pages to PNGs with `pdftoppm -png -r 150 output.pdf /mnt/workspace/preview/page` (or build a contact sheet via `python3 /opt/aether/skills/slides/thumbnail.py output.pdf /mnt/workspace/preview`).
-3. Visually inspect the rendered images using `read_image` (check cover, tables, charts, page breaks, margins, headers/footers, and CJK rendering).
-4. Fix any clipped text, broken table splits, orphan headings, or low contrast, then re-render and re-verify.
+1. Run a quick deterministic pre-check with `pymupdf` (`fitz`) or `pdfinfo output.pdf` to verify total page count and catch unintended blank or stub trailing pages (`len(text.strip()) < 20`).
+2. Render pages and labeled contact sheets in one step:
+   `python3 /opt/aether/skills/slides/thumbnail.py output.pdf /mnt/workspace/preview --cols 2 --max-per-grid 4 --dpi 120`
+3. **Two-stage `read_image` inspection**:
+   - If `<= 4` pages: inspect `/mnt/workspace/preview/slide-*.png` directly in parallel.
+   - If `> 4` pages: inspect all `thumbnails*.png` contact sheets first in one parallel turn, then drill into full-res `slide-XX.png` **only** for the cover, dense tables/charts, or tiles showing defects (check clipped text, broken table splits, orphan headings, margins, headers/footers, contrast, and CJK rendering).
+4. Fix any detected defect with targeted edits, re-render, and **re-inspect only the affected pages (or updated contact-sheet tiles)** instead of re-reading unchanged pages.
 
 ## 4. Delivery
 - Deliver **only the final `.pdf`** via `sandbox_send_file`. Keep HTML drafts, scripts, and preview PNGs inside `/mnt/workspace`.

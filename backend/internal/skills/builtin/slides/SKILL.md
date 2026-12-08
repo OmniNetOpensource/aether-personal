@@ -78,7 +78,7 @@ html, body {
 3. Inspect `./preview/thumbnails.png` (or `./preview/thumbnails-*.png`) using `read_image`.
    - For dense slides, charts, or any tile that looks tight, also inspect `./preview/slide-XX.png` directly with `read_image`.
    - Check: text truncation, awkward wrapping, low contrast, overlapping chart labels, unbalanced whitespace, or repetitive slide layouts.
-4. Fix every visual flaw in `deck.html`, re-run `render_slides.cjs` and `thumbnail.py`, and re-verify with `read_image` before final delivery.
+4. Fix every visual flaw with targeted edits in `deck.html`, re-run `render_slides.cjs` and `thumbnail.py`, and **re-verify only the affected slides (or updated contact-sheet tiles)** with `read_image` instead of re-reading unchanged slides.
 
 ## 5. Delivery
 - Call `sandbox_send_file` **only on the final `.pdf`** (e.g. `/mnt/workspace/slides/deck.pdf`).

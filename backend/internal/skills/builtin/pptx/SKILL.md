@@ -43,7 +43,7 @@ Never deliver a `.pptx` blindly from Python coordinates—always render and insp
    `python3 /opt/aether/skills/slides/thumbnail.py /mnt/workspace/preview/deck.pdf /mnt/workspace/preview/slides`
 3. Inspect `/mnt/workspace/preview/slides/thumbnails.png` (and individual `slide-XX.png` for dense/chart slides) using `read_image`.
    - Look specifically for text overflowing cards, overlapping boxes, misaligned columns, cramped tables, tiny fonts, or broken CJK characters.
-4. Fix every visual issue in the Python script, re-export `.pptx` → PDF → PNG, and re-verify with `read_image` before delivery.
+4. Fix every visual issue with targeted edits in the Python script, re-export `.pptx` → PDF → PNG, and **re-verify only the affected slides (or updated contact-sheet tiles)** with `read_image` instead of re-reading unchanged slides.
 
 ## 4. Delivery
 - Call `sandbox_send_file` **only on the final `.pptx`** (unless the user also asked for a PDF copy).

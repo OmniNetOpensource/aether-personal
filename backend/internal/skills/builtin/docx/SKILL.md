@@ -36,14 +36,17 @@ Use this workflow whenever creating, revising, or formatting a `.docx` deliverab
 Never deliver a `.docx` without visually inspecting the rendered pages:
 1. Convert to PDF using an isolated LibreOffice profile:
    `soffice -env:UserInstallation=file:///tmp/lo_profile_$$ --headless --convert-to pdf --outdir /mnt/workspace/preview /mnt/workspace/output.docx`
-2. Render pages to PNGs:
-   `pdftoppm -png -r 150 /mnt/workspace/preview/output.pdf /mnt/workspace/preview/page`
-   (For long docs, you can also generate contact sheets with `python3 /opt/aether/skills/slides/thumbnail.py /mnt/workspace/preview/output.pdf /mnt/workspace/preview/grid`.)
-3. Inspect rendered pages with `read_image`. Check specifically for:
-   - Missing CJK glyphs / tofu boxes (`□□□`) or ugly fallback fonts
-   - Orphan headings, awkward page breaks, or tables overflowing page margins
-   - Clipped headers/footers, crushed table columns, or excessive empty trailing pages
-4. Fix every layout defect in the generator script, re-render, and re-inspect until clean.
+2. Run a quick deterministic PDF pre-check with `pymupdf` (`fitz`) to confirm total page count and catch unintended blank or stub trailing pages (`len(text.strip()) < 20`).
+3. Render preview images and labeled contact sheets in one step:
+   `python3 /opt/aether/skills/slides/thumbnail.py /mnt/workspace/preview/output.pdf /mnt/workspace/preview/pages --cols 2 --max-per-grid 4 --dpi 120`
+4. **Two-stage `read_image` inspection**:
+   - If `<= 4` pages: inspect `slide-*.png` directly in parallel.
+   - If `> 4` pages: inspect all `thumbnails*.png` contact sheets first in one parallel turn, then drill into full-res `slide-XX.png` **only** for covers, dense tables/charts, or tiles showing defects.
+   - Check specifically for:
+     - Missing CJK glyphs / tofu boxes (`□□□`) or ugly fallback fonts
+     - Orphan headings, awkward page breaks, or tables overflowing page margins
+     - Clipped headers/footers, crushed table columns, or excessive empty trailing pages
+5. Fix every layout defect with targeted edits in the generator script, re-render, and **re-inspect only the affected pages (or updated contact-sheet tiles)** until clean.
 
 ## 5. Delivery
 - Deliver **only the final `.docx`** via `sandbox_send_file` (unless the user also asked for a PDF copy).

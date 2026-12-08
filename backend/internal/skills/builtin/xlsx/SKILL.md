@@ -42,11 +42,15 @@ Use this workflow whenever building, updating, or auditing an Excel workbook (`.
      `soffice -env:UserInstallation=file:///tmp/lo_profile_$$ --headless --convert-to xlsx --outdir /mnt/workspace/recalc /mnt/workspace/model.xlsx`
    - Run a short Python audit script on `/mnt/workspace/recalc/model.xlsx` (`load_workbook(..., data_only=True)`) that scans **every cell in every sheet** and fails if ANY cell contains an Excel error string (`#REF!`, `#DIV/0!`, `#VALUE!`, `#NAME?`, `#N/A`, `#NUM!`, `Err:`) or unexpected `None` on a formula cell.
    - Verify key totals/KPIs against an independent pandas/Python sanity check.
-2. Render visual preview:
-   - `soffice -env:UserInstallation=file:///tmp/lo_profile_$$ --headless --convert-to pdf --outdir /mnt/workspace/preview /mnt/workspace/model.xlsx`
-   - `pdftoppm -png -r 150 /mnt/workspace/preview/model.pdf /mnt/workspace/preview/page`
-   - Inspect rendered pages with `read_image` to verify there are no `###` overflows, clipped Chinese labels, overlapping charts, or broken page splits.
-3. Fix any formula or visual issue in the original generator script (deliver the clean generated `.xlsx`, or the recalculated `.xlsx` if it preserves all styling cleanly), and re-verify until zero errors remain.
+2. Render visual preview & run deterministic PDF pre-check:
+   - Export PDF: `soffice -env:UserInstallation=file:///tmp/lo_profile_$$ --headless --convert-to pdf --outdir /mnt/workspace/preview /mnt/workspace/model.xlsx`
+   - Run a quick `pymupdf` (`fitz`) check on `/mnt/workspace/preview/model.pdf` to verify total page count, detect unintended blank/near-empty trailing pages (`len(text.strip()) < 20`), and fail if any page text contains `"###"` (numeric column width overflow in LibreOffice).
+   - Render preview images and labeled contact sheets in one step:
+     `python3 /opt/aether/skills/slides/thumbnail.py /mnt/workspace/preview/model.pdf /mnt/workspace/preview/pages --cols 2 --max-per-grid 4 --dpi 120`
+   - **Two-stage `read_image` inspection**:
+     - If `<= 4` pages: inspect `/mnt/workspace/preview/pages/slide-*.png` directly in parallel.
+     - If `> 4` pages: inspect all `thumbnails*.png` contact sheets first in one parallel turn to macro-scan every sheet for `###` overflows, clipped Chinese labels, overlapping charts, or broken page splits; then call `read_image` on individual full-res `slide-XX.png` **only** for key overview/chart pages or tiles that look tight or defective.
+3. Fix any formula or visual issue with targeted `str_replace` edits in the generator script (deliver the clean generated `.xlsx`, or the recalculated `.xlsx` if it preserves all styling cleanly), re-run the checks, and **re-inspect only the affected pages (or their updated contact-sheet tile)** instead of re-reading unchanged pages from scratch.
 
 ## 5. Delivery
 - Deliver **only the final `.xlsx`** via `sandbox_send_file`, accompanied by a concise summary in chat highlighting key findings, sheet structure, and any assumptions used.
