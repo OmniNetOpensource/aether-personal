@@ -47,12 +47,13 @@ export interface UpdateAccountInput {
   readonly newPassword?: string;
 }
 
-// InitialMessagesSchema 描述首屏拉取的最新一页历史、实时推送游标、Main 运行态与待填凭据请求。
+// InitialMessagesSchema 描述首屏拉取的最新一页历史、实时推送游标、Main 运行态、云电脑运行态与待填凭据请求。
 export const InitialMessagesSchema = Schema.Struct({
   messages: Schema.NullOr(Schema.Array(ChatMessageRowSchema)),
   change_cursor: Schema.String,
   main_thinking: Schema.Boolean,
   main_failed: Schema.Boolean,
+  desktop_running: Schema.Boolean,
   pending_credential_request: Schema.optional(Schema.NullOr(PendingCredentialRequestSchema)),
 });
 export type InitialMessages = typeof InitialMessagesSchema.Type;

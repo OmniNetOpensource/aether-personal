@@ -60,6 +60,7 @@ export const ServerEventSchema = Schema.Union([
     change_cursor: Schema.optional(Schema.String),
     main_thinking: Schema.optional(Schema.Boolean),
     main_failed: Schema.optional(Schema.Boolean),
+    desktop_running: Schema.optional(Schema.Boolean),
     pending_credential_request: Schema.optional(Schema.NullOr(PendingCredentialRequestSchema)),
   }),
 ]);

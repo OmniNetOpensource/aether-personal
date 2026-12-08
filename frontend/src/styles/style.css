@@ -2295,10 +2295,456 @@
   align-items: stretch;
   pointer-events: none;
 }
-.composer-drawer-unit > .composer.has-credential-drawer {
+.composer-drawer-unit > .composer.has-top-drawer {
   position: relative;
   z-index: 2;
   margin-top: -14px;
+}
+
+/* 输入框上方迷你实时画中画电脑抽屉（方案 A）与全屏接管视图：纯流式 flex/grid 布局，全部色值沿用 palette.css 深浅色令牌。 */
+.desktop-drawer {
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
+  margin: 0 14px;
+  background: var(--drawer-surface);
+  border: 1px solid var(--bubble-border);
+  border-bottom: 0;
+  border-radius: 18px 18px 0 0;
+  box-shadow: var(--drawer-shadow);
+  padding: 0 12px 20px;
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  transition:
+    padding var(--motion-enter),
+    margin var(--motion-enter),
+    background-color var(--motion-state);
+}
+.desktop-drawer.is-collapsed {
+  padding: 0 12px 18px;
+}
+/* 与凭据抽屉并存时退让为最顶层紧凑窄条，叠在凭据抽屉上方而不挤压表单空间。 */
+.desktop-drawer.is-under-cred {
+  z-index: 0;
+  margin: 0 28px -12px;
+  padding: 6px 12px 18px;
+  border-radius: 14px 14px 0 0;
+  background: var(--surface-muted);
+}
+.desktop-drawer-handle-row {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  padding: 7px 0 3px;
+  cursor: pointer;
+}
+.desktop-drawer-handle-bar {
+  width: 34px;
+  height: 3.5px;
+  border-radius: var(--radius-full);
+  background: var(--drawer-handle);
+  transition:
+    background-color var(--motion-state),
+    width var(--motion-state);
+}
+.desktop-drawer-handle-row:hover .desktop-drawer-handle-bar {
+  background: var(--drawer-handle-hover);
+  width: 44px;
+}
+.desktop-drawer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.desktop-drawer-trigger {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 6px;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background-color var(--motion-state);
+}
+.desktop-drawer-trigger:hover {
+  background: var(--surface-muted);
+}
+.desktop-drawer-trigger:focus-visible,
+.desktop-drawer-compact-trigger:focus-visible,
+.desktop-drawer-icon-btn:focus-visible,
+.desktop-drawer-handle-row:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+/* 缩略画中画采用单格 grid 叠层呈现视频画布、加载占位与右下角全屏角标，避免绝对定位。 */
+.desktop-drawer-thumb {
+  display: grid;
+  width: 96px;
+  height: 72px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--desktop-canvas);
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.desktop-drawer-thumb > * {
+  grid-column: 1;
+  grid-row: 1;
+}
+.desktop-drawer-screen {
+  width: 100%;
+  height: 100%;
+}
+.desktop-drawer-thumb-placeholder {
+  display: grid;
+  place-items: center;
+  background: var(--desktop-canvas);
+}
+.desktop-drawer-expand-glyph {
+  align-self: end;
+  justify-self: end;
+  margin: 0 5px 5px 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--dock-bg);
+  color: var(--on-forest);
+  border: 1px solid var(--dock-border);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.desktop-drawer-expand-glyph svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.desktop-drawer-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.desktop-drawer-meta-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.desktop-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--ft-sheet-fg);
+  box-shadow: 0 0 0 3px var(--ft-sheet-bg);
+  flex-shrink: 0;
+}
+.desktop-live-dot.is-controlling {
+  background: var(--gold);
+  box-shadow: 0 0 0 3px var(--gold-soft);
+}
+.desktop-drawer-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text);
+  line-height: 1.3;
+}
+.desktop-drawer-pill {
+  font-size: 11px;
+  font-weight: 550;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+.desktop-drawer-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.desktop-drawer-compact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.desktop-drawer-compact-trigger {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color var(--motion-state);
+}
+.desktop-drawer-compact-trigger:hover {
+  background: var(--canvas);
+}
+.desktop-drawer-compact-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.desktop-drawer-icon-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-full);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--motion-state),
+    color var(--motion-state);
+}
+.desktop-drawer-icon-btn:hover {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+.desktop-drawer-icon-btn svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.desktop-spinner-sm {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-full);
+  border: 2px solid var(--dock-border);
+  border-top-color: var(--gold);
+  animation: desktop-spin 0.8s linear infinite;
+}
+.desktop-dialog {
+  position: fixed;
+  inset: var(--app-top, 0px) 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: var(--app-height, 100dvh);
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--dialog-shadow);
+}
+.desktop-dialog-controlling {
+  box-shadow: inset 0 0 0 2px var(--gold);
+}
+.desktop-dialog:not([open]) {
+  display: none;
+}
+.desktop-dialog::backdrop {
+  background: var(--dialog-backdrop);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+.desktop-viewer-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: max(12px, env(safe-area-inset-top)) 20px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.desktop-viewer-heading {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.desktop-viewer-heading > div {
+  min-width: 0;
+}
+.desktop-viewer-header h2 {
+  margin: 0 0 2px;
+  font-size: 16px;
+  font-weight: 650;
+}
+.desktop-viewer-header span {
+  display: block;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.desktop-viewer-header .desktop-status-controlling {
+  color: var(--warning);
+  font-weight: 600;
+}
+.desktop-dialog button {
+  min-height: 36px;
+  padding: 6px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-full);
+  color: var(--text);
+  background: var(--surface-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-state),
+    border-color var(--motion-state),
+    transform var(--motion-press);
+}
+.desktop-dialog button:hover {
+  background: var(--canvas);
+}
+.desktop-dialog button:active {
+  transform: scale(0.98);
+}
+.desktop-dialog .desktop-control-btn-takeover {
+  border-color: var(--gold);
+  color: var(--on-gold);
+  background: var(--gold);
+}
+.desktop-dialog .desktop-control-btn-takeover:hover {
+  background: var(--gold);
+  filter: brightness(0.95);
+}
+.desktop-dialog .desktop-control-btn-release {
+  border-color: var(--gold);
+  color: var(--warning);
+  background: var(--gold-soft);
+}
+.desktop-dialog .desktop-control-btn-release:hover {
+  background: var(--gold-soft);
+  filter: brightness(0.96);
+}
+.desktop-viewer-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--gold-soft);
+  color: var(--text);
+  font-size: 13px;
+}
+.desktop-viewer-notice button {
+  min-height: 28px;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.desktop-viewer-content {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  background: var(--desktop-canvas);
+}
+.desktop-viewer-content > * {
+  grid-column: 1;
+  grid-row: 1;
+}
+.desktop-screen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.desktop-canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  user-select: none;
+  touch-action: none;
+}
+/* 零占位隐藏输入框仅用于控制态承接中文输入法组合与原生粘贴事件。 */
+.desktop-ime-input {
+  flex: 0 0 0;
+  width: 0;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.desktop-viewer-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  color: var(--on-forest);
+  background: var(--desktop-canvas);
+  text-align: center;
+}
+.desktop-viewer-status p {
+  max-width: 32em;
+  margin: 0;
+  line-height: 1.7;
+}
+.desktop-spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-full);
+  border: 2.5px solid var(--dock-border);
+  border-top-color: var(--gold);
+  animation: desktop-spin 0.8s linear infinite;
+}
+@keyframes desktop-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.desktop-viewer-footer {
+  padding: 10px 20px calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.6;
 }
 .cred-drawer {
   position: relative;
@@ -2935,6 +3381,23 @@
 }
 
 @media (max-width: 600px) {
+  .desktop-drawer {
+    margin: 0 8px;
+    padding: 0 10px 18px;
+  }
+  .desktop-drawer.is-under-cred {
+    margin: 0 18px -12px;
+  }
+  .desktop-drawer-thumb {
+    width: 80px;
+    height: 60px;
+  }
+  .desktop-viewer-header {
+    padding: max(12px, env(safe-area-inset-top)) 14px 12px;
+  }
+  .desktop-viewer-footer {
+    padding: 10px 14px calc(12px + env(safe-area-inset-bottom));
+  }
   .cred-drawer {
     margin: 0 8px;
     padding: 8px 12px 24px;
@@ -2957,6 +3420,8 @@
   .attachment-spinner,
   .speech-spinner,
   .cred-drawer-spinner,
+  .desktop-spinner,
+  .desktop-spinner-sm,
   .speech-loading-bar,
   .speech-waveform span.is-live,
   .chat-account-popover,
@@ -2971,6 +3436,12 @@
   .quote-toolbar-face,
   .quote-popover,
   .composer,
+  .desktop-drawer,
+  .desktop-drawer-handle-bar,
+  .desktop-drawer-trigger,
+  .desktop-drawer-compact-trigger,
+  .desktop-drawer-icon-btn,
+  .desktop-dialog button,
   .cred-drawer,
   .cred-drawer-handle-bar,
   .cred-drawer-ghost-btn svg,

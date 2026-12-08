@@ -71,6 +71,7 @@ export interface ChatState {
   readonly connected: boolean;
   readonly mainThinking: boolean;
   readonly mainFailed: boolean;
+  readonly desktopRunning: boolean;
   readonly pendingCredentialRequest: PendingCredentialRequest | null;
   readonly loadingHistory: boolean;
   readonly hasMoreHistory: boolean;
@@ -91,6 +92,7 @@ export const initialChatState: ChatState = {
   connected: false,
   mainThinking: false,
   mainFailed: false,
+  desktopRunning: false,
   pendingCredentialRequest: null,
   loadingHistory: false,
   hasMoreHistory: true,
@@ -318,6 +320,7 @@ export const makeChatSession: Effect.Effect<
       desktopAvailable: false,
       mainThinking: false,
       mainFailed: false,
+      desktopRunning: false,
       pendingCredentialRequest: null,
       loadingHistory: false,
       hasMoreHistory: true,
@@ -381,10 +384,15 @@ export const makeChatSession: Effect.Effect<
           }
           const nextThinking = event.main_thinking === true;
           const nextFailed = event.main_failed === true;
+          const hasDesktopRunning = event.desktop_running !== undefined;
+          const nextDesktopRunning = event.desktop_running === true;
           const hasPendingField = event.pending_credential_request !== undefined;
           const nextPending = event.pending_credential_request ?? null;
           yield* updateState((state) => {
             const merged = mergeRows(state.messages, event);
+            const resolvedDesktopRunning = hasDesktopRunning
+              ? nextDesktopRunning
+              : state.desktopRunning;
             const resolvedPending = hasPendingField ? nextPending : state.pendingCredentialRequest;
             const pendingChanged =
               hasPendingField &&
@@ -393,6 +401,7 @@ export const makeChatSession: Effect.Effect<
               !state.connected ||
               state.mainThinking !== nextThinking ||
               state.mainFailed !== nextFailed ||
+              state.desktopRunning !== resolvedDesktopRunning ||
               state.error !== null ||
               pendingChanged;
             if (!statusChanged && !merged.changed) return state;
@@ -401,6 +410,7 @@ export const makeChatSession: Effect.Effect<
               connected: true,
               mainThinking: nextThinking,
               mainFailed: nextFailed,
+              desktopRunning: resolvedDesktopRunning,
               pendingCredentialRequest: resolvedPending,
               error: null,
               messages: merged.messages,
@@ -589,6 +599,7 @@ export const makeChatSession: Effect.Effect<
                 desktopAvailable: session.desktop_available,
                 mainThinking: initial.main_thinking,
                 mainFailed: initial.main_failed,
+                desktopRunning: initial.desktop_running,
                 pendingCredentialRequest: initial.pending_credential_request ?? null,
                 error: null,
               },
@@ -828,6 +839,7 @@ export const makeChatSession: Effect.Effect<
                     ...state,
                     mainThinking: initial.main_thinking,
                     mainFailed: initial.main_failed,
+                    desktopRunning: initial.desktop_running,
                     pendingCredentialRequest: initial.pending_credential_request ?? null,
                     error: null,
                   },

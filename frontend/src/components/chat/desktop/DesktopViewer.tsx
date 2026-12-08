@@ -1,10 +1,9 @@
-// 本文件显示当前用户的实时桌面：默认只读观察不唤醒电脑，支持用户主动开机与「接管控制 / 退出控制」切换。
+// 本文件实现由 Agent 启动时悬浮在输入框上方的迷你实时画中画抽屉（方案 A）及全屏接管视图：整卡点击全屏、无缝复用 H.264 视频流，支持接管控制与凭据抽屉自动让位。
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Deferred, Effect, Fiber, FiberHandle, Result, Schema } from 'effect';
 import { ModalDialog } from '../../ModalDialog.js';
 import { H264DesktopPlayer } from './H264DesktopPlayer.js';
-import './desktopViewer.css';
 
 // 观察状态来自后端边界；运行中的连接在 ready 后切换为 H.264 视频帧与控制指令流，不与聊天消息混用。
 const DesktopStateSchema = Schema.Literals([
@@ -16,7 +15,6 @@ const DesktopStateSchema = Schema.Literals([
   'killing',
   'killed',
 ]);
-type DesktopState = typeof DesktopStateSchema.Type;
 type DesktopMode = 'view' | 'control';
 
 const desktopControlTakenCloseCode = 4003;
@@ -34,94 +32,58 @@ const DesktopFrameFromJsonSchema = Schema.fromJsonString(
 );
 const decodeDesktopFrame = Schema.decodeUnknownResult(DesktopFrameFromJsonSchema);
 
-const desktopStateLabels: Record<DesktopState, string> = {
-  unconfigured: '电脑尚未配置，请联系维护者配置长期工作区。',
-  unallocated: '电脑尚未启动，可等待 Agent 使用或手动启动。',
-  paused: '电脑已休眠，可等待 Agent 使用或手动启动。',
-  missing: '电脑当前未运行，手动启动或由 Agent 使用时会自动新建并接回原文件。',
-  needs_update: '电脑环境需要更新，维护者更新后即可查看实时画面。',
-  killing: '电脑正在释放，请稍候再启动或等待 Agent 下次使用。',
-  killed: '电脑当前未运行，手动启动或由 Agent 使用时会自动新建并接回原文件。',
-};
-
-// 仅在实例确实处于未运行且可安全拉起的状态时展示「启动电脑」按钮。
-function canStartDesktop(state: DesktopState): boolean {
-  return state === 'unallocated' || state === 'paused' || state === 'missing' || state === 'killed';
-}
-
 type ViewerState =
   | { readonly kind: 'connecting' }
-  | { readonly kind: 'starting' }
   | { readonly kind: 'live' }
   | { readonly kind: 'hidden' }
-  | { readonly kind: 'waiting'; readonly state: DesktopState }
+  | { readonly kind: 'stopped' }
   | { readonly kind: 'error'; readonly message: string };
 
-// DesktopViewer 独立持有桌面连接：只读模式不唤醒不续期，控制模式由后端持锁并自动续期，意外断开一律退回只读。
+// DesktopViewer 仅在 Agent 启动云电脑后挂载于输入框上方：默认迷你实时画中画，点击整卡无缝进入全屏并支持接管控制。
 export function DesktopViewer({
   token,
   agentThinking = false,
-  onClose,
+  hasCredentialDrawer = false,
 }: {
   token: string;
   agentThinking?: boolean;
-  onClose: () => void;
+  hasCredentialDrawer?: boolean;
 }) {
-  const screen = useRef<HTMLDivElement>(null);
-  const startAbort = useRef<AbortController | null>(null);
+  const previewScreen = useRef<HTMLDivElement>(null);
+  const fullscreenScreen = useRef<HTMLDivElement>(null);
+  const activeScreen = useRef<HTMLDivElement | null>(null);
+  const playerRef = useRef<H264DesktopPlayer | null>(null);
+
+  const [collapsed, setCollapsed] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const [mode, setMode] = useState<DesktopMode>('view');
   const [state, setState] = useState<ViewerState>({ kind: 'connecting' });
   const [notice, setNotice] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [starting, setStarting] = useState(false);
 
-  // 组件卸载时中止尚未返回的手动启动请求，避免卸载后写入状态。
-  useEffect(() => {
-    return () => {
-      startAbort.current?.abort();
-    };
-  }, []);
+  // 凭据抽屉出现时电脑抽屉自动折叠让位，凭据处理完毕后自动恢复；全屏态不受影响。
+  const effectiveCollapsed = collapsed || hasCredentialDrawer;
+  const shouldStream = fullscreen || !effectiveCollapsed;
+  const isControlling = fullscreen && mode === 'control';
 
-  // 手动启动电脑：显式发起 POST 请求拉起或重建云电脑，绝不放入自动重连循环。
-  const handleStartDesktop = async () => {
-    if (starting) return;
-    startAbort.current?.abort();
-    const controller = new AbortController();
-    startAbort.current = controller;
-    setNotice(null);
-    setStarting(true);
-    setState({ kind: 'starting' });
-    try {
-      const response = await fetch('/api/sandbox/desktop/start', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        signal: controller.signal,
-      });
-      if (response.status === 401) {
-        setState({ kind: 'error', message: '登录已失效，请重新登录后再启动电脑。' });
-        return;
-      }
-      if (!response.ok) {
-        setState({ kind: 'error', message: '启动电脑失败，请稍后重试。' });
-        return;
-      }
-      setState({ kind: 'connecting' });
-      setAttempt((value) => value + 1);
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      const message = error instanceof Error ? error.message : '启动电脑失败，请检查网络后重试。';
-      setState({ kind: 'error', message: message || '启动电脑失败，请稍后重试。' });
-    } finally {
-      if (startAbort.current === controller) {
-        startAbort.current = null;
-        setStarting(false);
+  // 在渲染提交前同步当前画布挂载槽：抽屉展开态与全屏只读态切换时直接迁移同一块 canvas，避免断流黑屏。
+  useLayoutEffect(() => {
+    const target = fullscreen
+      ? fullscreenScreen.current
+      : effectiveCollapsed
+        ? null
+        : previewScreen.current;
+    activeScreen.current = target;
+    if (target && playerRef.current) {
+      playerRef.current.attach(target);
+      if (isControlling) {
+        playerRef.current.focus();
       }
     }
-  };
+  }, [fullscreen, effectiveCollapsed, isControlling]);
 
   useEffect(() => {
-    if (starting) return;
+    if (!shouldStream) return;
     const controlling = mode === 'control';
     const program = Effect.scoped(
       Effect.gen(function* () {
@@ -139,12 +101,9 @@ export function DesktopViewer({
               setState({ kind: 'error', message: '网络已断开，恢复网络后会重新连接。' });
               return;
             }
-            setState((current) =>
-              current.kind === 'waiting' && !controlling ? current : { kind: 'connecting' },
-            );
+            setState({ kind: 'connecting' });
 
-            const target = screen.current;
-            if (!target || document.hidden) return;
+            if (!activeScreen.current || document.hidden) return;
 
             const shouldRetry = yield* Effect.scoped(
               Effect.gen(function* () {
@@ -169,6 +128,9 @@ export function DesktopViewer({
                   (ws) =>
                     Effect.sync(() => {
                       ws.onmessage = null;
+                      if (playerRef.current === player) {
+                        playerRef.current = null;
+                      }
                       player?.dispose();
                       player = null;
                       ws.close();
@@ -217,9 +179,17 @@ export function DesktopViewer({
                     return;
                   }
                   if (decoded.success.type === 'state') {
+                    // 云端实例已停止或失效：后端已同步清除活跃态，停止重试并收起全屏。
                     keepStatus = true;
+                    retryable = false;
                     if (controlling) setMode('view');
-                    setState({ kind: 'waiting', state: decoded.success.state });
+                    setFullscreen(false);
+                    setState({ kind: 'stopped' });
+                    return;
+                  }
+                  const target = activeScreen.current;
+                  if (!target) {
+                    channel.close(1000, 'desktop container hidden');
                     return;
                   }
                   // 后端与前端双重执行模式隔离：只读不绑定键鼠，接管时自动聚焦画布并启用中文输入与剪贴板。
@@ -254,6 +224,7 @@ export function DesktopViewer({
                     },
                   });
                   player = instance;
+                  playerRef.current = instance;
                 };
 
                 const outcome = yield* Deferred.await(closed);
@@ -347,118 +318,224 @@ export function DesktopViewer({
     return () => {
       Effect.runFork(Fiber.interrupt(fiber));
     };
-  }, [token, mode, attempt, starting]);
+  }, [token, mode, attempt, shouldStream]);
 
-  const isControlling = mode === 'control';
-  const statusSubtitle = (() => {
-    if (isControlling) {
-      return state.kind === 'live' ? '控制中 · Agent 电脑操作已暂停' : '正在接管控制…';
-    }
-    if (state.kind === 'starting') return '正在启动电脑…';
-    if (state.kind === 'live') {
-      return agentThinking ? '仅查看 · 实时画面 · Agent 处理中' : '仅查看 · 实时画面';
-    }
-    return agentThinking ? '仅查看 · 等待连接 · Agent 处理中' : '仅查看 · 等待连接';
-  })();
+  const enterFullscreen = () => {
+    setNotice(null);
+    setFullscreen(true);
+  };
+
+  const exitFullscreen = () => {
+    setNotice(null);
+    setMode('view');
+    setFullscreen(false);
+  };
 
   const toggleControl = () => {
     setNotice(null);
     setMode((current) => (current === 'control' ? 'view' : 'control'));
   };
 
+  const effectiveState: ViewerState = shouldStream ? state : { kind: 'connecting' };
+  const drawerStatusLabel = agentThinking ? 'Agent 正在操作' : '空闲待命中';
+  const drawerHint =
+    effectiveState.kind === 'error'
+      ? effectiveState.message
+      : '点击画面全屏查看，可随时接管控制';
+
+  const fullscreenSubtitle = (() => {
+    if (isControlling) {
+      return effectiveState.kind === 'live' ? '控制中 · Agent 电脑操作已暂停' : '正在接管控制…';
+    }
+    if (effectiveState.kind === 'live') {
+      return agentThinking ? '仅查看 · 实时画面 · Agent 正在操作' : '仅查看 · 实时画面';
+    }
+    return agentThinking ? '仅查看 · 正在连接 · Agent 正在操作' : '仅查看 · 正在连接';
+  })();
+
   return (
-    <ModalDialog
-      closeOnBackdrop={false}
-      closeOnEscape={!isControlling}
-      className={`desktop-dialog${expanded ? ' desktop-dialog-expanded' : ''}${isControlling ? ' desktop-dialog-controlling' : ''}`}
-      ariaLabelledBy="desktop-viewer-title"
-      onClose={onClose}
-    >
-      <header className="desktop-viewer-header">
-        <div>
-          <h2 id="desktop-viewer-title">电脑</h2>
-          <span className={isControlling ? 'desktop-status-controlling' : undefined}>
-            {statusSubtitle}
-          </span>
-        </div>
-        {(state.kind === 'live' || isControlling) && (
+    <>
+      <section
+        className={`desktop-drawer${effectiveCollapsed ? ' is-collapsed' : ''}${hasCredentialDrawer ? ' is-under-cred' : ''}`}
+        aria-label="运行中的云电脑"
+      >
+        {!hasCredentialDrawer && (
           <button
             type="button"
-            className={
-              isControlling
-                ? 'desktop-control-btn desktop-control-btn-active'
-                : 'desktop-control-btn'
-            }
-            onClick={toggleControl}
+            className="desktop-drawer-handle-row"
+            aria-label={effectiveCollapsed ? '展开电脑预览' : '收起电脑预览'}
+            title={effectiveCollapsed ? '展开电脑预览' : '收起电脑预览'}
+            onClick={() => setCollapsed((prev) => !prev)}
           >
-            {isControlling ? '退出控制' : '接管控制'}
+            <span className="desktop-drawer-handle-bar" aria-hidden="true" />
           </button>
         )}
-        <button
-          type="button"
-          className="desktop-expand-btn"
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {expanded ? '还原窗口' : '全屏查看'}
-        </button>
-        <button type="button" onClick={onClose} aria-label="关闭电脑画面">
-          关闭
-        </button>
-      </header>
-      {notice && (
-        <div className="desktop-viewer-notice" role="status">
-          <span>{notice}</span>
-          <button type="button" onClick={() => setNotice(null)} aria-label="关闭提示">
-            知道了
-          </button>
-        </div>
-      )}
-      <div className="desktop-viewer-content">
-        <div
-          ref={screen}
-          className="desktop-screen"
-          aria-label={isControlling ? '可操作的云电脑桌面画面' : 'Agent 的只读桌面画面'}
-        />
-        {state.kind !== 'live' && (
-          <div className="desktop-viewer-status" role="status">
-            {(state.kind === 'connecting' || state.kind === 'starting') && (
-              <span className="desktop-spinner" aria-hidden="true" />
-            )}
-            <p>
-              {state.kind === 'starting'
-                ? '正在启动电脑，通常需要 15–30 秒…'
-                : state.kind === 'waiting'
-                  ? desktopStateLabels[state.state]
-                  : state.kind === 'error'
-                    ? state.message
-                    : state.kind === 'hidden'
-                      ? '页面回到前台后恢复查看。'
-                      : isControlling
-                        ? '正在切换为控制模式…'
-                        : '正在连接电脑画面…'}
-            </p>
-            {state.kind === 'waiting' && canStartDesktop(state.state) && (
+
+        {effectiveCollapsed ? (
+          <div className="desktop-drawer-compact">
+            <button
+              type="button"
+              className="desktop-drawer-compact-trigger"
+              onClick={enterFullscreen}
+              title="点击全屏查看并接管电脑"
+            >
+              <span className="desktop-live-dot" aria-hidden="true" />
+              <span className="desktop-drawer-title">电脑运行中</span>
+              <span className="desktop-drawer-compact-hint">
+                {hasCredentialDrawer ? '· 已自动折叠，点击全屏' : `· ${drawerStatusLabel} · 点击全屏`}
+              </span>
+            </button>
+            {!hasCredentialDrawer && (
               <button
                 type="button"
-                className="desktop-primary-btn"
-                onClick={() => void handleStartDesktop()}
+                className="desktop-drawer-icon-btn"
+                aria-label="展开电脑预览"
+                title="展开电脑预览"
+                onClick={() => setCollapsed(false)}
               >
-                启动电脑
-              </button>
-            )}
-            {state.kind === 'error' && (
-              <button type="button" onClick={() => setAttempt((value) => value + 1)}>
-                重新连接
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m18 15-6-6-6 6" />
+                </svg>
               </button>
             )}
           </div>
+        ) : (
+          <div className="desktop-drawer-row">
+            <button
+              type="button"
+              className="desktop-drawer-trigger"
+              onClick={enterFullscreen}
+              title="点击全屏查看并接管电脑"
+            >
+              <span className="desktop-drawer-thumb">
+                <div
+                  ref={previewScreen}
+                  className="desktop-screen desktop-drawer-screen"
+                  aria-hidden="true"
+                />
+                {!fullscreen && effectiveState.kind !== 'live' && (
+                  <span className="desktop-drawer-thumb-placeholder" aria-hidden="true">
+                    {effectiveState.kind === 'connecting' && <span className="desktop-spinner-sm" />}
+                  </span>
+                )}
+                <span className="desktop-drawer-expand-glyph" aria-hidden="true">
+                  <svg viewBox="0 0 24 24">
+                    <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+                  </svg>
+                </span>
+              </span>
+
+              <span className="desktop-drawer-meta">
+                <span className="desktop-drawer-meta-top">
+                  <span className="desktop-live-dot" aria-hidden="true" />
+                  <span className="desktop-drawer-title">电脑运行中</span>
+                  <span className="desktop-drawer-pill">{drawerStatusLabel}</span>
+                </span>
+                <span className="desktop-drawer-hint">{drawerHint}</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="desktop-drawer-icon-btn"
+              aria-label="收起电脑预览"
+              title="收起电脑预览"
+              onClick={() => setCollapsed(true)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+          </div>
         )}
-      </div>
-      <footer className="desktop-viewer-footer">
-        {isControlling
-          ? '你正在控制电脑（按 Esc 会传给电脑，不会关闭窗口）。退出控制或关闭窗口后恢复空闲自动释放。'
-          : '只读观看不会唤醒电脑或延长运行时间；点击「接管控制」可操作键鼠并暂时暂停 Agent 使用电脑。'}
-      </footer>
-    </ModalDialog>
+      </section>
+
+      {fullscreen && (
+        <ModalDialog
+          closeOnBackdrop={false}
+          closeOnEscape={!isControlling}
+          className={`desktop-dialog${isControlling ? ' desktop-dialog-controlling' : ''}`}
+          ariaLabelledBy="desktop-viewer-title"
+          onClose={exitFullscreen}
+        >
+          <header className="desktop-viewer-header">
+            <div className="desktop-viewer-heading">
+              <span
+                className={`desktop-live-dot${isControlling ? ' is-controlling' : ''}`}
+                aria-hidden="true"
+              />
+              <div>
+                <h2 id="desktop-viewer-title">aether 电脑</h2>
+                <span className={isControlling ? 'desktop-status-controlling' : undefined}>
+                  {fullscreenSubtitle}
+                </span>
+              </div>
+            </div>
+            {(effectiveState.kind === 'live' || isControlling) && (
+              <button
+                type="button"
+                className={
+                  isControlling
+                    ? 'desktop-control-btn desktop-control-btn-release'
+                    : 'desktop-control-btn desktop-control-btn-takeover'
+                }
+                onClick={toggleControl}
+              >
+                {isControlling ? '交还给 Agent' : '接管控制'}
+              </button>
+            )}
+            <button type="button" onClick={exitFullscreen} aria-label="收起电脑画面回到聊天">
+              收起回聊天
+            </button>
+          </header>
+
+          {notice && (
+            <div className="desktop-viewer-notice" role="status">
+              <span>{notice}</span>
+              <button type="button" onClick={() => setNotice(null)} aria-label="关闭提示">
+                知道了
+              </button>
+            </div>
+          )}
+
+          <div className="desktop-viewer-content">
+            <div
+              ref={fullscreenScreen}
+              className="desktop-screen"
+              aria-label={isControlling ? '可操作的云电脑桌面画面' : 'Agent 的只读桌面画面'}
+            />
+            {effectiveState.kind !== 'live' && (
+              <div className="desktop-viewer-status" role="status">
+                {effectiveState.kind === 'connecting' && (
+                  <span className="desktop-spinner" aria-hidden="true" />
+                )}
+                <p>
+                  {effectiveState.kind === 'error'
+                    ? effectiveState.message
+                    : effectiveState.kind === 'hidden'
+                      ? '页面回到前台后恢复查看。'
+                      : effectiveState.kind === 'stopped'
+                        ? '电脑已停止运行。'
+                        : isControlling
+                          ? '正在切换为控制模式…'
+                          : '正在连接电脑画面…'}
+                </p>
+                {effectiveState.kind === 'error' && (
+                  <button type="button" onClick={() => setAttempt((value) => value + 1)}>
+                    重新连接
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <footer className="desktop-viewer-footer">
+            {isControlling
+              ? '你正在控制电脑（按 Esc 会传给电脑，不会关闭全屏）；完成后点击「交还给 Agent」恢复空闲自动释放。'
+              : '只读观看不会打断 Agent 运行；点击「接管控制」可操作键鼠并暂时暂停 Agent 使用电脑。'}
+          </footer>
+        </ModalDialog>
+      )}
+    </>
   );
 }

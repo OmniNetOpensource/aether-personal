@@ -1,4 +1,4 @@
-// 本文件组合聊天列表、输入框、共享文件、历史搜索、定时安排、实时桌面、只读记忆与账号入口；状态通过 Effect Atom 细粒度订阅。
+// 本文件组合聊天列表、输入框、共享文件、历史搜索、定时安排、只读记忆与账号入口；状态通过 Effect Atom 细粒度订阅。
 
 import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -8,7 +8,6 @@ import { ChatMessageList } from './messages/ChatMessageList.js';
 import { MessageComposer } from './composer/MessageComposer.js';
 import { ChatSharedFiles } from './files/ChatSharedFiles.js';
 import { ChatHistorySearch } from './history/ChatHistorySearch.js';
-import { DesktopViewer } from './desktop/DesktopViewer.js';
 import { ChatAccountSettings } from './account/ChatAccountSettings.js';
 import { ChatCollectorTokens } from './collector/ChatCollectorTokens.js';
 import { ChatSavedCredentials } from './credentials/ChatSavedCredentials.js';
@@ -17,8 +16,6 @@ import { ChatSchedules } from './schedules/ChatSchedules.js';
 
 // ChatPage 承载登录后的全屏对话界面与右上角悬浮操作入口。
 export function ChatPage() {
-  const desktopAvailable = useAtomValue(chatStateAtom, (state) => state.desktopAvailable);
-  const mainThinking = useAtomValue(chatStateAtom, (state) => state.mainThinking);
   const username = useAtomValue(chatStateAtom, (state) => state.username);
   const token = useAtomValue(chatStateAtom, (state) => state.token);
   const speechStatus = useAtomValue(speechPlayerStateAtom, (state) => state.status);
@@ -29,7 +26,6 @@ export function ChatPage() {
   const [filesOpen, setFilesOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
-  const [desktopOpen, setDesktopOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [memoriesOpen, setMemoriesOpen] = useState(false);
@@ -104,23 +100,6 @@ export function ChatPage() {
           )}
         <div className="chat-account-wrap" ref={accountWrap}>
           <div className="chat-action-dock" role="toolbar" aria-label="快捷工具">
-            {desktopAvailable && (
-              <button
-                type="button"
-                className="chat-action-btn"
-                aria-label="查看电脑"
-                title="查看电脑"
-                onClick={() => {
-                  setAccountOpen(false);
-                  setDesktopOpen(true);
-                }}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <rect x="3" y="4" width="18" height="13" rx="2" />
-                  <path d="M8 21h8m-4-4v4" />
-                </svg>
-              </button>
-            )}
             <button
               type="button"
               className="chat-action-btn"
@@ -320,13 +299,6 @@ export function ChatPage() {
       )}
       {schedulesOpen && token && (
         <ChatSchedules token={token} onClose={() => setSchedulesOpen(false)} />
-      )}
-      {desktopOpen && token && (
-        <DesktopViewer
-          token={token}
-          agentThinking={mainThinking}
-          onClose={() => setDesktopOpen(false)}
-        />
       )}
     </main>
   );

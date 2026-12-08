@@ -133,7 +133,7 @@ export interface H264DesktopPlayerOptions {
 
 // H264DesktopPlayer 绑定单条已就绪的桌面 WebSocket：下行硬解绘入 canvas，上行按控制模式透传键鼠与中文输入。
 export class H264DesktopPlayer {
-  private readonly container: HTMLElement;
+  private container: HTMLElement;
   private readonly channel: WebSocket;
   private readonly width: number;
   private readonly height: number;
@@ -202,6 +202,17 @@ export class H264DesktopPlayer {
         this.handleTextPacket(event.data);
       }
     };
+  }
+
+  // attach 在抽屉缩略图与全屏视口间迁移同一块画布节点，避免切换形态时中断 WebSocket 或重建解码器。
+  public attach(nextContainer: HTMLElement): void {
+    if (this.disposed || this.container === nextContainer) return;
+    this.container.replaceChildren();
+    this.container = nextContainer;
+    this.container.replaceChildren(this.canvas);
+    if (this.imeInput) {
+      this.container.appendChild(this.imeInput);
+    }
   }
 
   public focus(): void {
