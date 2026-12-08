@@ -1,5 +1,9 @@
-# 本文件配置生产反向代理：校验 Cloudflare 源站密钥，向两个对等后端容器做健康检查与轮询转发，并隔离管理入口。
-{$ORIGIN_DOMAIN} {
+# 本文件配置生产内网反向代理：关闭自动 HTTPS，仅承接 Cloudflare Tunnel 转发的业务回源，校验源站密钥并向双后端做健康检查与轮询，同时隔离管理入口。
+{
+	auto_https off
+}
+
+:8080 {
 	route {
 		@admin path /admin /admin/*
 		respond @admin 404
@@ -15,8 +19,4 @@
 		}
 		respond "Forbidden" 403
 	}
-}
-
-{$ADMIN_DOMAIN} {
-	reverse_proxy admin:5174
 }

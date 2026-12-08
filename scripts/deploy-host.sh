@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 
-# 固定生产目录与 Compose 项目名，保留既有数据库与证书数据卷，同时避免每次发布堆叠整仓源码目录。
+# 固定生产目录与 Compose 项目名，保留既有数据库数据卷，同时避免每次发布堆叠整仓源码目录。
 publish_root=${PUBLISH_ROOT:-/opt/aether-personal}
 prod_dir=$publish_root/prod
 backup_dir=$publish_root/backups
@@ -72,13 +72,13 @@ install -m 644 "$staging_dir/compose.yaml" "$prod_dir/compose.yaml"
 install -m 644 "$staging_dir/Caddyfile" "$prod_dir/Caddyfile"
 mv "$staging_dir/.env" "$prod_dir/.env"
 
-# 固定项目名与环境变量文件，复用既有 PostgreSQL 与 Caddy 数据卷。
+# 固定项目名与环境变量文件，复用既有 PostgreSQL 数据卷。
 compose() {
     docker compose --project-name "$project" --env-file "$prod_dir/.env" -f "$prod_dir/compose.yaml" "$@"
 }
 
 # 先按层拉取目标镜像再动数据库与容器，确保镜像不可达或网络故障时线上零影响。
-compose pull postgres redis api-1 api-2 admin gateway
+compose pull postgres redis api-1 api-2 admin gateway cloudflared
 check_disk_space
 
 # 利用 PostgreSQL MVCC 一致性快照在线热备，不停止正在服务流量的后端容器。
@@ -93,7 +93,7 @@ printf '在线热备完成：%s\n' "$backup"
 compose run --rm --pull never migrate
 compose up -d --wait --pull never redis api-1
 compose up -d --wait --pull never api-2
-compose up -d --wait --pull never --remove-orphans api-1 api-2 admin gateway
+compose up -d --wait --pull never --remove-orphans api-1 api-2 admin gateway cloudflared
 # 固定路径挂载 Caddyfile 时配置变更不会自动重建容器，主动热重载确保最新网关规则生效。
 compose exec -T gateway caddy reload --config /etc/caddy/Caddyfile
 

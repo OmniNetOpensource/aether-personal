@@ -25,7 +25,7 @@ prod-migrate:
 	$(PROD_COMPOSE) run --rm migrate
 
 prod-up:
-	$(PROD_COMPOSE) up -d --wait redis api-1 api-2 admin gateway
+	$(PROD_COMPOSE) up -d --wait redis api-1 api-2 admin gateway cloudflared
 
 prod-status:
 	$(PROD_COMPOSE) ps
