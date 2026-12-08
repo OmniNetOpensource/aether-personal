@@ -15,11 +15,13 @@ import {
   addAttachmentsAtom,
   chatStateAtom,
   clearAttachmentsAtom,
+  completeDefaultPushAtom,
   composerAttachmentsAtom,
   removeAttachmentAtom,
   retryAttachmentAtom,
   sendMessageAtom,
 } from '../../../lib/runtime.js';
+import { requestDefaultPushPermission } from '../../../lib/push.js';
 import { FileTypeBadge } from '../attachments/FileAttachmentCard.js';
 import { ImagePreview } from '../attachments/ImagePreview.js';
 import { QuoteCommentPopover } from '../messages/QuoteSelection.js';
@@ -289,6 +291,7 @@ export function MessageComposer({
   const removeAttachment = useAtomSet(removeAttachmentAtom);
   const clearAttachments = useAtomSet(clearAttachmentsAtom);
   const sendMessage = useAtomSet(sendMessageAtom, { mode: 'promiseExit' });
+  const completeDefaultPush = useAtomSet(completeDefaultPushAtom);
 
   const draftKey = `aether_draft:${username}`;
   const [text, setText] = useState(() => {
@@ -473,6 +476,16 @@ export function MessageComposer({
     }
     if (text.trim()) {
       outgoingParts.push({ type: 'text', text });
+    }
+
+    // 首次发消息时在同步用户手势内触发系统通知授权（每台设备仅自动询问一次），不阻塞消息发送。
+    const pendingPush = token ? requestDefaultPushPermission() : null;
+    if (pendingPush && token) {
+      completeDefaultPush({
+        token,
+        vapidPublicKey: pendingPush.vapidPublicKey,
+        permission: pendingPush.permission,
+      });
     }
 
     sendingRef.current = true;

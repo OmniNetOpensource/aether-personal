@@ -50,6 +50,7 @@ import {
 import type { OAuthAuthorizeParams } from './oauth.js';
 import { SessionStorage, SessionStorageLive } from './platform.js';
 import {
+  completeDefaultPushEffect,
   disableDevicePushEffect,
   enableDevicePushEffect,
   inspectDevicePushEffect,
@@ -517,3 +518,9 @@ export const testDevicePushAtom = appRuntime.fn<{
   readonly vapidPublicKey: string;
   readonly endpoint: string;
 }>()((args) => testDevicePushEffect(args.token, args.vapidPublicKey, args.endpoint));
+
+export const completeDefaultPushAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly vapidPublicKey: string;
+  readonly permission: Promise<NotificationPermission>;
+}>()((args) => completeDefaultPushEffect(args.token, args.vapidPublicKey, args.permission));

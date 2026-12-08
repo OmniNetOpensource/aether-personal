@@ -32,6 +32,31 @@ export class PushOperationError extends Error {
 }
 
 const serviceWorkerURL = '/sw.js';
+const pushOptOutKey = 'aether_push_opt_out';
+const pushPromptedKey = 'aether_push_prompted';
+
+// cachedVapidPublicKey 在登录后缓存服务端 VAPID 公钥，供首次发消息时在同步用户手势内触发系统授权框。
+let cachedVapidPublicKey: string | null = null;
+let gesturePromptInFlight = false;
+
+// readPushFlag 安全读取本机通知偏好标记，浏览器禁用 localStorage 时返回 false。
+function readPushFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+// writePushFlag 安全写入或清除本机通知偏好标记。
+function writePushFlag(key: string, enabled: boolean): void {
+  try {
+    if (enabled) localStorage.setItem(key, '1');
+    else localStorage.removeItem(key);
+  } catch {
+    // 浏览器禁用本地存储时忽略偏好持久化。
+  }
+}
 
 // detectPushEnvironment 识别 iOS 非独立 PWA、普通不支持环境与完整支持 Web Push 的环境。
 export function detectPushEnvironment(): DevicePushEnvironment {
@@ -174,6 +199,57 @@ export function sendTestPushEffect(
   });
 }
 
+// subscribeAndSaveEffect 在浏览器已授予通知权限的前提下确保 Service Worker 与推送订阅匹配当前公钥并同步至后端。
+function subscribeAndSaveEffect(
+  token: string,
+  vapidPublicKey: string,
+): Effect.Effect<
+  PushSubscription,
+  AuthError | HttpApiError | NetworkError | PushOperationError,
+  ApiClient
+> {
+  return Effect.gen(function* () {
+    const expectedKey = urlBase64ToUint8Array(vapidPublicKey);
+    const { subscription, createdNew } = yield* Effect.tryPromise({
+      try: async () => {
+        const registration = await ensureRegistration();
+        let current = await registration.pushManager.getSubscription();
+        if (current && !subscriptionMatchesKey(current, expectedKey)) {
+          await current.unsubscribe();
+          current = null;
+        }
+        if (current) {
+          return { subscription: current, createdNew: false };
+        }
+        const created = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: expectedKey,
+        });
+        return { subscription: created, createdNew: true };
+      },
+      catch: (err) =>
+        new PushOperationError(
+          err instanceof Error && err.message
+            ? `无法在当前设备开启推送订阅：${err.message}`
+            : '无法在当前设备开启推送订阅，请检查当前网络环境后重试',
+        ),
+    });
+
+    const saveResult = yield* savePushSubscriptionEffect(token, subscription).pipe(Effect.result);
+    if (saveResult._tag === 'Failure') {
+      if (createdNew) {
+        yield* Effect.tryPromise({
+          try: () => subscription.unsubscribe(),
+          catch: () => undefined,
+        }).pipe(Effect.ignore);
+      }
+      return yield* Effect.fail(saveResult.failure);
+    }
+
+    return subscription;
+  });
+}
+
 // inspectDevicePushEffect 检查后端配置、当前浏览环境、通知权限与现有订阅，返回弹窗初始状态。
 export function inspectDevicePushEffect(
   token: string,
@@ -181,8 +257,10 @@ export function inspectDevicePushEffect(
   return Effect.gen(function* () {
     const config = yield* fetchPushConfigEffect(token);
     if (!config.enabled || !config.vapid_public_key) {
+      cachedVapidPublicKey = null;
       return { kind: 'unconfigured' } as const;
     }
+    cachedVapidPublicKey = config.vapid_public_key;
     const env = detectPushEnvironment();
     if (env === 'ios_browser') {
       return { kind: 'ios_browser_guide' } as const;
@@ -234,42 +312,10 @@ export function enableDevicePushEffect(
       return { kind: 'disabled', vapidPublicKey } as const;
     }
 
-    const expectedKey = urlBase64ToUint8Array(vapidPublicKey);
-    const { subscription, createdNew } = yield* Effect.tryPromise({
-      try: async () => {
-        const registration = await ensureRegistration();
-        let current = await registration.pushManager.getSubscription();
-        if (current && !subscriptionMatchesKey(current, expectedKey)) {
-          await current.unsubscribe();
-          current = null;
-        }
-        if (current) {
-          return { subscription: current, createdNew: false };
-        }
-        const created = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: expectedKey,
-        });
-        return { subscription: created, createdNew: true };
-      },
-      catch: (err) =>
-        new PushOperationError(
-          err instanceof Error && err.message
-            ? `无法在当前设备开启推送订阅：${err.message}`
-            : '无法在当前设备开启推送订阅，请检查当前网络环境后重试',
-        ),
-    });
-
-    const saveResult = yield* savePushSubscriptionEffect(token, subscription).pipe(Effect.result);
-    if (saveResult._tag === 'Failure') {
-      if (createdNew) {
-        yield* Effect.tryPromise({
-          try: () => subscription.unsubscribe(),
-          catch: () => undefined,
-        }).pipe(Effect.ignore);
-      }
-      return yield* Effect.fail(saveResult.failure);
-    }
+    const subscription = yield* subscribeAndSaveEffect(token, vapidPublicKey);
+    cachedVapidPublicKey = vapidPublicKey;
+    writePushFlag(pushOptOutKey, false);
+    writePushFlag(pushPromptedKey, false);
 
     return {
       kind: 'enabled',
@@ -279,7 +325,7 @@ export function enableDevicePushEffect(
   });
 }
 
-// disableDevicePushEffect 删除后端订阅并解除浏览器本地推送订阅。
+// disableDevicePushEffect 删除后端订阅并解除浏览器本地推送订阅，同时记住本机手动关闭偏好避免再次自动开启。
 export function disableDevicePushEffect(
   token: string,
   vapidPublicKey: string,
@@ -303,6 +349,7 @@ export function disableDevicePushEffect(
         catch: () => new PushOperationError('取消浏览器本地订阅失败'),
       });
     }
+    writePushFlag(pushOptOutKey, true);
     return { kind: 'disabled', vapidPublicKey } as const;
   });
 }
@@ -343,31 +390,77 @@ export function testDevicePushEffect(
   });
 }
 
-// syncExistingPushSubscriptionEffect 在登录态恢复后静默把已有本地订阅同步至后端，自动修正密钥轮换与换号归属。
+// requestDefaultPushPermission 在首次发消息的同步用户手势内触发系统原生通知授权框，满足 Safari/Firefox 手势要求且不阻塞发消息。
+export function requestDefaultPushPermission(): {
+  readonly vapidPublicKey: string;
+  readonly permission: Promise<NotificationPermission>;
+} | null {
+  if (
+    gesturePromptInFlight ||
+    !cachedVapidPublicKey ||
+    detectPushEnvironment() !== 'supported' ||
+    Notification.permission !== 'default' ||
+    readPushFlag(pushOptOutKey) ||
+    readPushFlag(pushPromptedKey)
+  ) {
+    return null;
+  }
+  gesturePromptInFlight = true;
+  writePushFlag(pushPromptedKey, true);
+  try {
+    return {
+      vapidPublicKey: cachedVapidPublicKey,
+      permission: Notification.requestPermission(),
+    };
+  } catch {
+    gesturePromptInFlight = false;
+    return null;
+  }
+}
+
+// completeDefaultPushEffect 等待用户在系统授权框中的选择；若允许则静默完成订阅并绑定后端，失败不打断聊天流程。
+export function completeDefaultPushEffect(
+  token: string,
+  vapidPublicKey: string,
+  permissionPromise: Promise<NotificationPermission>,
+): Effect.Effect<void, never, ApiClient> {
+  return Effect.gen(function* () {
+    const permission = yield* Effect.tryPromise({
+      try: () => permissionPromise,
+      catch: () => 'default' as NotificationPermission,
+    });
+    if (permission !== 'granted') return;
+    yield* subscribeAndSaveEffect(token, vapidPublicKey).pipe(Effect.ignore);
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        gesturePromptInFlight = false;
+      }),
+    ),
+    Effect.ignore,
+  );
+}
+
+// syncExistingPushSubscriptionEffect 在登录态恢复后缓存服务端 VAPID 公钥；若系统已授权且本机未手动关闭，则自动确保订阅生效并同步后端。
 export function syncExistingPushSubscriptionEffect(
   token: string,
 ): Effect.Effect<void, never, ApiClient> {
   return Effect.gen(function* () {
-    if (detectPushEnvironment() !== 'supported' || Notification.permission !== 'granted') {
+    if (detectPushEnvironment() !== 'supported') {
+      cachedVapidPublicKey = null;
       return;
     }
-    const existing = yield* Effect.tryPromise({
-      try: async () => {
-        const registration = await getExistingRegistration();
-        return registration ? registration.pushManager.getSubscription() : null;
-      },
-      catch: () => null,
-    });
-    if (!existing) return;
     const config = yield* fetchPushConfigEffect(token).pipe(Effect.option);
     if (config._tag === 'None' || !config.value.enabled || !config.value.vapid_public_key) {
+      cachedVapidPublicKey = null;
       return;
     }
-    const expectedKey = urlBase64ToUint8Array(config.value.vapid_public_key);
-    if (!subscriptionMatchesKey(existing, expectedKey)) {
+    const vapidPublicKey = config.value.vapid_public_key;
+    cachedVapidPublicKey = vapidPublicKey;
+    if (readPushFlag(pushOptOutKey) || Notification.permission !== 'granted') {
       return;
     }
-    yield* savePushSubscriptionEffect(token, existing).pipe(Effect.ignore);
+    yield* subscribeAndSaveEffect(token, vapidPublicKey).pipe(Effect.ignore);
   }).pipe(Effect.ignore);
 }
 
@@ -376,6 +469,7 @@ export function cleanupPushSubscriptionOnLogoutEffect(
   token: string | null,
 ): Effect.Effect<void, never, ApiClient> {
   return Effect.gen(function* () {
+    cachedVapidPublicKey = null;
     const existing = yield* Effect.tryPromise({
       try: async () => {
         const registration = await getExistingRegistration();
