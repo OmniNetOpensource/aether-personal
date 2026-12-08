@@ -70,48 +70,49 @@ colors:
 
 ## Typography
 
-aether intentionally relies on **native system UI fonts** rather than downloading heavy webfont payloads, keeping the offline PWA shell instantaneous and Chinese/English mixed prose crisp across macOS, iOS, Windows, and Android.
+aether uses a **dual-font hierarchy** tailored to the Forest Study aesthetic: editorial serif prose for reading and writing, paired with crisp native system UI sans-serif for controls and operational tables. The serif fonts (`Newsreader` for Latin + `Noto Serif SC` for Simplified Chinese) are linked via Google Fonts CSS2 in `frontend/index.html` and served through **Cloudflare Fonts** as same-origin `/cf-fonts/` unicode-range subsets with `font-display: swap` and system serif fallbacks.
 
-- **Chat Reading Stack**: `system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif`. Long-form assistant replies and the message composer are deliberately set at **18px / 28px** (expanded +2px over standard 16px defaults) for sustained reading comfort.
-- **Admin Operational Stack**: `Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif`. Controls, filters, and dense trace tables step down to **12px–14px** with crisp numeric legibility.
-- **Code & Technical Data**: `ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace` for code blocks, inline code, tokens, timestamps, and diagnostic payloads.
+- **Chat & Memory Reading Stack (`--font-serif`)**: `'Newsreader', 'Noto Serif SC', Georgia, 'Songti SC', serif`. Chat bubbles and the message composer are set at **20px / 32px–34px** (`19px / 1.75` inside the Memories notebook modal) so serif strokes stay generous and restful over long sessions.
+- **UI Chrome & Admin Operational Stack (`--font-sans`)**: `system-ui, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif`. Top-dock controls, bubble action pills, modal chrome, and dense admin trace tables stay in crisp native sans-serif at **12px–15px**.
+- **Code & Technical Data (`--font-mono`)**: `ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace` for code blocks, inline code, tokens, timestamps, and diagnostic payloads.
 
 ```yaml
 typography:
   display-lg:
-    fontFamily: "system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif"
     fontSize: 30px
     fontWeight: 600
     lineHeight: 1.25
     letterSpacing: -0.02em
   headline-md:
-    fontFamily: "system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif"
     fontSize: 24px
     fontWeight: 600
     lineHeight: 1.3
     letterSpacing: -0.01em
   body-chat:
-    fontFamily: "system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif"
-    fontSize: 18px
+    fontFamily: "'Newsreader', 'Noto Serif SC', Georgia, 'Songti SC', serif"
+    fontSize: 20px
     fontWeight: 400
-    lineHeight: 1.56
+    lineHeight: 1.6
+    letterSpacing: 0.005em
   body-ui:
-    fontFamily: "system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif"
     fontSize: 15px
     fontWeight: 400
     lineHeight: 1.5
   body-admin:
-    fontFamily: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "system-ui, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif"
     fontSize: 13px
     fontWeight: 400
     lineHeight: 1.5
   label-md:
-    fontFamily: "system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif"
     fontSize: 14px
     fontWeight: 600
     lineHeight: 1.35
   label-sm:
-    fontFamily: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "system-ui, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif"
     fontSize: 12px
     fontWeight: 600
     lineHeight: 1.35
@@ -345,7 +346,7 @@ components:
 ### Do
 - **Do** read CSS variables from `@frontend/src/styles/palette.css` (or their Tailwind v4 semantic `@theme` tokens mapped from `palette.css`) and `@admin/src/style.css` instead of hardcoding raw hex values inside components.
 - **Do** design every new view and component for **both light and dark `prefers-color-scheme`** from the start, checking WCAG AA contrast (`>= 4.5:1`) in both modes.
-- **Do** keep chat prose at `18px` (`body-chat`) with comfortable line height and bounded reading width (`<= 780px`), while keeping admin operational controls crisp and scannable.
+- **Do** keep chat prose in `--font-serif` at `20px` (`body-chat`) with comfortable line height and bounded reading width (`<= 780px`), while keeping UI controls and admin operational controls in crisp `--font-sans`.
 - **Do** use warm pine-tinted shadows and top inner highlights in chat, and crisp `1px` borders in admin.
 - **Do** respect `@media (prefers-reduced-motion: reduce)` and mobile `env(safe-area-inset-*)` / Visual Viewport metrics.
 - **Do** keep `aether` lowercase everywhere in product copy and chrome.
@@ -353,7 +354,7 @@ components:
 ### Don't
 - **Don't** introduce cold generic grays, pure black (`#000000`), pure white (`#FFFFFF`), or purple/blue "AI neon" gradients and glows.
 - **Don't** add a manual light/dark theme toggle or persisted theme preference; appearance always follows the OS.
-- **Don't** add heavy external webfont dependencies that slow down or break the offline PWA shell.
+- **Don't** load unsubsetted full CJK font binaries or block first paint on external font stylesheets; keep `font-display: swap` and rely on Cloudflare Fonts unicode-range subsets with clean system serif fallbacks.
 - **Don't** put white text on warm gold (`{colors.secondary}`); always pair gold with deep pine ink (`{colors.on-secondary}`).
 - **Don't** double-wrap media or file attachments inside padded cards inside padded bubbles, and don't add decorative streaming text animations or "Install App" banners inside chat.
 - **Don't** mix chat's soft `20px–24px` pill/bubble language haphazardly into dense admin tables, or vice versa.

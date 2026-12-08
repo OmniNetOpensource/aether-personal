@@ -5,6 +5,7 @@
 /* 同步 Tailwind v4 圆角与字体阶梯到 DESIGN.md 规范。 */
 @theme {
   --font-sans: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-serif: 'Newsreader', 'Noto Serif SC', Georgia, 'Songti SC', serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --radius-xs: 4px;
   --radius-sm: 8px;
@@ -516,9 +517,16 @@
 }
 .user-text,
 .markdown {
+  font-family: var(--font-serif);
+  letter-spacing: 0.005em;
   overflow-wrap: anywhere;
 }
+.bubble .user-text,
+.bubble .markdown {
+  font-size: 20px;
+}
 .user-text {
+  line-height: 32px;
   white-space: pre-wrap;
 }
 .user-text + .user-text {
@@ -562,11 +570,10 @@
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent-text) 8%, transparent);
   color: var(--accent-text);
-  font:
-    500 14px/22px system-ui,
-    'PingFang SC',
-    'Microsoft YaHei',
-    sans-serif;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
   transition: background-color 140ms ease;
 }
 .message-collapse-toggle:hover {
@@ -740,9 +747,9 @@
   overflow-y: auto;
   background: transparent;
   color: var(--text);
-  font-family: inherit;
-  font-size: 15px;
-  line-height: 1.5;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  line-height: 1.55;
   padding: 4px 0;
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
@@ -812,8 +819,9 @@
   border-left: 3px solid var(--user-quote-bar);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 14px;
-  line-height: 1.5;
+  font-family: var(--font-serif);
+  font-size: 16px;
+  line-height: 1.55;
   opacity: 0.92;
 }
 .quote-target {
@@ -896,9 +904,10 @@
   overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-family: inherit;
-  font-size: 18px;
-  line-height: 32px;
+  font-family: var(--font-serif);
+  font-size: 20px;
+  line-height: 34px;
+  letter-spacing: 0.005em;
   color: var(--text);
   padding: 2px 4px 4px;
   background: transparent;

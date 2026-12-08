@@ -10,7 +10,7 @@
 }
 .markdown :is(h1, h2, h3, h4, h5, h6) {
   margin-block: 1.15em 0.5em;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.35;
   letter-spacing: -0.01em;
 }
@@ -27,7 +27,7 @@
   font-size: 1em;
 }
 .markdown strong {
-  font-weight: 650;
+  font-weight: 600;
 }
 .markdown :is(ul, ol) {
   margin-block: 0.75em;
@@ -103,7 +103,7 @@
   border-radius: 6px;
   background: var(--code-surface);
   font-family: var(--font-mono);
-  font-size: 0.87em;
+  font-size: 0.82em;
 }
 .markdown img {
   display: block;

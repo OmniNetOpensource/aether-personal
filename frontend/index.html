@@ -18,6 +18,11 @@
     <link rel="icon" type="image/png" href="/app-icon.png" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- 线上由 Cloudflare Fonts 边缘改写为同源 /cf-fonts/ 分片分发，不额外写 Google preconnect 避免冗余外联。 -->
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Noto+Serif+SC:wght@400;600&display=swap"
+    />
   </head>
   <body>
     <div id="root"></div>

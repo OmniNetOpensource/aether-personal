@@ -128,6 +128,7 @@
 
   /* 字体、圆角阶梯与动效时序（与 DESIGN.md 对齐） */
   --font-sans: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-serif: 'Newsreader', 'Noto Serif SC', Georgia, 'Songti SC', serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --radius-xs: 4px;
   --radius-sm: 8px;

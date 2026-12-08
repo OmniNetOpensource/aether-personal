@@ -359,7 +359,7 @@ function MemoryFilePreview({
             </section>
           </div>
         ) : (
-          <article className="max-w-[780px] mx-auto px-7 pt-6 pb-8 max-md:px-4.5 max-md:pt-5 max-md:pb-6.5 border border-line rounded-lg max-md:rounded-md bg-surface shadow-card text-base leading-7">
+          <article className="max-w-[780px] mx-auto px-7 pt-6 pb-8 max-md:px-4.5 max-md:pt-5 max-md:pb-6.5 border border-line rounded-lg max-md:rounded-md bg-surface shadow-card text-[19px] leading-[1.75]">
             {detailResult.value.content.trim() === '' ? (
               <p className="text-ink-muted italic">（空文件）</p>
             ) : (
