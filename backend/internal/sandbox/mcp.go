@@ -9,9 +9,17 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	// sandboxEditorMCPName 是 AIO 文件编辑工具在 MCP 中的真实名称，其编辑回执默认附带整份文件正文。
+	sandboxEditorMCPName = "sandbox_str_replace_editor"
+	// maxEditorOutputRunes 限制编辑类命令返回 output 片段的字符数，避免单次替换把整份大文件灌进上下文。
+	maxEditorOutputRunes = 4000
 )
 
 // authenticatedTransport 为 FC 代理与 AIO 分别携带令牌，不把凭证写入 URL 或工具回执。
@@ -71,7 +79,11 @@ func (s *Store) Call(ctx context.Context, userID uuid.UUID, name, arguments stri
 	for _, content := range result.Content {
 		switch item := content.(type) {
 		case *mcp.TextContent:
-			parts = append(parts, map[string]any{"type": "text", "text": item.Text})
+			text := item.Text
+			if name == sandboxEditorMCPName {
+				text = compactEditorOutput(text)
+			}
+			parts = append(parts, map[string]any{"type": "text", "text": text})
 		case *mcp.ImageContent:
 			image, err := s.images.Put(ctx, userID, "sandbox-screenshot", item.Data)
 			if err != nil {
@@ -84,4 +96,29 @@ func (s *Store) Call(ctx context.Context, userID uuid.UUID, name, arguments stri
 	}
 	encoded, err := json.Marshal(parts)
 	return string(encoded), err
+}
+
+// compactEditorOutput 裁剪 AIO 文件编辑工具中编辑类命令的冗余全文回执：移除 old_content 与 new_content，
+// 并将超长 output 按字符截断；view 命令与非 JSON 文本原样保留。
+func compactEditorOutput(raw string) string {
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return raw
+	}
+	command, _ := payload["command"].(string)
+	switch command {
+	case "create", "str_replace", "insert", "undo_edit":
+	default:
+		return raw
+	}
+	delete(payload, "old_content")
+	delete(payload, "new_content")
+	if output, ok := payload["output"].(string); ok && utf8.RuneCountInString(output) > maxEditorOutputRunes {
+		payload["output"] = string([]rune(output)[:maxEditorOutputRunes]) + "\n[Truncated; use view to inspect more of the file if needed.]"
+	}
+	compacted, err := json.Marshal(payload)
+	if err != nil {
+		return raw
+	}
+	return string(compacted)
 }
