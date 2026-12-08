@@ -30,20 +30,35 @@ const markdownProcessor = unified()
   .use(rehypeSanitize)
   .use(rehypeKatex);
 
-// 链接沿用当前应用的 HTTP(S) 边界，拒绝带账号密码或可执行协议的地址。
+// 链接沿用当前应用的 HTTP(S) 边界，拒绝带账号密码或可执行协议的地址；带 "source" title 的链接渲染为行内来源短签。
 function MarkdownLink({
   children,
+  className,
   href,
   node: _node,
+  title,
   ...props
 }: ComponentProps<'a'> & { node?: unknown }) {
   const url = href && safeLink(href);
-  return url ? (
-    <a {...props} href={url} target="_blank" rel="noopener noreferrer">
+  if (!url) return <span>{children}</span>;
+  const isSource = title?.trim().toLowerCase() === 'source';
+  const linkClassName = isSource
+    ? className
+      ? `${className} markdown-source`
+      : 'markdown-source'
+    : className;
+  const linkTitle = isSource ? new URL(url).hostname.replace(/^www\./, '') : title;
+  return (
+    <a
+      {...props}
+      className={linkClassName}
+      href={url}
+      title={linkTitle}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
       {children}
     </a>
-  ) : (
-    <span>{children}</span>
   );
 }
 

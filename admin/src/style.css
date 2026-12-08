@@ -31,6 +31,10 @@
   --warning: #806020; /* enter-guard-allow: DESIGN.md vanilla CSS token */
   --shadow: #173b2920; /* enter-guard-allow: DESIGN.md vanilla CSS token */
   --accent-text: #204b32; /* enter-guard-allow: DESIGN.md vanilla CSS token */
+  --source-chip-bg: rgb(32 75 50 / 7%);
+  --source-chip-fg: #4b614e; /* enter-guard-allow: DESIGN.md vanilla CSS token */
+  --source-chip-hover-bg: rgb(32 75 50 / 15%);
+  --source-chip-hover-fg: #1b3f2a; /* enter-guard-allow: DESIGN.md vanilla CSS token */
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-family:
     system-ui, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -533,6 +537,36 @@ p {
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
+/* 行内信息来源采用无框轻雾短签，紧跟引用句末且适应看板紧凑字号。 */
+.markdown a.markdown-source {
+  display: inline-block;
+  max-width: 11em;
+  margin: 0 3px 0 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--source-chip-bg); /* enter-guard-allow: DESIGN.md vanilla CSS token */
+  color: var(--source-chip-fg); /* enter-guard-allow: DESIGN.md vanilla CSS token */
+  font-size: 0.85em;
+  font-weight: 500;
+  line-height: 1.5;
+  text-decoration: none;
+  vertical-align: 0.06em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+.markdown a.markdown-source:hover {
+  background: var(--source-chip-hover-bg); /* enter-guard-allow: DESIGN.md vanilla CSS token */
+  color: var(--source-chip-hover-fg); /* enter-guard-allow: DESIGN.md vanilla CSS token */
+}
+@media (prefers-reduced-motion: reduce) {
+  .markdown a.markdown-source {
+    transition: none;
+  }
+}
 .markdown :not(pre) > code {
   padding: 0.08em 0.34em;
   border: 1px solid var(--line); /* enter-guard-allow: DESIGN.md vanilla CSS token */
@@ -846,6 +880,10 @@ p {
     --warning: #edce8b; /* enter-guard-allow: DESIGN.md vanilla CSS token */
     --shadow: #0006; /* enter-guard-allow: DESIGN.md vanilla CSS token */
     --accent-text: #acd5ac; /* enter-guard-allow: DESIGN.md vanilla CSS token */
+    --source-chip-bg: rgb(236 236 222 / 9%);
+    --source-chip-fg: #bac9b6; /* enter-guard-allow: DESIGN.md vanilla CSS token */
+    --source-chip-hover-bg: rgb(246 207 131 / 22%);
+    --source-chip-hover-fg: #f6cf83; /* enter-guard-allow: DESIGN.md vanilla CSS token */
   }
 }
 

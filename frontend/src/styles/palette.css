@@ -111,6 +111,12 @@
   --ft-default-bg: #ebe9d9;
   --ft-default-fg: #204b32;
 
+  /* 行内信息来源轻雾短签 */
+  --source-chip-bg: rgb(32 75 50 / 7%);
+  --source-chip-fg: #4b614e;
+  --source-chip-hover-bg: rgb(32 75 50 / 15%);
+  --source-chip-hover-fg: #1b3f2a;
+
   /* 语音朗读波形播放器 */
   --speech-surface: #f4f1e4;
   --speech-surface-hover: #eae6d5;
@@ -284,6 +290,11 @@
     --ft-media-fg: #f59bd2;
     --ft-default-bg: #2b3b2e;
     --ft-default-fg: #acd5ac;
+
+    --source-chip-bg: rgb(236 236 222 / 9%);
+    --source-chip-fg: #bac9b6;
+    --source-chip-hover-bg: rgb(246 207 131 / 22%);
+    --source-chip-hover-fg: #f6cf83;
 
     --speech-surface: #19261d;
     --speech-surface-hover: #26362b;

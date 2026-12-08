@@ -67,6 +67,36 @@
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
+/* 行内信息来源采用无框轻雾短签，紧跟引用句末而不撑高正文行距，悬停时再强化对比。 */
+.markdown a.markdown-source {
+  display: inline-block;
+  max-width: 11em;
+  margin: 0 4px 0 0;
+  padding: 1px 7px;
+  border-radius: var(--radius-full); /* enter-guard-allow: DESIGN.md vanilla CSS token */
+  background: var(--source-chip-bg); /* enter-guard-allow: DESIGN.md vanilla CSS token */
+  color: var(--source-chip-fg); /* enter-guard-allow: DESIGN.md vanilla CSS token */
+  font-size: 0.68em;
+  font-weight: 500;
+  line-height: 1.45;
+  text-decoration: none;
+  vertical-align: 0.12em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    background-color var(--motion-state), /* enter-guard-allow: DESIGN.md vanilla CSS token */
+    color var(--motion-state); /* enter-guard-allow: DESIGN.md vanilla CSS token */
+}
+.markdown a.markdown-source:hover {
+  background: var(--source-chip-hover-bg); /* enter-guard-allow: DESIGN.md vanilla CSS token */
+  color: var(--source-chip-hover-fg); /* enter-guard-allow: DESIGN.md vanilla CSS token */
+}
+@media (prefers-reduced-motion: reduce) {
+  .markdown a.markdown-source {
+    transition: none;
+  }
+}
 .markdown :not(pre) > code {
   padding: 0.08em 0.36em;
   border: 1px solid var(--line);
