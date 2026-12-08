@@ -20,7 +20,7 @@ import (
 // fetchURLTool 登记 fetch_url：联网抓取在事务外执行，回执单独提交。
 var fetchURLTool = Tool{
 	Name:               "fetch_url",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"fetch_url","description":"Read text content from an HTTP(S) webpage, including WeChat articles, Xiaohongshu/RedNote notes and Reddit posts. Use read_image for a direct image URL. Keep the source URL when reporting findings.","parameters":{"type":"object","additionalProperties":false,"properties":{"url":{"type":"string"}},"required":["url"]}}}`),
+	Definition:         json.RawMessage(`{"type":"function","function":{"name":"fetch_url","description":"Read text content from an HTTP(S) webpage, including WeChat articles, Xiaohongshu/RedNote notes and Reddit posts. For long pages, reports, or docs, pass objective to extract only relevant sections instead of the full page. Use read_image for a direct image URL. Keep the source URL when reporting findings.","parameters":{"type":"object","additionalProperties":false,"properties":{"url":{"type":"string"},"objective":{"type":"string","description":"Optional description of what you are looking for on this page (up to 5,000 chars) to extract focused excerpts instead of full text."}},"required":["url"]}}}`),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
 		client := newWebClient(deps)
@@ -28,13 +28,25 @@ var fetchURLTool = Tool{
 	},
 }
 
+const (
+	// parallelMaxObjectiveRunes 是 Parallel /v1/extract 顶层 objective 参数的字符上限。
+	parallelMaxObjectiveRunes = 5000
+	// parallelObjectiveMaxExcerptChars 限制传了 objective 时单页摘录的最大字符数，控制源头噪音。
+	parallelObjectiveMaxExcerptChars = 12000
+)
+
 // fetchURL 校验网址并按平台分发：特殊平台链接走专用通道，普通网页走 Parallel；分享短链只在自家域名内逐跳解析。
 func (c *webClient) fetchURL(ctx context.Context, args json.RawMessage) (string, error) {
 	var input struct {
-		URL string `json:"url"`
+		URL       string `json:"url"`
+		Objective string `json:"objective"`
 	}
 	if err := decodeArguments(args, &input); err != nil {
 		return "", err
+	}
+	objective := strings.TrimSpace(input.Objective)
+	if len([]rune(objective)) > parallelMaxObjectiveRunes {
+		return "", errors.New("fetch_url objective must be at most 5,000 characters")
 	}
 	page, err := url.Parse(input.URL)
 	if err != nil || page.Hostname() == "" || (page.Scheme != "http" && page.Scheme != "https") || page.User != nil {
@@ -56,7 +68,7 @@ func (c *webClient) fetchURL(ctx context.Context, args json.RawMessage) (string,
 		return c.fetchEveryInfra(ctx, page, "xiaohongshu")
 	}
 	if id := redditPostID(page); id != "" {
-		return c.fetchParallel(ctx, "https://www.reddit.com/comments/"+id+"/")
+		return c.fetchParallel(ctx, "https://www.reddit.com/comments/"+id+"/", objective)
 	}
 	if redditShareURL(page) {
 		requestContext, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -70,7 +82,7 @@ func (c *webClient) fetchURL(ctx context.Context, args json.RawMessage) (string,
 				return "", errors.New("Reddit share URL redirected outside Reddit")
 			}
 			if id := redditPostID(page); id != "" {
-				return c.fetchParallel(ctx, "https://www.reddit.com/comments/"+id+"/")
+				return c.fetchParallel(ctx, "https://www.reddit.com/comments/"+id+"/", objective)
 			}
 			if !redditShareURL(page) {
 				return "", errors.New("Reddit share URL did not resolve to a post")
@@ -78,7 +90,7 @@ func (c *webClient) fetchURL(ctx context.Context, args json.RawMessage) (string,
 		}
 		return "", errors.New("Reddit share URL exceeded 3 redirects")
 	}
-	return c.fetchParallel(ctx, input.URL)
+	return c.fetchParallel(ctx, input.URL, objective)
 }
 
 // fetchEveryInfra 用 EveryInfra 读取微信文章或小红书笔记：小红书短链先在本平台内解析到笔记地址，再取正文与图片。
@@ -138,8 +150,8 @@ func (c *webClient) fetchEveryInfra(ctx context.Context, page *url.URL, platform
 	return string(encoded), err
 }
 
-// fetchParallel 用 Parallel 提取普通网页正文：供应商明确报错时原样收成工具错误，没有正文时才用摘录兜底。
-func (c *webClient) fetchParallel(ctx context.Context, pageURL string) (string, error) {
+// fetchParallel 用 Parallel 提取普通网页内容：传了 objective 时只取目标相关摘录，未传时取完整正文交由上层渐进式披露处理。
+func (c *webClient) fetchParallel(ctx context.Context, pageURL, objective string) (string, error) {
 	credentials, err := c.services.Load(services.Parallel)
 	if err != nil {
 		return "", err
@@ -157,9 +169,21 @@ func (c *webClient) fetchParallel(ctx context.Context, pageURL string) (string, 
 			Content        string `json:"content"`
 		} `json:"errors"`
 	}
-	if err := c.postJSON(ctx, "https://api.parallel.ai/v1/extract", "x-api-key", credentials.APIKey,
-		map[string]any{"urls": []string{pageURL}, "advanced_settings": map[string]any{"full_content": true,
-			"fetch_policy": map[string]any{"max_age_seconds": 600, "timeout_seconds": 60, "disable_cache_fallback": true}}}, &response); err != nil {
+	advanced := map[string]any{
+		"fetch_policy": map[string]any{"max_age_seconds": 600, "timeout_seconds": 60, "disable_cache_fallback": true},
+	}
+	payload := map[string]any{
+		"urls":              []string{pageURL},
+		"advanced_settings": advanced,
+	}
+	if objective != "" {
+		payload["objective"] = objective
+		advanced["full_content"] = false
+		advanced["excerpt_settings"] = map[string]any{"max_chars_per_result": parallelObjectiveMaxExcerptChars}
+	} else {
+		advanced["full_content"] = true
+	}
+	if err := c.postJSON(ctx, "https://api.parallel.ai/v1/extract", "x-api-key", credentials.APIKey, payload, &response); err != nil {
 		return "", err
 	}
 	if len(response.Errors) > 0 {
@@ -172,7 +196,7 @@ func (c *webClient) fetchParallel(ctx context.Context, pageURL string) (string, 
 	}
 	if len(response.Results) > 0 {
 		page := response.Results[0]
-		if strings.TrimSpace(page.FullContent) != "" {
+		if objective == "" && strings.TrimSpace(page.FullContent) != "" {
 			return page.FullContent, nil
 		}
 		excerpts := []string{}
@@ -183,6 +207,9 @@ func (c *webClient) fetchParallel(ctx context.Context, pageURL string) (string, 
 		}
 		if len(excerpts) > 0 {
 			return strings.Join(excerpts, "\n\n"), nil
+		}
+		if objective != "" {
+			return "", errors.New("Parallel returned no excerpts matching the objective; retry fetch_url without objective to read the full page")
 		}
 	}
 	return "", errors.New("Parallel returned no page content")
