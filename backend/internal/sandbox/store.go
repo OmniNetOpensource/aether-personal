@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
@@ -177,12 +178,39 @@ func (s *Store) ensure(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, str
 		e2b.WithCommandCwd("/mnt/workspace"), e2b.WithCommandEnv("AIO_API_KEY", token),
 		e2b.WithCommandTimeout(75*time.Second), e2b.WithCommandRequestTimeout(80*time.Second))
 	if err != nil {
+		var exitErr *e2b.CommandExitError
+		if errors.As(err, &exitErr) {
+			return nil, "", fmt.Errorf("start workspace services: %s", formatCommandExit(exitErr.Result))
+		}
 		return nil, "", fmt.Errorf("start workspace services: %w", err)
 	}
 	if result.ExitCode != 0 {
-		return nil, "", fmt.Errorf("workspace services exited with code %d: %s", result.ExitCode, result.Stderr)
+		return nil, "", fmt.Errorf("start workspace services: %s", formatCommandExit(result))
 	}
 	return instance, token, nil
+}
+
+// formatCommandExit 整理沙箱启动命令非零退出时的诊断信息，优先保留 stderr、stdout 与 SDK 错误文本的尾部片段。
+func formatCommandExit(result e2b.CommandResult) string {
+	const maxDetailRunes = 2000
+	tail := func(value string) string {
+		runes := []rune(strings.TrimSpace(value))
+		if len(runes) > maxDetailRunes {
+			return "..." + string(runes[len(runes)-maxDetailRunes:])
+		}
+		return string(runes)
+	}
+	parts := []string{fmt.Sprintf("exited with code %d", result.ExitCode)}
+	if text := tail(result.Error); text != "" {
+		parts = append(parts, "error: "+text)
+	}
+	if text := tail(result.Stderr); text != "" {
+		parts = append(parts, "stderr: "+text)
+	}
+	if text := tail(result.Stdout); text != "" {
+		parts = append(parts, "stdout: "+text)
+	}
+	return strings.Join(parts, "; ")
 }
 
 // Launch 在 Agent 需要操作个人电脑时校验桌面接管状态并启动工作区实例，完成后归还配置的空闲超时策略。
