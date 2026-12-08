@@ -470,6 +470,12 @@
   border-color: var(--user-bubble-border);
   box-shadow: var(--bubble-shadow), var(--user-bubble-highlight);
 }
+/* 用户气泡本身为暖金／深琥珀底色，选区改用森林绿／鼠尾草绿避免与气泡底色撞色。 */
+.user-bubble::selection,
+.user-bubble ::selection {
+  background: var(--user-selection-bg);
+  color: var(--user-selection-fg);
+}
 .user-bubble:not(.group-end) {
   border-bottom-left-radius: 20px;
   border-bottom-right-radius: 7px;
@@ -819,6 +825,16 @@
 ::highlight(quote-draft) {
   background: var(--gold);
   color: var(--on-gold);
+}
+/* 用户气泡内引用暂留、引用回看与历史搜索命中高亮同步改用绿色选区令牌，避免与气泡底色撞色。 */
+.user-bubble::highlight(quote-source),
+.user-bubble ::highlight(quote-source),
+.user-bubble::highlight(quote-draft),
+.user-bubble ::highlight(quote-draft),
+.user-bubble::highlight(chat-search-match),
+.user-bubble ::highlight(chat-search-match) {
+  background: var(--user-selection-bg);
+  color: var(--user-selection-fg);
 }
 
 /* 输入框浮在消息列表上，以 4px 为间距单位，统一正文、附件节点和工具栏的对齐与触控空间。 */

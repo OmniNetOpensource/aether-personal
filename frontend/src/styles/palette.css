@@ -74,6 +74,8 @@
   --user-bubble-border: rgb(122 86 24 / 16%);
   --user-bubble-highlight: inset 0 1px 0 rgb(255 250 234 / 65%);
   --user-text: #1f3325;
+  --user-selection-bg: #204b32;
+  --user-selection-fg: #fff4d6;
   --quote-surface: #0001;
   --user-quote-surface: rgb(31 51 37 / 7.5%);
   --user-quote-surface-hover: rgb(31 51 37 / 12%);
@@ -248,6 +250,8 @@
     --user-bubble-border: rgb(246 207 131 / 20%);
     --user-bubble-highlight: inset 0 1px 0 rgb(246 207 131 / 12%);
     --user-text: #f5efe0;
+    --user-selection-bg: #acd5ac;
+    --user-selection-fg: #173b29;
     --quote-surface: #ffffff0d;
     --user-quote-surface: rgb(255 244 214 / 8%);
     --user-quote-surface-hover: rgb(255 244 214 / 13%);
