@@ -1,4 +1,5 @@
-// 本文件包装标准库 slog.Handler，在保留原有标准输出日志的前提下，异步将其他用户与系统级 Error 日志去重写入指定接收人的 collector_events。
+// 本文件包装标准库 slog.Handler，在保留原有标准输出日志的前提下，异步将系统级与其他用户的 Error 日志
+// （以及显式标记 include_self 的工具报错）去重写入指定接收人的 collector_events。
 
 package errorcollector
 
@@ -23,6 +24,7 @@ const (
 	errorEventSource    = "server_error"
 	errorEventApp       = "aether-backend"
 	systemSenderName    = "system"
+	includeSelfAttrKey  = "error_collector_include_self"
 	eventBufferSize     = 128
 	dedupWindow         = 5 * time.Minute
 	writeTimeout        = 3 * time.Second
@@ -66,6 +68,11 @@ type Handler struct {
 	sink        *Sink
 	preAttrs    []slog.Attr
 	groupPrefix string
+}
+
+// IncludeSelf 返回显式放行属性，供工具执行失败等对用户不可见的报错携带，使接收人本人触发的该类错误也写入 collector_events。
+func IncludeSelf() slog.Attr {
+	return slog.Bool(includeSelfAttrKey, true)
 }
 
 // New 创建并启动服务端错误采集管道，返回可交给 slog.SetDefault 的 Handler 与供停机排空调用的 Sink。
@@ -136,7 +143,8 @@ func (s *Sink) Close() {
 	})
 }
 
-// enqueue 从日志记录提取错误详情并过滤接收人自己的错误；通道满或已停机时直接丢弃，绝不阻塞调用方。
+// enqueue 从日志记录提取错误详情并默认过滤接收人自己的错误（显式携带 IncludeSelf 的工具报错除外）；
+// 通道满或已停机时直接丢弃，绝不阻塞调用方。
 func (s *Sink) enqueue(record slog.Record, preAttrs []slog.Attr, groupPrefix string) {
 	select {
 	case <-s.stopCh:
@@ -153,14 +161,20 @@ func (s *Sink) enqueue(record slog.Record, preAttrs []slog.Attr, groupPrefix str
 		occurredAt: occurredAt,
 		message:    strings.TrimSpace(record.Message),
 	}
-	skipSelf := false
+	isSelf := false
+	includeSelf := false
 	consume := func(key string, value slog.Value) {
 		value = value.Resolve()
+		if key == includeSelfAttrKey {
+			if value.Kind() == slog.KindBool && value.Bool() {
+				includeSelf = true
+			}
+			return
+		}
 		if key == "user_id" {
 			if parsed, ok := parseUserID(value); ok {
 				if parsed == s.targetUserID {
-					skipSelf = true
-					return
+					isSelf = true
 				}
 				idCopy := parsed
 				event.actorUserID = &idCopy
@@ -185,15 +199,12 @@ func (s *Sink) enqueue(record slog.Record, preAttrs []slog.Attr, groupPrefix str
 
 	for _, attr := range preAttrs {
 		walkAttr("", attr, consume)
-		if skipSelf {
-			return
-		}
 	}
 	record.Attrs(func(attr slog.Attr) bool {
 		walkAttr(groupPrefix, attr, consume)
-		return !skipSelf
+		return true
 	})
-	if skipSelf {
+	if isSelf && !includeSelf {
 		return
 	}
 

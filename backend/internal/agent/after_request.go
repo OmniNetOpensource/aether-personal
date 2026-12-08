@@ -16,6 +16,7 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/errorcollector"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/skills"
 	"github.com/google/uuid"
@@ -326,6 +327,13 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 					toolErrors[index] = err
 					return
 				}
+				slog.Error("tool execution failed: "+resolved.name,
+					"user_id", r.userID,
+					"step_id", stepID,
+					"tool", resolved.name,
+					errorcollector.IncludeSelf(),
+					"error", err,
+				)
 				result = "Error: " + err.Error()
 			}
 			toolErrors[index] = r.saveToolResult(ctx, stepID, call, resolved, result, budget)

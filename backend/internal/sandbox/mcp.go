@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/errorcollector"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -74,12 +77,16 @@ func (s *Store) Call(ctx context.Context, userID uuid.UUID, name, arguments stri
 	if result.IsError {
 		parts = append(parts, map[string]any{"type": "text", "text": "Error: sandbox tool reported failure."})
 	}
+	var errorTexts []string
 	for _, content := range result.Content {
 		switch item := content.(type) {
 		case *mcp.TextContent:
 			text := item.Text
 			if name == sandboxEditorMCPName {
 				text = compactEditorOutput(text)
+			}
+			if result.IsError && strings.TrimSpace(text) != "" {
+				errorTexts = append(errorTexts, text)
 			}
 			parts = append(parts, map[string]any{"type": "text", "text": text})
 		case *mcp.ImageContent:
@@ -91,6 +98,18 @@ func (s *Store) Call(ctx context.Context, userID uuid.UUID, name, arguments stri
 		default:
 			return "", fmt.Errorf("unsupported sandbox MCP content %T", content)
 		}
+	}
+	if result.IsError {
+		detail := strings.Join(errorTexts, "\n")
+		if detail == "" {
+			detail = "sandbox tool reported failure"
+		}
+		slog.Error("sandbox tool failed: "+name,
+			"user_id", userID,
+			"tool", name,
+			errorcollector.IncludeSelf(),
+			"error", detail,
+		)
 	}
 	encoded, err := json.Marshal(parts)
 	return string(encoded), err
