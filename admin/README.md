@@ -55,6 +55,6 @@ pnpm start
 
 ## 配置与 ChatGPT 订阅授权
 
-全局运行参数（`HOT_COMPACT_AT_TOKENS`）与第三方服务凭证（`OPENROUTER_API_KEY`、`GEMINI_API_KEY`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY`）统一通过部署环境变量配置，个人模型选择在 App 内保存。
+全局运行参数（`HOT_COMPACT_AT_TOKENS`）与第三方服务凭证（`OPENROUTER_API_KEY`、`GEMINI_API_KEY`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY`）统一通过部署环境变量配置，每用户模型配置保存在 PostgreSQL `user_model_settings`（App 不暴露模型设置入口，由开发者按需直接改库）。
 
 部署级 ChatGPT 订阅（OAuth 2.0 + PKCE）由维护者本机执行 `python3 scripts/chatgpt-auth.py --url <后端或看板地址> connect` 完成授权，`server.mjs` 保留 `/api/admin/chatgpt*` 代理白名单供脚本使用，看板前端不暴露配置页。

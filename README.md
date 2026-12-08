@@ -20,7 +20,7 @@
 | 代码托管 | GitHub，仓库 `OmniNetOpensource/aether-personal`，公开 |
 | 许可协议 | [Apache-2.0](LICENSE) |
 | 数据库 | PostgreSQL 18（镜像 `pgvector/pgvector:pg18`）与纯内存 Redis 8；本地 dev 使用 Docker Compose |
-| 模型服务 | 用户在 App 选择内置 OpenRouter 或管理看板配置的自定义模型供应商（OpenAI 兼容 / Gemini 原生 / Claude 原生）。Main 默认 `openrouter/free`，Subagent 默认跟随 Main，压缩默认跟随当前 Agent |
+| 模型服务 | 内置 OpenRouter、官方 Google Gemini 与部署级 ChatGPT 订阅。每用户主/备模型配置保存在 PostgreSQL `user_model_settings`（新账号写入默认主模型与备用模型，按需由开发者直接改库，App 不暴露模型选择器）；压缩沿用发起步骤的模型 |
 | 密钥与费用 | OpenRouter / Resend Key 由实际部署者配置，费用由部署者承担；维护者实例由维护者承担 |
 | 登录 | 邮箱验证码 |
 | 验证码邮件 | Resend |
@@ -93,7 +93,7 @@ make dev
 
 打开 [本地聊天](http://127.0.0.1:8080)。`make dev` 构建 Web/PWA、启动数据库、执行迁移并运行 Go；Go 根据 `FRONTEND_DIR` 同源提供页面与 WebSocket。页面打开后先显示 loading，WebSocket 就绪后本地 dev 自动进入固定 mock 用户 `dev@example.com`，无需点击登录、输入邮箱或验证码。
 
-在 `backend/.env` 设置 `OPENROUTER_API_KEY`，启动或重启后端后即可使用 App 的模型设置。其他服务凭证在 [管理看板](http://127.0.0.1:5174) 的「配置」页填写。另开终端运行 `make admin` 启动看板。看板保存的凭证从下一次请求生效。
+在 `backend/.env` 设置 `GEMINI_API_KEY`、`OPENROUTER_API_KEY` 等服务凭证，启动或重启后端即可生效。另开终端运行 `make admin` 启动[管理看板](http://127.0.0.1:5174)观测运行过程。
 
 运行编译与静态类型检查（仓库不保留或运行任何本地测试类脚本）：
 
@@ -121,7 +121,7 @@ make db-down   # 停止本地容器
 | `REDIS_URL` | 服务进程必填，Redis 连接串（本地示例 `redis://localhost:6379/0`，生产 Compose 自动注入） |
 | `DATABASE_MAX_CONNS` | 单容器默认 `20`，最小 `5`；同时运行 Main 的用户数默认不超过该值减 4（可用 `AGENT_CAPACITY` 调小） |
 | `SERVICE_ENCRYPTION_KEY` | 必填，Base64 编码的 32 字节加密主密钥，用 `openssl rand -base64 32` 生成；与数据库分开保存并备份，不能随意重新生成 |
-| `OPENROUTER_API_KEY` | 各账号的 OpenRouter 模型请求和目录共用的 Key |
+| `OPENROUTER_API_KEY` | 各账号的 OpenRouter 模型请求共用的 Key |
 | `FRONTEND_DIR` | Web/PWA 构建目录；本地示例为 `../frontend/build/web`，相对后端进程工作目录 |
 | `PORT` | 可选，HTTP 监听端口，默认 `8080` |
 | `POSTGRES_PORT`、`REDIS_PORT` | 可选，本地开发容器映射到本机的端口，默认 `5432` 与 `6379` |
@@ -130,7 +130,7 @@ make db-down   # 停止本地容器
 
 登录、历史与收发都走主页建立的聊天 WebSocket，没有对应的 HTTP 接口：页面在收到后端 `ready` 事件前显示 loading，dev 随即在同一连接上自动完成开发登录，prod 在同一连接上发送邮箱与验证码命令（dev 不发邮件，验证码打印在后端日志的 `login code` 一行）。
 
-在 App 右上角打开「账号 → 模型设置」，为当前账号选择模型。默认使用 OpenRouter 免费路由。
+账号模型配置由服务端在创建账号时初始化写入 `user_model_settings`（App 不提供模型设置入口），需要调整时由开发者直接修改数据库。
 
 ## 生产部署
 

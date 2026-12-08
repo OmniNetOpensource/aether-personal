@@ -172,7 +172,7 @@ func (s *Store) GeminiConfig() (llm.Config, error) {
 	}, nil
 }
 
-// ResolveModelConfig 将用户保存的模型标识解析为协议配置与上游真实模型名，仅支持 ChatGPT 订阅、官方 Gemini 与内置 OpenRouter。
+// ResolveModelConfig 将账号模型配置中的模型标识解析为协议配置与上游真实模型名，仅支持 ChatGPT 订阅、官方 Gemini 与内置 OpenRouter。
 func (s *Store) ResolveModelConfig(ctx context.Context, selectedModel string) (llm.Config, string, error) {
 	if upstreamModel, ok := modelsettings.ParseChatGPTModel(selectedModel); ok {
 		config, err := s.ChatGPTConfig(ctx)
