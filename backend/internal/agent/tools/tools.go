@@ -48,7 +48,10 @@ var eagerMainTools = []Tool{
 	readMessageTool,
 	memoryTool,
 	skillTool,
-	searchTool,
+	searchGoogleTool,
+	searchWeixinTool,
+	searchRednoteTool,
+	searchTwitterTool,
 	fetchURLTool,
 	readImageTool,
 	launchSandboxTool,
@@ -60,7 +63,6 @@ var eagerMainTools = []Tool{
 // searchableDeferredTools 是通过 tool_search 按需检索、再经 call_tool 调用的非电脑低频工具集合。
 var searchableDeferredTools = []Tool{
 	scheduleTool,
-	searchTwitterTool,
 	searchCollectorEventsTool,
 	credentialsTool,
 }

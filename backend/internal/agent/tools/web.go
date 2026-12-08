@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 )
@@ -81,6 +82,24 @@ func (c *webClient) postJSON(ctx context.Context, endpoint, header, credential s
 		return fmt.Errorf("%s returned invalid JSON: %w", request.URL.Hostname(), err)
 	}
 	return nil
+}
+
+// postEveryInfra 向 EveryInfra 社媒接口发起一次同步查询：加载凭证、施加 120 秒超时并解码 JSON 响应。
+func (c *webClient) postEveryInfra(ctx context.Context, platform, action string, params map[string]any, result any) error {
+	credentials, err := c.services.Load(services.EveryInfra)
+	if err != nil {
+		return err
+	}
+	requestContext, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+	return c.postJSON(
+		requestContext,
+		"https://api.everyinfra.com/api/v1/social",
+		"Authorization",
+		"Bearer "+credentials.APIKey,
+		map[string]any{"platform": platform, "action": action, "params": params},
+		result,
+	)
 }
 
 // platformRedirect 只取一次重定向目标而不跟随，用于把短链与分享链接交给调用方逐跳校验。
