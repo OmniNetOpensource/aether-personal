@@ -2,7 +2,15 @@
 
 const FLAG_KEYFRAME = 0x01;
 const VIDEO_HEADER_BYTES = 9;
-const MAX_DECODE_QUEUE = 3;
+// 容忍跨国 TCP 合并到达的突发帧，仅在解码队列严重积压（超过 1.5s）时才暂停喂增量帧；
+// 新关键帧到来时若队列已超过 KEYFRAME_FLUSH_QUEUE，则直接 reset 解码器跳到最新画面。
+const MAX_DECODE_QUEUE = 45;
+const KEYFRAME_FLUSH_QUEUE = 8;
+const ACCEL_MODES: readonly HardwareAcceleration[] = [
+  'prefer-hardware',
+  'no-preference',
+  'prefer-software',
+];
 
 // X11 Keysym 常量：ASCII 可打印字符 0x20-0x7E 与 X11 Keysym 一一对应，此处补充功能键与修饰键。
 const NAMED_KEYSYMS: Record<string, number> = {
@@ -127,6 +135,7 @@ export interface H264DesktopPlayerOptions {
   readonly height: number;
   readonly controlling: boolean;
   readonly onFirstFrame: () => void;
+  readonly onFrame?: () => void;
   readonly onClipboard?: (text: string) => void;
   readonly onUnsupported: () => void;
 }
@@ -139,6 +148,7 @@ export class H264DesktopPlayer {
   private readonly height: number;
   private readonly controlling: boolean;
   private readonly onFirstFrame: () => void;
+  private readonly onFrame?: () => void;
   private readonly onClipboard?: (text: string) => void;
 
   private readonly canvas: HTMLCanvasElement;
@@ -148,6 +158,10 @@ export class H264DesktopPlayer {
 
   private decoder: VideoDecoder | null = null;
   private configuredCodec: string | null = null;
+  private accelIndex = 0;
+  private hasRenderedWithCurrentAccel = false;
+  private consecutiveErrors = 0;
+  private lastTimestamp = -1;
   private waitingKeyframe = true;
   private hasRenderedFrame = false;
   private disposed = false;
@@ -162,6 +176,7 @@ export class H264DesktopPlayer {
     this.height = options.height;
     this.controlling = options.controlling;
     this.onFirstFrame = options.onFirstFrame;
+    this.onFrame = options.onFrame;
     this.onClipboard = options.onClipboard;
 
     this.canvas = document.createElement('canvas');
@@ -248,6 +263,9 @@ export class H264DesktopPlayer {
         try {
           if (!this.disposed) {
             this.ctx.drawImage(frame, 0, 0, this.width, this.height);
+            this.hasRenderedWithCurrentAccel = true;
+            this.consecutiveErrors = 0;
+            this.onFrame?.();
             if (!this.hasRenderedFrame) {
               this.hasRenderedFrame = true;
               this.onFirstFrame();
@@ -258,14 +276,23 @@ export class H264DesktopPlayer {
         }
       },
       error: () => {
-        this.recoverDecoder();
+        this.recoverDecoder(true);
       },
     });
   }
 
-  // recoverDecoder 在解码错误或积压超限时重置解码器并等待下一个 <=1.5s 的关键帧，不中断 WebSocket 连接。
-  private recoverDecoder(): void {
+  // recoverDecoder 在解码异常时重建解码器并等待下一关键帧；若当前加速模式未成功出帧或连续报错，则按阶梯回退至软件解码。
+  private recoverDecoder(countAsError: boolean): void {
     if (this.disposed) return;
+    if (countAsError) {
+      this.consecutiveErrors += 1;
+      const shouldStepDown = !this.hasRenderedWithCurrentAccel || this.consecutiveErrors >= 2;
+      if (shouldStepDown && this.accelIndex < ACCEL_MODES.length - 1) {
+        this.accelIndex += 1;
+        this.hasRenderedWithCurrentAccel = false;
+        this.consecutiveErrors = 0;
+      }
+    }
     this.waitingKeyframe = true;
     this.configuredCodec = null;
     if (this.decoder && this.decoder.state !== 'closed') {
@@ -283,32 +310,48 @@ export class H264DesktopPlayer {
     const view = new DataView(buffer);
     const flags = view.getUint8(0);
     const isKey = (flags & FLAG_KEYFRAME) !== 0;
-    const timestamp = Number(view.getBigUint64(1, false));
+    // 兼容旧沙箱突发帧可能产生相同微秒时间戳的情况，强制时间戳严格单调递增。
+    const rawTimestamp = Number(view.getBigUint64(1, false));
+    const timestamp = rawTimestamp > this.lastTimestamp ? rawTimestamp : this.lastTimestamp + 1;
+    this.lastTimestamp = timestamp;
     const payload = new Uint8Array(buffer, VIDEO_HEADER_BYTES);
 
     if (this.waitingKeyframe && !isKey) {
       return;
     }
-    // 浏览器切回前台或瞬时抖动造成队列积压时立刻丢弃旧帧，保持画面贴近实时。
+    // 仅在真正严重积压时停止喂增量帧，不在此处 close 解码器，避免把刚入队的关键帧一并中止。
     if (!isKey && this.decoder.decodeQueueSize > MAX_DECODE_QUEUE) {
-      this.recoverDecoder();
+      this.waitingKeyframe = true;
       return;
     }
     if (isKey) {
       const codec = extractAvcCodec(payload);
       if (!codec) return;
+      // 新关键帧到来时若处于等关键帧态或已有明显积压，直接 reset 解码器清空旧队列并切到最新画面。
+      const shouldFlush =
+        this.decoder.state === 'configured' &&
+        (this.waitingKeyframe || this.decoder.decodeQueueSize > KEYFRAME_FLUSH_QUEUE);
+      if (shouldFlush) {
+        try {
+          this.decoder.reset();
+          this.configuredCodec = null;
+        } catch {
+          this.recoverDecoder(false);
+          return;
+        }
+      }
       if (this.configuredCodec !== codec || this.decoder.state === 'unconfigured') {
         try {
           this.decoder.configure({
             codec,
             codedWidth: this.width,
             codedHeight: this.height,
-            hardwareAcceleration: 'prefer-hardware',
+            hardwareAcceleration: ACCEL_MODES[this.accelIndex],
             optimizeForLatency: true,
           });
           this.configuredCodec = codec;
         } catch {
-          this.recoverDecoder();
+          this.recoverDecoder(true);
           return;
         }
       }
@@ -324,7 +367,7 @@ export class H264DesktopPlayer {
         }),
       );
     } catch {
-      this.recoverDecoder();
+      this.recoverDecoder(true);
     }
   }
 

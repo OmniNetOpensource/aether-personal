@@ -14,15 +14,18 @@ import (
 )
 
 const (
-	desktopStreamProtocol    = "h264v1"
-	desktopWidth             = 1024
-	desktopHeight            = 768
-	desktopVideoHeaderBytes  = 9
-	desktopVideoFlagKeyframe = 0x01
-	desktopVideoQueueSize    = 4
-	desktopWriteTimeout      = 15 * time.Second
-	maxDesktopClipboardBytes = 64 << 10
-	maxDesktopTextBytes      = 4 << 10
+	desktopStreamProtocol     = "h264v1"
+	desktopWidth              = 1024
+	desktopHeight             = 768
+	desktopVideoHeaderBytes   = 9
+	desktopVideoFlagKeyframe  = 0x01
+	// 容纳约 1.5 秒（30 FPS 下 1 个完整 GOP）的跨国网络抖动与突发帧，避免轻微拥塞就丢弃整段 P 帧。
+	desktopVideoQueueSize     = 45
+	// 新关键帧到来时若队列已有超过 ~260ms 的旧帧积压，先清空旧帧直达最新画面。
+	desktopKeyframeFlushDepth = 8
+	desktopWriteTimeout       = 15 * time.Second
+	maxDesktopClipboardBytes  = 64 << 10
+	maxDesktopTextBytes       = 4 << 10
 )
 
 type desktopClipboardMessage struct {
@@ -128,12 +131,14 @@ func relayDesktopDownstream(ctx context.Context, provider, viewer *websocket.Con
 	return group.Wait()
 }
 
-// enqueueKeyframe 优先保证最新关键帧进入发送队列；若队列中积压旧帧则先清空再入队。
+// enqueueKeyframe 优先保证最新关键帧进入发送队列；若队列已满或已有明显旧帧积压则先清空再入队，让慢客户端立刻跳到最新画面。
 func enqueueKeyframe(videoCh chan []byte, frame []byte) bool {
-	select {
-	case videoCh <- frame:
-		return true
-	default:
+	if len(videoCh) <= desktopKeyframeFlushDepth {
+		select {
+		case videoCh <- frame:
+			return true
+		default:
+		}
 	}
 	for {
 		select {

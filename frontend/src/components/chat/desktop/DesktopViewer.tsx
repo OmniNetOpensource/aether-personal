@@ -18,6 +18,9 @@ const DesktopStateSchema = Schema.Literals([
 type DesktopMode = 'view' | 'control';
 
 const desktopControlTakenCloseCode = 4003;
+const desktopStreamStalledCloseCode = 4004;
+// 沙箱 ffmpeg 持续 30 FPS 推流；前台可见时连续 12 秒无任何解码帧上屏则判定画面卡死，主动断开触发重连。
+const desktopStreamStallTimeoutMs = 12_000;
 
 const DesktopFrameFromJsonSchema = Schema.fromJsonString(
   Schema.Union([
@@ -116,6 +119,7 @@ export function DesktopViewer({
                 let player: H264DesktopPlayer | null = null;
                 let keepStatus = false;
                 let retryable = true;
+                let lastFrameAt = 0;
 
                 const channel = yield* Effect.acquireRelease(
                   Effect.sync(() => {
@@ -140,7 +144,17 @@ export function DesktopViewer({
                 yield* FiberHandle.run(
                   handshakeHandle,
                   Effect.sleep('40 seconds').pipe(
-                    Effect.andThen(Effect.sync(() => channel.close())),
+                    Effect.andThen(
+                      Effect.gen(function* () {
+                        channel.close();
+                        // 半开连接下浏览器可能延迟派发 close 事件，直接完成 closed 触发作用域释放与重连。
+                        yield* Deferred.succeed(closed, {
+                          code: 1006,
+                          keepStatus,
+                          retryable,
+                        });
+                      }),
+                    ),
                   ),
                 );
 
@@ -200,11 +214,41 @@ export function DesktopViewer({
                     height: decoded.success.height,
                     controlling,
                     onFirstFrame: () => {
-                      Effect.runFork(FiberHandle.clear(handshakeHandle));
+                      lastFrameAt = Date.now();
+                      // 收到首帧后把超时协程切换为轻量级周期巡检，热路径只更新时间戳，避免 30 FPS 频繁重建 Fiber。
+                      Effect.runFork(
+                        FiberHandle.run(
+                          handshakeHandle,
+                          Effect.gen(function* () {
+                            while (channel.readyState === WebSocket.OPEN) {
+                              yield* Effect.sleep('3 seconds');
+                              if (
+                                !document.hidden &&
+                                channel.readyState === WebSocket.OPEN &&
+                                Date.now() - lastFrameAt >= desktopStreamStallTimeoutMs
+                              ) {
+                                channel.close(
+                                  desktopStreamStalledCloseCode,
+                                  'desktop stream stalled',
+                                );
+                                yield* Deferred.succeed(closed, {
+                                  code: desktopStreamStalledCloseCode,
+                                  keepStatus,
+                                  retryable,
+                                });
+                                return;
+                              }
+                            }
+                          }),
+                        ),
+                      );
                       setState({ kind: 'live' });
                       if (controlling) {
                         instance.focus();
                       }
+                    },
+                    onFrame: () => {
+                      lastFrameAt = Date.now();
                     },
                     onClipboard: (text) => {
                       if (navigator.clipboard?.writeText) {

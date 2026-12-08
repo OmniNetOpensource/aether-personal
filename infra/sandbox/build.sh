@@ -407,7 +407,9 @@ SCREEN_HEIGHT = 768
 FRAME_RATE = 30
 
 FLAG_KEYFRAME = 0x01
-CLIENT_QUEUE_SIZE = 4
+# 单观众队列容纳 2 秒帧缓冲，避免单次 stdout 读入多帧时同步入队误触发丢帧；新关键帧到来且积压超 8 帧时再清空旧帧直达最新画面。
+CLIENT_QUEUE_SIZE = 60
+KEYFRAME_FLUSH_DEPTH = 8
 MAX_CLIPBOARD_BYTES = 64 * 1024
 MAX_TEXT_BYTES = 4096
 CLIPBOARD_POLL_SECONDS = 0.8
@@ -610,15 +612,15 @@ class ClientSlot:
     def enqueue_video(self, is_key: bool, packet: bytes) -> None:
         if self.need_keyframe and not is_key:
             return
-        if self.video_queue.full():
-            if not is_key:
-                self.need_keyframe = True
-                return
+        if is_key and (self.video_queue.full() or self.video_queue.qsize() > KEYFRAME_FLUSH_DEPTH):
             while not self.video_queue.empty():
                 try:
                     self.video_queue.get_nowait()
                 except asyncio.QueueEmpty:
                     break
+        elif self.video_queue.full():
+            self.need_keyframe = True
+            return
         try:
             self.video_queue.put_nowait(packet)
             if is_key:
@@ -681,6 +683,8 @@ class DesktopStreamServer:
             "ffmpeg",
             "-loglevel",
             "error",
+            "-fflags",
+            "nobuffer",
             "-f",
             "x11grab",
             "-draw_mouse",
@@ -705,9 +709,9 @@ class DesktopStreamServer:
             "-bf",
             "0",
             "-g",
-            "45",
-            "-keyint_min",
             "30",
+            "-keyint_min",
+            "15",
             "-x264-params",
             "repeat-headers=1:aud=1",
             "-b:v",
@@ -716,6 +720,8 @@ class DesktopStreamServer:
             "3000k",
             "-bufsize",
             "1000k",
+            "-flush_packets",
+            "1",
             "-f",
             "h264",
             "pipe:1",
@@ -729,6 +735,7 @@ class DesktopStreamServer:
         self.encoder_proc = proc
         parser = H264AccessUnitParser()
         start_ns = time.monotonic_ns()
+        last_timestamp_us = 0
         try:
             assert proc.stdout is not None
             while True:
@@ -737,7 +744,9 @@ class DesktopStreamServer:
                     break
                 for is_key, payload in parser.feed(chunk):
                     flags = FLAG_KEYFRAME if is_key else 0
-                    timestamp_us = (time.monotonic_ns() - start_ns) // 1000
+                    now_us = (time.monotonic_ns() - start_ns) // 1000
+                    timestamp_us = now_us if now_us > last_timestamp_us else last_timestamp_us + 1
+                    last_timestamp_us = timestamp_us
                     packet = struct.pack(">BQ", flags, timestamp_us) + payload
                     for client in list(self.clients):
                         client.enqueue_video(is_key, packet)
