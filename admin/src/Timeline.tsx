@@ -3,11 +3,13 @@
 import {
   formatCacheRate,
   formatCompact,
+  formatFileSize,
   formatMoney,
   formatNumber,
   formatTime,
   shortModel,
   type Timeline,
+  type TimelineFile,
   type TimelineItem,
   type TimelineUsage,
 } from './api.js';
@@ -293,6 +295,95 @@ function LoadFullButton({ item, ...props }: { item: TimelineItem } & TimelineVie
   );
 }
 
+// TimelineFiles 在消息原位置展示用户上传或沙箱分享的文件与图片链接；图片附缩略图预览，链接缺失时降级提示。
+function TimelineFiles({ item }: { item: TimelineItem }) {
+  if (!item.files?.length) return null;
+  return (
+    <ul className="timeline-files" aria-label="附件列表">
+      {item.files.map((file, index) => (
+        <TimelineFileRow key={`${file.kind}:${file.name}:${file.size}:${index}`} file={file} />
+      ))}
+    </ul>
+  );
+}
+
+// TimelineFileRow 渲染单条附件卡片：文件提供原文件名下载链接，图片同时提供新标签预览与下载。
+function TimelineFileRow({ file }: { file: TimelineFile }) {
+  const isImage = file.kind === 'image';
+  const displayName = file.name || (isImage ? '未命名图片' : '未命名文件');
+  const sizeLabel = file.size > 0 ? formatFileSize(file.size) : '';
+
+  return (
+    <li className="timeline-file">
+      {isImage && file.url ? (
+        <a
+          className="timeline-file-thumb"
+          href={file.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={`查看原图：${displayName}`}
+          aria-label={`查看原图：${displayName}`}
+        >
+          <img src={file.url} alt={displayName} loading="lazy" />
+        </a>
+      ) : (
+        <span className="timeline-file-icon" aria-hidden="true">
+          {isImage ? (
+            <svg viewBox="0 0 24 24" fill="none">
+              <rect x="3.5" y="4.5" width="17" height="15" rx="2.2" />
+              <circle cx="9" cy="10" r="1.5" />
+              <path d="m4.5 16.5 4.8-4.5 3.4 3.2 2.5-2.3 4.3 3.6" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 24 24" fill="none">
+              <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
+              <path d="M14 3v5h5" />
+            </svg>
+          )}
+        </span>
+      )}
+
+      <div className="timeline-file-body">
+        {file.download_url ? (
+          <a
+            className="timeline-file-name is-link"
+            href={file.download_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            download={displayName}
+            title={displayName}
+          >
+            {displayName}
+          </a>
+        ) : (
+          <span className="timeline-file-name" title={displayName}>
+            {displayName}
+          </span>
+        )}
+        <div className="timeline-file-meta">
+          {sizeLabel ? <span>{sizeLabel}</span> : null}
+          {!file.download_url && !file.url ? (
+            <span className="timeline-file-unavailable">链接暂不可用</span>
+          ) : null}
+        </div>
+      </div>
+
+      {file.download_url ? (
+        <a
+          className="timeline-file-action"
+          href={file.download_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          download={displayName}
+          aria-label={`下载 ${displayName}`}
+        >
+          下载
+        </a>
+      ) : null}
+    </li>
+  );
+}
+
 // TimelineImages 统一展示输入与工具结果中的图片；尚未加载预览链接时先显示数量。
 function TimelineImages({ item }: { item: TimelineItem }) {
   return item.images?.length ? (
@@ -369,6 +460,7 @@ function InputNode({
             </Clampable>
           </div>
         ) : null}
+        <TimelineFiles item={view} />
         <TimelineImages item={view} />
         <LoadFullButton item={item} {...props} />
       </div>
@@ -498,6 +590,7 @@ function ToolCallBlock({
                 <pre className="code-text">{resultText}</pre>
               </Clampable>
             ) : null}
+            <TimelineFiles item={view} />
             <TimelineImages item={view} />
             <LoadFullButton item={result} {...props} />
           </div>
@@ -542,6 +635,7 @@ function ToolResultNode({ item, ...props }: { item: TimelineItem } & TimelineVie
               <pre className="code-text">{resultText}</pre>
             </Clampable>
           ) : null}
+          <TimelineFiles item={view} />
           <TimelineImages item={view} />
           <LoadFullButton item={item} {...props} />
         </div>

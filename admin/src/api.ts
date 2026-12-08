@@ -97,6 +97,17 @@ export const TimelineToolCallSchema = Schema.Struct({
 });
 export type TimelineToolCall = typeof TimelineToolCallSchema.Type;
 
+// TimelineFileSchema 描述时间线消息中随 parts 保存的文件或图片附件及其临时 R2 签名链接。
+export const TimelineFileSchema = Schema.Struct({
+  kind: Schema.String,
+  name: Schema.String,
+  size: Schema.Number,
+  mime_type: Schema.String,
+  url: Schema.optional(Schema.String),
+  download_url: Schema.optional(Schema.String),
+});
+export type TimelineFile = typeof TimelineFileSchema.Type;
+
 // TimelineItemSchema 是运行过程的一个消息节点。
 export const TimelineItemSchema = Schema.Struct({
   type: Schema.String,
@@ -110,6 +121,7 @@ export const TimelineItemSchema = Schema.Struct({
   text: Schema.optional(Schema.String),
   image_count: Schema.optional(Schema.Number),
   images: Schema.optional(Schema.Array(Schema.String)),
+  files: Schema.optional(Schema.Array(TimelineFileSchema)),
   reasoning: Schema.optional(
     Schema.Struct({
       state: Schema.String,
@@ -249,4 +261,11 @@ export function formatCacheRate(usage: TimelineUsage): string | null {
     return null;
   }
   return `${Math.round((usage.cached_input_tokens / usage.input_tokens) * 100)}%`;
+}
+
+// formatFileSize 将字节数格式化为紧凑的 B / KB / MB 文本，供时间线附件卡片展示。
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

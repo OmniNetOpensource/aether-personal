@@ -1,4 +1,4 @@
-// 本文件实现管理看板的运行时间线：读取选中用户的 Main 消息时间线与单步用量，并支持按条展开截断全文与签名截图。
+// 本文件实现管理看板的运行时间线：读取选中用户的 Main 消息时间线与单步用量，并支持按条展开截断全文与签名截图、文件附件。
 
 package httpapi
 
@@ -44,6 +44,7 @@ type timelineItem struct {
 	Text       string             `json:"text,omitempty"`
 	ImageCount int                `json:"image_count,omitempty"`
 	Images     []string           `json:"images,omitempty"`
+	Files      []timelineFile     `json:"files,omitempty"`
 	Reasoning  *timelineReasoning `json:"reasoning,omitempty"`
 	ToolCalls  []timelineToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string             `json:"tool_call_id,omitempty"`
@@ -65,6 +66,17 @@ type timelineStepUsage struct {
 type timelineReasoning struct {
 	State string `json:"state"`
 	Text  string `json:"text,omitempty"`
+}
+
+// timelineFile 描述时间线消息中随 parts 保存的文件或图片附件；storageURL 仅用于服务端现场签名，不返回给前端。
+type timelineFile struct {
+	Kind        string `json:"kind"`
+	Name        string `json:"name"`
+	Size        int64  `json:"size"`
+	MIMEType    string `json:"mime_type"`
+	URL         string `json:"url,omitempty"`
+	DownloadURL string `json:"download_url,omitempty"`
+	storageURL  string
 }
 
 type timelineToolCall struct {
@@ -96,6 +108,7 @@ func buildTimelineStepUsage(model, purpose *string, inputTokens, cachedInputToke
 type storedMessage struct {
 	Name             string          `json:"name"`
 	Content          json.RawMessage `json:"content"`
+	Parts            []messagePart   `json:"parts"`
 	Reasoning        string          `json:"reasoning"`
 	ReasoningDetails []struct {
 		Type    string `json:"type"`
@@ -143,6 +156,35 @@ func timelineMessage(role string, content []byte, limit int) timelineItem {
 		return string(characters[:limit])
 	}
 
+	// 提取消息 parts 中保存的用户上传与沙箱分享附件，并记录已收录图片引用避免与 content.image_url 重复计数。
+	var seenPartImages map[string]struct{}
+	for _, part := range message.Parts {
+		switch {
+		case part.Type == "file" && part.File != nil:
+			item.Files = append(item.Files, timelineFile{
+				Kind:       "file",
+				Name:       part.File.Name,
+				Size:       part.File.Size,
+				MIMEType:   part.File.MIMEType,
+				storageURL: part.File.StorageURL,
+			})
+		case part.Type == "image" && part.Image != nil:
+			item.Files = append(item.Files, timelineFile{
+				Kind:       "image",
+				Name:       part.Image.Name,
+				Size:       int64(part.Image.Size),
+				MIMEType:   part.Image.MIMEType,
+				storageURL: part.Image.StorageURL,
+			})
+			if part.Image.StorageURL != "" {
+				if seenPartImages == nil {
+					seenPartImages = map[string]struct{}{}
+				}
+				seenPartImages[part.Image.StorageURL] = struct{}{}
+			}
+		}
+	}
+
 	// content 可能是字符串，也可能是 text / image_url 片段数组（截图观察）。
 	var text string
 	if json.Unmarshal(message.Content, &text) != nil {
@@ -160,6 +202,9 @@ func timelineMessage(role string, content []byte, limit int) timelineItem {
 			case "text":
 				texts = append(texts, part.Text)
 			case "image_url":
+				if _, duplicated := seenPartImages[part.ImageURL.URL]; duplicated {
+					continue
+				}
 				item.ImageCount++
 				if limit == 0 {
 					item.Images = append(item.Images, part.ImageURL.URL)
@@ -304,11 +349,22 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, "commit admin timeline failed", err)
 		return
 	}
+	// 事务提交释放连接后再本地签发 24 小时 R2 预览和下载链接，不产生外部网络往返。
+	for index := range items {
+		s.signTimelineFiles(ctx, items[index].Files)
+	}
 	writeAdminJSON(w, map[string]any{
 		"items":         items,
 		"next_cursor":   nextCursor,
 		"system_prompt": systemPrompt,
 	})
+}
+
+// signTimelineFiles 为时间线消息里的文件与图片附件现场签发 24 小时 R2 预览和原文件名下载链接。
+func (s *server) signTimelineFiles(ctx context.Context, files []timelineFile) {
+	for index := range files {
+		files[index].URL, files[index].DownloadURL = s.signSharedFileURLs(ctx, files[index].Kind, files[index].storageURL, files[index].Name)
+	}
 }
 
 // adminTimelineMessage 返回单条消息的全文与图片，供时间线展开被截断的节点。
@@ -330,6 +386,7 @@ func (s *server) adminTimelineMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item := timelineMessage(message.Role, message.Content, 0)
+	s.signTimelineFiles(ctx, item.Files)
 	// 库内图片是私有 OSS 引用；展开时重新签名，避免把过期链接持久化。
 	for index, reference := range item.Images {
 		if !strings.HasPrefix(reference, "oss://") {
