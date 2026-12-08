@@ -59,7 +59,7 @@ func deliverSchedule(ctx context.Context, pool *pgxpool.Pool, manager *agent.Man
 		if err := queries.LockUserMessages(ctx, userID); err != nil {
 			return err
 		}
-		// 扫描之后模型可能已把它改到未来或删除，这时不再投递。
+		// 扫描之后模型或用户可能已把它暂停、改到未来或删除，这时不再投递。
 		item, err := queries.LockDueSchedule(ctx, scheduleID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil

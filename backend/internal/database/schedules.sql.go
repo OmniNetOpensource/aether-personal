@@ -30,7 +30,7 @@ const createSchedule = `-- name: CreateSchedule :one
 
 INSERT INTO schedules (user_id, title, context, cron, timezone, next_run_at)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at
+RETURNING id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused
 `
 
 type CreateScheduleParams struct {
@@ -63,6 +63,7 @@ func (q *Queries) CreateSchedule(ctx context.Context, arg CreateScheduleParams) 
 		&i.NextRunAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Paused,
 	)
 	return i, err
 }
@@ -104,7 +105,7 @@ func (q *Queries) InsertTriggerMessage(ctx context.Context, arg InsertTriggerMes
 }
 
 const listDueSchedules = `-- name: ListDueSchedules :many
-SELECT id, user_id FROM schedules WHERE next_run_at <= now() ORDER BY next_run_at, id LIMIT 100
+SELECT id, user_id FROM schedules WHERE NOT paused AND next_run_at <= now() ORDER BY next_run_at, id LIMIT 100
 `
 
 type ListDueSchedulesRow struct {
@@ -133,7 +134,7 @@ func (q *Queries) ListDueSchedules(ctx context.Context) ([]ListDueSchedulesRow, 
 }
 
 const listSchedules = `-- name: ListSchedules :many
-SELECT id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at FROM schedules WHERE user_id = $1 ORDER BY next_run_at, id
+SELECT id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused FROM schedules WHERE user_id = $1 ORDER BY paused, next_run_at, id
 `
 
 func (q *Queries) ListSchedules(ctx context.Context, userID uuid.UUID) ([]Schedule, error) {
@@ -155,6 +156,7 @@ func (q *Queries) ListSchedules(ctx context.Context, userID uuid.UUID) ([]Schedu
 			&i.NextRunAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Paused,
 		); err != nil {
 			return nil, err
 		}
@@ -167,10 +169,10 @@ func (q *Queries) ListSchedules(ctx context.Context, userID uuid.UUID) ([]Schedu
 }
 
 const lockDueSchedule = `-- name: LockDueSchedule :one
-SELECT id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at FROM schedules WHERE id = $1 AND next_run_at <= now() FOR UPDATE SKIP LOCKED
+SELECT id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused FROM schedules WHERE id = $1 AND NOT paused AND next_run_at <= now() FOR UPDATE SKIP LOCKED
 `
 
-// 投递事务先取用户消息锁再锁这一行，与工具修改安排的加锁顺序一致；扫描后已被修改到未来或删除的安排不再返回。
+// 投递事务先取用户消息锁再锁这一行，与工具修改安排的加锁顺序一致；扫描后已被暂停、修改到未来或删除的安排不再返回。
 func (q *Queries) LockDueSchedule(ctx context.Context, id uuid.UUID) (Schedule, error) {
 	row := q.db.QueryRow(ctx, lockDueSchedule, id)
 	var i Schedule
@@ -184,12 +186,13 @@ func (q *Queries) LockDueSchedule(ctx context.Context, id uuid.UUID) (Schedule, 
 		&i.NextRunAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Paused,
 	)
 	return i, err
 }
 
 const lockSchedule = `-- name: LockSchedule :one
-SELECT id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at FROM schedules WHERE user_id = $1 AND id = $2 FOR UPDATE
+SELECT id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused FROM schedules WHERE user_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockScheduleParams struct {
@@ -210,14 +213,15 @@ func (q *Queries) LockSchedule(ctx context.Context, arg LockScheduleParams) (Sch
 		&i.NextRunAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Paused,
 	)
 	return i, err
 }
 
 const updateSchedule = `-- name: UpdateSchedule :one
-UPDATE schedules SET title = $3, context = $4, cron = $5, timezone = $6, next_run_at = $7, updated_at = now()
+UPDATE schedules SET title = $3, context = $4, cron = $5, timezone = $6, next_run_at = $7, paused = $8, updated_at = now()
 WHERE user_id = $1 AND id = $2
-RETURNING id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at
+RETURNING id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused
 `
 
 type UpdateScheduleParams struct {
@@ -228,6 +232,7 @@ type UpdateScheduleParams struct {
 	Cron      *string
 	Timezone  *string
 	NextRunAt time.Time
+	Paused    bool
 }
 
 func (q *Queries) UpdateSchedule(ctx context.Context, arg UpdateScheduleParams) (Schedule, error) {
@@ -239,6 +244,7 @@ func (q *Queries) UpdateSchedule(ctx context.Context, arg UpdateScheduleParams) 
 		arg.Cron,
 		arg.Timezone,
 		arg.NextRunAt,
+		arg.Paused,
 	)
 	var i Schedule
 	err := row.Scan(
@@ -251,6 +257,7 @@ func (q *Queries) UpdateSchedule(ctx context.Context, arg UpdateScheduleParams) 
 		&i.NextRunAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Paused,
 	)
 	return i, err
 }

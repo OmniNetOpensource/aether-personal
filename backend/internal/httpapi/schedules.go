@@ -30,6 +30,7 @@ type scheduleItem struct {
 	Cron      *string   `json:"cron"`
 	Timezone  *string   `json:"timezone"`
 	NextRunAt time.Time `json:"next_run_at"`
+	Paused    bool      `json:"paused"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -41,6 +42,7 @@ type scheduleInput struct {
 	At       *string `json:"at"`
 	Cron     *string `json:"cron"`
 	Timezone *string `json:"timezone"`
+	Paused   *bool   `json:"paused"`
 }
 
 // scheduleValidationError 表示用户提交的定时安排字段未通过校验，用于事务回滚后向前端返回 400。
@@ -64,6 +66,7 @@ func newScheduleItem(row database.Schedule) scheduleItem {
 		Cron:      row.Cron,
 		Timezone:  row.Timezone,
 		NextRunAt: row.NextRunAt,
+		Paused:    row.Paused,
 		CreatedAt: row.CreatedAt,
 		UpdatedAt: row.UpdatedAt,
 	}
@@ -89,7 +92,12 @@ func applyScheduleInput(item *database.Schedule, input scheduleInput, isCreate b
 	if input.At != nil && input.Cron != nil {
 		return "一次性时间与周期 Cron 规则不能同时填写"
 	}
+	if isCreate && input.Paused != nil && *input.Paused {
+		return "新建定时安排不能直接设为暂停"
+	}
 
+	wasPaused := item.Paused
+	timingUpdated := false
 	switch {
 	case input.At != nil:
 		at, err := time.Parse(time.RFC3339, strings.TrimSpace(*input.At))
@@ -100,6 +108,7 @@ func applyScheduleInput(item *database.Schedule, input scheduleInput, isCreate b
 			return "一次性触发时间必须晚于当前时间"
 		}
 		item.Cron, item.Timezone, item.NextRunAt = nil, nil, at.UTC()
+		timingUpdated = true
 	case input.Cron != nil || input.Timezone != nil:
 		cronRule, timezone := item.Cron, item.Timezone
 		if input.Cron != nil {
@@ -121,8 +130,25 @@ func applyScheduleInput(item *database.Schedule, input scheduleInput, isCreate b
 			return "Cron 表达式或时区无效：" + err.Error()
 		}
 		item.Cron, item.Timezone, item.NextRunAt = cronRule, timezone, next
+		timingUpdated = true
 	case isCreate:
 		return "请指定一次性触发时间，或填写周期 Cron 规则与时区"
+	}
+
+	if input.Paused != nil {
+		item.Paused = *input.Paused
+	}
+	// 由暂停恢复生效且本次未显式修改时间规则时：周期安排按当前时刻跳过暂停期间，已过期的一次性安排拒绝直接恢复。
+	if wasPaused && !item.Paused && !timingUpdated {
+		if item.Cron != nil {
+			next, err := tools.NextCronTime(*item.Cron, *item.Timezone, now)
+			if err != nil {
+				return "Cron 表达式或时区无效：" + err.Error()
+			}
+			item.NextRunAt = next
+		} else if !item.NextRunAt.After(now) {
+			return "该一次性安排的原定触发时间已过，请重新选择未来时间后再恢复"
+		}
 	}
 	return ""
 }
@@ -213,6 +239,7 @@ func (s *server) updateSchedule(w http.ResponseWriter, r *http.Request, userID u
 			Cron:      item.Cron,
 			Timezone:  item.Timezone,
 			NextRunAt: item.NextRunAt,
+			Paused:    item.Paused,
 		})
 		return err
 	})

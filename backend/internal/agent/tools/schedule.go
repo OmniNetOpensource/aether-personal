@@ -1,4 +1,4 @@
-// 本文件实现 schedule 工具：让 Main 创建、查看、修改与删除一次性或周期定时安排，并提供工具与调度器共用的 cron 下次时间计算。
+// 本文件实现 schedule 工具：让 Main 创建、查看、修改、暂停/恢复与删除一次性或周期定时安排，并提供工具与调度器共用的 cron 下次时间计算。
 
 package tools
 
@@ -21,7 +21,7 @@ import (
 // scheduleTool 登记 schedule：安排的读写与回执同一事务提交，所以不设 OutsideTransaction。
 var scheduleTool = Tool{
 	Name:       "schedule",
-	Definition: json.RawMessage(`{"type":"function","function":{"name":"schedule","description":"Arrange for saved context to be delivered back to you later, once or on a recurring basis, for example a reminder or a periodic check. When due, the context arrives as a schedule_event message and you act on it then. create needs title, context and exactly one of at (one-time) or cron with timezone (recurring). list returns all of this user's schedules with their next run time. update needs id plus only the fields to change; giving at turns a schedule into one-time, giving cron turns it into recurring. delete needs id. A one-time schedule is removed once delivered. Recurring runs missed during downtime are combined into one delivery.","parameters":{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["create","list","update","delete"]},"id":{"type":"string","description":"Schedule ID for update or delete, from create or list."},"title":{"type":"string","maxLength":160},"context":{"type":"string","maxLength":24000,"description":"Self-contained instructions for your future self: what to do, why, the background needed and how to deliver the result. When it fires you only have this context and the conversation."},"at":{"type":"string","description":"One-time run time as an RFC3339 timestamp with an explicit offset, in the future. Mutually exclusive with cron."},"cron":{"type":"string","description":"Recurring rule with five fields: minute hour day-of-month month day-of-week, e.g. 0 9 * * 1-5. Requires timezone. Mutually exclusive with at."},"timezone":{"type":"string","description":"IANA timezone the cron rule is evaluated in, such as Asia/Shanghai."}},"required":["action"]}}}`),
+	Definition: json.RawMessage(`{"type":"function","function":{"name":"schedule","description":"Arrange for saved context to be delivered back to you later, once or on a recurring basis, for example a reminder or a periodic check. When due, the context arrives as a schedule_event message and you act on it then. create needs title, context and exactly one of at (one-time) or cron with timezone (recurring). list returns all of this user's schedules with their paused status and next run time. update needs id plus only the fields to change; giving at turns a schedule into one-time, giving cron turns it into recurring, and setting paused to true or false pauses or resumes delivery. Resuming a recurring schedule recalculates next_run_at from now (skipping runs missed while paused); resuming a one-time schedule whose next_run_at has already passed requires giving a new future at. delete needs id. A one-time schedule is removed once delivered. Recurring runs missed during downtime are combined into one delivery.","parameters":{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["create","list","update","delete"]},"id":{"type":"string","description":"Schedule ID for update or delete, from create or list."},"title":{"type":"string","maxLength":160},"context":{"type":"string","maxLength":24000,"description":"Self-contained instructions for your future self: what to do, why, the background needed and how to deliver the result. When it fires you only have this context and the conversation."},"at":{"type":"string","description":"One-time run time as an RFC3339 timestamp with an explicit offset, in the future. Mutually exclusive with cron."},"cron":{"type":"string","description":"Recurring rule with five fields: minute hour day-of-month month day-of-week, e.g. 0 9 * * 1-5. Requires timezone. Mutually exclusive with at."},"timezone":{"type":"string","description":"IANA timezone the cron rule is evaluated in, such as Asia/Shanghai."},"paused":{"type":"boolean","description":"For update: set true to pause delivery or false to resume. Pausing freezes next_run_at; resuming a recurring schedule recalculates next_run_at from now, and resuming an expired one-time schedule requires a new future at."}},"required":["action"]}}}`),
 	Execute:    executeSchedule,
 }
 
@@ -34,6 +34,7 @@ type scheduleInput struct {
 	At       *string `json:"at"`
 	Cron     *string `json:"cron"`
 	Timezone *string `json:"timezone"`
+	Paused   *bool   `json:"paused"`
 }
 
 // scheduleView 是工具返回给模型的安排快照；一次性安排的 cron 与 timezone 为空。
@@ -44,11 +45,12 @@ type scheduleView struct {
 	Cron      *string   `json:"cron"`
 	Timezone  *string   `json:"timezone"`
 	NextRunAt time.Time `json:"next_run_at"`
+	Paused    bool      `json:"paused"`
 }
 
 // newScheduleView 把数据库行转成工具返回的快照。
 func newScheduleView(item database.Schedule) scheduleView {
-	return scheduleView{ID: item.ID, Title: item.Title, Context: item.Context, Cron: item.Cron, Timezone: item.Timezone, NextRunAt: item.NextRunAt}
+	return scheduleView{ID: item.ID, Title: item.Title, Context: item.Context, Cron: item.Cron, Timezone: item.Timezone, NextRunAt: item.NextRunAt, Paused: item.Paused}
 }
 
 // executeSchedule 按 action 读写当前用户的安排；参数错误以工具错误回执返回，让模型自己修正。
@@ -119,6 +121,11 @@ func executeSchedule(ctx context.Context, _ Dependencies, queries *database.Quer
 	if input.At != nil && input.Cron != nil {
 		return "Error: give either at or cron, not both", nil
 	}
+	if input.Action == "create" && input.Paused != nil && *input.Paused {
+		return "Error: cannot create a schedule in paused state; use update to pause an existing schedule", nil
+	}
+	wasPaused := item.Paused
+	timingUpdated := false
 	// 时间相关的字段一变就重新算下次触发时间；只改标题或上下文时保持原来的时间。
 	switch {
 	case input.At != nil:
@@ -130,6 +137,7 @@ func executeSchedule(ctx context.Context, _ Dependencies, queries *database.Quer
 			return "Error: at must be in the future; current UTC time is " + now.Format(time.RFC3339), nil
 		}
 		item.Cron, item.Timezone, item.NextRunAt = nil, nil, at.UTC()
+		timingUpdated = true
 	case input.Cron != nil || input.Timezone != nil:
 		// 改周期规则或时区都要重算；没给的那一项沿用原安排。
 		cronRule, timezone := item.Cron, item.Timezone
@@ -152,14 +160,30 @@ func executeSchedule(ctx context.Context, _ Dependencies, queries *database.Quer
 			return "Error: " + err.Error(), nil
 		}
 		item.Cron, item.Timezone, item.NextRunAt = cronRule, timezone, next
+		timingUpdated = true
 	case input.Action == "create":
 		return "Error: create needs at (one-time) or cron with timezone (recurring)", nil
+	}
+	if input.Paused != nil {
+		item.Paused = *input.Paused
+	}
+	// 仅在由暂停切回生效且本次未重写时间规则时处理恢复时间：周期安排跳过暂停期间，已过期的一次性安排要求附带新的未来 at。
+	if wasPaused && !item.Paused && !timingUpdated {
+		if item.Cron != nil {
+			next, err := NextCronTime(*item.Cron, *item.Timezone, now)
+			if err != nil {
+				return "Error: " + err.Error(), nil
+			}
+			item.NextRunAt = next
+		} else if !item.NextRunAt.After(now) {
+			return "Error: this one-time schedule's scheduled time (" + item.NextRunAt.Format(time.RFC3339) + ") has already passed; provide a new future at along with paused=false to resume it", nil
+		}
 	}
 	var err error
 	if input.Action == "create" {
 		item, err = queries.CreateSchedule(ctx, database.CreateScheduleParams{UserID: userID, Title: item.Title, Context: item.Context, Cron: item.Cron, Timezone: item.Timezone, NextRunAt: item.NextRunAt})
 	} else {
-		item, err = queries.UpdateSchedule(ctx, database.UpdateScheduleParams{UserID: userID, ID: item.ID, Title: item.Title, Context: item.Context, Cron: item.Cron, Timezone: item.Timezone, NextRunAt: item.NextRunAt})
+		item, err = queries.UpdateSchedule(ctx, database.UpdateScheduleParams{UserID: userID, ID: item.ID, Title: item.Title, Context: item.Context, Cron: item.Cron, Timezone: item.Timezone, NextRunAt: item.NextRunAt, Paused: item.Paused})
 	}
 	if err != nil {
 		return "", err

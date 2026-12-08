@@ -172,6 +172,7 @@ type Schedule struct {
 	NextRunAt time.Time
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	Paused    bool
 }
 
 type Session struct {
