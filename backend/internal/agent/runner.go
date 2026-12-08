@@ -72,12 +72,15 @@ func (r *Runner) notifyChat() {
 // errNewInput 表示发请求前占位时发现更新的输入，应重新组装上下文。
 var errNewInput = errors.New("superseded by new input")
 
-// modelRetry 是同一次回复跨轮共享的重试状态：十分钟预算从第一次尝试开始计时，覆盖上下文准备、请求与退避，
-// 共可再试 3 次。回复成功或被新输入取代后清零。
+// modelRetry 是同一次回复跨轮共享的重试与兜底状态：十分钟预算从第一次尝试开始计时，覆盖上下文准备、请求与退避；
+// 主模型重试耗尽或遇到 402 额度不足时仅在当前这一步切换到 backupModel，回复成功或被新输入取代后清零。
 type modelRetry struct {
-	budget  context.Context
-	cancel  context.CancelFunc
-	retries int
+	budget      context.Context
+	cancel      context.CancelFunc
+	retries     int
+	usingBackup bool
+	mainModel   string
+	backupModel string
 }
 
 // reset 结束这次回复的预算，下一轮开始时重新计时。
@@ -124,7 +127,7 @@ func (r *Runner) run(ctx context.Context) error {
 		if retry.budget == nil {
 			retry.budget, retry.cancel = context.WithDeadlineCause(ctx, time.Now().Add(modelRequestTimeout), errModelRetryTimeout)
 		}
-		request, stepID, err := r.beforeRequest(ctx, retry.budget, &through)
+		request, stepID, err := r.beforeRequest(ctx, &retry, &through)
 		var replyID uuid.UUID
 		var response chatResponse
 		retryable := false

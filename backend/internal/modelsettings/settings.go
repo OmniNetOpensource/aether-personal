@@ -11,8 +11,11 @@ import (
 	"github.com/google/uuid"
 )
 
-// 新账号创建时写入 user_model_settings 的默认主对话模型。
-const DefaultMainModel = "gemini:gemini-4-neon"
+// 新账号创建时写入 user_model_settings 的默认主对话模型与备用模型。
+const (
+	DefaultMainModel   = "gemini:gemini-4-neon"
+	DefaultBackupModel = "openrouter/free"
+)
 
 // chatGPTModelPrefix 标识绑定到 ChatGPT 订阅渠道的模型引用，格式为 chatgpt:<upstream_model>。
 const chatGPTModelPrefix = "chatgpt:"
@@ -38,16 +41,21 @@ func ParseChatGPTModel(model string) (string, bool) {
 	return upstreamModel, true
 }
 
-// UserSettings 是账号在数据库中的模型配置。
+// UserSettings 是账号在数据库中的模型配置；BackupModel 为空字符串表示该账号关闭备用模型兜底。
 type UserSettings struct {
-	MainModel string
+	MainModel   string
+	BackupModel string
 }
 
 // LoadUser 从 user_model_settings 读取指定账号的模型配置；缺少记录时直接向上报错。
 func LoadUser(ctx context.Context, queries *database.Queries, userID uuid.UUID) (UserSettings, error) {
-	mainModel, err := queries.GetUserModelSettings(ctx, userID)
+	row, err := queries.GetUserModelSettings(ctx, userID)
 	if err != nil {
 		return UserSettings{}, fmt.Errorf("load user model settings: %w", err)
 	}
-	return UserSettings{MainModel: mainModel}, nil
+	backupModel := ""
+	if row.BackupModel != nil {
+		backupModel = *row.BackupModel
+	}
+	return UserSettings{MainModel: row.MainModel, BackupModel: backupModel}, nil
 }

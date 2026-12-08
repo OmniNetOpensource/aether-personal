@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"slices"
 	"sync"
 	"time"
@@ -18,6 +19,20 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
+
+const (
+	// mainMaxRetries 是主模型遇到可重试错误时的最大重试次数（含首次共 4 次尝试）。
+	mainMaxRetries = 3
+	// backupMaxRetries 是单步切到备用模型后的最大重试次数（含首次共 3 次尝试）。
+	backupMaxRetries = 2
+)
+
+// retryBackoff 计算带 ±25% 随机抖动的指数退避时长（基数 2s、4s、8s...），避免重试同频撞击拥堵上游。
+func retryBackoff(attempt int) time.Duration {
+	base := (2 * time.Second) << attempt
+	jitter := 0.75 + rand.Float64()*0.5
+	return time.Duration(float64(base) * jitter)
+}
 
 // afterRequest 是请求后阶段的入口：err 是本轮在请求前或请求阶段遇到的错误，为空表示拿到了完整回复。
 // 返回值告诉循环主体下一步：本轮完成、原样重来一轮，或结束本次运行；只有失败收尾本身出错才返回错误。
@@ -50,15 +65,34 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 	}
 	if retry.budget.Err() != nil {
 		err = fmt.Errorf("%w: %w", context.Cause(retry.budget), err)
-	}
-	if !retryable || retry.retries >= 3 || retry.budget.Err() != nil {
 		return r.failRun(ctx, through, err)
 	}
-	slog.Error("model request failed", "user_id", r.userID, "attempt", retry.retries+1, "error", err)
+	maxRetries := mainMaxRetries
+	if retry.usingBackup {
+		maxRetries = backupMaxRetries
+	}
+	var quotaErr providerQuotaError
+	isQuotaErr := errors.As(err, &quotaErr)
+	canSwitchBackup := !retry.usingBackup && retry.backupModel != "" && retry.backupModel != retry.mainModel
+	shouldRetry := retryable && retry.retries < maxRetries
+	shouldFallback := canSwitchBackup && (isQuotaErr || (retryable && retry.retries >= maxRetries))
+	if !shouldRetry && !shouldFallback {
+		return r.failRun(ctx, through, err)
+	}
+	if shouldFallback {
+		slog.Warn("switching to backup model", "user_id", r.userID, "main_model", retry.mainModel, "backup_model", retry.backupModel, "error", err)
+		if err := r.abandonAttempt(ctx, stepID, err.Error()); err != nil {
+			return r.failRun(ctx, through, err)
+		}
+		retry.usingBackup = true
+		retry.retries = 0
+		return roundRetry, nil
+	}
+	slog.Error("model request failed", "user_id", r.userID, "attempt", retry.retries+1, "using_backup", retry.usingBackup, "error", err)
 	if err := r.abandonAttempt(ctx, stepID, err.Error()); err != nil {
 		return r.failRun(ctx, through, err)
 	}
-	delay := time.Second << retry.retries
+	delay := retryBackoff(retry.retries)
 	retry.retries++
 	select {
 	case <-ctx.Done():

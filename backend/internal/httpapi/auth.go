@@ -149,9 +149,11 @@ func (s *server) registerAuthAccount(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		defaultBackupModel := modelsettings.DefaultBackupModel
 		if err := queries.InitUserModelSettings(ctx, database.InitUserModelSettingsParams{
-			UserID:    userID,
-			MainModel: modelsettings.DefaultMainModel,
+			UserID:      userID,
+			MainModel:   modelsettings.DefaultMainModel,
+			BackupModel: &defaultBackupModel,
 		}); err != nil {
 			return err
 		}
@@ -339,9 +341,11 @@ func (s *server) devLogin(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		defaultBackupModel := modelsettings.DefaultBackupModel
 		if err := queries.InitUserModelSettings(ctx, database.InitUserModelSettingsParams{
-			UserID:    userID,
-			MainModel: modelsettings.DefaultMainModel,
+			UserID:      userID,
+			MainModel:   modelsettings.DefaultMainModel,
+			BackupModel: &defaultBackupModel,
 		}); err != nil {
 			return err
 		}

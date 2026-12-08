@@ -19,7 +19,7 @@ import (
 
 // beforeRequest 是请求前阶段的入口：把 Main 的数据库状态整理到可以发请求，开一条步骤，再产出这一次的请求。
 // through 随本轮实际读到的消息更新，失败时由请求后阶段据此停住；准备失败时已开的步骤交给失败收尾结束。
-func (r *Runner) beforeRequest(ctx, budget context.Context, through *int64) (modelRequest, uuid.UUID, error) {
+func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *int64) (modelRequest, uuid.UUID, error) {
 	queries := database.New(r.databasePool)
 	// 在校验本轮租约代数的短事务内收拾上次中断留下的记录，防止已失去租约的旧实例误清接管实例正在运行的步骤；
 	// 必须排在开新步骤之前，否则新步骤也会被标成中断。
@@ -66,16 +66,21 @@ func (r *Runner) beforeRequest(ctx, budget context.Context, through *int64) (mod
 			*through = max(*through, row.Sequence)
 		}
 	}
-	// 在开步骤前确定本轮模型与采集能力可见性，同一份选择用于步骤与普通请求。
-	settings, err := modelsettings.LoadUser(budget, queries, r.userID)
+	// 在开步骤前确定本轮模型与采集能力可见性；主模型耗尽重试并切入兜底状态时，这一步改用个人备用模型。
+	settings, err := modelsettings.LoadUser(retry.budget, queries, r.userID)
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
-	hasCollector, err := queries.HasCollectorAccess(budget, r.userID)
+	hasCollector, err := queries.HasCollectorAccess(retry.budget, r.userID)
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
+	retry.mainModel = settings.MainModel
+	retry.backupModel = settings.BackupModel
 	model := settings.MainModel
+	if retry.usingBackup && settings.BackupModel != "" {
+		model = settings.BackupModel
+	}
 	var stepID uuid.UUID
 	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		txQueries := database.New(tx)

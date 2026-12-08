@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +22,16 @@ type chatResponse = llm.Response
 
 // modelRequest 见 chatResponse 的说明。
 type modelRequest = llm.Request
+
+// providerQuotaError 标识上游模型渠道返回 HTTP 402（余额或额度不足）：不在当前模型重复重试，由请求后阶段决定是否切换备用模型。
+type providerQuotaError struct {
+	message string
+}
+
+// Error 返回原始供应商错误文案，保持日志与步骤错误记录格式一致。
+func (e providerQuotaError) Error() string {
+	return e.message
+}
 
 // sendRequest 是请求阶段的入口：发请求前先校验租约与是否有更新的 Main 输入，再插入占位；
 // 请求一旦发出不再因新输入中途取消，期间到达的新消息排在占位之后留给下一轮处理。
@@ -89,8 +100,12 @@ func (r *Runner) sendModelRequest(ctx context.Context, prepared modelRequest) (r
 		if err != nil {
 			return response, true, err
 		}
+		message := fmt.Sprintf("model provider returned %d: %.500s", httpResponse.StatusCode, responseBody)
+		if httpResponse.StatusCode == http.StatusPaymentRequired {
+			return response, false, providerQuotaError{message: message}
+		}
 		retryable := httpResponse.StatusCode == http.StatusTooManyRequests || httpResponse.StatusCode >= 500
-		return response, retryable, fmt.Errorf("model provider returned %d: %.500s", httpResponse.StatusCode, responseBody)
+		return response, retryable, errors.New(message)
 	}
 	payloads, _, truncated, readErr := llm.ReadSSEPayloads(httpResponse.Body)
 	if truncated {

@@ -227,6 +227,7 @@ type UserCredential struct {
 }
 
 type UserModelSetting struct {
-	UserID    uuid.UUID
-	MainModel string
+	UserID      uuid.UUID
+	MainModel   string
+	BackupModel *string
 }
