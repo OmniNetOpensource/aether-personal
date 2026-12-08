@@ -27,6 +27,13 @@ import {
 } from './credentials.js';
 import type { SubmitCredentialInput } from './credentials.js';
 import {
+  createScheduleEffect,
+  deleteScheduleEffect,
+  fetchSchedulesEffect,
+  updateScheduleEffect,
+} from './schedules.js';
+import type { CreateScheduleInput, UpdateScheduleInput } from './schedules.js';
+import {
   fetchOAuthAuthorizeContextEffect,
   fetchOAuthConnectionsEffect,
   revokeOAuthConnectionEffect,
@@ -422,3 +429,25 @@ export const cancelCredentialRequestAtom = appRuntime.fn<{
 export const dismissPendingCredentialRequestAtom = appRuntime.fn<string>()((requestID, get) =>
   withChatSession(get, (session) => session.dismissPendingCredentialRequest(requestID)),
 );
+
+// ---- 定时安排（schedule）看板 Atom ----
+
+export const schedulesAtom = Atom.family((token: string) =>
+  appRuntime.atom(fetchSchedulesEffect(token)),
+);
+
+export const createScheduleAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly input: CreateScheduleInput;
+}>()((args) => createScheduleEffect(args.token, args.input));
+
+export const updateScheduleAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly scheduleID: string;
+  readonly input: UpdateScheduleInput;
+}>()((args) => updateScheduleEffect(args.token, args.scheduleID, args.input));
+
+export const deleteScheduleAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly scheduleID: string;
+}>()((args) => deleteScheduleEffect(args.token, args.scheduleID));

@@ -1,4 +1,4 @@
-// 本文件组合聊天列表、输入框、共享文件、历史搜索、实时桌面、只读记忆与账号入口；状态通过 Effect Atom 细粒度订阅。
+// 本文件组合聊天列表、输入框、共享文件、历史搜索、定时安排、实时桌面、只读记忆与账号入口；状态通过 Effect Atom 细粒度订阅。
 
 import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -13,6 +13,7 @@ import { ChatAccountSettings } from './account/ChatAccountSettings.js';
 import { ChatCollectorTokens } from './collector/ChatCollectorTokens.js';
 import { ChatSavedCredentials } from './credentials/ChatSavedCredentials.js';
 import { ChatMemories } from './memories/ChatMemories.js';
+import { ChatSchedules } from './schedules/ChatSchedules.js';
 
 // ChatPage 承载登录后的全屏对话界面与右上角悬浮操作入口。
 export function ChatPage() {
@@ -27,6 +28,7 @@ export function ChatPage() {
   const accountWrap = useRef<HTMLDivElement>(null);
   const [filesOpen, setFilesOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [schedulesOpen, setSchedulesOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
@@ -146,6 +148,22 @@ export function ChatPage() {
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="10.5" cy="10.5" r="6.5" />
                 <path d="m16 16 4 4" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="chat-action-btn"
+              aria-label="定时安排"
+              title="定时安排"
+              onClick={() => {
+                setAccountOpen(false);
+                setSchedulesOpen(true);
+              }}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />
+                <path d="M8 3.5v3M16 3.5v3M3.5 9.5h17" />
+                <path d="M12 13v2.5l1.8 1.2" />
               </svg>
             </button>
             <span className="chat-dock-sep" aria-hidden="true" />
@@ -299,6 +317,9 @@ export function ChatPage() {
             setLatestRequest((value) => value + 1);
           }}
         />
+      )}
+      {schedulesOpen && token && (
+        <ChatSchedules token={token} onClose={() => setSchedulesOpen(false)} />
       )}
       {desktopOpen && token && (
         <DesktopViewer
