@@ -32,7 +32,7 @@ type CreateCollectorTokenRow struct {
 	CreatedAt  time.Time
 }
 
-// 本文件是通用外部消息采集的查询集合：管理采集令牌、幂等写入采集事件、扫描与锁定到期未汇总批次，以及供 Agent 按条件检索历史采集事件（sqlc 据此生成代码）。
+// 本文件是通用外部消息采集的查询集合：管理采集令牌、幂等写入采集事件、扫描待决策或达累积阈值的批次、更新决策状态，以及供 Agent 按条件检索历史采集事件（sqlc 据此生成代码）。
 func (q *Queries) CreateCollectorToken(ctx context.Context, arg CreateCollectorTokenParams) (CreateCollectorTokenRow, error) {
 	row := q.db.QueryRow(ctx, createCollectorToken, arg.UserID, arg.Name, arg.TokenHash)
 	var i CreateCollectorTokenRow
@@ -228,26 +228,50 @@ func (q *Queries) ListCollectorTokens(ctx context.Context, userID uuid.UUID) ([]
 	return items, nil
 }
 
-const listUsersWithDueCollectorEvents = `-- name: ListUsersWithDueCollectorEvents :many
-SELECT DISTINCT user_id
+const listUntriagedCollectorEventsForUser = `-- name: ListUntriagedCollectorEventsForUser :many
+SELECT id, source, app, channel, sender, body, occurred_at, received_at, triage_attempts
 FROM collector_events
-WHERE status = 'pending' AND received_at <= $1
+WHERE user_id = $1 AND status = 'pending' AND triaged_at IS NULL
+ORDER BY occurred_at ASC, id ASC
 LIMIT 100
 `
 
-func (q *Queries) ListUsersWithDueCollectorEvents(ctx context.Context, receivedAt time.Time) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listUsersWithDueCollectorEvents, receivedAt)
+type ListUntriagedCollectorEventsForUserRow struct {
+	ID             uuid.UUID
+	Source         string
+	App            string
+	Channel        string
+	Sender         string
+	Body           string
+	OccurredAt     time.Time
+	ReceivedAt     time.Time
+	TriageAttempts int16
+}
+
+// 快照当前用户尚未完成决策模型评估的待处理事件；按时间正序取出且不持锁，供决策模型 HTTP 调用使用。
+func (q *Queries) ListUntriagedCollectorEventsForUser(ctx context.Context, userID uuid.UUID) ([]ListUntriagedCollectorEventsForUserRow, error) {
+	rows, err := q.db.Query(ctx, listUntriagedCollectorEventsForUser, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []uuid.UUID
+	var items []ListUntriagedCollectorEventsForUserRow
 	for rows.Next() {
-		var user_id uuid.UUID
-		if err := rows.Scan(&user_id); err != nil {
+		var i ListUntriagedCollectorEventsForUserRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Source,
+			&i.App,
+			&i.Channel,
+			&i.Sender,
+			&i.Body,
+			&i.OccurredAt,
+			&i.ReceivedAt,
+			&i.TriageAttempts,
+		); err != nil {
 			return nil, err
 		}
-		items = append(items, user_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -255,20 +279,86 @@ func (q *Queries) ListUsersWithDueCollectorEvents(ctx context.Context, receivedA
 	return items, nil
 }
 
-const lockDueCollectorEventsForUser = `-- name: LockDueCollectorEventsForUser :many
+const listUsersWithPendingCollectorWork = `-- name: ListUsersWithPendingCollectorWork :many
+SELECT
+    user_id,
+    count(*)::bigint AS pending_count,
+    coalesce(sum(char_length(body)), 0)::bigint AS pending_runes,
+    min(received_at)::timestamptz AS oldest_received_at,
+    coalesce(
+        min(coalesce(triage_retry_at, received_at + interval '1 minute'))
+            FILTER (WHERE triaged_at IS NULL) <= $1::timestamptz,
+        false
+    )::boolean AS has_due_triage
+FROM collector_events
+WHERE status = 'pending'
+GROUP BY user_id
+HAVING
+    count(*) >= $2::bigint
+    OR coalesce(sum(char_length(body)), 0) >= $3::bigint
+    OR min(received_at) <= $4::timestamptz
+    OR min(coalesce(triage_retry_at, received_at + interval '1 minute'))
+        FILTER (WHERE triaged_at IS NULL) <= $1::timestamptz
+ORDER BY min(received_at) ASC, user_id ASC
+LIMIT 100
+`
+
+type ListUsersWithPendingCollectorWorkParams struct {
+	TriageNow     time.Time
+	MaxCount      int64
+	MaxRunes      int64
+	MaxWaitCutoff time.Time
+}
+
+type ListUsersWithPendingCollectorWorkRow struct {
+	UserID           uuid.UUID
+	PendingCount     int64
+	PendingRunes     int64
+	OldestReceivedAt time.Time
+	HasDueTriage     bool
+}
+
+// 单次聚合扫描满足累积唤醒阈值（条数/总字数/最长等待）或到达 1 分钟决策窗口的用户，避免 N+1 与全表扫描。
+func (q *Queries) ListUsersWithPendingCollectorWork(ctx context.Context, arg ListUsersWithPendingCollectorWorkParams) ([]ListUsersWithPendingCollectorWorkRow, error) {
+	rows, err := q.db.Query(ctx, listUsersWithPendingCollectorWork,
+		arg.TriageNow,
+		arg.MaxCount,
+		arg.MaxRunes,
+		arg.MaxWaitCutoff,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUsersWithPendingCollectorWorkRow
+	for rows.Next() {
+		var i ListUsersWithPendingCollectorWorkRow
+		if err := rows.Scan(
+			&i.UserID,
+			&i.PendingCount,
+			&i.PendingRunes,
+			&i.OldestReceivedAt,
+			&i.HasDueTriage,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAllPendingCollectorEventsForUser = `-- name: LockAllPendingCollectorEventsForUser :many
 SELECT id, source, app, channel, sender, body, metadata, occurred_at, received_at
 FROM collector_events
-WHERE user_id = $1 AND status = 'pending' AND received_at <= $2
+WHERE user_id = $1 AND status = 'pending'
 ORDER BY occurred_at ASC, id ASC
 FOR UPDATE
 `
 
-type LockDueCollectorEventsForUserParams struct {
-	UserID     uuid.UUID
-	ReceivedAt time.Time
-}
-
-type LockDueCollectorEventsForUserRow struct {
+type LockAllPendingCollectorEventsForUserRow struct {
 	ID         uuid.UUID
 	Source     string
 	App        string
@@ -280,16 +370,16 @@ type LockDueCollectorEventsForUserRow struct {
 	ReceivedAt time.Time
 }
 
-// 仅在持有 LockUserMessages 后调用；锁定本次汇总窗口内的全部待处理事件，确保入消息与标已投递严格一致。
-func (q *Queries) LockDueCollectorEventsForUser(ctx context.Context, arg LockDueCollectorEventsForUserParams) ([]LockDueCollectorEventsForUserRow, error) {
-	rows, err := q.db.Query(ctx, lockDueCollectorEventsForUser, arg.UserID, arg.ReceivedAt)
+// 仅在持有 LockUserMessages 后调用；锁定该用户全部待处理事件，确保紧急或累积唤醒时一次性清空队列且入消息与标已投递严格一致。
+func (q *Queries) LockAllPendingCollectorEventsForUser(ctx context.Context, userID uuid.UUID) ([]LockAllPendingCollectorEventsForUserRow, error) {
+	rows, err := q.db.Query(ctx, lockAllPendingCollectorEventsForUser, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []LockDueCollectorEventsForUserRow
+	var items []LockAllPendingCollectorEventsForUserRow
 	for rows.Next() {
-		var i LockDueCollectorEventsForUserRow
+		var i LockAllPendingCollectorEventsForUserRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Source,
@@ -315,7 +405,9 @@ const markCollectorEventsDelivered = `-- name: MarkCollectorEventsDelivered :exe
 UPDATE collector_events
 SET status = 'delivered',
     delivered_at = now(),
-    trigger_sequence = $1
+    trigger_sequence = $1,
+    triaged_at = coalesce(triaged_at, now()),
+    triage_retry_at = NULL
 WHERE id = ANY($2::uuid[])
 `
 
@@ -326,6 +418,48 @@ type MarkCollectorEventsDeliveredParams struct {
 
 func (q *Queries) MarkCollectorEventsDelivered(ctx context.Context, arg MarkCollectorEventsDeliveredParams) error {
 	_, err := q.db.Exec(ctx, markCollectorEventsDelivered, arg.TriggerSequence, arg.Ids)
+	return err
+}
+
+const markCollectorEventsTriaged = `-- name: MarkCollectorEventsTriaged :exec
+UPDATE collector_events
+SET triaged_at = now(),
+    triage_retry_at = NULL
+WHERE id = ANY($1::uuid[])
+  AND status = 'pending'
+`
+
+// 将本批判定非紧急或放弃决策的事件标记为已决策；仅作用于仍处于 pending 的行，避免覆盖并发投递结果。
+func (q *Queries) MarkCollectorEventsTriaged(ctx context.Context, ids []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, markCollectorEventsTriaged, ids)
+	return err
+}
+
+const recordCollectorTriageFailure = `-- name: RecordCollectorTriageFailure :exec
+UPDATE collector_events
+SET triage_attempts = triage_attempts + 1,
+    triaged_at = CASE
+        WHEN triage_attempts + 1 >= $1::smallint THEN now()
+        ELSE NULL
+    END,
+    triage_retry_at = CASE
+        WHEN triage_attempts + 1 >= $1::smallint THEN NULL
+        WHEN triage_attempts = 0 THEN now() + interval '1 minute'
+        ELSE now() + interval '5 minutes'
+    END
+WHERE id = ANY($2::uuid[])
+  AND status = 'pending'
+  AND triaged_at IS NULL
+`
+
+type RecordCollectorTriageFailureParams struct {
+	MaxAttempts int16
+	Ids         []uuid.UUID
+}
+
+// 决策模型临时失败时递增尝试次数并按次数设置退避（第 1 次 1 分钟、第 2 次 5 分钟）；达到上限后标记已决策降级走累积投递。
+func (q *Queries) RecordCollectorTriageFailure(ctx context.Context, arg RecordCollectorTriageFailureParams) error {
+	_, err := q.db.Exec(ctx, recordCollectorTriageFailure, arg.MaxAttempts, arg.Ids)
 	return err
 }
 

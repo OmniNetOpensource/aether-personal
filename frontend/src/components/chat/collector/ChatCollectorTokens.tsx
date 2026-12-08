@@ -29,7 +29,7 @@ function formatTime(iso: string | null): string {
   return date.toLocaleString('zh-CN', { hour12: false });
 }
 
-// ChatCollectorTokens 管理当前用户的外部采集器令牌；固定每日 10:00、13:00、16:00、19:00、22:00 汇总唤醒 Main，不暴露额外周期开关。
+// ChatCollectorTokens 管理当前用户的外部采集器令牌；后端按紧急决策与累积阈值自动唤醒 Main，不暴露额外周期开关。
 export function ChatCollectorTokens({ token, onClose }: { token: string; onClose: () => void }) {
   const tokensAtom = collectorTokensAtom(token);
   const result = useAtomValue(tokensAtom);
@@ -114,7 +114,7 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
         <div>
           <h2 id="chat-collector-title">消息采集</h2>
           <p className="chat-collector-subtitle">
-            外部通知静默上报与每日 10 / 13 / 16 / 19 / 22 点汇总
+            外部通知静默上报，紧急即时唤醒、日常累积汇总
           </p>
         </div>
         <button
@@ -131,8 +131,8 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
       </header>
       <div className="chat-collector-body">
         <p className="chat-collector-hint">
-          外部采集器将通知/消息静默上报到数据库，每天 10:00、13:00、16:00、19:00、22:00 自动汇总唤醒
-          aether 一次；平时也可随时在对话里查询历史采集记录。
+          外部采集器将通知/消息静默上报到数据库，重要或紧急消息会即时唤醒
+          aether，普通消息累积到一定时间或长度后自动汇总一次；平时也可随时在对话里查询历史采集记录。
         </p>
 
         <div className="chat-collector-box">

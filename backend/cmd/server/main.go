@@ -96,7 +96,7 @@ func main() {
 		}
 		managerDone <- err
 	}()
-	go scheduler.Run(stopCtx, databasePool, manager)
+	go scheduler.Run(stopCtx, databasePool, redisClient, serviceSettings, manager)
 
 	address := ":" + appConfig.Port
 	slog.Info("server listening", "address", address, "app_env", appConfig.AppEnv)

@@ -48,6 +48,9 @@ type CollectorEvent struct {
 	Status          string
 	DeliveredAt     *time.Time
 	TriggerSequence *int64
+	TriagedAt       *time.Time
+	TriageAttempts  int16
+	TriageRetryAt   *time.Time
 }
 
 type CollectorToken struct {

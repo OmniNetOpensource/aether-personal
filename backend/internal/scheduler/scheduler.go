@@ -1,4 +1,4 @@
-// 本文件是定时安排调度器：定期扫描并投递 Agent 通过 schedule 工具创建的到期定时安排，把保存的上下文作为不可见触发消息投进该用户的对话，再唤醒 Main。
+// 本文件是后台调度器入口：主循环每 5 秒投递到期的定时安排（schedule），并并行运行独立的采集事件决策与累积投递循环，避免外部网络调用阻塞定时提醒。
 
 package scheduler
 
@@ -7,25 +7,32 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
 
-// scanInterval 是扫描间隔，定时安排的触发精度就在这个量级。
+// scanInterval 是定时安排扫描间隔，触发精度就在这个量级。
 const scanInterval = 5 * time.Second
 
-// Run 每隔 scanInterval 扫一次到期安排并逐条投递，同时定期触发每日 10:00/13:00/16:00/19:00/22:00 的采集事件汇总，直到进程退出。
-// 它是调度器的最外层：失败在这里记录，没投递成功的安排或汇总批次下一次扫描会再试。
-func Run(ctx context.Context, pool *pgxpool.Pool, manager *agent.Manager) {
+// Run 启动定时安排扫描主循环，并拉起独立的采集事件后台循环；收到停机上下文取消后等待子协程安全收敛退出。
+func Run(ctx context.Context, pool *pgxpool.Pool, redisClient *redis.Client, serviceSettings *services.Store, manager *agent.Manager) {
+	var workers sync.WaitGroup
+	workers.Go(func() {
+		runCollectorLoop(ctx, pool, redisClient, serviceSettings, manager)
+	})
+	defer workers.Wait()
+
 	ticker := time.NewTicker(scanInterval)
 	defer ticker.Stop()
-	lastDigestScan := time.Time{}
 	for {
 		queries := database.New(pool)
 		due, err := queries.ListDueSchedules(ctx)
@@ -36,11 +43,6 @@ func Run(ctx context.Context, pool *pgxpool.Pool, manager *agent.Manager) {
 			if err := deliverSchedule(ctx, pool, manager, schedule.UserID, schedule.ID); err != nil && ctx.Err() == nil {
 				slog.Error("deliver schedule failed", "user_id", schedule.UserID, "schedule_id", schedule.ID, "error", err)
 			}
-		}
-		now := time.Now()
-		if lastDigestScan.IsZero() || now.Sub(lastDigestScan) >= collectorDigestInterval {
-			scanCollectorDigests(ctx, pool, manager, now)
-			lastDigestScan = now
 		}
 		select {
 		case <-ctx.Done():
