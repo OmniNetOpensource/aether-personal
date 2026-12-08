@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -250,11 +249,13 @@ func (r *Runner) resolveToolCall(call toolCall) resolvedToolCall {
 }
 
 // executeToolCalls 并发执行同轮所有工具调用，全部工具默认无序；有先后依赖的步骤由模型分轮调用或在单条命令内串联。
+// 本轮共享一个内联字符预算，单条或同轮累计超限时自动将完整原文落库 tool_outputs 并写入冻结预览。
 func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls []toolCall) error {
 	resolvedCalls := make([]resolvedToolCall, len(calls))
 	for index, call := range calls {
 		resolvedCalls[index] = r.resolveToolCall(call)
 	}
+	budget := &turnOutputBudget{}
 	toolErrors := make([]error, len(calls))
 	execute := func(index int) {
 		call := calls[index]
@@ -268,10 +269,10 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 				}
 				result = "Error: " + err.Error()
 			}
-			toolErrors[index] = r.saveToolResult(ctx, stepID, call, resolved, result)
+			toolErrors[index] = r.saveToolResult(ctx, stepID, call, resolved, result, budget)
 			return
 		}
-		toolErrors[index] = r.executeDatabaseToolAndSaveResult(ctx, stepID, call, resolved)
+		toolErrors[index] = r.executeDatabaseToolAndSaveResult(ctx, stepID, call, resolved, budget)
 	}
 	var waitGroup sync.WaitGroup
 	for index := range resolvedCalls {
@@ -289,38 +290,15 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 	return nil
 }
 
-// toolResultContent 把一个工具调用的结果写成原生 tool 消息，靠 tool_call_id 与调用对应。
-// UserVisibleParts 工具（如 sandbox_send_file）成功时附带展示用的 parts 并标为对聊天可见。
-func (r *Runner) toolResultContent(call toolCall, resolved resolvedToolCall, result string) ([]byte, *string, bool, error) {
-	var content any = result
-	trimmed := strings.TrimSpace(result)
-	if resolved.ok && resolved.tool.UserVisibleParts && strings.HasPrefix(trimmed, "{") {
-		var visible struct {
-			Content string          `json:"content"`
-			Parts   json.RawMessage `json:"parts"`
-		}
-		if json.Unmarshal([]byte(trimmed), &visible) == nil && len(visible.Parts) > 0 {
-			sender := "main"
-			encoded, err := json.Marshal(map[string]any{"role": "tool", "tool_call_id": call.ID, "content": visible.Content, "parts": visible.Parts})
-			return encoded, &sender, true, err
-		}
-	}
-	if resolved.ok && resolved.tool.ContentArray && strings.HasPrefix(trimmed, "[") {
-		content = json.RawMessage(trimmed)
-	}
-	encoded, err := json.Marshal(map[string]any{"role": "tool", "tool_call_id": call.ID, "content": content})
-	return encoded, nil, false, err
-}
-
-// saveToolResult 在校验租约后保存单个工具的回执并通知聊天刷新。
-func (r *Runner) saveToolResult(ctx context.Context, stepID uuid.UUID, call toolCall, resolved resolvedToolCall, result string) error {
-	content, sender, visible, err := r.toolResultContent(call, resolved, result)
-	if err != nil {
-		return err
-	}
-	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
+// saveToolResult 在校验租约后保存单个工具的回执并通知聊天刷新；超限时与 tool_outputs 同事务原子提交。
+func (r *Runner) saveToolResult(ctx context.Context, stepID uuid.UUID, call toolCall, resolved resolvedToolCall, result string, budget *turnOutputBudget) error {
+	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
 		if err := r.lockAndVerifyLease(ctx, queries); err != nil {
+			return err
+		}
+		content, sender, visible, err := r.prepareToolResultMessage(ctx, queries, stepID, call, resolved, result, budget)
+		if err != nil {
 			return err
 		}
 		return queries.InsertAgentMessage(ctx, database.InsertAgentMessageParams{
@@ -348,7 +326,7 @@ func (r *Runner) executeDatabaseTool(ctx context.Context, queries *database.Quer
 }
 
 // executeDatabaseToolAndSaveResult 在一个校验租约的事务里执行单个数据库工具并保存它的回执，提交后发出聊天通知。
-func (r *Runner) executeDatabaseToolAndSaveResult(ctx context.Context, stepID uuid.UUID, call toolCall, resolved resolvedToolCall) error {
+func (r *Runner) executeDatabaseToolAndSaveResult(ctx context.Context, stepID uuid.UUID, call toolCall, resolved resolvedToolCall, budget *turnOutputBudget) error {
 	var result string
 	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
@@ -360,7 +338,7 @@ func (r *Runner) executeDatabaseToolAndSaveResult(ctx context.Context, stepID uu
 		if err != nil {
 			return err
 		}
-		content, sender, visible, err := r.toolResultContent(call, resolved, result)
+		content, sender, visible, err := r.prepareToolResultMessage(ctx, queries, stepID, call, resolved, result, budget)
 		if err != nil {
 			return err
 		}
@@ -401,7 +379,7 @@ func (r *Runner) failRun(ctx context.Context, through int64, cause error) (round
 		}
 		calls, stepID := pendingToolCalls(rows)
 		for _, call := range calls {
-			content, _, _, err := r.toolResultContent(call, r.resolveToolCall(call), "Error: execution was interrupted before this tool call completed.")
+			content, _, _, err := r.prepareToolResultMessage(cleanup, queries, stepID, call, r.resolveToolCall(call), "Error: execution was interrupted before this tool call completed.", nil)
 			if err != nil {
 				return err
 			}

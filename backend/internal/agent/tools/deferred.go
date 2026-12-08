@@ -46,6 +46,7 @@ var toolSearchTool = Tool{
 	Name:               ToolSearchName,
 	Definition:         toolSearchDefinitionWithCollector,
 	OutsideTransaction: true,
+	NoSpill:            true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {
 		var parsed struct {
 			Query string `json:"query"`

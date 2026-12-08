@@ -196,6 +196,16 @@ type Step struct {
 	CachedInputTokens *int32
 }
 
+type ToolOutput struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	StepID     *uuid.UUID
+	ToolCallID string
+	ToolName   string
+	Content    string
+	CreatedAt  time.Time
+}
+
 type User struct {
 	ID                        uuid.UUID
 	Username                  string

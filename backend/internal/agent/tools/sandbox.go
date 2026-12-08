@@ -42,6 +42,7 @@ var launchSandboxTool = Tool{
 	Name:               LaunchSandboxName,
 	Definition:         json.RawMessage(`{"type":"function","function":{"name":"launch_sandbox","description":"Start or reconnect your personal Linux computer and desktop. On success, returns workspace status together with the full JSON parameter schemas and usage rules for all sandbox_* and computer_use tools (which you then invoke via call_tool). Safe to call again after context compaction to reload schemas.","parameters":{"type":"object","additionalProperties":false,"properties":{}}}}`),
 	OutsideTransaction: true,
+	NoSpill:            true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, _ string) (string, error) {
 		if err := deps.Sandbox.Launch(ctx, userID); err != nil {
 			return "", err

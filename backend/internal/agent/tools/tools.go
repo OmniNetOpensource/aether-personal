@@ -35,7 +35,9 @@ type Tool struct {
 	ContentArray bool
 	// UserVisibleParts 表示工具可返回对用户可见的聊天内容气泡（编码为含 content 与 parts 的 JSON）。
 	UserVisibleParts bool
-	Execute          func(ctx context.Context, deps Dependencies, queries *database.Queries, userID uuid.UUID, arguments string) (string, error)
+	// NoSpill 为 true 时豁免全局大输出落盘折叠，用于工具 Schema 下发与只读切片工具自身，防止截断协议或递归套娃。
+	NoSpill bool
+	Execute func(ctx context.Context, deps Dependencies, queries *database.Queries, userID uuid.UUID, arguments string) (string, error)
 }
 
 // eagerMainTools 是每次发给 Main 模型的常驻核心工具定义，顺序固定以保住前缀缓存。
@@ -49,6 +51,7 @@ var eagerMainTools = []Tool{
 	launchSandboxTool,
 	toolSearchTool,
 	callTool,
+	readToolOutputTool,
 }
 
 // searchableDeferredTools 是通过 tool_search 按需检索、再经 call_tool 调用的非电脑低频工具集合。
