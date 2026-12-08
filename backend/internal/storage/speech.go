@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
@@ -37,7 +36,8 @@ func (s *Store) SpeechURLIfExists(ctx context.Context, key string) (string, bool
 		Key:    aws.String(key),
 	})
 	if err != nil {
-		if isObjectNotFound(err) {
+		var notFound *types.NotFound
+		if errors.As(err, &notFound) {
 			return "", false, nil
 		}
 		return "", false, fmt.Errorf("检查 R2 朗读缓存失败: %w", err)
@@ -83,20 +83,6 @@ func presignSpeechGet(ctx context.Context, client *s3.Client, bucket, key string
 		return "", fmt.Errorf("生成 R2 朗读播放链接失败: %w", err)
 	}
 	return result.URL, nil
-}
-
-// isObjectNotFound 兼容 S3 / R2 的 NotFound、NoSuchKey 与 404 状态码，仅把明确的“对象不存在”视为缓存未命中。
-func isObjectNotFound(err error) bool {
-	var notFound *types.NotFound
-	if errors.As(err, &notFound) {
-		return true
-	}
-	var noSuchKey *types.NoSuchKey
-	if errors.As(err, &noSuchKey) {
-		return true
-	}
-	var responseErr interface{ HTTPStatusCode() int }
-	return errors.As(err, &responseErr) && responseErr.HTTPStatusCode() == http.StatusNotFound
 }
 
 func sanitizeKeySegment(raw string) string {
