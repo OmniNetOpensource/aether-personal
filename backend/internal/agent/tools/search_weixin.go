@@ -15,6 +15,7 @@ import (
 // searchWeixinTool 登记 search_weixin：联网请求在事务外执行，回执单独提交。
 var searchWeixinTool = Tool{
 	Name:               "search_weixin",
+	StatusText:         "正在搜索微信文章",
 	Definition:         json.RawMessage(`{"type":"function","function":{"name":"search_weixin","description":"Search Weixin (WeChat) Official Account articles via EveryInfra. Returns titles, URLs, summaries, account names and publication times. Supports category (ALL, LATEST, HOT) and limit (1-100, default 20). Read relevant articles with fetch_url before using them as evidence.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1},"category":{"type":"string","enum":["ALL","LATEST","HOT"],"default":"ALL"},"limit":{"type":"integer","minimum":1,"maximum":100,"default":20}},"required":["query"]}}}`),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {

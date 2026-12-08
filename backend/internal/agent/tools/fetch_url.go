@@ -20,6 +20,7 @@ import (
 // fetchURLTool 登记 fetch_url：联网抓取在事务外执行，回执单独提交。
 var fetchURLTool = Tool{
 	Name:               "fetch_url",
+	StatusText:         "正在阅读网页",
 	Definition:         json.RawMessage(`{"type":"function","function":{"name":"fetch_url","description":"Read text content from an HTTP(S) webpage, including WeChat articles, Xiaohongshu/RedNote notes and Reddit posts. For long pages, reports, or docs, pass objective to extract only relevant sections instead of the full page. Use read_image for a direct image URL. Cite the source URL inline where you use it.","parameters":{"type":"object","additionalProperties":false,"properties":{"url":{"type":"string"},"objective":{"type":"string","description":"Optional description of what you are looking for on this page (up to 5,000 chars) to extract focused excerpts instead of full text."}},"required":["url"]}}}`),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {

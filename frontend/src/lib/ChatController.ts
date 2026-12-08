@@ -74,6 +74,7 @@ export interface ChatState {
   readonly initializing: boolean;
   readonly connected: boolean;
   readonly mainThinking: boolean;
+  readonly currentStatus: string;
   readonly mainFailed: boolean;
   readonly desktopRunning: boolean;
   readonly pendingCredentialRequest: PendingCredentialRequest | null;
@@ -95,6 +96,7 @@ export const initialChatState: ChatState = {
   initializing: true,
   connected: false,
   mainThinking: false,
+  currentStatus: '',
   mainFailed: false,
   desktopRunning: false,
   pendingCredentialRequest: null,
@@ -131,6 +133,13 @@ function hasSharedAttachment(parts: readonly MessagePart[] | undefined): boolean
 const reconnectDelaysSeconds = [1, 2, 4, 8, 15] as const;
 
 const offlineConnectError = '当前处于离线状态，恢复网络后将自动连接';
+
+// resolveCurrentStatus 在 Main 运行期间规范化展示文案；滚动发布遇到未携带该字段的旧后端时默认回落为「思考中」。
+function resolveCurrentStatus(mainThinking: boolean, rawStatus?: string): string {
+  if (!mainThinking) return '';
+  const trimmed = rawStatus?.trim() ?? '';
+  return trimmed || '思考中';
+}
 
 // samePendingCredentialRequest 比较两条待填凭据请求是否一致，避免心跳推送触发多余重渲染。
 function samePendingCredentialRequest(
@@ -324,6 +333,7 @@ export const makeChatSession: Effect.Effect<
       connected: false,
       desktopAvailable: false,
       mainThinking: false,
+      currentStatus: '',
       mainFailed: false,
       desktopRunning: false,
       pendingCredentialRequest: null,
@@ -388,6 +398,7 @@ export const makeChatSession: Effect.Effect<
             lastChangeCursor = event.change_cursor;
           }
           const nextThinking = event.main_thinking === true;
+          const nextStatus = resolveCurrentStatus(nextThinking, event.current_status);
           const nextFailed = event.main_failed === true;
           const hasDesktopRunning = event.desktop_running !== undefined;
           const nextDesktopRunning = event.desktop_running === true;
@@ -405,6 +416,7 @@ export const makeChatSession: Effect.Effect<
             const statusChanged =
               !state.connected ||
               state.mainThinking !== nextThinking ||
+              state.currentStatus !== nextStatus ||
               state.mainFailed !== nextFailed ||
               state.desktopRunning !== resolvedDesktopRunning ||
               state.error !== null ||
@@ -414,6 +426,7 @@ export const makeChatSession: Effect.Effect<
               ...state,
               connected: true,
               mainThinking: nextThinking,
+              currentStatus: nextStatus,
               mainFailed: nextFailed,
               desktopRunning: resolvedDesktopRunning,
               pendingCredentialRequest: resolvedPending,
@@ -523,8 +536,8 @@ export const makeChatSession: Effect.Effect<
                 activeConnection = null;
                 yield* FiberHandle.clear(readyTimeoutHandle);
                 yield* updateState((state) =>
-                  state.connected || state.mainThinking
-                    ? { ...state, connected: false, mainThinking: false }
+                  state.connected || state.mainThinking || state.currentStatus !== ''
+                    ? { ...state, connected: false, mainThinking: false, currentStatus: '' }
                     : state,
                 );
               }),
@@ -605,6 +618,7 @@ export const makeChatSession: Effect.Effect<
                 username: session.username,
                 desktopAvailable: session.desktop_available,
                 mainThinking: initial.main_thinking,
+                currentStatus: resolveCurrentStatus(initial.main_thinking, initial.current_status),
                 mainFailed: initial.main_failed,
                 desktopRunning: initial.desktop_running,
                 pendingCredentialRequest: initial.pending_credential_request ?? null,
@@ -852,6 +866,10 @@ export const makeChatSession: Effect.Effect<
                   {
                     ...state,
                     mainThinking: initial.main_thinking,
+                    currentStatus: resolveCurrentStatus(
+                      initial.main_thinking,
+                      initial.current_status,
+                    ),
                     mainFailed: initial.main_failed,
                     desktopRunning: initial.desktop_running,
                     pendingCredentialRequest: initial.pending_credential_request ?? null,

@@ -33,11 +33,12 @@ type chatMessages struct {
 	Messages []chatMessage `json:"messages"`
 }
 
-// initialMessagesResponse 用于首屏加载：一次返回最新一页历史、实时推送游标、Main 运行状态、云电脑运行态与待填凭据抽屉请求。
+// initialMessagesResponse 用于首屏加载：一次返回最新一页历史、实时推送游标、Main 运行状态与当前动作文案、云电脑运行态与待填凭据抽屉请求。
 type initialMessagesResponse struct {
 	Messages                 []chatMessage             `json:"messages"`
 	ChangeCursor             int64                     `json:"change_cursor,string"`
 	MainThinking             bool                      `json:"main_thinking"`
+	CurrentStatus            string                    `json:"current_status,omitempty"`
 	MainFailed               bool                      `json:"main_failed"`
 	DesktopRunning           bool                      `json:"desktop_running"`
 	PendingCredentialRequest *pendingCredentialRequest `json:"pending_credential_request"`
@@ -78,7 +79,7 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request, userID uui
 		internalError(w, r, "load initial message history", err)
 		return
 	}
-	thinking, failed, err := s.loadMainStatus(ctx, userID)
+	thinking, currentStatus, failed, err := s.loadMainStatus(ctx, userID)
 	if err != nil {
 		internalError(w, r, "load main status", err)
 		return
@@ -97,6 +98,7 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request, userID uui
 		Messages:                 page.Messages,
 		ChangeCursor:             changeCursor,
 		MainThinking:             thinking,
+		CurrentStatus:            currentStatus,
 		MainFailed:               failed,
 		DesktopRunning:           desktopRunning,
 		PendingCredentialRequest: pendingCredential,
@@ -151,15 +153,19 @@ func (s *server) createMessage(w http.ResponseWriter, r *http.Request, userID uu
 	})
 }
 
-// loadMainStatus 综合数据库待办与 Redis 执行租约判断思考中与失败状态，供首屏接口与 WS 推送共用。
-func (s *server) loadMainStatus(ctx context.Context, userID uuid.UUID) (thinking bool, failed bool, err error) {
+// loadMainStatus 综合数据库待办与 Redis 执行租约判断运行态、当前动作文案与失败状态，供首屏接口与 WS 推送共用。
+func (s *server) loadMainStatus(ctx context.Context, userID uuid.UUID) (thinking bool, currentStatus string, failed bool, err error) {
 	status, err := s.queries.GetMainStatus(ctx, userID)
 	if err != nil {
-		return false, false, err
+		return false, "", false, err
 	}
-	// 最终回复落库后的静默热压缩仍持有 Main 租约，此时无待办不亮气泡；压缩中途收到新输入后 main_work 变真立刻亮起。
-	thinking = status.Thinking && s.agents != nil && s.agents.HasActiveLease(ctx, userID)
-	return thinking, status.Failed, nil
+	// 最终回复落库后的静默热压缩仍持有 Main 租约，此时无待办不亮状态；压缩中途收到新输入后 main_work 变真立刻亮起。
+	if status.Thinking && s.agents != nil {
+		if active, label := s.agents.ActiveStatus(ctx, userID); active {
+			return true, label, status.Failed, nil
+		}
+	}
+	return false, "", status.Failed, nil
 }
 
 // historyPage 从 before 往前取一页用户可见消息，供首屏加载与向上翻页共用。

@@ -308,18 +308,96 @@ func (r *Runner) resolveToolCall(call toolCall) resolvedToolCall {
 	return resolvedToolCall{tool: tool, name: name, arguments: arguments, ok: true}
 }
 
+// turnStatusTracker 在单轮并发工具执行期间汇总在飞工具的状态文案，仅在派生结果变化时更新 Redis 租约状态并广播聊天刷新。
+type turnStatusTracker struct {
+	runner        *Runner
+	ctx           context.Context
+	mu            sync.Mutex
+	active        map[string]int
+	lastPublished string
+}
+
+// newTurnStatusTracker 创建单轮工具执行的状态追踪器，初始默认本轮从思考状态切入。
+func newTurnStatusTracker(ctx context.Context, runner *Runner) *turnStatusTracker {
+	return &turnStatusTracker{
+		runner:        runner,
+		ctx:           ctx,
+		active:        map[string]int{},
+		lastPublished: DefaultThinkingStatus,
+	}
+}
+
+// deriveLocked 在持锁状态下根据当前在飞工具种类派生单一维度的展示文案。
+func (t *turnStatusTracker) deriveLocked() string {
+	var single string
+	distinct := 0
+	for label := range t.active {
+		single = label
+		distinct++
+		if distinct > 1 {
+			return MultiToolStatus
+		}
+	}
+	if distinct == 0 {
+		return DefaultThinkingStatus
+	}
+	return single
+}
+
+// syncLocked 仅在派生文案变化且上下文未取消时写入 Redis 并广播，避免同类并发引起多余推送。
+func (t *turnStatusTracker) syncLocked() {
+	next := t.deriveLocked()
+	if next == t.lastPublished {
+		return
+	}
+	t.lastPublished = next
+	if t.ctx.Err() != nil {
+		return
+	}
+	t.runner.setStatus(next)
+}
+
+// enter 登记一个工具的开始，返回结束时须调用的释放函数；无文案的工具保持当前状态不变。
+func (t *turnStatusTracker) enter(label string) func() {
+	if label == "" {
+		return func() {}
+	}
+	t.mu.Lock()
+	t.active[label]++
+	t.syncLocked()
+	t.mu.Unlock()
+	return func() {
+		t.mu.Lock()
+		if count := t.active[label] - 1; count <= 0 {
+			delete(t.active, label)
+		} else {
+			t.active[label] = count
+		}
+		t.syncLocked()
+		t.mu.Unlock()
+	}
+}
+
 // executeToolCalls 并发执行同轮所有工具调用，全部工具默认无序；有先后依赖的步骤由模型分轮调用或在单条命令内串联。
 // 本轮共享一个内联字符预算，单条或同轮累计超限时自动将完整原文落库 tool_outputs 并写入冻结预览。
 func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls []toolCall) error {
+	if len(calls) == 0 {
+		return nil
+	}
 	resolvedCalls := make([]resolvedToolCall, len(calls))
 	for index, call := range calls {
 		resolvedCalls[index] = r.resolveToolCall(call)
 	}
 	budget := &turnOutputBudget{}
+	tracker := newTurnStatusTracker(ctx, r)
 	toolErrors := make([]error, len(calls))
 	execute := func(index int) {
 		call := calls[index]
 		resolved := resolvedCalls[index]
+		if resolved.ok {
+			leave := tracker.enter(resolved.tool.StatusText)
+			defer leave()
+		}
 		if resolved.ok && resolved.tool.OutsideTransaction {
 			result, err := resolved.tool.Execute(ctx, r.toolDeps, nil, r.userID, resolved.arguments)
 			if err != nil {

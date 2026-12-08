@@ -15,6 +15,7 @@ import (
 // searchRednoteTool 登记 search_rednote：联网请求在事务外执行，回执单独提交。
 var searchRednoteTool = Tool{
 	Name:               "search_rednote",
+	StatusText:         "正在搜索小红书",
 	Definition:         json.RawMessage(`{"type":"function","function":{"name":"search_rednote","description":"Search Xiaohongshu (RedNote) notes via EveryInfra. Returns note titles, URLs, short text snippets, authors, publication times, engagement counts, commercial flags (is_goods_note, is_cooperation_note), location names and an optional next_page_token for pagination. Missing counts are unknown, not zero. Search text may be truncated; read relevant notes with fetch_url for full text and images before using them as evidence.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1},"sort":{"type":"string","enum":["relevance","newest","most_liked","most_commented","most_collected"],"default":"relevance"},"date_range":{"type":"string","enum":["any_time","last_24_hours","last_7_days","last_30_days","last_6_months","last_1_year"],"default":"any_time"},"content_type":{"type":"string","enum":["all","image","video"],"default":"all"},"page_token":{"type":"string","description":"Pagination cursor from the previous response's next_page_token."}},"required":["query"]}}}`),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {

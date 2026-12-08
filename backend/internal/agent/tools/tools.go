@@ -27,9 +27,11 @@ type Dependencies struct {
 	NotifyPush   func(userID uuid.UUID, payload push.Payload)
 }
 
-// Tool 是一条工具登记：模型看到的定义、执行是在事务外还是与回执同一事务，以及调用哪个实现。
+// Tool 是一条工具登记：模型看到的定义、前端状态耳签文案、执行是在事务外还是与回执同一事务，以及调用哪个实现。
 type Tool struct {
-	Name       string
+	Name string
+	// StatusText 是工具运行期间在聊天界面展示的用户友好状态文案；留空表示沿用默认「思考中」（如内部检索 schema）。
+	StatusText string
 	Definition json.RawMessage
 	// OutsideTransaction 为 true 时在事务外执行，回执单独提交。默认与回执在同一事务里提交。
 	OutsideTransaction bool

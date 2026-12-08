@@ -28,7 +28,7 @@ var errModelRetryTimeout = errors.New("model request and retries exceeded 10 min
 // errLostLease 表示当前 Agent 的执行租约已被新实例接管或已被取消，本 Runner 应立即静默停止且不记为运行失败。
 var errLostLease = errors.New("agent execution lease was superseded")
 
-// Runner 是单个用户 Main 在本进程内的一次执行者：每次写库校验 leaseEpoch 防止跨实例覆盖。
+// Runner 是单个用户 Main 在本进程内的一次执行者：每次写库校验 leaseEpoch、写状态校验 leasePrefix 防止跨实例覆盖。
 type Runner struct {
 	manager      *Manager
 	databasePool *pgxpool.Pool
@@ -38,6 +38,7 @@ type Runner struct {
 	services     *services.Store
 	userID       uuid.UUID
 	leaseEpoch   int64
+	leasePrefix  string
 }
 
 // lockAndVerifyLease 获取用户消息事务锁并核对 main_lease_epoch 未被新实例递增取代。
@@ -66,6 +67,23 @@ func (r *Runner) notifyChat() {
 	defer cancel()
 	if err := NotifyChat(notifyCtx, r.redisClient, r.userID); err != nil {
 		slog.Error("notify agent activity failed", "user_id", r.userID, "error", err)
+	}
+}
+
+// setStatus 在当前租约前缀校验下原地更新用户当前状态文案，写入生效后立即广播聊天刷新。
+func (r *Runner) setStatus(status string) {
+	if r.redisClient == nil || r.leasePrefix == "" {
+		return
+	}
+	updateCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	updated, err := r.redisClient.Eval(updateCtx, setLeaseStatusLua, []string{leaseKey(r.userID)}, r.leasePrefix, status).Int64()
+	if err != nil {
+		slog.Error("update agent status failed", "user_id", r.userID, "status", status, "error", err)
+		return
+	}
+	if updated > 0 {
+		r.notifyChat()
 	}
 }
 

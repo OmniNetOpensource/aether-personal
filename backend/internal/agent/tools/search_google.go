@@ -17,6 +17,7 @@ import (
 // searchGoogleTool 登记 search_google：联网请求在事务外执行，回执单独提交。
 var searchGoogleTool = Tool{
 	Name:               "search_google",
+	StatusText:         "正在搜索网页",
 	Definition:         json.RawMessage(`{"type":"function","function":{"name":"search_google","description":"Search Google for general web pages. Returns titles, URLs and snippets. Read relevant pages with fetch_url before using them as evidence.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1}},"required":["query"]}}}`),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {

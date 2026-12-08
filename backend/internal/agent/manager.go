@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,10 +30,16 @@ import (
 const ChatNotifyChannel = "chat:notify"
 
 const (
-	agentWakeQueueKey  = "agent:wake_queue"
-	leaseTTL           = 30 * time.Second
-	leaseRenewInterval = 10 * time.Second
-	recoveryInterval   = 5 * time.Second
+	// DefaultThinkingStatus 是 Main 持有租约且无工具在飞时的默认用户可见状态文案。
+	DefaultThinkingStatus = "思考中"
+	// MultiToolStatus 是同轮存在两种及以上不同文案的工具并发执行时的汇总状态文案。
+	MultiToolStatus = "正在执行多项操作"
+
+	agentWakeQueueKey   = "agent:wake_queue"
+	leaseValueSeparator = "\t"
+	leaseTTL            = 30 * time.Second
+	leaseRenewInterval  = 10 * time.Second
+	recoveryInterval    = 5 * time.Second
 )
 
 // enqueueWakeLua 在队列中尚无该标识时追加到队尾，避免高频输入或双实例补偿扫描重复入队。
@@ -43,17 +50,32 @@ end
 return 0
 `
 
-// renewLeaseLua 仅在当前实例仍持有原租约令牌时延长过期时间，防止覆盖新接管实例的租约。
+// renewLeaseLua 仅在当前实例仍持有原租约前缀（<token>\t）时延长过期时间，防止覆盖新接管实例的租约。
 const renewLeaseLua = `
-if redis.call("GET", KEYS[1]) == ARGV[1] then
+local current = redis.call("GET", KEYS[1])
+if current and string.sub(current, 1, #ARGV[1]) == ARGV[1] then
 	return redis.call("PEXPIRE", KEYS[1], ARGV[2])
+end
+return 0
+`
+
+// setLeaseStatusLua 仅在当前实例仍持有原租约前缀时原地更新状态文案并保留剩余过期时间，避免失租约旧实例污染新实例状态。
+const setLeaseStatusLua = `
+local current = redis.call("GET", KEYS[1])
+if current and string.sub(current, 1, #ARGV[1]) == ARGV[1] then
+	local ttl = redis.call("PTTL", KEYS[1])
+	if ttl > 0 then
+		redis.call("SET", KEYS[1], ARGV[1] .. ARGV[2], "PX", ttl)
+		return 1
+	end
 end
 return 0
 `
 
 // releaseLeaseLua 仅删除当前实例自己持有的租约令牌，避免误删新实例刚抢到的租约。
 const releaseLeaseLua = `
-if redis.call("GET", KEYS[1]) == ARGV[1] then
+local current = redis.call("GET", KEYS[1])
+if current and string.sub(current, 1, #ARGV[1]) == ARGV[1] then
 	return redis.call("DEL", KEYS[1])
 end
 return 0
@@ -69,13 +91,21 @@ func leaseKey(userID uuid.UUID) string {
 	return "agent:lease:" + userID.String()
 }
 
-// HasActiveLease 检查指定用户的 Main 是否正被任一实例持有有效执行租约。
-func (m *Manager) HasActiveLease(ctx context.Context, userID uuid.UUID) bool {
+// ActiveStatus 检查指定用户的 Main 是否正被任一实例持有有效执行租约，并返回其当前的单维度状态文案。
+// 滚动发布期间若读到旧实例写入的纯令牌值，默认回落为 DefaultThinkingStatus。
+func (m *Manager) ActiveStatus(ctx context.Context, userID uuid.UUID) (bool, string) {
 	if m == nil || m.redisClient == nil {
-		return false
+		return false, ""
 	}
-	count, err := m.redisClient.Exists(ctx, leaseKey(userID)).Result()
-	return err == nil && count > 0
+	raw, err := m.redisClient.Get(ctx, leaseKey(userID)).Result()
+	if err != nil {
+		return false, ""
+	}
+	_, status, hasSeparator := strings.Cut(raw, leaseValueSeparator)
+	if !hasSeparator || status == "" {
+		return true, DefaultThinkingStatus
+	}
+	return true, status
 }
 
 // Manager 在对等实例内管理 Main 的并发名额池以及本机活跃的 Runner。
@@ -242,8 +272,8 @@ func (m *Manager) tryStartRunner(ctx context.Context, userID uuid.UUID) {
 		return
 	}
 	key := leaseKey(userID)
-	leaseToken := rand.Text()
-	acquired, err := m.redisClient.SetNX(ctx, key, leaseToken, leaseTTL).Result()
+	leasePrefix := rand.Text() + leaseValueSeparator
+	acquired, err := m.redisClient.SetNX(ctx, key, leasePrefix+DefaultThinkingStatus, leaseTTL).Result()
 	if err != nil {
 		if ctx.Err() != nil {
 			m.requeueIfHasWork(userID)
@@ -277,7 +307,7 @@ func (m *Manager) tryStartRunner(ctx context.Context, userID uuid.UUID) {
 		if err != nil && ctx.Err() == nil {
 			slog.Error("claim user lease epoch failed", "user_id", userID, "error", err)
 		}
-		m.releaseKeyLease(userID, key, leaseToken)
+		m.releaseKeyLease(userID, key, leasePrefix)
 		if err == nil || ctx.Err() != nil {
 			m.requeueIfHasWork(userID)
 		}
@@ -295,6 +325,7 @@ func (m *Manager) tryStartRunner(ctx context.Context, userID uuid.UUID) {
 		services:     m.services,
 		userID:       userID,
 		leaseEpoch:   leaseEpoch,
+		leasePrefix:  leasePrefix,
 	}
 	m.mutex.Lock()
 	m.runners[userID] = runner
@@ -310,7 +341,7 @@ func (m *Manager) tryStartRunner(ctx context.Context, userID uuid.UUID) {
 		renewDone := make(chan struct{})
 		go func() {
 			defer close(renewDone)
-			m.keepKeyLeaseAlive(renewCtx, key, leaseToken, cancelRunner)
+			m.keepKeyLeaseAlive(renewCtx, key, leasePrefix, cancelRunner)
 		}()
 
 		runner.notifyChat()
@@ -323,7 +354,7 @@ func (m *Manager) tryStartRunner(ctx context.Context, userID uuid.UUID) {
 		m.mutex.Lock()
 		delete(m.runners, userID)
 		m.mutex.Unlock()
-		m.releaseKeyLease(userID, key, leaseToken)
+		m.releaseKeyLease(userID, key, leasePrefix)
 
 		runner.notifyChat()
 
@@ -338,7 +369,7 @@ func (m *Manager) tryStartRunner(ctx context.Context, userID uuid.UUID) {
 }
 
 // keepKeyLeaseAlive 在 Runner 运行期间定时续期 Redis 租约；租约被取代或超期无法续上时立即中止本机执行。
-func (m *Manager) keepKeyLeaseAlive(ctx context.Context, key, leaseToken string, cancelRunner context.CancelCauseFunc) {
+func (m *Manager) keepKeyLeaseAlive(ctx context.Context, key, leasePrefix string, cancelRunner context.CancelCauseFunc) {
 	ticker := time.NewTicker(leaseRenewInterval)
 	defer ticker.Stop()
 	lastRenewed := time.Now()
@@ -347,7 +378,7 @@ func (m *Manager) keepKeyLeaseAlive(ctx context.Context, key, leaseToken string,
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			renewed, err := m.redisClient.Eval(ctx, renewLeaseLua, []string{key}, leaseToken, leaseTTL.Milliseconds()).Int64()
+			renewed, err := m.redisClient.Eval(ctx, renewLeaseLua, []string{key}, leasePrefix, leaseTTL.Milliseconds()).Int64()
 			if err != nil {
 				if ctx.Err() == nil && time.Since(lastRenewed) >= leaseTTL {
 					cancelRunner(errLostLease)
@@ -365,10 +396,10 @@ func (m *Manager) keepKeyLeaseAlive(ctx context.Context, key, leaseToken string,
 }
 
 // releaseKeyLease 使用独立短超时释放当前实例持有的 Redis 租约，保证停机信号到达后也能立刻让位给存活实例。
-func (m *Manager) releaseKeyLease(userID uuid.UUID, key, leaseToken string) {
+func (m *Manager) releaseKeyLease(userID uuid.UUID, key, leasePrefix string) {
 	cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := m.redisClient.Eval(cleanup, releaseLeaseLua, []string{key}, leaseToken).Err(); err != nil {
+	if err := m.redisClient.Eval(cleanup, releaseLeaseLua, []string{key}, leasePrefix).Err(); err != nil {
 		slog.Error("release agent lease failed", "user_id", userID, "lease_key", key, "error", err)
 	}
 }

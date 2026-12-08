@@ -598,30 +598,17 @@
     min-height: 44px;
   }
 }
-.thinking {
-  display: flex;
+/* 运行状态三点脉冲指示，供输入框顶部状态耳签复用。 */
+.thinking-dots {
+  display: inline-flex;
   flex-direction: row;
   align-items: center;
-  align-self: flex-start;
-  gap: 5px;
-  width: 64px;
-  margin-top: 14px;
-  margin-bottom: 4px;
-  padding: 14px 17px;
-  border: 1px solid var(--bubble-border);
-  border-radius: 20px 20px 20px 6px;
-  background: var(--surface);
-  box-shadow: var(--bubble-shadow), var(--bubble-highlight);
-  animation: thinking-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-.thinking-dots {
-  display: flex;
-  flex-direction: row;
-  gap: 5px;
+  gap: 4px;
+  flex-shrink: 0;
 }
 .dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--text-muted);
   animation: thinking-dot 1.2s ease-in-out infinite;
@@ -632,16 +619,6 @@
 .dot:nth-child(3) {
   animation-delay: 0.36s;
 }
-@keyframes thinking-enter {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
 @keyframes thinking-dot {
   0%,
   55%,
@@ -651,7 +628,7 @@
   }
   25% {
     opacity: 1;
-    transform: translateY(-3px);
+    transform: translateY(-2px);
   }
 }
 
@@ -2310,6 +2287,92 @@
   margin-top: -14px;
 }
 
+/* 输入框左上角纸质书签状态耳签（C1）：贴靠输入框或最顶层抽屉上沿展示用户级单一维度运行态。 */
+.composer-status-tab {
+  position: relative;
+  z-index: 1;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 36px);
+  margin-left: 18px;
+  padding: 7px 14px 20px;
+  border: 1px solid var(--bubble-border);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  background: var(--drawer-surface);
+  box-shadow: var(--drawer-shadow);
+  pointer-events: auto;
+  animation: status-tab-enter var(--motion-enter) both;
+}
+/* 与单个抽屉（云电脑或凭据）并存时退让一层，贴靠在抽屉左上角后方。 */
+.composer-status-tab.is-stacked-1 {
+  z-index: 0;
+  max-width: calc(100% - 60px);
+  margin: 0 0 -12px 30px;
+  padding: 5px 13px 17px;
+  border-radius: 12px 12px 0 0;
+  background: var(--surface-muted);
+}
+/* 与云电脑和凭据双抽屉同时存在时再缩进一层，紧贴顶层紧凑云电脑条左上角。 */
+.composer-status-tab.is-stacked-2 {
+  z-index: 0;
+  max-width: calc(100% - 84px);
+  margin: 0 0 -12px 42px;
+  padding: 5px 12px 17px;
+  border-radius: 12px 12px 0 0;
+  background: var(--surface-muted);
+}
+.composer-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
+  animation: status-text-enter var(--motion-enter) both;
+}
+@keyframes status-tab-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes status-text-enter {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (max-width: 699px) {
+  .composer-status-tab {
+    max-width: calc(100% - 28px);
+    margin-left: 14px;
+    padding: 6px 12px 19px;
+  }
+  .composer-status-tab.is-stacked-1 {
+    max-width: calc(100% - 48px);
+    margin-left: 24px;
+  }
+  .composer-status-tab.is-stacked-2 {
+    max-width: calc(100% - 68px);
+    margin-left: 34px;
+  }
+}
+
 /* 输入框上方迷你实时画中画电脑抽屉（方案 A）与全屏接管视图：纯流式 flex/grid 布局，全部色值沿用 palette.css 深浅色令牌。 */
 .desktop-drawer {
   position: relative;
@@ -3423,7 +3486,8 @@
   .loading-mascot-shadow,
   .loading-mascot-eyes,
   .loading-ellipsis > span,
-  .thinking,
+  .composer-status-tab,
+  .composer-status-text,
   .dot,
   .send-spinner,
   .attachment-spinner,

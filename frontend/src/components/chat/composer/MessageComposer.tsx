@@ -280,6 +280,7 @@ export function MessageComposer({
   const desktopAvailable = useAtomValue(chatStateAtom, (state) => state.desktopAvailable);
   const desktopRunning = useAtomValue(chatStateAtom, (state) => state.desktopRunning);
   const mainThinking = useAtomValue(chatStateAtom, (state) => state.mainThinking);
+  const currentStatus = useAtomValue(chatStateAtom, (state) => state.currentStatus);
   const pendingCredentialRequest = useAtomValue(
     chatStateAtom,
     (state) => state.pendingCredentialRequest,
@@ -514,6 +515,12 @@ export function MessageComposer({
     }
   };
 
+  const showDesktopDrawer = Boolean(desktopRunning && token);
+  const showCredentialDrawer = Boolean(pendingCredentialRequest && token);
+  const showStatusTab = connected && currentStatus !== '';
+  const topDrawerCount = (showDesktopDrawer ? 1 : 0) + (showCredentialDrawer ? 1 : 0);
+  const hasTopDrawer = showDesktopDrawer || showCredentialDrawer || showStatusTab;
+
   return (
     <div className="composer-padding" ref={composerPadding}>
       {!connected && (
@@ -541,14 +548,30 @@ export function MessageComposer({
         />
       )}
       <div className="composer-drawer-unit">
-        {desktopRunning && token && (
+        {showStatusTab && (
+          <div
+            className={`composer-status-tab${topDrawerCount === 1 ? ' is-stacked-1' : topDrawerCount === 2 ? ' is-stacked-2' : ''}`}
+            role="status"
+            aria-live="polite"
+          >
+            <span className="thinking-dots" aria-hidden="true">
+              <span className="dot" />
+              <span className="dot" />
+              <span className="dot" />
+            </span>
+            <span key={currentStatus} className="composer-status-text">
+              {currentStatus}
+            </span>
+          </div>
+        )}
+        {showDesktopDrawer && token && (
           <DesktopViewer
             token={token}
             agentThinking={mainThinking}
-            hasCredentialDrawer={Boolean(pendingCredentialRequest)}
+            hasCredentialDrawer={showCredentialDrawer}
           />
         )}
-        {pendingCredentialRequest && token && (
+        {showCredentialDrawer && pendingCredentialRequest && token && (
           <CredentialRequestDrawer
             key={pendingCredentialRequest.id}
             token={token}
@@ -556,7 +579,7 @@ export function MessageComposer({
           />
         )}
         <form
-          className={`composer${sending ? ' is-sending' : ''}${(pendingCredentialRequest || desktopRunning) && token ? ' has-top-drawer' : ''}`}
+          className={`composer${sending ? ' is-sending' : ''}${hasTopDrawer ? ' has-top-drawer' : ''}`}
           onSubmit={(event) => {
             event.preventDefault();
             void send();

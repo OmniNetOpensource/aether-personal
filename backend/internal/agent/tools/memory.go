@@ -14,6 +14,7 @@ import (
 // memoryTool 向 Main 暴露六个记忆文件命令，沿用 Runner 的事务并叠加用户记忆锁，与外部 MCP 并发写入互斥。
 var memoryTool = Tool{
 	Name:       memory.ToolName,
+	StatusText: "正在查看记忆",
 	Definition: buildMemoryToolDefinition(),
 	Execute: func(ctx context.Context, _ Dependencies, queries *database.Queries, userID uuid.UUID, arguments string) (string, error) {
 		output, _, err := memory.ExecuteInTx(ctx, queries, userID, arguments)

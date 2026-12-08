@@ -33,7 +33,8 @@
       ],
       "type": "object"
     },
-    "name": "sandbox_execute_bash"
+    "name": "sandbox_execute_bash",
+    "status_text": "正在运行命令"
   },
   {
     "description": "View, create, or precisely edit text files in the sandbox: view, create (new files only—fails if the file already exists), str_replace, insert, undo_edit. Use str_replace or insert for targeted edits to existing files instead of rewriting the whole file.",
@@ -82,6 +83,7 @@
       "type": "object"
     },
     "mcp_name": "sandbox_str_replace_editor",
-    "name": "sandbox_edit_file"
+    "name": "sandbox_edit_file",
+    "status_text": "正在编辑文件"
   }
 ]

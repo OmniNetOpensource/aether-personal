@@ -36,8 +36,6 @@ export function ChatMessageList({
 }) {
   const sessionResult = useAtomValue(chatSessionAtom);
   const messages = useAtomValue(chatStateAtom, (state) => state.messages);
-  const connected = useAtomValue(chatStateAtom, (state) => state.connected);
-  const mainThinking = useAtomValue(chatStateAtom, (state) => state.mainThinking);
   const mainFailed = useAtomValue(chatStateAtom, (state) => state.mainFailed);
   const loadingHistory = useAtomValue(chatStateAtom, (state) => state.loadingHistory);
   const hasMoreHistory = useAtomValue(chatStateAtom, (state) => state.hasMoreHistory);
@@ -279,9 +277,9 @@ export function ChatMessageList({
     }
   }, [scrollToEnd]);
 
-  // 人已经贴在底部时，新消息插入或思考气泡出现立即跟到底部；正在看更早消息时保持原地不动。
+  // 人已经贴在底部时，新消息插入或失败提示出现立即跟到底部；正在看更早消息时保持原地不动。
   const tailMessageID = messages.at(-1)?.id;
-  const footerActive = (connected && mainThinking) || mainFailed;
+  const footerActive = mainFailed;
   const previousTailMessageID = useRef<string | undefined>(tailMessageID);
   const previousFooterActive = useRef(footerActive);
   useEffect(() => {
@@ -534,15 +532,7 @@ export function ChatMessageList({
           })}
         </div>
         <div className="chat-list-footer">
-          {connected && mainThinking ? (
-            <div className="thinking" role="status" aria-label="aether 正在处理">
-              <div className="thinking-dots" aria-hidden="true">
-                <span className="dot" />
-                <span className="dot" />
-                <span className="dot" />
-              </div>
-            </div>
-          ) : mainFailed ? (
+          {mainFailed ? (
             <p className="error" role="alert">
               回复失败，请再发一条消息重试。
             </p>

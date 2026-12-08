@@ -59,6 +59,7 @@ export const ServerEventSchema = Schema.Union([
     messages: Schema.NullOr(Schema.Array(ChatMessageRowSchema)),
     change_cursor: Schema.optional(Schema.String),
     main_thinking: Schema.optional(Schema.Boolean),
+    current_status: Schema.optional(Schema.String),
     main_failed: Schema.optional(Schema.Boolean),
     desktop_running: Schema.optional(Schema.Boolean),
     pending_credential_request: Schema.optional(Schema.NullOr(PendingCredentialRequestSchema)),

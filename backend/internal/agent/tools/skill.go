@@ -14,6 +14,7 @@ import (
 // skillTool 向 Main 暴露内置与个人 Skills 的读取、列举与维护命令，与前端 HTTP 管理接口共享事务级咨询锁。
 var skillTool = Tool{
 	Name:       skills.ToolName,
+	StatusText: "正在查看技能",
 	Definition: buildSkillToolDefinition(),
 	NoSpill:    true,
 	Execute: func(ctx context.Context, _ Dependencies, queries *database.Queries, userID uuid.UUID, arguments string) (string, error) {

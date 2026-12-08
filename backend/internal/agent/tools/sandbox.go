@@ -41,6 +41,7 @@ var sandboxCatalog []byte
 // launchSandboxTool 在 Main 需要操作个人 Linux 电脑或桌面时先启动/复用实例，仅在就绪后返回全部沙箱工具 Schema 与操作守则。
 var launchSandboxTool = Tool{
 	Name:               LaunchSandboxName,
+	StatusText:         "正在启动云电脑",
 	Definition:         json.RawMessage(`{"type":"function","function":{"name":"launch_sandbox","description":"Start or reconnect your personal Linux computer and desktop. On success, returns workspace status together with the full JSON parameter schemas and usage rules for all sandbox_* and computer_use tools (which you then invoke via call_tool). Safe to call again after context compaction to reload schemas.","parameters":{"type":"object","additionalProperties":false,"properties":{}}}}`),
 	OutsideTransaction: true,
 	NoSpill:            true,
@@ -71,6 +72,7 @@ func launchSandboxPayload() string {
 // sandboxImportFileTool 按需把用户聊天附件从私有 OSS 流式放入 /mnt/workspace。
 var sandboxImportFileTool = Tool{
 	Name:               "sandbox_import_file",
+	StatusText:         "正在导入文件",
 	Definition:         json.RawMessage(`{"type":"function","function":{"name":"sandbox_import_file","description":"Copy a user-attached file or image from chat (identified by its oss:// source URL) into /mnt/workspace on your Linux computer, creating parent directories if needed. Wait for this call to finish before running subsequent commands that read the imported file.","parameters":{"type":"object","additionalProperties":false,"properties":{"source":{"type":"string","description":"The attachment's oss:// storage URL shown in the chat message"},"path":{"type":"string","description":"Absolute destination file path inside /mnt/workspace, for example /mnt/workspace/uploads/report.csv"}},"required":["source","path"]}}}`),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {
@@ -91,6 +93,7 @@ var sandboxImportFileTool = Tool{
 // sandboxSendFileTool 把 /mnt/workspace 中的最终文件作为独立聊天气泡发送给用户。
 var sandboxSendFileTool = Tool{
 	Name:               "sandbox_send_file",
+	StatusText:         "正在发送文件",
 	Definition:         json.RawMessage(`{"type":"function","function":{"name":"sandbox_send_file","description":"Send a finished file from /mnt/workspace to the user in chat as a standalone downloadable file card (or an inline image preview when the file is a PNG, JPEG, GIF or WebP up to 20 MiB). Maximum file size is 50 MiB; archive directories first.","parameters":{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string","description":"Absolute path of an existing non-empty file inside /mnt/workspace, for example /mnt/workspace/report.pdf"}},"required":["path"]}}}`),
 	OutsideTransaction: true,
 	UserVisibleParts:   true,
@@ -118,6 +121,7 @@ func sandboxTools() []Tool {
 	var catalog []struct {
 		Name        string          `json:"name"`
 		MCPName     string          `json:"mcp_name"`
+		StatusText  string          `json:"status_text"`
 		Description string          `json:"description"`
 		InputSchema json.RawMessage `json:"inputSchema"`
 	}
@@ -134,7 +138,7 @@ func sandboxTools() []Tool {
 		if err != nil {
 			panic(err)
 		}
-		registered = append(registered, Tool{Name: entry.Name, Definition: definition, OutsideTransaction: true, ContentArray: true,
+		registered = append(registered, Tool{Name: entry.Name, StatusText: entry.StatusText, Definition: definition, OutsideTransaction: true, ContentArray: true,
 			Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {
 				if !json.Valid([]byte(arguments)) {
 					return "Error: arguments must be JSON", nil
