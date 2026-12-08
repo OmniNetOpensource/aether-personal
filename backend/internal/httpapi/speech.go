@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/llm"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -74,7 +74,7 @@ func (s *server) messageSpeechHandler(w http.ResponseWriter, r *http.Request, us
 
 	sum := sha256.Sum256([]byte(speechText))
 	textHash := hex.EncodeToString(sum[:8])
-	objectKey := images.SpeechObjectKey(userID, messageID, llm.GeminiTTSModel, llm.GeminiTTSVoice, textHash)
+	objectKey := storage.SpeechObjectKey(userID, messageID, llm.GeminiTTSModel, llm.GeminiTTSVoice, textHash)
 
 	audioURL, cached, err := s.resolveMessageSpeech(ctx, userID, messageID, textHash, objectKey, speechText)
 	if err != nil {
@@ -86,7 +86,7 @@ func (s *server) messageSpeechHandler(w http.ResponseWriter, r *http.Request, us
 
 // resolveMessageSpeech 先查 R2 缓存，未命中则以 Redis 短锁跨容器去重：抢到锁的请求生成并落盘，竞争者等待完成通知后直读 R2。
 func (s *server) resolveMessageSpeech(ctx context.Context, userID, messageID uuid.UUID, textHash, objectKey, speechText string) (string, bool, error) {
-	if signedURL, exists, err := s.images.SpeechURLIfExists(ctx, objectKey); err != nil {
+	if signedURL, exists, err := s.storage.SpeechURLIfExists(ctx, objectKey); err != nil {
 		return "", false, err
 	} else if exists {
 		return signedURL, true, nil
@@ -149,7 +149,7 @@ func (s *server) synthesizeAndCacheSpeech(
 	}()
 
 	// 拿到锁后先复查一次 R2，防止前一个持锁者刚写完释放锁造成二次合成。
-	if signedURL, exists, err := s.images.SpeechURLIfExists(workCtx, objectKey); err != nil {
+	if signedURL, exists, err := s.storage.SpeechURLIfExists(workCtx, objectKey); err != nil {
 		return "", false, err
 	} else if exists {
 		publishPayload = speechDoneOKPayload
@@ -165,7 +165,7 @@ func (s *server) synthesizeAndCacheSpeech(
 	if err != nil {
 		return "", false, err
 	}
-	signedURL, err := s.images.PutSpeech(workCtx, objectKey, wavBytes)
+	signedURL, err := s.storage.PutSpeech(workCtx, objectKey, wavBytes)
 	if err != nil {
 		return "", false, err
 	}
@@ -181,7 +181,7 @@ func (s *server) waitForPeerSpeech(ctx context.Context, doneChannel, objectKey s
 		return "", false, fmt.Errorf("subscribe speech done channel: %w", err)
 	}
 
-	if signedURL, exists, err := s.images.SpeechURLIfExists(ctx, objectKey); err != nil {
+	if signedURL, exists, err := s.storage.SpeechURLIfExists(ctx, objectKey); err != nil {
 		return "", false, err
 	} else if exists {
 		return signedURL, true, nil
@@ -195,7 +195,7 @@ func (s *server) waitForPeerSpeech(ctx context.Context, doneChannel, objectKey s
 	case <-ctx.Done():
 		return "", false, ctx.Err()
 	case <-timer.C:
-		if signedURL, exists, err := s.images.SpeechURLIfExists(ctx, objectKey); err != nil {
+		if signedURL, exists, err := s.storage.SpeechURLIfExists(ctx, objectKey); err != nil {
 			return "", false, err
 		} else if exists {
 			return signedURL, true, nil
@@ -205,7 +205,7 @@ func (s *server) waitForPeerSpeech(ctx context.Context, doneChannel, objectKey s
 		if !ok || msg.Payload != speechDoneOKPayload {
 			return "", false, nil
 		}
-		signedURL, exists, err := s.images.SpeechURLIfExists(ctx, objectKey)
+		signedURL, exists, err := s.storage.SpeechURLIfExists(ctx, objectKey)
 		if err != nil {
 			return "", false, err
 		}
@@ -218,7 +218,7 @@ func (s *server) writeSpeechError(w http.ResponseWriter, userID, messageID uuid.
 	if errors.Is(err, context.Canceled) {
 		return
 	}
-	if errors.Is(err, images.ErrNotConfigured) {
+	if errors.Is(err, storage.ErrNotConfigured) {
 		http.Error(w, "服务端尚未配置 Cloudflare R2，无法缓存朗读音频", http.StatusServiceUnavailable)
 		return
 	}

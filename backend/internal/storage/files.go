@@ -1,6 +1,6 @@
 // 本文件管理聊天工作区文件的 R2 预签名直传、服务端流式读写与下载签名：文件保存在用户专属子目录，下载链接按原文件名返回。
 
-package images
+package storage
 
 import (
 	"context"

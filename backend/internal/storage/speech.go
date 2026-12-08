@@ -1,6 +1,6 @@
 // 本文件封装朗读语音的 R2 确定性对象缓存：按用户、消息与文本哈希检查或上传 WAV 文件，并签发 24 小时私有播放链接。
 
-package images
+package storage
 
 import (
 	"bytes"

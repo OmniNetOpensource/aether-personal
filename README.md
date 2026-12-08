@@ -1,6 +1,6 @@
 # aether
 
-以维护者自用为主的开源 personal agent 项目：首要目标是维护者自己长期使用，其他人也可以自行部署，或使用维护者向公众开放的实例。欢迎其他开发者参与。交付范围为用户提供的完整三层架构，覆盖纯 Web/PWA 客户端、Go 后端、PostgreSQL、Agent 与外部工具，以及 dev/prod 环境。
+维护者自用、主要自行部署给本人及周边亲友使用的开源 personal agent 项目（不面向公众开放运营）。交付范围为用户提供的完整三层架构，覆盖纯 Web/PWA 客户端、Go 后端、PostgreSQL、Agent 与外部工具，以及 dev/prod 环境。
 
 当前版本包含邮箱验证码登录、Main 长期对话、异步后台并行 Subagent（带零损耗直通转发）、页面与 Agent 历史检索、主题记忆、支持并行推进的持久化需求队列、定时任务、联网搜索与网页/图片读取、阿里云 FC + AgenticFS 持久化个人电脑（含只读实时桌面与双向文件流转），以及 Poke 式的全屏 Web 聊天界面与独立管理看板。用户界面只显示与 aether 的消息和交付文件，工具与子代理过程留在后台。技术实现由开发者判断，产品决策先与用户确认。
 
@@ -30,6 +30,7 @@
 | 需求队列与并行 Subagent | `tasks` 持久化需求，支持多项独立的调研与分析任务同时标为 `in_progress` 并交由独立上下文的后台 Subagent 异步并行执行，跑完后经 `subagent_event` 唤醒 Main，由 `forward_subagent` 零改写损耗直发聊天并结项（个人沙箱电脑任务仍由 Main 单线程串行执行）；前端通过输入框上方胶囊与右上角浮层实时展示任务进展 |
 | 主对话上下文 | 每用户一条长期主对话，使用同一份 `messageList` |
 | 主题记忆 | 不自动注入记忆，Main 需要时通过 `memory` 先读根索引、再读相关主题；明确的长期偏好与约定默认自动维护，详细主题通过单一 `memory` 工具按需读写 |
+| Skills | 内置 Skills 经 `//go:embed` 编译进后端，用户个人 Skills 存 PostgreSQL（不放沙箱）；请求前注入精简 `<available_skills>` 索引，Main 通过常驻 `skill` 工具按需读取与维护，前端提供完整管理界面与内置启停 |
 | Linux 沙盒工作环境 | 阿里云 FC Agent Sandbox + AgenticFS 持久 `/mnt/workspace`，支持只读实时桌面观看与 50 MB 聊天双向文件互传 |
 | 处理中收到新消息 | 当前模型请求或工具调用结束后，在下一次模型调用前加入新消息 |
 | 环境 | 实现时同时考虑 dev 和 prod |
@@ -134,7 +135,7 @@ make db-down   # 停止本地容器
 
 ## 生产部署
 
-生产部署配置位于 `infra/prod/` 和 `infra/cloudflare/`。维护者聊天域名为 `aether.forkicks.fun`，公众开放注册，首版无限额度开放。
+生产部署配置位于 `infra/prod/` 和 `infra/cloudflare/`。维护者部署的聊天域名为 `aether.forkicks.fun`，主要供本人及周边亲友使用。
 
 仓库通过 GitHub Actions 自动发布：配置 `production` 环境的 SSH 与 Cloudflare 部署凭证后，push 到 `main` 即自动检查、推送镜像到 `ghcr.io`，在阿里云主机完成在线热备、数据库迁移与双后端零停机滚动更新（并自动保留最近 3 份备份、清理旧镜像），随后原子发布 Cloudflare Worker 与前端静态产物并验收公网。
 

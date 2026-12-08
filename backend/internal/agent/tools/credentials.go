@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -164,6 +165,15 @@ func requestCredentialsForAgent(ctx context.Context, deps Dependencies, userID u
 	}
 	if deps.NotifyChat != nil {
 		deps.NotifyChat(ctx, userID)
+	}
+	if deps.NotifyPush != nil {
+		deps.NotifyPush(userID, push.Payload{
+			Title:   "aether",
+			Body:    fmt.Sprintf("需要你填写「%s」的登录凭据", created.SiteName),
+			URL:     "/",
+			Tag:     "aether-credential",
+			Urgency: "high",
+		})
 	}
 	encoded, err := json.Marshal(map[string]any{
 		"status":     "pending",

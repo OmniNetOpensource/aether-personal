@@ -16,6 +16,8 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/skills"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -44,9 +46,14 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 		if err := r.saveReply(ctx, stepID, replyID, response); err != nil {
 			return r.failRun(ctx, through, err)
 		}
-		// 最终回复已落库并推送聊天；达到热压缩阈值时直接在当前租约内立刻收尾压缩，避免缓存过期或与下轮抢跑。
-		if len(message.ToolCalls) == 0 && response.Usage.PromptTokens != nil && AssistantTextToUser(response.Choices[0].Message) != "" {
-			r.maybeHotCompact(ctx, stepID, replyID, *response.Usage.PromptTokens)
+		// 最终回复已落库并推送聊天：先异步触发离线设备 Web Push，达到热压缩阈值时再在当前租约内立刻收尾压缩。
+		if len(message.ToolCalls) == 0 {
+			if replyText := AssistantTextToUser(response.Choices[0].Message); replyText != "" {
+				r.notifyPushFinalReply(replyText)
+				if response.Usage.PromptTokens != nil {
+					r.maybeHotCompact(ctx, stepID, replyID, *response.Usage.PromptTokens)
+				}
+			}
 		}
 		if err := r.executeToolCalls(ctx, stepID, message.ToolCalls); err != nil {
 			return r.failRun(ctx, through, err)
@@ -144,6 +151,20 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 	return nil
 }
 
+// notifyPushFinalReply 在一轮最终回复落库后异步投递离线设备通知，正文为清理 Markdown 标记后的纯文本预览。
+func (r *Runner) notifyPushFinalReply(replyText string) {
+	if r.manager == nil || r.manager.push == nil {
+		return
+	}
+	r.manager.push.SendAsync(r.userID, push.Payload{
+		Title:   "aether",
+		Body:    push.ReplyPreview(replyText, push.DefaultReplyPreviewRunes),
+		URL:     "/",
+		Tag:     "aether-reply",
+		Urgency: "normal",
+	})
+}
+
 // hotCompactAtTokens 是回复后触发热压缩的输入 Token 阈值；属于 Agent 运行时策略常量，不经环境变量配置。
 const hotCompactAtTokens int32 = 60000
 
@@ -188,7 +209,11 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 	if err != nil {
 		return err
 	}
-	request := r.buildAgentRequest(rows, model, hasCollector)
+	skillIndex, err := skills.ListEffectiveIndex(ctx, queries, r.userID)
+	if err != nil {
+		return err
+	}
+	request := r.buildAgentRequest(rows, model, hasCollector, skillIndex)
 	request.Messages = append(request.Messages, runtimeMessage("compaction", compactInstructions+"\n\n"+compactPrompt))
 	var compactStepID uuid.UUID
 	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {

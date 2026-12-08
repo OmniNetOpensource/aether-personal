@@ -31,6 +31,10 @@ import type {
 import { AuthError, StorageError, WsConnectionError, formatUserError } from './errors.js';
 import type { MessagePart } from './messageAttachments.js';
 import { SessionStorage } from './platform.js';
+import {
+  cleanupPushSubscriptionOnLogoutEffect,
+  syncExistingPushSubscriptionEffect,
+} from './push.js';
 import { openServerEventConnection } from './ServerEventRelay.js';
 import type { ServerEventConnection } from './ServerEventRelay.js';
 import type {
@@ -262,6 +266,7 @@ export const makeChatSession: Effect.Effect<
   const bootstrapHandle = yield* FiberHandle.make<void, never>();
   const connectionHandle = yield* FiberHandle.make<void, never>();
   const readyTimeoutHandle = yield* FiberHandle.make<void, never>();
+  const pushSyncHandle = yield* FiberHandle.make<void, never>();
 
   let activeConnection: ServerEventConnection | null = null;
   let reconnectAttempt = 0;
@@ -459,9 +464,11 @@ export const makeChatSession: Effect.Effect<
       }
     });
 
-  // handleAuthExpired 统一处理 HTTP 401 或 WS unauthorized：清理本地令牌并切换回登录态。
+  // handleAuthExpired 统一处理 HTTP 401 或 WS unauthorized：清理本地令牌与失效设备的推送订阅并切换回登录态。
   const handleAuthExpired = (message: string | null) =>
     Effect.gen(function* () {
+      yield* FiberHandle.clear(pushSyncHandle);
+      yield* provideApi(cleanupPushSubscriptionOnLogoutEffect(null));
       yield* clearLocalSession;
       yield* updateState((state) => ({
         ...state,
@@ -613,6 +620,10 @@ export const makeChatSession: Effect.Effect<
             return;
           }
           yield* startConnectionLoop(true);
+          yield* FiberHandle.run(
+            pushSyncHandle,
+            provideApi(syncExistingPushSubscriptionEffect(token)),
+          );
           return;
         }
 
@@ -761,6 +772,7 @@ export const makeChatSession: Effect.Effect<
       yield* FiberHandle.clear(bootstrapHandle);
       yield* FiberHandle.clear(connectionHandle);
       yield* FiberHandle.clear(readyTimeoutHandle);
+      yield* FiberHandle.clear(pushSyncHandle);
     }),
   );
 
@@ -799,6 +811,8 @@ export const makeChatSession: Effect.Effect<
       yield* FiberHandle.clear(bootstrapHandle);
       yield* FiberHandle.clear(connectionHandle);
       yield* FiberHandle.clear(readyTimeoutHandle);
+      yield* FiberHandle.clear(pushSyncHandle);
+      yield* provideApi(cleanupPushSubscriptionOnLogoutEffect(current.token));
       if (current.token) {
         yield* provideApi(logoutAuthSessionEffect(current.token)).pipe(Effect.ignore);
       }

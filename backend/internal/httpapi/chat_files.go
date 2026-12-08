@@ -116,19 +116,19 @@ func (s *server) listChatFilesHandler(w http.ResponseWriter, r *http.Request, us
 
 // signSharedFileURLs 为单条附件现场签发 R2 预览和下载链接；单条签名失败时置空链接而不阻断整页展示。
 func (s *server) signSharedFileURLs(ctx context.Context, kind, storageURL, name string) (previewURL string, downloadURL string) {
-	if s.images == nil || storageURL == "" {
+	if s.storage == nil || storageURL == "" {
 		return "", ""
 	}
 	switch kind {
 	case "image":
-		if preview, err := s.images.Preview(ctx, storageURL); err == nil {
+		if preview, err := s.storage.Preview(ctx, storageURL); err == nil {
 			previewURL = preview
 		}
-		if download, err := s.images.DownloadImageURL(ctx, storageURL, name); err == nil {
+		if download, err := s.storage.DownloadImageURL(ctx, storageURL, name); err == nil {
 			downloadURL = download
 		}
 	case "file":
-		if download, err := s.images.DownloadURL(ctx, storageURL, name); err == nil {
+		if download, err := s.storage.DownloadURL(ctx, storageURL, name); err == nil {
 			downloadURL = download
 		}
 	}

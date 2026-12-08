@@ -14,6 +14,7 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/skills"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
@@ -343,7 +344,12 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 			internalError(w, r, "check user archived history failed", err)
 			return
 		}
-		systemPrompt = map[string]any{"text": agent.MainInstructionsFor(hasCollector, hasArchivedHistory)}
+		skillIndex, err := skills.ListEffectiveIndex(ctx, queries, *filter.UserID)
+		if err != nil {
+			internalError(w, r, "list user skills for admin timeline failed", err)
+			return
+		}
+		systemPrompt = map[string]any{"text": agent.MainInstructionsFor(hasCollector, hasArchivedHistory, skillIndex)}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		internalError(w, r, "commit admin timeline failed", err)
@@ -392,7 +398,7 @@ func (s *server) adminTimelineMessage(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(reference, "oss://") {
 			continue
 		}
-		preview, err := s.images.Preview(ctx, reference)
+		preview, err := s.storage.Preview(ctx, reference)
 		if err != nil {
 			internalError(w, r, "sign timeline image failed", err)
 			return

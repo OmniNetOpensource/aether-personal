@@ -1,6 +1,6 @@
 # aether-personal
 
-以维护者自用为主的开源 personal agent：首要目标是维护者自己长期使用，其他人也可以自行部署，或使用维护者向公众开放的实例。
+维护者自用、主要自行部署给本人及周边亲友使用的开源 personal agent（不面向公众开放运营）。
 
 ## 协作约束
 
@@ -85,6 +85,8 @@ SQL
 ```
 
 在[生产管理看板](https://admin-aether.forkicks.fun)按用户和时间查看运行过程时间线（输入、推理与工具轨迹）。到容器日志里找同一次故障时，用该记录的 `user_id` 和调用时间附近的窗口匹配。
+
+需要操作 Cloudflare 控制台配置（如 Zone Settings 等超出 `wrangler` CLI 权限的开关）时，直接通过浏览器工具打开 Cloudflare Dashboard 并点击已保存的维护者账号登录操作（本机账号与直达链接备忘见 `.local/cloudflare.md`）。
 
 ## 约定
 

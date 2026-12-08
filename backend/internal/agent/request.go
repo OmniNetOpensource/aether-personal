@@ -67,7 +67,7 @@ func (r *Runner) sendRequest(ctx, budget context.Context, stepID uuid.UUID, requ
 
 // sendModelRequest 发送一次已组装好的模型请求并返回结果：先展开图片引用并解析供应商配置，再交由协议无关的 llm 包发包和解码。
 func (r *Runner) sendModelRequest(ctx context.Context, prepared modelRequest) (response chatResponse, retryable bool, err error) {
-	resolved, err := r.toolDeps.Images.ResolveMessages(ctx, prepared.Messages)
+	resolved, err := r.toolDeps.Storage.ResolveMessages(ctx, prepared.Messages)
 	if err != nil {
 		return response, false, err
 	}

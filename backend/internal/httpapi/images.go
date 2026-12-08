@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 )
@@ -40,20 +40,20 @@ func (s *server) presignUpload(w http.ResponseWriter, r *http.Request, userID uu
 	}
 
 	var (
-		presigned images.PresignedUpload
+		presigned storage.PresignedUpload
 		err       error
 	)
 	switch input.Kind {
 	case "image":
-		if input.Size <= 0 || input.Size > images.MaxImageBytes {
+		if input.Size <= 0 || input.Size > storage.MaxImageBytes {
 			http.Error(w, "图片必须非空且不超过 20 MB", http.StatusBadRequest)
 			return
 		}
-		if _, ok := images.ImageExtension(input.MIMEType); !ok {
+		if _, ok := storage.ImageExtension(input.MIMEType); !ok {
 			http.Error(w, "仅支持 PNG、JPEG、GIF 和 WebP 图片", http.StatusBadRequest)
 			return
 		}
-		presigned, err = s.images.PresignImageUpload(ctx, userID, input.Name, input.MIMEType, input.Size)
+		presigned, err = s.storage.PresignImageUpload(ctx, userID, input.Name, input.MIMEType, input.Size)
 	case "file":
 		available, checkErr := s.sandbox.Available(ctx, userID)
 		if checkErr != nil {
@@ -69,18 +69,18 @@ func (s *server) presignUpload(w http.ResponseWriter, r *http.Request, userID uu
 			http.Error(w, "文件不能为空", http.StatusBadRequest)
 			return
 		}
-		if input.Size > images.MaxFileBytes {
+		if input.Size > storage.MaxFileBytes {
 			http.Error(w, "单个文件不能超过 50 MB", http.StatusBadRequest)
 			return
 		}
-		presigned, err = s.images.PresignFileUpload(ctx, userID, input.Name, input.MIMEType, input.Size)
+		presigned, err = s.storage.PresignFileUpload(ctx, userID, input.Name, input.MIMEType, input.Size)
 	default:
 		http.Error(w, "不支持的上传类型", http.StatusBadRequest)
 		return
 	}
 
 	if err != nil {
-		if errors.Is(err, images.ErrNotConfigured) {
+		if errors.Is(err, storage.ErrNotConfigured) {
 			http.Error(w, "服务端尚未配置 Cloudflare R2", http.StatusServiceUnavailable)
 			return
 		}
@@ -98,7 +98,7 @@ func (s *server) chatMessagesWithPreviews(ctx context.Context, rows []database.L
 		for partIndex, part := range messages[index].Parts {
 			if part.Image != nil {
 				image := *part.Image
-				preview, err := s.images.Preview(ctx, image.StorageURL)
+				preview, err := s.storage.Preview(ctx, image.StorageURL)
 				if err == nil {
 					image.URL = preview
 				} else {
@@ -108,7 +108,7 @@ func (s *server) chatMessagesWithPreviews(ctx context.Context, rows []database.L
 			}
 			if part.File != nil {
 				file := *part.File
-				download, err := s.images.DownloadURL(ctx, file.StorageURL, file.Name)
+				download, err := s.storage.DownloadURL(ctx, file.StorageURL, file.Name)
 				if err == nil {
 					file.URL = download
 				} else {
@@ -136,7 +136,7 @@ func (s *server) checkMessageAttachments(ctx context.Context, userID uuid.UUID, 
 		case part.Image != nil:
 			image := *part.Image
 			group.Go(func() error {
-				size, mime, err := s.images.Inspect(checkCtx, image.StorageURL)
+				size, mime, err := s.storage.Inspect(checkCtx, image.StorageURL)
 				if err != nil || size != image.Size {
 					return errors.New("invalid message image")
 				}
@@ -149,7 +149,7 @@ func (s *server) checkMessageAttachments(ctx context.Context, userID uuid.UUID, 
 		case part.File != nil:
 			file := *part.File
 			group.Go(func() error {
-				size, _, err := s.images.InspectFile(checkCtx, file.StorageURL)
+				size, _, err := s.storage.InspectFile(checkCtx, file.StorageURL)
 				if err != nil || size != file.Size {
 					return errors.New("invalid message file")
 				}
@@ -165,5 +165,5 @@ func (s *server) checkMessageAttachments(ctx context.Context, userID uuid.UUID, 
 	for _, size := range sizes {
 		total += size
 	}
-	return total <= images.MaxFileBytes
+	return total <= storage.MaxFileBytes
 }

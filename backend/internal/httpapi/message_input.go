@@ -10,7 +10,7 @@ import (
 	_ "time/tzdata"
 	"unicode/utf8"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
 	"github.com/google/uuid"
 )
 
@@ -24,10 +24,10 @@ type messageQuote struct {
 }
 
 // messageImage 共用 OSS 存储引用与展示结构，签名 URL 只在发往前端时填入。
-type messageImage = images.Image
+type messageImage = storage.Image
 
 // messageFile 共用工作区文件的 OSS 持久引用与展示结构，签名下载 URL 只在发往前端时填入。
-type messageFile = images.File
+type messageFile = storage.File
 
 // maxMessageCharacters 是单条用户消息的字符上限，发送接口的校验以此为准。
 const maxMessageCharacters = 64000
@@ -70,7 +70,7 @@ func validMessageInput(input sendMessageRequest, userID uuid.UUID) bool {
 	}
 	var attachmentTotal int64
 	for _, image := range input.Images {
-		if len(image.Name) > 1024 || !images.OwnedReference(image.StorageURL, userID) || image.Size <= 0 || image.Size > images.MaxImageBytes {
+		if len(image.Name) > 1024 || !storage.OwnedReference(image.StorageURL, userID) || image.Size <= 0 || image.Size > storage.MaxImageBytes {
 			return false
 		}
 		switch image.MIMEType {
@@ -81,13 +81,13 @@ func validMessageInput(input sendMessageRequest, userID uuid.UUID) bool {
 		attachmentTotal += int64(image.Size)
 	}
 	for _, file := range input.Files {
-		if len(file.Name) == 0 || len(file.Name) > 1024 || !images.OwnedFileReference(file.StorageURL, userID) ||
-			file.Size <= 0 || file.Size > images.MaxFileBytes || len(file.MIMEType) > 128 {
+		if len(file.Name) == 0 || len(file.Name) > 1024 || !storage.OwnedFileReference(file.StorageURL, userID) ||
+			file.Size <= 0 || file.Size > storage.MaxFileBytes || len(file.MIMEType) > 128 {
 			return false
 		}
 		attachmentTotal += file.Size
 	}
-	return attachmentTotal <= images.MaxFileBytes
+	return attachmentTotal <= storage.MaxFileBytes
 }
 
 // normalizeTimezone 校验客户端上报的 IANA 时区名；空值、Local 或无法识别的值忽略，避免因客户端环境异常阻断发消息。
@@ -159,7 +159,7 @@ func userMessageContent(input sendMessageRequest) json.RawMessage {
 		case "image":
 			image := *part.Image
 			image.URL = ""
-			image.Name = images.CleanFileName(image.Name)
+			image.Name = storage.CleanFileName(image.Name)
 			persisted[index].Image = &image
 			blocks = append(blocks,
 				map[string]any{"type": "image_url", "image_url": map[string]string{"url": image.StorageURL}},
@@ -168,7 +168,7 @@ func userMessageContent(input sendMessageRequest) json.RawMessage {
 		case "file":
 			file := *part.File
 			file.URL = ""
-			file.Name = images.CleanFileName(file.Name)
+			file.Name = storage.CleanFileName(file.Name)
 			persisted[index].File = &file
 			blocks = append(blocks, map[string]string{
 				"type": "text",

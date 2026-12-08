@@ -1,4 +1,4 @@
-// 本文件组合聊天列表、输入框、共享文件、历史搜索、定时安排、只读记忆与账号入口；状态通过 Effect Atom 细粒度订阅。
+// 本文件组合聊天列表、输入框、共享文件、历史搜索、定时安排、只读记忆、Skills 管理与账号入口；状态通过 Effect Atom 细粒度订阅。
 
 import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -12,7 +12,9 @@ import { ChatAccountSettings } from './account/ChatAccountSettings.js';
 import { ChatCollectorTokens } from './collector/ChatCollectorTokens.js';
 import { ChatSavedCredentials } from './credentials/ChatSavedCredentials.js';
 import { ChatMemories } from './memories/ChatMemories.js';
+import { ChatNotifications } from './notifications/ChatNotifications.js';
 import { ChatSchedules } from './schedules/ChatSchedules.js';
+import { ChatSkills } from './skills/ChatSkills.js';
 
 // ChatPage 承载登录后的全屏对话界面与右上角悬浮操作入口。
 export function ChatPage() {
@@ -29,8 +31,10 @@ export function ChatPage() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [memoriesOpen, setMemoriesOpen] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
   const [collectorOpen, setCollectorOpen] = useState(false);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const accountButton = useRef<HTMLButtonElement>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [latestRequest, setLatestRequest] = useState(0);
@@ -202,6 +206,21 @@ export function ChatPage() {
                 className="chat-account-item"
                 onClick={() => {
                   setAccountOpen(false);
+                  setSkillsOpen(true);
+                }}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 3 4.5 7.5 12 12l7.5-4.5L12 3Z" />
+                  <path d="M4.5 12.5 12 17l7.5-4.5" />
+                  <path d="M4.5 17 12 21l7.5-4" />
+                </svg>
+                <span>Skills</span>
+              </button>
+              <button
+                type="button"
+                className="chat-account-item"
+                onClick={() => {
+                  setAccountOpen(false);
                   setCollectorOpen(true);
                 }}
               >
@@ -224,6 +243,20 @@ export function ChatPage() {
                   <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
                 </svg>
                 <span>已保存账号</span>
+              </button>
+              <button
+                type="button"
+                className="chat-account-item"
+                onClick={() => {
+                  setAccountOpen(false);
+                  setNotificationsOpen(true);
+                }}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M18 8a6 6 0 1 0-12 0c0 7-3 8.5-3 8.5h18s-3-1.5-3-8.5" />
+                  <path d="M10.3 20.5a2 2 0 0 0 3.4 0" />
+                </svg>
+                <span>消息通知</span>
               </button>
               <div className="chat-account-divider" aria-hidden="true" />
               <button
@@ -261,6 +294,15 @@ export function ChatPage() {
           }}
         />
       )}
+      {skillsOpen && token && (
+        <ChatSkills
+          token={token}
+          onClose={() => {
+            setSkillsOpen(false);
+            requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
+          }}
+        />
+      )}
       {collectorOpen && token && (
         <ChatCollectorTokens
           token={token}
@@ -275,6 +317,15 @@ export function ChatPage() {
           token={token}
           onClose={() => {
             setCredentialsOpen(false);
+            requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
+          }}
+        />
+      )}
+      {notificationsOpen && token && (
+        <ChatNotifications
+          token={token}
+          onClose={() => {
+            setNotificationsOpen(false);
             requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
           }}
         />

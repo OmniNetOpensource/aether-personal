@@ -8,21 +8,23 @@ import (
 	"net/http"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Dependencies 是 Runner 的外部依赖：连接池供工具查库，凭证与客户端供联网请求，共享图片存储负责 OSS 与 Redis 缓存。
+// Dependencies 是 Runner 的外部依赖：连接池供工具查库，凭证与客户端供联网请求，共享对象存储负责 R2 图片与文件读写。
 type Dependencies struct {
 	DatabasePool *pgxpool.Pool
 	Services     *services.Store
 	HTTPClient   *http.Client
-	Images       *images.Store
+	Storage      *storage.Store
 	Sandbox      *sandbox.Store
 	NotifyChat   func(ctx context.Context, userID uuid.UUID)
+	NotifyPush   func(userID uuid.UUID, payload push.Payload)
 }
 
 // Tool 是一条工具登记：模型看到的定义、执行是在事务外还是与回执同一事务，以及调用哪个实现。
@@ -45,6 +47,7 @@ var eagerMainTools = []Tool{
 	searchMessageTool,
 	readMessageTool,
 	memoryTool,
+	skillTool,
 	searchTool,
 	fetchURLTool,
 	readImageTool,

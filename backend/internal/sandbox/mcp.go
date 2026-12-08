@@ -83,7 +83,7 @@ func (s *Store) Call(ctx context.Context, userID uuid.UUID, name, arguments stri
 			}
 			parts = append(parts, map[string]any{"type": "text", "text": text})
 		case *mcp.ImageContent:
-			image, err := s.images.Put(ctx, userID, "sandbox-screenshot", item.Data)
+			image, err := s.storage.Put(ctx, userID, "sandbox-screenshot", item.Data)
 			if err != nil {
 				return "", fmt.Errorf("save sandbox screenshot: %w", err)
 			}

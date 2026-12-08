@@ -15,9 +15,10 @@ import (
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/config"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -84,6 +85,7 @@ type Manager struct {
 	modelClient  *http.Client
 	toolDeps     tools.Dependencies
 	services     *services.Store
+	push         *push.Service
 	slots        chan struct{}
 	mutex        sync.Mutex
 	runners      map[uuid.UUID]*Runner
@@ -91,7 +93,7 @@ type Manager struct {
 }
 
 // NewManager 创建对等实例内的调度器。
-func NewManager(pool *pgxpool.Pool, redisClient *redis.Client, settings config.Config, serviceSettings *services.Store, imageStore *images.Store) *Manager {
+func NewManager(pool *pgxpool.Pool, redisClient *redis.Client, settings config.Config, serviceSettings *services.Store, objectStore *storage.Store, pushService *push.Service) *Manager {
 	capacity := int(settings.AgentCapacity)
 	if capacity == 0 {
 		capacity = max(1, int(pool.Config().MaxConns)-4)
@@ -103,18 +105,24 @@ func NewManager(pool *pgxpool.Pool, redisClient *redis.Client, settings config.C
 			slog.Error("notify chat failed", "user_id", userID, "error", err)
 		}
 	}
+	var notifyPush func(userID uuid.UUID, payload push.Payload)
+	if pushService != nil {
+		notifyPush = pushService.SendAsync
+	}
 	return &Manager{
 		databasePool: pool,
 		redisClient:  redisClient,
 		services:     serviceSettings,
+		push:         pushService,
 		modelClient:  &http.Client{Timeout: modelRequestTimeout},
 		toolDeps: tools.Dependencies{
 			DatabasePool: pool,
 			Services:     serviceSettings,
-			Images:       imageStore,
+			Storage:      objectStore,
 			HTTPClient:   &http.Client{Timeout: 120 * time.Second},
-			Sandbox:      sandbox.New(pool, redisClient, serviceSettings, imageStore, settings.Sandbox, notifyChat),
+			Sandbox:      sandbox.New(pool, redisClient, serviceSettings, objectStore, settings.Sandbox, notifyChat),
 			NotifyChat:   notifyChat,
+			NotifyPush:   notifyPush,
 		},
 		slots:   make(chan struct{}, capacity),
 		runners: map[uuid.UUID]*Runner{},

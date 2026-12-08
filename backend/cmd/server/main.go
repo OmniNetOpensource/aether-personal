@@ -16,9 +16,10 @@ import (
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/config"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/errorcollector"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/httpapi"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/scheduler"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
@@ -84,9 +85,16 @@ func main() {
 		slog.Error("initialize service encryption failed")
 		os.Exit(1)
 	}
-	// 聊天图片与工作区文件直接读写私有 Cloudflare R2；凭证与存储桶来自部署环境变量。
-	imageStore := images.NewStore(appConfig.R2)
-	manager := agent.NewManager(databasePool, redisClient, appConfig, serviceSettings, imageStore)
+	// 聊天图片、工作区文件与朗读缓存直接读写私有 Cloudflare R2；凭证与存储桶来自部署环境变量。
+	objectStore := storage.NewStore(appConfig.R2)
+	// Web Push 服务管理跨实例前台在线态与多设备异步推送；未配置 VAPID 时自动处于关闭态。
+	pushService, err := push.New(databasePool, redisClient, appConfig.Push)
+	if err != nil {
+		slog.Error("initialize web push service failed", "error", err)
+		os.Exit(1)
+	}
+	defer pushService.Wait()
+	manager := agent.NewManager(databasePool, redisClient, appConfig, serviceSettings, objectStore, pushService)
 	managerDone := make(chan error, 1)
 	go func() {
 		err := manager.Start(stopCtx)
@@ -100,7 +108,7 @@ func main() {
 
 	address := ":" + appConfig.Port
 	slog.Info("server listening", "address", address, "app_env", appConfig.AppEnv)
-	server := &http.Server{Addr: address, Handler: httpapi.NewHandler(wsCtx, stopCtx, databasePool, redisClient, appConfig, serviceSettings, manager, imageStore), ReadHeaderTimeout: 10 * time.Second}
+	server := &http.Server{Addr: address, Handler: httpapi.NewHandler(wsCtx, stopCtx, databasePool, redisClient, appConfig, serviceSettings, manager, objectStore, pushService), ReadHeaderTimeout: 10 * time.Second}
 	httpDone := make(chan struct{})
 	go func() {
 		defer close(httpDone)

@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
 	e2b "github.com/aliyun-fc/e2b-go-sdk"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -34,18 +34,18 @@ type Store struct {
 	queries         *database.Queries
 	redisClient     *redis.Client
 	services        *services.Store
-	images          *images.Store
+	storage         *storage.Store
 	config          Config
 	onDesktopChange func(context.Context, uuid.UUID)
 }
 
 // New 组装沙箱存储依赖；onDesktopChange 在云电脑状态变更时通知聊天实时推送通道。
-func New(pool *pgxpool.Pool, redisClient *redis.Client, serviceStore *services.Store, imageStore *images.Store, config Config, onDesktopChange func(context.Context, uuid.UUID)) *Store {
+func New(pool *pgxpool.Pool, redisClient *redis.Client, serviceStore *services.Store, objectStore *storage.Store, config Config, onDesktopChange func(context.Context, uuid.UUID)) *Store {
 	return &Store{
 		queries:         database.New(pool),
 		redisClient:     redisClient,
 		services:        serviceStore,
-		images:          imageStore,
+		storage:         objectStore,
 		config:          config,
 		onDesktopChange: onDesktopChange,
 	}

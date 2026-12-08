@@ -154,6 +154,17 @@ type OauthToken struct {
 	LastUsedAt       *time.Time
 }
 
+type PushSubscription struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	Endpoint  string
+	P256dh    string
+	Auth      string
+	UserAgent string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
 type SandboxWorkspace struct {
 	UserID                 uuid.UUID
 	ServerAddr             string
@@ -230,8 +241,26 @@ type UserCredential struct {
 	UpdatedAt          time.Time
 }
 
+type UserDisabledBuiltinSkill struct {
+	UserID     uuid.UUID
+	Slug       string
+	DisabledAt time.Time
+}
+
 type UserModelSetting struct {
 	UserID      uuid.UUID
 	MainModel   string
 	BackupModel *string
+}
+
+type UserSkill struct {
+	ID          uuid.UUID
+	UserID      uuid.UUID
+	Slug        string
+	Name        string
+	Description string
+	Content     string
+	Enabled     bool
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }

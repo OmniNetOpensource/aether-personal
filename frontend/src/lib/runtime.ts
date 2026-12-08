@@ -34,6 +34,14 @@ import {
 } from './schedules.js';
 import type { CreateScheduleInput, UpdateScheduleInput } from './schedules.js';
 import {
+  createSkillEffect,
+  deleteSkillEffect,
+  fetchSkillDetailEffect,
+  fetchSkillsEffect,
+  updateSkillEffect,
+} from './skills.js';
+import type { CreateSkillInput, UpdateSkillInput } from './skills.js';
+import {
   fetchOAuthAuthorizeContextEffect,
   fetchOAuthConnectionsEffect,
   revokeOAuthConnectionEffect,
@@ -41,6 +49,12 @@ import {
 } from './oauth.js';
 import type { OAuthAuthorizeParams } from './oauth.js';
 import { SessionStorage, SessionStorageLive } from './platform.js';
+import {
+  disableDevicePushEffect,
+  enableDevicePushEffect,
+  inspectDevicePushEffect,
+  testDevicePushEffect,
+} from './push.js';
 import { initialSpeechPlayerState, makeSpeechPlayer } from './speechPlayer.js';
 import type { SpeechPlayer, SpeechPlayerState } from './speechPlayer.js';
 
@@ -123,7 +137,8 @@ export const chatBrowserLifecycleAtom = appRuntime.atom((get) =>
           runSessionTask(session.suspend);
         };
         const visibility = () => {
-          if (!document.hidden) resume();
+          if (document.hidden) suspend();
+          else resume();
         };
         const sessionChanged = (event: StorageEvent) => {
           if (event.key !== 'aether_session') return;
@@ -451,3 +466,54 @@ export const deleteScheduleAtom = appRuntime.fn<{
   readonly token: string;
   readonly scheduleID: string;
 }>()((args) => deleteScheduleEffect(args.token, args.scheduleID));
+
+// ---- Skills 管理 Atom ----
+
+export const skillsAtom = Atom.family((token: string) => appRuntime.atom(fetchSkillsEffect(token)));
+
+export const skillDetailAtom = Atom.family((key: string) =>
+  appRuntime.atom(() => {
+    const separator = key.indexOf('\0');
+    const token = key.slice(0, separator);
+    const slug = key.slice(separator + 1);
+    return fetchSkillDetailEffect(token, slug);
+  }),
+);
+
+export const createSkillAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly input: CreateSkillInput;
+}>()((args) => createSkillEffect(args.token, args.input));
+
+export const updateSkillAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly slug: string;
+  readonly input: UpdateSkillInput;
+}>()((args) => updateSkillEffect(args.token, args.slug, args.input));
+
+export const deleteSkillAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly slug: string;
+}>()((args) => deleteSkillEffect(args.token, args.slug));
+
+// ---- Web Push 设备通知 Atom ----
+
+export const inspectDevicePushAtom = appRuntime.fn<string>()((token) =>
+  inspectDevicePushEffect(token),
+);
+
+export const enableDevicePushAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly vapidPublicKey: string;
+}>()((args) => enableDevicePushEffect(args.token, args.vapidPublicKey));
+
+export const disableDevicePushAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly vapidPublicKey: string;
+}>()((args) => disableDevicePushEffect(args.token, args.vapidPublicKey));
+
+export const testDevicePushAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly vapidPublicKey: string;
+  readonly endpoint: string;
+}>()((args) => testDevicePushEffect(args.token, args.vapidPublicKey, args.endpoint));

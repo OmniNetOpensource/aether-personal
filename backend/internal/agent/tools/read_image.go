@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
 	"github.com/google/uuid"
 )
 
@@ -65,15 +65,15 @@ func readImage(ctx context.Context, deps Dependencies, userID uuid.UUID, args js
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return "", fmt.Errorf("image HTTP %d", response.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, images.MaxImageBytes+1))
+	data, err := io.ReadAll(io.LimitReader(response.Body, storage.MaxImageBytes+1))
 	if err != nil {
 		return "", err
 	}
-	mime, err := images.ValidateBytes(data)
+	mime, err := storage.ValidateBytes(data)
 	if err != nil {
 		return "", err
 	}
-	image, err := deps.Images.Put(ctx, userID, "image", data)
+	image, err := deps.Storage.Put(ctx, userID, "image", data)
 	if err != nil {
 		return "", err
 	}

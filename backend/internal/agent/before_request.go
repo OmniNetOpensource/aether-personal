@@ -13,6 +13,7 @@ import (
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/skills"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -75,6 +76,10 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
+	skillIndex, err := skills.ListEffectiveIndex(retry.budget, queries, r.userID)
+	if err != nil {
+		return modelRequest{}, uuid.Nil, err
+	}
 	retry.mainModel = settings.MainModel
 	retry.backupModel = settings.BackupModel
 	model := settings.MainModel
@@ -97,7 +102,7 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
-	request := r.buildAgentRequest(rows, model, hasCollector)
+	request := r.buildAgentRequest(rows, model, hasCollector, skillIndex)
 	*through = request.InputSequence
 	return request, stepID, nil
 }
@@ -210,7 +215,7 @@ func (r *Runner) requestSessionID(rows []database.ListAgentContextRowsRow) strin
 
 // buildAgentRequest 填充 Main 系统提示词、对话历史与常驻工具定义，打包成完整请求；
 // 是否存在归档历史直接由当前世代判定，保证首次热压缩与前序请求前缀一致。
-func (r *Runner) buildAgentRequest(rows []database.ListAgentContextRowsRow, model string, hasCollector bool) modelRequest {
+func (r *Runner) buildAgentRequest(rows []database.ListAgentContextRowsRow, model string, hasCollector bool, skillIndex []skills.IndexEntry) modelRequest {
 	var inputSequence int64
 	for _, row := range rows {
 		inputSequence = max(inputSequence, row.Sequence)
@@ -218,7 +223,7 @@ func (r *Runner) buildAgentRequest(rows []database.ListAgentContextRowsRow, mode
 	hasArchivedHistory := contextGeneration(rows) > 0
 	return modelRequest{
 		InputSequence: inputSequence,
-		System:        MainInstructionsFor(hasCollector, hasArchivedHistory),
+		System:        MainInstructionsFor(hasCollector, hasArchivedHistory, skillIndex),
 		SessionID:     r.requestSessionID(rows),
 		Model:         model,
 		Messages:      assembleMessages(rows),

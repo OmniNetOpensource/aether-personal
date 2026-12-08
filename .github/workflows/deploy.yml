@@ -206,7 +206,7 @@ jobs:
               raise SystemExit(f"Cloudflare 当前流量未全部指向本次版本：{latest['versions']}")
 
           # 确认关键公网路径状态码、数据库健康与管理路径隔离（不做逐字节 SHA-256 比对，兼容 Cloudflare Fonts 等边缘改写）。
-          checks = (("/", 200), ("/manifest.webmanifest", 200), ("/sw.js", 404), ("/healthz", 200), ("/admin", 404))
+          checks = (("/", 200), ("/manifest.webmanifest", 200), ("/sw.js", 200), ("/healthz", 200), ("/admin", 404))
           for path, expected in checks:
               deadline = time.monotonic() + 30.0
               last_error = ""

@@ -11,16 +11,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
 type Config struct {
 	Sandbox              sandbox.Config
-	R2                   images.R2Config
+	R2                   storage.R2Config
+	Push                 push.Config
 	Services             services.StaticConfig
 	CFAccessTeamDomain   string
 	CFAccessAUD          string
@@ -79,13 +81,13 @@ func Load() (Config, error) {
 	}
 
 	// Cloudflare R2 作为部署级私有附件存储由环境变量提供；全部留空时允许启动，调用附件接口再报未配置。
-	r2Config := images.R2Config{
+	r2Config := storage.R2Config{
 		AccountID:       strings.TrimSpace(os.Getenv("R2_ACCOUNT_ID")),
 		Bucket:          strings.TrimSpace(os.Getenv("R2_BUCKET")),
 		AccessKeyID:     strings.TrimSpace(os.Getenv("R2_ACCESS_KEY_ID")),
 		AccessKeySecret: strings.TrimSpace(os.Getenv("R2_ACCESS_KEY_SECRET")),
 	}
-	if _, err := images.ValidateR2Config(r2Config); err != nil {
+	if _, err := storage.ValidateR2Config(r2Config); err != nil {
 		return Config{}, err
 	}
 
@@ -207,9 +209,30 @@ func Load() (Config, error) {
 		errorCollectorUserID = &parsed
 	}
 
+	// Web Push（VAPID）由部署环境变量提供；公私钥全留空时不阻断启动并关闭设备通知能力。
+	vapidPublicKey := strings.TrimSpace(os.Getenv("VAPID_PUBLIC_KEY"))
+	vapidPrivateKey := strings.TrimSpace(os.Getenv("VAPID_PRIVATE_KEY"))
+	vapidSubject := strings.TrimSpace(os.Getenv("VAPID_SUBJECT"))
+	if (vapidPublicKey != "" || vapidPrivateKey != "") && vapidSubject == "" {
+		if strings.HasPrefix(publicOrigin, "https://") {
+			vapidSubject = publicOrigin
+		} else if appEnv == "dev" {
+			vapidSubject = "mailto:noreply@localhost"
+		}
+	}
+	pushConfig := push.Config{
+		PublicKey:  vapidPublicKey,
+		PrivateKey: vapidPrivateKey,
+		Subject:    vapidSubject,
+	}
+	if _, err := push.ValidateConfig(pushConfig); err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		Sandbox:              sandboxConfig,
 		R2:                   r2Config,
+		Push:                 pushConfig,
 		Services:             serviceConfig,
 		AppEnv:               appEnv,
 		CFAccessTeamDomain:   cfAccessTeamDomain,

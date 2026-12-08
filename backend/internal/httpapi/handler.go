@@ -13,15 +13,16 @@ import (
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/config"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/images"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
 
-// server 共享请求处理所需的连接池、Redis 客户端、服务配置与图片存储，图片入口经 Redis 跨实例共享缓存。
+// server 共享请求处理所需的连接池、Redis 客户端、服务配置与对象存储。
 type server struct {
 	wsCtx        context.Context
 	drainCtx     context.Context
@@ -35,12 +36,13 @@ type server struct {
 	connections      *chatConnections
 	services     *services.Store
 	agents       *agent.Manager
-	images       *images.Store
+	storage      *storage.Store
 	sandbox      *sandbox.Store
+	push         *push.Service
 }
 
 // NewHandler 装配聊天与管理接口；聊天输入落库后经 Redis 跨实例唤醒 Agent 与聊天推送，排空时摘流并在关闭 HTTP 时断开 WebSocket。
-func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, redisClient *redis.Client, appConfig config.Config, serviceSettings *services.Store, agents *agent.Manager, imageStore *images.Store) http.Handler {
+func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, redisClient *redis.Client, appConfig config.Config, serviceSettings *services.Store, agents *agent.Manager, objectStore *storage.Store, pushService *push.Service) http.Handler {
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 	notifyChat := func(ctx context.Context, userID uuid.UUID) {
 		notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
@@ -64,8 +66,9 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 		connections: newChatConnections(),
 		services:     serviceSettings,
 		agents:       agents,
-		images:       imageStore,
-		sandbox:      sandbox.New(databasePool, redisClient, serviceSettings, imageStore, appConfig.Sandbox, notifyChat),
+		storage:      objectStore,
+		sandbox:      sandbox.New(databasePool, redisClient, serviceSettings, objectStore, appConfig.Sandbox, notifyChat),
+		push:         pushService,
 	}
 	go s.listenForUserMessages(wsCtx)
 
@@ -76,6 +79,11 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.Handle("GET /admin/timeline/messages/{id}", s.requireAdmin(http.HandlerFunc(s.adminTimelineMessage)))
 	mux.HandleFunc("GET /api/memory-files", s.requireChatUser(s.listMemoryFiles))
 	mux.HandleFunc("GET /api/memory-files/content", s.requireChatUser(s.getMemoryFileContent))
+	mux.HandleFunc("GET /api/skills", s.requireChatUser(s.listSkills))
+	mux.HandleFunc("POST /api/skills", s.requireChatUser(s.createSkill))
+	mux.HandleFunc("GET /api/skills/{slug}", s.requireChatUser(s.getSkill))
+	mux.HandleFunc("PATCH /api/skills/{slug}", s.requireChatUser(s.updateSkill))
+	mux.HandleFunc("DELETE /api/skills/{slug}", s.requireChatUser(s.deleteSkill))
 	mux.HandleFunc("GET /api/schedules", s.requireChatUser(s.listSchedules))
 	mux.HandleFunc("POST /api/schedules", s.requireChatUser(s.createSchedule))
 	mux.HandleFunc("PATCH /api/schedules/{id}", s.requireChatUser(s.updateSchedule))
@@ -89,6 +97,10 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("DELETE /api/credentials/{id}", s.requireChatUser(s.deleteUserCredential))
 	mux.HandleFunc("POST /api/credential-requests/{id}/submit", s.requireChatUser(s.submitCredentialRequest))
 	mux.HandleFunc("POST /api/credential-requests/{id}/cancel", s.requireChatUser(s.cancelCredentialRequest))
+	mux.HandleFunc("GET /api/push/config", s.requireChatUser(s.getPushConfig))
+	mux.HandleFunc("POST /api/push/subscriptions", s.requireChatUser(s.upsertPushSubscription))
+	mux.HandleFunc("DELETE /api/push/subscriptions", s.requireChatUser(s.deletePushSubscription))
+	mux.HandleFunc("POST /api/push/test", s.requireChatUser(s.sendTestPushNotification))
 	// 显式声明方法以与下方 GET / 静态资源兜底共存于 Go ServeMux，避免启动期路由冲突。
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource", s.oauthProtectedResourceMetadata)
 	mux.HandleFunc("OPTIONS /.well-known/oauth-protected-resource", s.oauthProtectedResourceMetadata)

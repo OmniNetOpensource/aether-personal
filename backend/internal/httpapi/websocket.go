@@ -163,6 +163,9 @@ func (s *server) chatWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	wakeSignal := s.connections.add(session.UserID)
 	defer s.connections.remove(session.UserID, wakeSignal)
+	connID := uuid.NewString()
+	s.push.MarkActive(ctx, session.UserID, connID)
+	defer s.push.MarkInactive(session.UserID, connID)
 
 	if err := relay.send(ctx, readyEvent{Type: "ready", ChangeCursor: changeCursor}); err != nil {
 		return
@@ -194,6 +197,7 @@ func (s *server) chatWebSocket(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return
 			}
+			s.push.MarkActive(ctx, session.UserID, connID)
 			if err := s.pushChatMessages(ctx, relay, session.UserID, &changeCursor); err != nil {
 				return
 			}
