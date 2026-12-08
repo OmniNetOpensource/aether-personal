@@ -190,9 +190,7 @@ func (s *Store) ImportFile(ctx context.Context, userID uuid.UUID, rawSource, raw
 		return "", err
 	}
 	defer func() {
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		defer stop()
-		if timeoutErr := instance.SetTimeout(cleanup, int(s.config.Timeout.Seconds())); timeoutErr != nil {
+		if timeoutErr := s.resetIdleTimeout(ctx, userID, instance); timeoutErr != nil {
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after importing file: %w", timeoutErr))
 		}
 	}()
@@ -233,9 +231,7 @@ func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) 
 		return "", nil, err
 	}
 	defer func() {
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		defer stop()
-		if timeoutErr := instance.SetTimeout(cleanup, int(s.config.Timeout.Seconds())); timeoutErr != nil {
+		if timeoutErr := s.resetIdleTimeout(ctx, userID, instance); timeoutErr != nil {
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after sending file: %w", timeoutErr))
 		}
 	}()
@@ -334,9 +330,7 @@ func (s *Store) ReadImage(ctx context.Context, userID uuid.UUID, rawPath string)
 		return "", err
 	}
 	defer func() {
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		defer stop()
-		if timeoutErr := instance.SetTimeout(cleanup, int(s.config.Timeout.Seconds())); timeoutErr != nil {
+		if timeoutErr := s.resetIdleTimeout(ctx, userID, instance); timeoutErr != nil {
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after reading image: %w", timeoutErr))
 		}
 	}()

@@ -230,8 +230,13 @@ func (s *server) pushChatMessages(ctx context.Context, relay *eventRelay, userID
 		slog.Error("load pending credential request failed", "user_id", userID, "error", err)
 		return err
 	}
+	desktopRunning, err := s.sandbox.IsDesktopRunning(ctx, userID)
+	if err != nil {
+		slog.Error("load desktop running state failed", "user_id", userID, "error", err)
+		return err
+	}
 	return relay.send(ctx, messagesEvent{
-		Type: "messages", MainThinking: thinking, MainFailed: failed, ChangeCursor: *changeCursor,
+		Type: "messages", MainThinking: thinking, MainFailed: failed, DesktopRunning: desktopRunning, ChangeCursor: *changeCursor,
 		PendingCredentialRequest: pendingCredential,
 		chatMessages:             chatMessages{Messages: s.chatMessagesWithPreviews(ctx, rows)},
 	})

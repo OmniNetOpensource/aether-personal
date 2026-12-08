@@ -55,11 +55,9 @@ func (s *Store) Call(ctx context.Context, userID uuid.UUID, name, arguments stri
 	if err != nil {
 		return "", err
 	}
-	// 即使 MCP 调用超时，也把实例交回 FC 的空闲销毁策略；不取消已经落在 NAS 的文件。
+	// 即使 MCP 调用超时，也把实例交回 FC 的空闲销毁策略并同步刷新活跃态 TTL；不取消已经落在 NAS 的文件。
 	defer func() {
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		defer stop()
-		if timeoutErr := instance.SetTimeout(cleanup, int(s.config.Timeout.Seconds())); timeoutErr != nil {
+		if timeoutErr := s.resetIdleTimeout(ctx, userID, instance); timeoutErr != nil {
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after tool execution: %w", timeoutErr))
 		}
 	}()

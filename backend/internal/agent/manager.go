@@ -96,6 +96,13 @@ func NewManager(pool *pgxpool.Pool, redisClient *redis.Client, settings config.C
 	if capacity == 0 {
 		capacity = max(1, int(pool.Config().MaxConns)-4)
 	}
+	notifyChat := func(ctx context.Context, userID uuid.UUID) {
+		notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		if err := NotifyChat(notifyCtx, redisClient, userID); err != nil {
+			slog.Error("notify chat failed", "user_id", userID, "error", err)
+		}
+	}
 	return &Manager{
 		databasePool: pool,
 		redisClient:  redisClient,
@@ -106,14 +113,8 @@ func NewManager(pool *pgxpool.Pool, redisClient *redis.Client, settings config.C
 			Services:     serviceSettings,
 			Images:       imageStore,
 			HTTPClient:   &http.Client{Timeout: 120 * time.Second},
-			Sandbox:      sandbox.New(pool, redisClient, serviceSettings, imageStore, settings.Sandbox),
-			NotifyChat: func(ctx context.Context, userID uuid.UUID) {
-				notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-				defer cancel()
-				if err := NotifyChat(notifyCtx, redisClient, userID); err != nil {
-					slog.Error("notify chat from tool failed", "user_id", userID, "error", err)
-				}
-			},
+			Sandbox:      sandbox.New(pool, redisClient, serviceSettings, imageStore, settings.Sandbox, notifyChat),
+			NotifyChat:   notifyChat,
 		},
 		slots:   make(chan struct{}, capacity),
 		runners: map[uuid.UUID]*Runner{},

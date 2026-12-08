@@ -1,11 +1,10 @@
-// 本文件把登录用户连接到自己的实时桌面（支持只读查看与人工接管控制），并提供显式手动启动电脑接口；认证先于云端访问。
+// 本文件把登录用户连接到由 Agent 启动的实时桌面（支持只读查看与人工接管控制）；认证先于云端访问，不提供用户主动开机。
 
 package httpapi
 
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -15,7 +14,6 @@ import (
 	e2b "github.com/aliyun-fc/e2b-go-sdk"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/sync/errgroup"
 )
@@ -27,21 +25,6 @@ var errDesktopChanged = errors.New("desktop state changed")
 
 // errDesktopControlTaken 表示同一用户在另一窗口抢占了桌面控制权，旧控制连接应优雅退回只读。
 var errDesktopControlTaken = errors.New("desktop control taken by another session")
-
-// startSandboxDesktop 仅在用户主动点击「启动电脑」时唤醒或重建沙箱，绝不由只读监控轮询自动触发。
-func (s *server) startSandboxDesktop(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
-	startCtx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
-	defer cancel()
-	desktop, err := s.sandbox.StartDesktop(startCtx, userID)
-	if err != nil {
-		slog.Error("start desktop sandbox failed", "user_id", userID, "error", err)
-		http.Error(w, "desktop start failed", http.StatusServiceUnavailable)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]string{"state": desktop.State})
-}
 
 // sandboxDesktop 使用首帧认证与模式声明（默认 view 只读，control 接管控制），避免把登录令牌写入 URL。
 func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +72,14 @@ func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
 		slog.Error("desktop stream failed", "user_id", session.UserID, "error", err)
 		connection.Close(websocket.StatusTryAgainLater, "desktop unavailable")
 	}
+	// markInactive 在发现 FC 实例停止或缺失时清除 Redis 活跃标记，促使前端立即收起电脑抽屉。
+	markInactive := func(sandboxID string) {
+		markCtx, stopMark := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stopMark()
+		if markErr := s.sandbox.MarkDesktopInactive(markCtx, session.UserID, sandboxID); markErr != nil {
+			slog.Error("mark desktop inactive failed", "user_id", session.UserID, "error", markErr)
+		}
+	}
 	stateContext, stopState := context.WithTimeout(ctx, 10*time.Second)
 	desktop, err := s.sandbox.Desktop(stateContext, session.UserID)
 	stopState()
@@ -97,6 +88,7 @@ func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if desktop.State != "running" {
+		markInactive(desktop.ID)
 		if err := wsjson.Write(ctx, connection, map[string]string{"type": "state", "state": desktop.State}); err != nil {
 			return
 		}
@@ -124,10 +116,11 @@ func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 		keepContext, stopKeep := context.WithTimeout(ctx, 10*time.Second)
-		err = s.sandbox.KeepAlive(keepContext, desktop.ID)
+		err = s.sandbox.KeepAlive(keepContext, session.UserID, desktop.ID)
 		stopKeep()
 		var missing *e2b.NotFoundError
 		if errors.As(err, &missing) {
+			markInactive(desktop.ID)
 			if writeErr := wsjson.Write(ctx, connection, map[string]string{"type": "state", "state": "missing"}); writeErr != nil {
 				return
 			}
@@ -196,15 +189,21 @@ func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
 					stopCheck()
 					return err
 				}
-				if current.State != "running" || current.ID != desktop.ID {
+				if current.State != "running" {
+					stopCheck()
+					markInactive(desktop.ID)
+					return errDesktopChanged
+				}
+				if current.ID != desktop.ID {
 					stopCheck()
 					return errDesktopChanged
 				}
 				if controlling && time.Since(lastKeepAlive) >= keepAliveInterval {
-					err = s.sandbox.KeepAlive(checkContext, desktop.ID)
+					err = s.sandbox.KeepAlive(checkContext, session.UserID, desktop.ID)
 					stopCheck()
 					var missing *e2b.NotFoundError
 					if errors.As(err, &missing) {
+						markInactive(desktop.ID)
 						return errDesktopChanged
 					}
 					if err != nil {

@@ -72,7 +72,7 @@ func (p ProvisionConfig) ValidateProvision() (bool, error) {
 	return true, nil
 }
 
-// ProvisionEnabled 判断当前部署是否同时具备沙箱基础设施与自动开通配置，用于开放全员自助开机入口。
+// ProvisionEnabled 判断当前部署是否同时具备沙箱基础设施与自动开通配置，用于为未绑定用户自动开通长期工作区。
 func (c Config) ProvisionEnabled() bool {
 	if c.Validate() != nil {
 		return false

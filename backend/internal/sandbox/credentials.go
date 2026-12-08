@@ -50,9 +50,7 @@ func (s *Store) FillCredential(ctx context.Context, userID, credentialID uuid.UU
 		return "", err
 	}
 	defer func() {
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		defer stop()
-		if timeoutErr := instance.SetTimeout(cleanup, int(s.config.Timeout.Seconds())); timeoutErr != nil {
+		if timeoutErr := s.resetIdleTimeout(ctx, userID, instance); timeoutErr != nil {
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after credential fill: %w", timeoutErr))
 		}
 	}()

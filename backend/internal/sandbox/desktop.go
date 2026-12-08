@@ -1,4 +1,4 @@
-// 本文件读取 FC 的真实状态、打开已有桌面流并维护跨实例的桌面接管控制锁；只读观察路径不创建、恢复或续期实例。
+// 本文件读取 FC 的真实状态、打开已有桌面流，并维护跨实例的桌面活跃状态与人工接管控制锁；只读观察路径不创建、恢复或续期实例。
 
 package sandbox
 
@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
 )
 
 const desktopControlTTL = 30 * time.Second
@@ -40,6 +41,51 @@ return 0
 // desktopControlKey 生成单用户桌面接管锁的 Redis 键名。
 func desktopControlKey(userID uuid.UUID) string {
 	return "sandbox:desktop:control:" + userID.String()
+}
+
+// desktopActiveKey 生成单用户云电脑运行中状态的 Redis 键名，TTL 与 FC 空闲超时对齐。
+func desktopActiveKey(userID uuid.UUID) string {
+	return "sandbox:desktop:active:" + userID.String()
+}
+
+// markDesktopActive 标记云电脑处于可连接运行态并刷新 TTL；仅在从非活跃变为活跃或实例 ID 变更时广播通知前端。
+func (s *Store) markDesktopActive(ctx context.Context, userID uuid.UUID, sandboxID string, ttl time.Duration) error {
+	previous, err := s.redisClient.SetArgs(ctx, desktopActiveKey(userID), sandboxID, redis.SetArgs{TTL: ttl, Get: true}).Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return fmt.Errorf("mark desktop active: %w", err)
+	}
+	if previous != sandboxID && s.onDesktopChange != nil {
+		s.onDesktopChange(ctx, userID)
+	}
+	return nil
+}
+
+// MarkDesktopInactive 在桌面流发现云端实例已停止或缺失时清除活跃标记并广播给前端；传入 sandboxID 时按值比对避免误删新实例。
+func (s *Store) MarkDesktopInactive(ctx context.Context, userID uuid.UUID, sandboxID string) error {
+	key := desktopActiveKey(userID)
+	var deleted int64
+	var err error
+	if sandboxID != "" {
+		deleted, err = s.redisClient.Eval(ctx, releaseRedisLockLua, []string{key}, sandboxID).Int64()
+	} else {
+		deleted, err = s.redisClient.Del(ctx, key).Result()
+	}
+	if err != nil {
+		return fmt.Errorf("mark desktop inactive: %w", err)
+	}
+	if deleted > 0 && s.onDesktopChange != nil {
+		s.onDesktopChange(ctx, userID)
+	}
+	return nil
+}
+
+// IsDesktopRunning 通过 Redis 活跃键判断该用户云电脑当前是否正在运行，供聊天首屏与实时推送驱动抽屉显隐。
+func (s *Store) IsDesktopRunning(ctx context.Context, userID uuid.UUID) (bool, error) {
+	count, err := s.redisClient.Exists(ctx, desktopActiveKey(userID)).Result()
+	if err != nil {
+		return false, fmt.Errorf("check desktop active state: %w", err)
+	}
+	return count > 0, nil
 }
 
 // AcquireDesktopControl 声明当前连接接管用户桌面；同一用户的新控制连接直接抢占旧锁，避免孤儿半开连接卡死 30 秒。
@@ -95,7 +141,7 @@ type Desktop struct {
 	trafficToken string
 }
 
-// Available 判断当前部署是否已配置沙箱基础设施且允许该用户使用（开启自动开通，或用户已有绑定记录），供首屏展示入口与放行文件上传。
+// Available 判断当前部署是否已配置沙箱基础设施且允许该用户使用（开启自动开通，或用户已有绑定记录），供首屏放行文件上传。
 func (s *Store) Available(ctx context.Context, userID uuid.UUID) (bool, error) {
 	if s.config.Validate() != nil {
 		return false, nil
@@ -113,7 +159,7 @@ func (s *Store) Available(ctx context.Context, userID uuid.UUID) (bool, error) {
 	return true, nil
 }
 
-// Desktop 查询已有绑定和控制面；自动开通开启时未绑定账号返回 unallocated 供用户主动开机，缺少新流能力的旧实例提示 needs_update。
+// Desktop 查询已有绑定和控制面，供实时桌面流校验实例状态与解密连接凭证；缺少新流能力的旧实例返回 needs_update。
 func (s *Store) Desktop(ctx context.Context, userID uuid.UUID) (Desktop, error) {
 	workspace, err := s.queries.GetSandboxWorkspace(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {

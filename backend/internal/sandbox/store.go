@@ -29,18 +29,26 @@ const (
 	desktopStreamMetadataVersion = "h264v2"
 )
 
-// Store 共享无状态依赖；跨后端容器使用 Redis 互斥锁保护实例创建和桌面接管状态。
+// Store 共享无状态依赖；跨后端容器使用 Redis 互斥锁保护实例创建、运行活跃态和桌面接管状态。
 type Store struct {
-	queries     *database.Queries
-	redisClient *redis.Client
-	services    *services.Store
-	images      *images.Store
-	config      Config
+	queries         *database.Queries
+	redisClient     *redis.Client
+	services        *services.Store
+	images          *images.Store
+	config          Config
+	onDesktopChange func(context.Context, uuid.UUID)
 }
 
-// New 仅组装依赖，不因未开通沙箱而阻止管理看板启动。
-func New(pool *pgxpool.Pool, redisClient *redis.Client, serviceStore *services.Store, imageStore *images.Store, config Config) *Store {
-	return &Store{queries: database.New(pool), redisClient: redisClient, services: serviceStore, images: imageStore, config: config}
+// New 组装沙箱存储依赖；onDesktopChange 在云电脑状态变更时通知聊天实时推送通道。
+func New(pool *pgxpool.Pool, redisClient *redis.Client, serviceStore *services.Store, imageStore *images.Store, config Config, onDesktopChange func(context.Context, uuid.UUID)) *Store {
+	return &Store{
+		queries:         database.New(pool),
+		redisClient:     redisClient,
+		services:        serviceStore,
+		images:          imageStore,
+		config:          config,
+		onDesktopChange: onDesktopChange,
+	}
 }
 
 // ensureLockKey 生成单用户沙箱启动互斥锁的 Redis 键名。
@@ -48,7 +56,7 @@ func ensureLockKey(userID uuid.UUID) string {
 	return "sandbox:ensure:" + userID.String()
 }
 
-// acquireEnsureLock 串行化同一用户的实例恢复与创建，避免用户手动启动与 Agent 工具并发创建两台云电脑。
+// acquireEnsureLock 串行化同一用户的实例恢复与创建，避免多个 Agent 工具并发创建两台云电脑。
 func (s *Store) acquireEnsureLock(ctx context.Context, userID uuid.UUID) (func(), error) {
 	key := ensureLockKey(userID)
 	holder := rand.Text()
@@ -187,6 +195,9 @@ func (s *Store) ensure(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, str
 	if result.ExitCode != 0 {
 		return nil, "", fmt.Errorf("start workspace services: %s", formatCommandExit(result))
 	}
+	if err := s.markDesktopActive(ctx, userID, id, time.Duration(seconds)*time.Second); err != nil {
+		return nil, "", err
+	}
 	return instance, token, nil
 }
 
@@ -213,6 +224,16 @@ func formatCommandExit(result e2b.CommandResult) string {
 	return strings.Join(parts, "; ")
 }
 
+// resetIdleTimeout 将实例交回配置的空闲超时策略并同步更新 Redis 活跃键 TTL，供所有 Agent 沙箱工具收尾共用。
+func (s *Store) resetIdleTimeout(ctx context.Context, userID uuid.UUID, instance *e2b.Sandbox) error {
+	cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer stop()
+	if err := instance.SetTimeout(cleanup, int(s.config.Timeout.Seconds())); err != nil {
+		return err
+	}
+	return s.markDesktopActive(cleanup, userID, instance.SandboxID(), s.config.Timeout)
+}
+
 // Launch 在 Agent 需要操作个人电脑时校验桌面接管状态并启动工作区实例，完成后归还配置的空闲超时策略。
 func (s *Store) Launch(ctx context.Context, userID uuid.UUID) (err error) {
 	if err := s.requireNotControlled(ctx, userID); err != nil {
@@ -225,31 +246,15 @@ func (s *Store) Launch(ctx context.Context, userID uuid.UUID) (err error) {
 		return err
 	}
 	defer func() {
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		defer stop()
-		if timeoutErr := instance.SetTimeout(cleanup, int(s.config.Timeout.Seconds())); timeoutErr != nil {
+		if timeoutErr := s.resetIdleTimeout(ctx, userID, instance); timeoutErr != nil {
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after launch: %w", timeoutErr))
 		}
 	}()
 	return nil
 }
 
-// StartDesktop 响应用户在桌面窗口的主动开机操作：唤醒或重建实例并拉起桌面服务，随后交回配置的空闲策略。
-func (s *Store) StartDesktop(ctx context.Context, userID uuid.UUID) (Desktop, error) {
-	instance, _, err := s.ensure(ctx, userID)
-	if err != nil {
-		return Desktop{}, err
-	}
-	timeoutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-	defer cancel()
-	if err := instance.SetTimeout(timeoutCtx, int(s.config.Timeout.Seconds())); err != nil {
-		return Desktop{}, fmt.Errorf("update sandbox idle timeout after desktop start: %w", err)
-	}
-	return s.Desktop(ctx, userID)
-}
-
-// KeepAlive 在用户接管桌面期间刷新 FC 实例的空闲超时，防止操作途中被自动销毁；仅控制连接调用。
-func (s *Store) KeepAlive(ctx context.Context, sandboxID string) error {
+// KeepAlive 在用户接管桌面期间刷新 FC 实例与 Redis 活跃键的空闲超时，防止操作途中被自动销毁；仅控制连接调用。
+func (s *Store) KeepAlive(ctx context.Context, userID uuid.UUID, sandboxID string) error {
 	if err := s.config.Validate(); err != nil {
 		return err
 	}
@@ -257,7 +262,10 @@ func (s *Store) KeepAlive(ctx context.Context, sandboxID string) error {
 	if err != nil {
 		return err
 	}
-	return client.SetSandboxTimeout(ctx, sandboxID, int(s.config.Timeout.Seconds()))
+	if err := client.SetSandboxTimeout(ctx, sandboxID, int(s.config.Timeout.Seconds())); err != nil {
+		return err
+	}
+	return s.markDesktopActive(ctx, userID, sandboxID, s.config.Timeout)
 }
 
 // KeepAliveInterval 返回控制连接刷新实例超时的周期，确保始终显著短于配置的空闲超时时间。
