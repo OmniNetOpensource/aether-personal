@@ -1,104 +1,164 @@
-/* 本文件是管理看板唯一的手写样式表：定义 Forest Study 令牌、Tailwind v4 语义映射、关键帧动画与文档外壳基座。 */
+/* 本文件是管理看板唯一的手写样式表：定义 Neutral Zinc 深浅色令牌、Tailwind v4 语义映射、关键帧动画与文档外壳基座。 */
 @import 'tailwindcss';
 
 :root {
   color-scheme: light;
-  --forest: #204b32; /* enter-guard-allow: DESIGN.md token definition */
-  --forest-deep: #173b29; /* enter-guard-allow: DESIGN.md token definition */
-  --forest-hover: #2f5b3d; /* enter-guard-allow: DESIGN.md token definition */
-  --forest-border: #527457; /* enter-guard-allow: DESIGN.md token definition */
-  --on-forest: #fff4d6; /* enter-guard-allow: DESIGN.md token definition */
-  --on-forest-muted: #c4d1b7; /* enter-guard-allow: DESIGN.md token definition */
-  --gold: #f6cf83; /* enter-guard-allow: DESIGN.md token definition */
-  --gold-soft: #fff0c9; /* enter-guard-allow: DESIGN.md token definition */
-  --on-gold: #173b29; /* enter-guard-allow: DESIGN.md token definition */
-  --canvas: #f4f1e5; /* enter-guard-allow: DESIGN.md token definition */
-  --surface: #fffcf4; /* enter-guard-allow: DESIGN.md token definition */
-  --surface-muted: #ebe9d9; /* enter-guard-allow: DESIGN.md token definition */
-  --code-surface: #f7f4e8; /* enter-guard-allow: DESIGN.md token definition */
-  --user-card: #f9ebc6; /* enter-guard-allow: DESIGN.md token definition */
-  --user-card-border: rgb(122 86 24 / 16%);
-  --user-text: #1f3325; /* enter-guard-allow: DESIGN.md token definition */
-  --text: #263d2d; /* enter-guard-allow: DESIGN.md token definition */
-  --text-secondary: #4d624c; /* enter-guard-allow: DESIGN.md token definition */
-  --text-muted: #606b53; /* enter-guard-allow: DESIGN.md token definition */
-  --line: #d6dac5; /* enter-guard-allow: DESIGN.md token definition */
-  --line-subtle: #e6e8d8; /* enter-guard-allow: DESIGN.md token definition */
-  --line-strong: #b6c1a5; /* enter-guard-allow: DESIGN.md token definition */
-  --card-border: rgb(23 59 41 / 10%);
+  --forest: #171717; /* enter-guard-allow: DESIGN.md token definition */
+  --forest-deep: #0a0a0a; /* enter-guard-allow: DESIGN.md token definition */
+  --forest-hover: #27272a; /* enter-guard-allow: DESIGN.md token definition */
+  --forest-border: #d4d4d8; /* enter-guard-allow: DESIGN.md token definition */
+  --on-forest: #fafafa; /* enter-guard-allow: DESIGN.md token definition */
+  --on-forest-muted: #a1a1aa; /* enter-guard-allow: DESIGN.md token definition */
+  --gold: #ff7a00; /* enter-guard-allow: DESIGN.md token definition */
+  --gold-soft: rgb(255 122 0 / 12%);
+  --gold-fg: #c25700; /* enter-guard-allow: DESIGN.md token definition */
+  --on-gold: #ffffff; /* enter-guard-allow: DESIGN.md token definition */
+  --canvas: #fafafa; /* enter-guard-allow: DESIGN.md token definition */
+  --surface: #ffffff; /* enter-guard-allow: DESIGN.md token definition */
+  --surface-muted: #f4f4f5; /* enter-guard-allow: DESIGN.md token definition */
+  --code-surface: #f7f7f8; /* enter-guard-allow: DESIGN.md token definition */
+  --user-card: #f4f4f5; /* enter-guard-allow: DESIGN.md token definition */
+  --user-card-border: rgb(24 24 27 / 10%);
+  --user-text: #0a0a0a; /* enter-guard-allow: DESIGN.md token definition */
+  --text: #0a0a0a; /* enter-guard-allow: DESIGN.md token definition */
+  --text-secondary: #3f3f46; /* enter-guard-allow: DESIGN.md token definition */
+  --text-muted: #71717a; /* enter-guard-allow: DESIGN.md token definition */
+  --line: #e4e4e7; /* enter-guard-allow: DESIGN.md token definition */
+  --line-subtle: #f0f0f2; /* enter-guard-allow: DESIGN.md token definition */
+  --line-strong: #d4d4d8; /* enter-guard-allow: DESIGN.md token definition */
+  --card-border: rgb(24 24 27 / 8%);
   --card-highlight: inset 0 1px 0 rgb(255 255 255 / 72%);
-  --card-shadow: 0 1px 2px rgb(12 36 23 / 5%), 0 4px 14px rgb(12 36 23 / 5%);
-  --error: #a34332; /* enter-guard-allow: DESIGN.md token definition */
-  --error-soft: #fae8df; /* enter-guard-allow: DESIGN.md token definition */
-  --warning: #806020; /* enter-guard-allow: DESIGN.md token definition */
-  --shadow: #173b2920; /* enter-guard-allow: DESIGN.md token definition */
-  --accent-text: #204b32; /* enter-guard-allow: DESIGN.md token definition */
-  --source-chip-bg: rgb(32 75 50 / 7%);
-  --source-chip-fg: #4b614e; /* enter-guard-allow: DESIGN.md token definition */
-  --source-chip-hover-bg: rgb(32 75 50 / 15%);
-  --source-chip-hover-fg: #1b3f2a; /* enter-guard-allow: DESIGN.md token definition */
-  --chart-track: rgb(32 75 50 / 8%);
-  --chart-bar: #204b32; /* enter-guard-allow: DESIGN.md token definition */
-  --chart-bar-soft: rgb(32 75 50 / 32%);
-  --chart-peak: #d49b35; /* enter-guard-allow: DESIGN.md token definition */
-  --tab-active-bg: #204b32; /* enter-guard-allow: DESIGN.md token definition */
-  --tab-active-fg: #fff4d6; /* enter-guard-allow: DESIGN.md token definition */
+  --card-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 4px 12px rgb(0 0 0 / 3%);
+  --toast-shadow: 0 8px 24px rgb(0 0 0 / 16%);
+  --error: #dc2626; /* enter-guard-allow: DESIGN.md token definition */
+  --error-soft: #fef2f2; /* enter-guard-allow: DESIGN.md token definition */
+  --warning: #d97706; /* enter-guard-allow: DESIGN.md token definition */
+  --shadow: #00000014; /* enter-guard-allow: DESIGN.md token definition */
+  --accent-text: #171717; /* enter-guard-allow: DESIGN.md token definition */
+  --source-chip-bg: rgb(24 24 27 / 6%);
+  --source-chip-fg: #52525b; /* enter-guard-allow: DESIGN.md token definition */
+  --source-chip-hover-bg: rgb(24 24 27 / 12%);
+  --source-chip-hover-fg: #0a0a0a; /* enter-guard-allow: DESIGN.md token definition */
+  --chart-track: rgb(24 24 27 / 6%);
+  --chart-bar: #171717; /* enter-guard-allow: DESIGN.md token definition */
+  --chart-bar-soft: rgb(24 24 27 / 28%);
+  --chart-peak: #ff7a00; /* enter-guard-allow: DESIGN.md token definition */
+  --tab-track: #f4f4f5; /* enter-guard-allow: DESIGN.md token definition */
+  --tab-active-bg: #ffffff; /* enter-guard-allow: DESIGN.md token definition */
+  --tab-active-fg: #0a0a0a; /* enter-guard-allow: DESIGN.md token definition */
+  --tab-active-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 0 0 1px rgb(24 24 27 / 5%);
 }
 
-/* 系统外观改变时直接切换颜色变量，与主应用保持一致的深浅色响应。 */
+/* 手动选择深色外观时立即启用深色 Neutral Zinc 色板。 */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --forest: #1f1f25; /* enter-guard-allow: DESIGN.md token definition */
+  --forest-deep: #09090b; /* enter-guard-allow: DESIGN.md token definition */
+  --forest-hover: #27272a; /* enter-guard-allow: DESIGN.md token definition */
+  --forest-border: #3f3f46; /* enter-guard-allow: DESIGN.md token definition */
+  --on-forest: #fafafa; /* enter-guard-allow: DESIGN.md token definition */
+  --on-forest-muted: #a1a1aa; /* enter-guard-allow: DESIGN.md token definition */
+  --gold: #ff922b; /* enter-guard-allow: DESIGN.md token definition */
+  --gold-soft: rgb(255 146 43 / 16%);
+  --gold-fg: #ffad5c; /* enter-guard-allow: DESIGN.md token definition */
+  --on-gold: #111114; /* enter-guard-allow: DESIGN.md token definition */
+  --canvas: #111114; /* enter-guard-allow: DESIGN.md token definition */
+  --surface: #18181d; /* enter-guard-allow: DESIGN.md token definition */
+  --surface-muted: #222227; /* enter-guard-allow: DESIGN.md token definition */
+  --code-surface: #1b1b20; /* enter-guard-allow: DESIGN.md token definition */
+  --user-card: #202026; /* enter-guard-allow: DESIGN.md token definition */
+  --user-card-border: rgb(255 255 255 / 10%);
+  --user-text: #fafafa; /* enter-guard-allow: DESIGN.md token definition */
+  --text: #fafafa; /* enter-guard-allow: DESIGN.md token definition */
+  --text-secondary: #d4d4d8; /* enter-guard-allow: DESIGN.md token definition */
+  --text-muted: #a1a1aa; /* enter-guard-allow: DESIGN.md token definition */
+  --line: #2e2e36; /* enter-guard-allow: DESIGN.md token definition */
+  --line-subtle: #24242b; /* enter-guard-allow: DESIGN.md token definition */
+  --line-strong: #3f3f46; /* enter-guard-allow: DESIGN.md token definition */
+  --card-border: rgb(255 255 255 / 8%);
+  --card-highlight: inset 0 1px 0 rgb(255 255 255 / 5%);
+  --card-shadow: 0 2px 4px rgb(0 0 0 / 26%), 0 8px 18px rgb(0 0 0 / 18%);
+  --toast-shadow: 0 10px 28px rgb(0 0 0 / 48%);
+  --error: #f87171; /* enter-guard-allow: DESIGN.md token definition */
+  --error-soft: #3b1c1c; /* enter-guard-allow: DESIGN.md token definition */
+  --warning: #fbbf24; /* enter-guard-allow: DESIGN.md token definition */
+  --shadow: #0006; /* enter-guard-allow: DESIGN.md token definition */
+  --accent-text: #f4f4f5; /* enter-guard-allow: DESIGN.md token definition */
+  --source-chip-bg: rgb(255 255 255 / 8%);
+  --source-chip-fg: #a1a1aa; /* enter-guard-allow: DESIGN.md token definition */
+  --source-chip-hover-bg: rgb(255 255 255 / 14%);
+  --source-chip-hover-fg: #fafafa; /* enter-guard-allow: DESIGN.md token definition */
+  --chart-track: rgb(255 255 255 / 7%);
+  --chart-bar: #d4d4d8; /* enter-guard-allow: DESIGN.md token definition */
+  --chart-bar-soft: rgb(212 212 216 / 30%);
+  --chart-peak: #ff922b; /* enter-guard-allow: DESIGN.md token definition */
+  --tab-track: #1f1f25; /* enter-guard-allow: DESIGN.md token definition */
+  --tab-active-bg: #2c2c34; /* enter-guard-allow: DESIGN.md token definition */
+  --tab-active-fg: #fafafa; /* enter-guard-allow: DESIGN.md token definition */
+  --tab-active-shadow: 0 1px 2px rgb(0 0 0 / 32%), 0 0 0 1px rgb(255 255 255 / 7%);
+}
+
+/* 未显式选择浅色时自动跟随系统深色外观。 */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     color-scheme: dark;
-    --forest: #11251c; /* enter-guard-allow: DESIGN.md token definition */
-    --forest-deep: #0b1912; /* enter-guard-allow: DESIGN.md token definition */
-    --forest-hover: #213d2e; /* enter-guard-allow: DESIGN.md token definition */
-    --forest-border: #6d8e76; /* enter-guard-allow: DESIGN.md token definition */
-    --on-forest: #f1efdf; /* enter-guard-allow: DESIGN.md token definition */
-    --on-forest-muted: #b4c7b6; /* enter-guard-allow: DESIGN.md token definition */
-    --gold-soft: #393323; /* enter-guard-allow: DESIGN.md token definition */
-    --canvas: #101913; /* enter-guard-allow: DESIGN.md token definition */
-    --surface: #202e24; /* enter-guard-allow: DESIGN.md token definition */
-    --surface-muted: #2b3b2e; /* enter-guard-allow: DESIGN.md token definition */
-    --code-surface: #17231b; /* enter-guard-allow: DESIGN.md token definition */
-    --user-card: #38301f; /* enter-guard-allow: DESIGN.md token definition */
-    --user-card-border: rgb(246 207 131 / 18%);
-    --user-text: #f5efe0; /* enter-guard-allow: DESIGN.md token definition */
-    --text: #ececde; /* enter-guard-allow: DESIGN.md token definition */
-    --text-secondary: #c5d0bf; /* enter-guard-allow: DESIGN.md token definition */
-    --text-muted: #a7b79e; /* enter-guard-allow: DESIGN.md token definition */
-    --line: #3c4d3e; /* enter-guard-allow: DESIGN.md token definition */
-    --line-subtle: #2c3b2f; /* enter-guard-allow: DESIGN.md token definition */
-    --line-strong: #5c715c; /* enter-guard-allow: DESIGN.md token definition */
-    --card-border: rgb(236 236 222 / 9%);
+    --forest: #1f1f25; /* enter-guard-allow: DESIGN.md token definition */
+    --forest-deep: #09090b; /* enter-guard-allow: DESIGN.md token definition */
+    --forest-hover: #27272a; /* enter-guard-allow: DESIGN.md token definition */
+    --forest-border: #3f3f46; /* enter-guard-allow: DESIGN.md token definition */
+    --on-forest: #fafafa; /* enter-guard-allow: DESIGN.md token definition */
+    --on-forest-muted: #a1a1aa; /* enter-guard-allow: DESIGN.md token definition */
+    --gold: #ff922b; /* enter-guard-allow: DESIGN.md token definition */
+    --gold-soft: rgb(255 146 43 / 16%);
+    --gold-fg: #ffad5c; /* enter-guard-allow: DESIGN.md token definition */
+    --on-gold: #111114; /* enter-guard-allow: DESIGN.md token definition */
+    --canvas: #111114; /* enter-guard-allow: DESIGN.md token definition */
+    --surface: #18181d; /* enter-guard-allow: DESIGN.md token definition */
+    --surface-muted: #222227; /* enter-guard-allow: DESIGN.md token definition */
+    --code-surface: #1b1b20; /* enter-guard-allow: DESIGN.md token definition */
+    --user-card: #202026; /* enter-guard-allow: DESIGN.md token definition */
+    --user-card-border: rgb(255 255 255 / 10%);
+    --user-text: #fafafa; /* enter-guard-allow: DESIGN.md token definition */
+    --text: #fafafa; /* enter-guard-allow: DESIGN.md token definition */
+    --text-secondary: #d4d4d8; /* enter-guard-allow: DESIGN.md token definition */
+    --text-muted: #a1a1aa; /* enter-guard-allow: DESIGN.md token definition */
+    --line: #2e2e36; /* enter-guard-allow: DESIGN.md token definition */
+    --line-subtle: #24242b; /* enter-guard-allow: DESIGN.md token definition */
+    --line-strong: #3f3f46; /* enter-guard-allow: DESIGN.md token definition */
+    --card-border: rgb(255 255 255 / 8%);
     --card-highlight: inset 0 1px 0 rgb(255 255 255 / 5%);
-    --card-shadow: 0 2px 4px rgb(0 0 0 / 26%), 0 8px 18px rgb(0 0 0 / 16%);
-    --error: #ffb49d; /* enter-guard-allow: DESIGN.md token definition */
-    --error-soft: #452a23; /* enter-guard-allow: DESIGN.md token definition */
-    --warning: #edce8b; /* enter-guard-allow: DESIGN.md token definition */
+    --card-shadow: 0 2px 4px rgb(0 0 0 / 26%), 0 8px 18px rgb(0 0 0 / 18%);
+    --toast-shadow: 0 10px 28px rgb(0 0 0 / 48%);
+    --error: #f87171; /* enter-guard-allow: DESIGN.md token definition */
+    --error-soft: #3b1c1c; /* enter-guard-allow: DESIGN.md token definition */
+    --warning: #fbbf24; /* enter-guard-allow: DESIGN.md token definition */
     --shadow: #0006; /* enter-guard-allow: DESIGN.md token definition */
-    --accent-text: #acd5ac; /* enter-guard-allow: DESIGN.md token definition */
-    --source-chip-bg: rgb(236 236 222 / 9%);
-    --source-chip-fg: #bac9b6; /* enter-guard-allow: DESIGN.md token definition */
-    --source-chip-hover-bg: rgb(246 207 131 / 22%);
-    --source-chip-hover-fg: #f6cf83; /* enter-guard-allow: DESIGN.md token definition */
-    --chart-track: rgb(236 236 222 / 8%);
-    --chart-bar: #78a882; /* enter-guard-allow: DESIGN.md token definition */
-    --chart-bar-soft: rgb(120 168 130 / 34%);
-    --chart-peak: #f6cf83; /* enter-guard-allow: DESIGN.md token definition */
-    --tab-active-bg: #f6cf83; /* enter-guard-allow: DESIGN.md token definition */
-    --tab-active-fg: #173b29; /* enter-guard-allow: DESIGN.md token definition */
+    --accent-text: #f4f4f5; /* enter-guard-allow: DESIGN.md token definition */
+    --source-chip-bg: rgb(255 255 255 / 8%);
+    --source-chip-fg: #a1a1aa; /* enter-guard-allow: DESIGN.md token definition */
+    --source-chip-hover-bg: rgb(255 255 255 / 14%);
+    --source-chip-hover-fg: #fafafa; /* enter-guard-allow: DESIGN.md token definition */
+    --chart-track: rgb(255 255 255 / 7%);
+    --chart-bar: #d4d4d8; /* enter-guard-allow: DESIGN.md token definition */
+    --chart-bar-soft: rgb(212 212 216 / 30%);
+    --chart-peak: #ff922b; /* enter-guard-allow: DESIGN.md token definition */
+    --tab-track: #1f1f25; /* enter-guard-allow: DESIGN.md token definition */
+    --tab-active-bg: #2c2c34; /* enter-guard-allow: DESIGN.md token definition */
+    --tab-active-fg: #fafafa; /* enter-guard-allow: DESIGN.md token definition */
+    --tab-active-shadow: 0 1px 2px rgb(0 0 0 / 32%), 0 0 0 1px rgb(255 255 255 / 7%);
   }
 }
 
 /* 同步管理看板字体、圆角与轻量状态动画到 Tailwind v4。 */
 @theme {
   --font-sans:
-    system-ui, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    'Instrument Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --radius-xs: 4px;
-  --radius-control: 7px;
+  --radius-control: 8px;
   --radius-sm: 8px;
-  --radius-md: 12px;
+  --radius-md: 10px;
 
   --animate-admin-pulse: admin-pulse 1.5s ease-in-out infinite;
   --animate-admin-breathe: admin-breathe 1.6s ease-in-out infinite;
@@ -135,6 +195,7 @@
   --color-on-forest-muted: var(--on-forest-muted);
   --color-gold: var(--gold);
   --color-gold-soft: var(--gold-soft);
+  --color-gold-fg: var(--gold-fg);
   --color-on-gold: var(--on-gold);
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
@@ -162,10 +223,13 @@
   --color-chart-bar: var(--chart-bar);
   --color-chart-bar-soft: var(--chart-bar-soft);
   --color-chart-peak: var(--chart-peak);
+  --color-tab-track: var(--tab-track);
   --color-tab-active-bg: var(--tab-active-bg);
   --color-tab-active-fg: var(--tab-active-fg);
 
   --shadow-card: var(--card-shadow), var(--card-highlight);
+  --shadow-tab-active: var(--tab-active-shadow);
+  --shadow-toast: var(--toast-shadow);
 }
 
 /* 横向步骤行细滚动条工具类。 */
@@ -173,7 +237,7 @@
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent; /* enter-guard-allow: DESIGN.md token definition */
   &::-webkit-scrollbar {
-    height: 7px;
+    height: 6px;
   }
   &::-webkit-scrollbar-thumb {
     background: var(--line-strong); /* enter-guard-allow: DESIGN.md token definition */
@@ -191,6 +255,8 @@
   }
   * {
     box-sizing: border-box;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
   body {
     margin: 0;
@@ -199,7 +265,7 @@
   input,
   select {
     font: inherit;
-    border-radius: 7px;
+    border-radius: 8px;
   }
   button,
   a,
@@ -223,17 +289,17 @@
   a:focus-visible,
   input:focus-visible,
   select:focus-visible {
-    outline: 3px solid var(--forest-border); /* enter-guard-allow: DESIGN.md token definition */
-    outline-offset: 3px;
+    outline: 2px solid var(--forest-border); /* enter-guard-allow: DESIGN.md token definition */
+    outline-offset: 2px;
   }
   input,
   select {
-    min-height: 38px;
+    min-height: 34px;
     border: 1px solid var(--line); /* enter-guard-allow: DESIGN.md token definition */
     background: var(--surface); /* enter-guard-allow: DESIGN.md token definition */
-    padding: 8px 11px;
+    padding: 6px 12px;
     color: var(--text); /* enter-guard-allow: DESIGN.md token definition */
-    font-size: 12px;
+    font-size: 13px;
   }
   input::placeholder {
     color: var(--text-muted); /* enter-guard-allow: DESIGN.md token definition */

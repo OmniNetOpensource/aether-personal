@@ -24,16 +24,17 @@ const stepCardMultiClass = `${stepCardSurfaceClass} flex-[1_0_360px] max-w-[560p
 const stepCardSingleClass = `${stepCardSurfaceClass} w-full flex-[0_1_780px] max-w-[780px] max-[640px]:flex-[1_1_100%] max-[640px]:max-w-none max-[640px]:snap-start`;
 const itemHeaderClass = 'mb-3 flex flex-wrap items-baseline justify-between gap-3';
 const itemWhoClass = 'inline-flex items-baseline gap-[10px]';
-const itemRoleBaseClass = 'text-[13px] font-[650] tracking-[0.01em]';
-const itemTimeBaseClass = 'font-mono text-[12px] tabular-nums';
+const itemRoleBaseClass = 'text-[13px] font-semibold tracking-[-0.01em]';
+const itemTimeBaseClass = 'font-mono text-[11.5px] tabular-nums';
 const blockLabelClass =
-  'mb-[6px] flex items-center justify-between gap-2 text-[11.5px] font-semibold text-ink-muted';
+  'mb-[6px] flex items-center justify-between gap-2 text-[11.5px] font-medium text-ink-muted';
 const toolActionsClass = 'inline-flex flex-wrap items-center gap-2';
 const toolIoClass = 'flex flex-col gap-2';
-const codeWellClass = 'rounded-[10px] bg-code-surface px-[14px] py-[10px]';
+const codeWellClass =
+  'rounded-[10px] border border-line-subtle bg-code-surface px-[14px] py-[10px]';
 const codeTextClass =
   'm-0 whitespace-pre-wrap font-mono text-[12.5px] leading-[1.6] text-ink [overflow-wrap:anywhere]';
-const fileNameClass = 'block truncate text-[13px] font-semibold leading-[1.4] text-ink';
+const fileNameClass = 'block truncate text-[13px] font-medium leading-[1.4] text-ink';
 const mutedNoteClass = 'my-[6px] text-[12.5px] text-ink-muted';
 
 // TimelineViewProps 承载降序 Trace 渲染所需的外部状态与按需加载回调，自动刷新重绘后展开状态与全文不丢失。
@@ -89,7 +90,7 @@ function StepUsage({ usage, className }: { usage: TimelineUsage; className?: str
     <div
       className={`inline-flex flex-wrap items-baseline gap-[7px] font-mono text-[12px] tabular-nums text-ink-muted${className ? ` ${className}` : ''}`}
     >
-      <span className="font-semibold text-ink-secondary">{shortModel(usage.model)}</span>
+      <span className="font-medium text-ink-secondary">{shortModel(usage.model)}</span>
       {usage.input_tokens != null ? (
         <>
           <span className="opacity-45" aria-hidden="true">
@@ -97,7 +98,11 @@ function StepUsage({ usage, className }: { usage: TimelineUsage; className?: str
           </span>
           <span title={inputTitle}>
             {`${formatCompact(usage.input_tokens)} in`}
-            {cacheRate ? <span className="text-accent-text">{` (${cacheRate})`}</span> : null}
+            {cacheRate ? (
+              <span className="ml-1.5 inline-flex items-center rounded-full bg-gold-soft px-1.5 py-[1px] font-sans text-[10.5px] font-medium text-gold-fg">
+                {cacheRate}
+              </span>
+            ) : null}
           </span>
         </>
       ) : null}
@@ -253,7 +258,7 @@ export function TimelinePage(props: TimelineViewProps) {
         <div className="flex justify-center pt-2 pb-1">
           <button
             type="button"
-            className="h-9 rounded-[10px] border border-card-border bg-surface px-[18px] text-[13px] font-[550] text-ink-secondary shadow-card transition-[background-color,color] duration-[140ms] hover:bg-surface-muted hover:text-ink motion-reduce:transition-none"
+            className="h-[34px] rounded-[10px] border border-card-border bg-surface px-[16px] text-[12.5px] font-medium text-ink-secondary shadow-card transition-[background-color,color,border-color] duration-[140ms] hover:border-line-strong hover:bg-surface-muted hover:text-ink motion-reduce:transition-none"
             onClick={(event) => props.onLoadEarlier(event.currentTarget)}
           >
             加载更早的记录
@@ -317,7 +322,7 @@ function LoadFullButton({ item, ...props }: { item: TimelineItem } & TimelineVie
   return (
     <button
       type="button"
-      className="mt-2 inline-flex items-center bg-transparent py-[2px] text-[12.5px] font-semibold text-accent-text hover:underline"
+      className="mt-2 inline-flex items-center bg-transparent py-[2px] text-[12.5px] font-medium text-accent-text hover:underline"
       onClick={(event) => props.onLoadFull(item.id!, event.currentTarget)}
     >
       {item.image_count ? '加载全文与截图' : '加载完整内容'}
@@ -426,7 +431,7 @@ function TimelineFileRow({ file, isUser }: { file: TimelineFile; isUser: boolean
 
       {file.download_url ? (
         <a
-          className="flex-none whitespace-nowrap rounded-control border border-line bg-code-surface px-[10px] py-[5px] text-[12px] font-semibold leading-[1.3] text-accent-text transition-[background-color,border-color] duration-[140ms] hover:border-line-strong hover:bg-surface-muted motion-reduce:transition-none"
+          className="flex-none whitespace-nowrap rounded-control border border-line bg-code-surface px-[10px] py-[5px] text-[12px] font-medium leading-[1.3] text-accent-text transition-[background-color,border-color] duration-[140ms] hover:border-line-strong hover:bg-surface-muted motion-reduce:transition-none"
           href={file.download_url}
           target="_blank"
           rel="noopener noreferrer"
@@ -568,7 +573,7 @@ function AssistantNode({
       {item.usage ? <StepUsage usage={item.usage} className="mb-3" /> : null}
       <div className="flex flex-col gap-[14px]">
         {hasReasoning ? (
-          <div className="rounded-[10px] bg-code-surface px-[14px] py-[11px]">
+          <div className="rounded-[10px] border border-line-subtle bg-code-surface px-[14px] py-[11px]">
             <div className={blockLabelClass}>推理</div>
             <Clampable
               storageKey={`${item.id ?? item.at}:reasoning`}
@@ -631,9 +636,9 @@ function ToolCallBlock({
     <div className="border-t border-line-subtle pt-[14px] first:border-t-0 first:pt-0">
       <div className="mb-[10px] flex flex-wrap items-center justify-between gap-[10px]">
         <div className="flex flex-wrap items-center gap-[9px]">
-          <span className="font-mono text-[13px] font-[650] text-accent-text">{name}</span>
+          <span className="font-mono text-[13px] font-semibold text-accent-text">{name}</span>
           {!result ? (
-            <span className="inline-flex items-center gap-[5px] text-[12px] font-[550] text-warning">
+            <span className="inline-flex items-center gap-[5px] text-[12px] font-medium text-warning">
               <span
                 className="size-[6px] rounded-full bg-current animate-admin-pulse motion-reduce:animate-none"
                 aria-hidden="true"

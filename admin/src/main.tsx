@@ -6,6 +6,7 @@ import { RegistryProvider } from '@effect/atom-react';
 import { RouterProvider, createRouter } from '@tanstack/react-router';
 import { routeTree } from './routeTree.gen';
 import './styles/token.css';
+import './theme.js';
 
 // 路由切换或按需分包加载期间显示统一的首屏加载提示。
 function LoadingPage() {

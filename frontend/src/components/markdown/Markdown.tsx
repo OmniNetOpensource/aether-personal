@@ -32,14 +32,14 @@ const markdownProcessor = unified()
 // 含行内或单行公式的文本块在气泡内局部横向滚动，保留 .katex 原生基线与自然折行，同时避免直接对 li 裁切列表标记。
 const KATEX_SCROLL_CLASS =
   '[&:has(.katex)]:max-w-full [&:has(.katex)]:overflow-x-auto [&:has(.katex)]:overflow-y-hidden [&:has(.katex)]:py-[0.1em]';
-const HEADING_BASE_CLASS = `mt-[1.15em] mb-[0.5em] font-semibold leading-[1.35] tracking-[-0.01em] ${KATEX_SCROLL_CLASS}`;
-const TABLE_CELL_CLASS = 'min-w-[100px] px-3 py-2 border border-line-strong align-top';
+const HEADING_BASE_CLASS = `font-semibold text-ink tracking-[-0.01em] ${KATEX_SCROLL_CLASS}`;
+const TABLE_CELL_CLASS = 'min-w-[100px] px-3 py-2 border-b border-line align-top text-sm';
 
 // 行内信息来源采用无框轻雾短签，紧跟引用句末而不撑高正文行距，悬停时再强化对比。
 const SOURCE_CHIP_CLASS =
-  'inline-block max-w-[11em] m-0 mr-[4px] px-[7px] py-[1px] rounded-full bg-source-chip-bg text-source-chip-fg text-[0.68em] font-medium leading-[1.45] no-underline align-[0.08em] whitespace-nowrap overflow-clip text-ellipsis transition-[background-color,color] duration-140 ease-in-out hover:bg-source-chip-hover-bg hover:text-source-chip-hover-fg motion-reduce:transition-none';
+  'inline-block max-w-[11em] m-0 ml-1 px-[6px] py-[1px] rounded-[5px] bg-source-chip-bg text-source-chip-fg text-[11px] font-medium leading-[17px] no-underline align-[1px] whitespace-nowrap overflow-clip text-ellipsis transition-[background-color,color] duration-140 ease-out hover:bg-source-chip-hover-bg hover:text-source-chip-hover-fg motion-reduce:transition-none';
 const MARKDOWN_ROOT_CLASS =
-  'min-w-0 max-w-full font-serif leading-[1.75] tracking-[0.005em] [overflow-wrap:anywhere] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-[0.25em] [&_.katex]:text-[1.1em] [&>ul:has(.katex)]:max-w-full [&>ul:has(.katex)]:overflow-x-auto [&>ul:has(.katex)]:overflow-y-hidden [&>ul:has(.katex)]:py-[0.1em] [&>ol:has(.katex)]:max-w-full [&>ol:has(.katex)]:overflow-x-auto [&>ol:has(.katex)]:overflow-y-hidden [&>ol:has(.katex)]:py-[0.1em]';
+  'min-w-0 max-w-full font-sans text-[14px] leading-[22px] font-normal text-ink [overflow-wrap:anywhere] [&>*:first-child]:mt-0 [&>*:first-child]:pt-0 [&>*:last-child]:mb-0 [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-[0.25em] [&_.katex]:text-[1.05em] [&>ul:has(.katex)]:max-w-full [&>ul:has(.katex)]:overflow-x-auto [&>ul:has(.katex)]:overflow-y-hidden [&>ul:has(.katex)]:py-[0.1em] [&>ol:has(.katex)]:max-w-full [&>ol:has(.katex)]:overflow-x-auto [&>ol:has(.katex)]:overflow-y-hidden [&>ol:has(.katex)]:py-[0.1em]';
 
 // 合并组件预设样式与 HAST 透传类名，避免覆写插件生成的语义标记。
 function joinClassNames(...classes: Array<string | undefined>): string {
@@ -108,7 +108,12 @@ function MarkdownTable({
   ...props
 }: ComponentProps<'table'> & { node?: unknown }) {
   return (
-    <div className="max-w-full overflow-x-auto my-4" tabIndex={0} role="region" aria-label="表格">
+    <div
+      className="max-w-full overflow-x-auto my-3 rounded-[10px] border border-line"
+      tabIndex={0}
+      role="region"
+      aria-label="表格"
+    >
       <table {...props} className={joinClassNames('w-full border-collapse', className)}>
         {children}
       </table>
@@ -132,31 +137,67 @@ function MarkdownPre({ node, children }: ComponentProps<'pre'> & { node?: Elemen
   return <MarkdownCodeBlock code={code} language={language} />;
 }
 
-// 统一映射 Markdown 语义元素到森林书房 Tailwind 排版类，并剥离 hast-util 注入的 node 属性避免透传到 DOM。
+// 统一映射 Markdown 语义元素到 design.md 排版律：标题上松下紧、400/500/600 三档字重与 14px/22px 正文节奏。
 const markdownComponents = {
   p: ({ className, node: _node, ...props }: ComponentProps<'p'> & { node?: unknown }) => (
-    <p {...props} className={joinClassNames(`mt-0 mb-[0.75em] ${KATEX_SCROLL_CLASS}`, className)} />
+    <p {...props} className={joinClassNames(`my-2 ${KATEX_SCROLL_CLASS}`, className)} />
   ),
   h1: ({ className, node: _node, ...props }: ComponentProps<'h1'> & { node?: unknown }) => (
-    <h1 {...props} className={joinClassNames(`${HEADING_BASE_CLASS} text-[1.45em]`, className)} />
+    <h1
+      {...props}
+      className={joinClassNames(
+        `${HEADING_BASE_CLASS} pt-7 pb-1 text-[22px] leading-[28px] tracking-[-0.02em]`,
+        className,
+      )}
+    />
   ),
   h2: ({ className, node: _node, ...props }: ComponentProps<'h2'> & { node?: unknown }) => (
-    <h2 {...props} className={joinClassNames(`${HEADING_BASE_CLASS} text-[1.28em]`, className)} />
+    <h2
+      {...props}
+      className={joinClassNames(
+        `${HEADING_BASE_CLASS} pt-6 pb-1 text-[17px] leading-[24px]`,
+        className,
+      )}
+    />
   ),
   h3: ({ className, node: _node, ...props }: ComponentProps<'h3'> & { node?: unknown }) => (
-    <h3 {...props} className={joinClassNames(`${HEADING_BASE_CLASS} text-[1.12em]`, className)} />
+    <h3
+      {...props}
+      className={joinClassNames(
+        `${HEADING_BASE_CLASS} pt-4 pb-1 text-[15px] leading-[22px]`,
+        className,
+      )}
+    />
   ),
   h4: ({ className, node: _node, ...props }: ComponentProps<'h4'> & { node?: unknown }) => (
-    <h4 {...props} className={joinClassNames(`${HEADING_BASE_CLASS} text-[1em]`, className)} />
+    <h4
+      {...props}
+      className={joinClassNames(
+        `${HEADING_BASE_CLASS} pt-4 pb-1 text-[14px] leading-[22px]`,
+        className,
+      )}
+    />
   ),
   h5: ({ className, node: _node, ...props }: ComponentProps<'h5'> & { node?: unknown }) => (
-    <h5 {...props} className={joinClassNames(`${HEADING_BASE_CLASS} text-[1em]`, className)} />
+    <h5
+      {...props}
+      className={joinClassNames(
+        `${HEADING_BASE_CLASS} pt-4 pb-1 text-[14px] leading-[22px]`,
+        className,
+      )}
+    />
   ),
   h6: ({ className, node: _node, ...props }: ComponentProps<'h6'> & { node?: unknown }) => (
-    <h6 {...props} className={joinClassNames(`${HEADING_BASE_CLASS} text-[1em]`, className)} />
+    <h6
+      {...props}
+      className={joinClassNames(
+        `${HEADING_BASE_CLASS} pt-4 pb-1 text-[14px] leading-[22px]`,
+        className,
+      )}
+    />
   ),
   strong: ({ className, node: _node, ...props }: ComponentProps<'strong'> & { node?: unknown }) => (
-    <strong {...props} className={joinClassNames('font-semibold', className)} />
+    <strong {...props} className={joinClassNames('font-medium text-ink', className)} />
   ),
   ul: ({ className, node: _node, ...props }: ComponentProps<'ul'> & { node?: unknown }) => {
     const isTaskList = className?.split(/\s+/).includes('contains-task-list') ?? false;
@@ -164,7 +205,7 @@ const markdownComponents = {
       <ul
         {...props}
         className={joinClassNames(
-          `my-[0.75em] ${isTaskList ? 'list-none pl-[0.25em]' : 'list-disc pl-[1.75em]'} [&_ul]:my-[0.25em] [&_ol]:my-[0.25em]`,
+          `my-2 flex flex-col gap-2 ${isTaskList ? 'list-none pl-1' : 'list-disc pl-5 marker:text-ink-muted'} [&_ul]:my-1 [&_ol]:my-1`,
           className,
         )}
       />
@@ -174,13 +215,13 @@ const markdownComponents = {
     <ol
       {...props}
       className={joinClassNames(
-        'my-[0.75em] pl-[1.75em] list-decimal [&_ul]:my-[0.25em] [&_ol]:my-[0.25em]',
+        'my-2 flex flex-col gap-2 pl-5 list-decimal marker:text-ink-muted [&_ul]:my-1 [&_ol]:my-1',
         className,
       )}
     />
   ),
   li: ({ className, node: _node, ...props }: ComponentProps<'li'> & { node?: unknown }) => (
-    <li {...props} className={joinClassNames('my-[0.25em] [&>p]:my-[0.5em]', className)} />
+    <li {...props} className={joinClassNames('[&>p]:my-1 [&>p:first-child]:mt-0', className)} />
   ),
   blockquote: ({
     className,
@@ -190,7 +231,7 @@ const markdownComponents = {
     <blockquote
       {...props}
       className={joinClassNames(
-        'my-[1em] pl-[1em] border-l-4 border-line-strong text-ink-muted [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&>ul:has(.katex)]:max-w-full [&>ul:has(.katex)]:overflow-x-auto [&>ul:has(.katex)]:overflow-y-hidden [&>ul:has(.katex)]:py-[0.1em] [&>ol:has(.katex)]:max-w-full [&>ol:has(.katex)]:overflow-x-auto [&>ol:has(.katex)]:overflow-y-hidden [&>ol:has(.katex)]:py-[0.1em]',
+        'my-2 pl-[14px] border-l-2 border-line-strong text-ink-muted flex flex-col gap-2 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&>ul:has(.katex)]:max-w-full [&>ul:has(.katex)]:overflow-x-auto [&>ul:has(.katex)]:overflow-y-hidden [&>ul:has(.katex)]:py-[0.1em] [&>ol:has(.katex)]:max-w-full [&>ol:has(.katex)]:overflow-x-auto [&>ol:has(.katex)]:overflow-y-hidden [&>ol:has(.katex)]:py-[0.1em]',
         className,
       )}
     />
@@ -200,14 +241,17 @@ const markdownComponents = {
   hr: ({ className, node: _node, ...props }: ComponentProps<'hr'> & { node?: unknown }) => (
     <hr
       {...props}
-      className={joinClassNames('my-[1.5em] border-0 border-t border-line-strong', className)}
+      className={joinClassNames('my-6 border-0 border-t border-line opacity-60', className)}
     />
   ),
   table: MarkdownTable,
   th: ({ className, node: _node, ...props }: ComponentProps<'th'> & { node?: unknown }) => (
     <th
       {...props}
-      className={joinClassNames(`${TABLE_CELL_CLASS} bg-surface-muted font-semibold`, className)}
+      className={joinClassNames(
+        'min-w-[100px] px-3 py-2.5 border-b border-line bg-surface-muted text-left text-sm font-semibold text-ink align-top',
+        className,
+      )}
     />
   ),
   td: ({ className, node: _node, ...props }: ComponentProps<'td'> & { node?: unknown }) => (
@@ -217,7 +261,7 @@ const markdownComponents = {
     <code
       {...props}
       className={joinClassNames(
-        'px-[0.36em] py-[0.08em] border border-line rounded-[6px] bg-code-surface font-mono text-[0.82em]',
+        'px-1 py-[1px] border border-line rounded-[4px] bg-code-surface font-mono text-[12px] leading-5',
         className,
       )}
     />

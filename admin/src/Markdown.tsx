@@ -59,7 +59,7 @@ const markdownLinkClass = 'text-accent-text underline underline-offset-[0.18em]'
 const markdownSourceChipClass =
   'inline-block max-w-[11em] overflow-clip text-ellipsis whitespace-nowrap align-[0.08em] rounded-full bg-source-chip-bg text-source-chip-fg hover:bg-source-chip-hover-bg hover:text-source-chip-hover-fg mr-[3px] px-[6px] text-[0.85em] font-medium leading-[1.5] no-underline transition-[background-color,color] duration-[140ms] motion-reduce:transition-none';
 const markdownHeadingBaseClass =
-  'mt-[1em] mb-[0.45em] font-[650] leading-[1.35] tracking-[-0.01em]';
+  'mt-[1em] mb-[0.45em] font-semibold leading-[1.35] tracking-[-0.01em]';
 const markdownListBaseClass = 'my-[0.6em] [&_ol]:my-[0.2em] [&_ul]:my-[0.2em]';
 const markdownCellBaseClass =
   'border-r border-b border-line-subtle px-[10px] py-[6px] text-left align-top last:border-r-0';
@@ -210,7 +210,7 @@ function buildComponents(notify: (message: string) => void): Partial<Components>
       <h6 {...props} className={mergeClass(`${markdownHeadingBaseClass} text-[1em]`, className)} />
     ),
     strong: ({ node: _node, className, ...props }) => (
-      <strong {...props} className={mergeClass('font-[650]', className)} />
+      <strong {...props} className={mergeClass('font-semibold', className)} />
     ),
     ul: ({ node: _node, className, ...props }) => {
       const isTaskList = className?.includes('contains-task-list');
@@ -262,7 +262,7 @@ function buildComponents(notify: (message: string) => void): Partial<Components>
       <th
         {...props}
         className={mergeClass(
-          `${markdownCellBaseClass} bg-surface-muted font-semibold whitespace-nowrap text-ink-secondary`,
+          `${markdownCellBaseClass} bg-surface-muted font-medium whitespace-nowrap text-ink-secondary`,
           className,
         )}
       />

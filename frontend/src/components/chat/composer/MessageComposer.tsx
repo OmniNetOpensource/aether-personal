@@ -591,7 +591,7 @@ export function MessageComposer({
 
   return (
     <div
-      className="absolute inset-x-0 bottom-0 z-[3] mx-auto w-full max-w-[1040px] bg-transparent pointer-events-none pt-2.5 px-[26px] pb-composer-safe max-[699px]:px-3.5 max-[699px]:pb-composer-safe-sm" // enter-guard-allow: 输入框底部悬浮于消息列表上方
+      className="absolute inset-x-0 bottom-0 z-[3] mx-auto w-full max-w-[800px] bg-transparent pointer-events-none pt-2.5 px-6 pb-composer-safe max-[699px]:px-[14px] max-[699px]:pb-composer-safe-sm" // enter-guard-allow: 输入框底部悬浮于消息列表上方
       ref={composerPadding}
     >
       {!connected && (
@@ -668,7 +668,7 @@ export function MessageComposer({
           </div>
         )}
         <form
-          className={`flex flex-col items-stretch gap-2 p-3 bg-surface border border-bubble-border rounded-xl shadow-composer pointer-events-auto transition-[box-shadow,border-color] duration-140 ease-in-out focus-within:border-line-strong focus-within:shadow-composer-focus motion-reduce:transition-none${
+          className={`flex flex-col items-stretch gap-2 p-2.5 bg-surface border border-line-strong rounded-[26px] shadow-composer pointer-events-auto transition-[box-shadow,border-color] duration-160 ease-out focus-within:border-forest-border focus-within:shadow-composer-focus motion-reduce:transition-none${
             hasTopDrawer ? ' relative z-[2] -mt-3.5' : ''
           }`}
           onSubmit={(event) => {
@@ -731,7 +731,7 @@ export function MessageComposer({
           <textarea
             ref={textareaRef}
             id="message-input"
-            className={`relative block w-full min-w-0 min-h-10 max-h-[240px] border-0 outline-none focus-visible:outline-0 resize-none overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] font-serif text-[20px] leading-[34px] tracking-[0.005em] text-ink pt-0.5 px-1 pb-1 bg-transparent scrollbar-thin-line transition-opacity duration-140 ease-in-out motion-reduce:transition-none${
+            className={`relative block w-full min-w-0 min-h-9 max-h-[240px] border-0 outline-none focus-visible:outline-0 resize-none overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] font-sans text-[14px] leading-[22px] text-ink pt-0.5 px-1.5 pb-1 bg-transparent placeholder:text-ink-muted scrollbar-thin-line transition-opacity duration-150 ease-out motion-reduce:transition-none${
               sending ? ' opacity-45' : ''
             }`}
             rows={1}
@@ -776,7 +776,7 @@ export function MessageComposer({
           <div className="flex items-center gap-2 px-0.5">
             <button
               type="button"
-              className="grid place-items-center shrink-0 size-10 pointer-coarse:size-11 rounded-full bg-transparent text-ink-muted hover:bg-surface-muted hover:text-accent-text focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:outline-offset-2"
+              className="grid place-items-center shrink-0 size-8 pointer-coarse:size-10 rounded-full border border-line bg-transparent text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:outline-offset-2"
               aria-label={desktopAvailable ? '添加图片或文件' : '添加图片'}
               title={
                 desktopAvailable
@@ -787,11 +787,11 @@ export function MessageComposer({
               onClick={() => fileInput.current?.click()}
             >
               <svg
-                className="size-[22px]"
+                className="size-4"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="1.8"
+                strokeWidth="1.6"
                 strokeLinecap="round"
                 aria-hidden="true"
               >
@@ -799,16 +799,18 @@ export function MessageComposer({
               </svg>
             </button>
             <span
-              className="inline-flex items-center gap-1 ms-auto me-1 text-ink-muted text-xs leading-5 select-none pointer-coarse:invisible"
+              className="inline-flex items-center gap-1 ms-auto me-1 text-ink-muted text-[11px] leading-4 select-none pointer-coarse:invisible"
               aria-hidden="true"
             >
-              <kbd className="px-1 border border-line rounded-xs font-[inherit]">Ctrl</kbd>
+              <kbd className="px-1 border border-line-strong rounded-[4px] font-mono text-[10px]">
+                Ctrl
+              </kbd>
               <span>↵</span>
               <span>发送</span>
             </span>
             <button
               type="submit"
-              className={`group/send flex items-center justify-center shrink-0 size-10 pointer-coarse:size-11 rounded-full shadow-row transition-[background-color,transform] duration-140 ease-in-out focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:outline-offset-2 motion-reduce:transition-none ${
+              className={`group/send flex items-center justify-center shrink-0 size-8 pointer-coarse:size-10 rounded-full shadow-row transition-[background-color,transform] duration-150 ease-out focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:outline-offset-2 motion-reduce:transition-none ${
                 sending
                   ? 'bg-primary-action disabled:opacity-100 disabled:cursor-progress'
                   : 'bg-primary-action hover:enabled:bg-primary-action-hover active:enabled:scale-[0.94] disabled:bg-surface-muted disabled:shadow-none disabled:opacity-100'
@@ -819,12 +821,12 @@ export function MessageComposer({
             >
               {sending ? (
                 <span
-                  className="size-[22px] shrink-0 rounded-full border-[2.5px] border-primary-action-fg/28 border-t-primary-action-fg animate-spin [animation-duration:700ms] motion-reduce:animate-none"
+                  className="size-4 shrink-0 rounded-full border-2 border-primary-action-fg/28 border-t-primary-action-fg animate-spin [animation-duration:700ms] motion-reduce:animate-none"
                   aria-hidden="true"
                 />
               ) : (
                 <svg
-                  className="block size-[22px] text-primary-action-fg group-disabled/send:text-ink-muted"
+                  className="block size-4 text-primary-action-fg group-disabled/send:text-ink-muted"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"

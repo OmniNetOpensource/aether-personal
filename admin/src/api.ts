@@ -175,6 +175,31 @@ export const AnalyticsDaySchema = Schema.Struct({
 });
 export type AnalyticsDay = typeof AnalyticsDaySchema.Type;
 
+export const AnalyticsUsageModelSchema = Schema.Struct({
+  model: Schema.String,
+  steps_count: Schema.Number,
+  failed_steps: Schema.Number,
+  input_tokens: Schema.Number,
+  cached_input_tokens: Schema.Number,
+  cached_measured_input_tokens: Schema.Number,
+  cached_steps: Schema.Number,
+  output_tokens: Schema.Number,
+  cost: Schema.NullOr(Schema.String),
+  cost_steps: Schema.Number,
+});
+export type AnalyticsUsageModel = typeof AnalyticsUsageModelSchema.Type;
+
+export const AnalyticsUsageDaySchema = Schema.Struct({
+  day: Schema.String,
+  steps_count: Schema.Number,
+  input_tokens: Schema.Number,
+  cached_input_tokens: Schema.Number,
+  output_tokens: Schema.Number,
+  cost: Schema.NullOr(Schema.String),
+  cost_steps: Schema.Number,
+});
+export type AnalyticsUsageDay = typeof AnalyticsUsageDaySchema.Type;
+
 export const AnalyticsUserSchema = Schema.Struct({
   user_id: Schema.String,
   username: Schema.String,
@@ -182,6 +207,12 @@ export const AnalyticsUserSchema = Schema.Struct({
   active_days: Schema.Number,
   top_event_name: Schema.String,
   last_occurred_at: Schema.String,
+  steps_count: Schema.Number,
+  input_tokens: Schema.Number,
+  cached_input_tokens: Schema.Number,
+  output_tokens: Schema.Number,
+  cost: Schema.NullOr(Schema.String),
+  cost_steps: Schema.Number,
 });
 export type AnalyticsUser = typeof AnalyticsUserSchema.Type;
 
@@ -192,6 +223,9 @@ export const AnalyticsSchema = Schema.Struct({
   to: Schema.String,
   tz: Schema.String,
   summary: AnalyticsSummarySchema,
+  usage: SnapshotUsageSchema,
+  usage_models: Schema.Array(AnalyticsUsageModelSchema),
+  usage_daily: Schema.Array(AnalyticsUsageDaySchema),
   features: Schema.Array(AnalyticsFeatureSchema),
   hourly: Schema.Array(AnalyticsHourSchema),
   daily: Schema.Array(AnalyticsDaySchema),

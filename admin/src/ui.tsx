@@ -135,7 +135,7 @@ export function Clampable({
       {overflows ? (
         <button
           type="button"
-          className="mt-[6px] inline-flex items-center bg-transparent py-[2px] text-[12.5px] font-semibold text-accent-text hover:underline"
+          className="mt-[6px] inline-flex items-center bg-transparent py-[2px] text-[12.5px] font-medium text-accent-text hover:underline"
           onClick={toggle}
         >
           {expanded ? '收起' : '展开全部'}

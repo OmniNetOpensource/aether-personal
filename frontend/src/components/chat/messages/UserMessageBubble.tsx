@@ -51,32 +51,32 @@ export function UserMessageBubble({
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
 }) {
-  // 纯图片或纯文件气泡收紧外层留白，含正文或引用时沿用标准内边距。
+  // 纯图片或纯文件气泡收紧外层留白，含正文或引用时沿用 design.md 的 14px/22px 克制气泡内边距。
   const isPureAttachments =
     message.parts.length > 0 &&
     message.parts.every((part) => part.type === 'image' || part.type === 'file');
   const bubblePaddingClass = isPureAttachments
-    ? 'p-[8px] max-[699px]:p-[7px]'
-    : 'px-[18px] py-[11px] max-[699px]:px-[15px] max-[699px]:py-[10px]';
-  const bubbleCornerClass = `${joinedWithPrevious ? 'rounded-tr-[7px]' : ''} ${
-    endsGroup ? 'rounded-br-[6px]' : 'rounded-br-[7px]'
+    ? 'p-[7px] max-[699px]:p-[6px]'
+    : 'px-[14px] py-[10px] max-[699px]:px-[12px] max-[699px]:py-[9px]';
+  const bubbleCornerClass = `${joinedWithPrevious ? 'rounded-tr-[6px]' : ''} ${
+    endsGroup ? 'rounded-br-[6px]' : 'rounded-br-[6px]'
   }`;
   const userTextClass =
-    'font-serif text-[20px] leading-[32px] tracking-[0.005em] whitespace-pre-wrap [overflow-wrap:anywhere]';
+    'font-sans text-[14px] leading-[22px] font-normal whitespace-pre-wrap [overflow-wrap:anywhere]';
   const sentQuoteBlockquoteClass =
-    'm-0 max-h-[150px] overflow-auto border-l-[3px] border-user-quote-bar pl-[10px] font-serif text-[16px] leading-[1.55] whitespace-pre-wrap opacity-[0.92] [overflow-wrap:anywhere]';
+    'm-0 max-h-[150px] overflow-auto border-l-2 border-user-quote-bar pl-[10px] font-sans text-[13px] leading-[20px] whitespace-pre-wrap opacity-[0.88] [overflow-wrap:anywhere]';
   const blocks = groupMessageParts(message.parts);
 
   return (
-    <div className={`flex flex-row justify-end ${joinedWithPrevious ? 'mt-[4px]' : 'mt-[14px]'}`}>
+    <div className={`flex flex-row justify-end ${joinedWithPrevious ? 'mt-1' : 'mt-4'}`}>
       <article
-        className="flex min-w-0 max-w-[min(82%,680px)] flex-col items-end max-[699px]:max-w-[88%]"
+        className="flex min-w-0 max-w-[min(82%,640px)] flex-col items-end max-[699px]:max-w-[88%]"
         aria-label="你"
       >
         <div
           data-chat-bubble
           data-user-bubble
-          className={`min-w-0 max-w-full rounded-lg border border-user-bubble-border bg-user-bubble text-user-text shadow-user-bubble data-[quote-target]:outline-2 data-[quote-target]:outline-gold data-[quote-target]:outline-offset-4 ${bubblePaddingClass} ${bubbleCornerClass}`}
+          className={`min-w-0 max-w-full rounded-[18px] border border-user-bubble-border bg-user-bubble text-user-text shadow-user-bubble data-[quote-target]:outline-2 data-[quote-target]:outline-gold data-[quote-target]:outline-offset-4 ${bubblePaddingClass} ${bubbleCornerClass}`}
         >
           <CollapsibleMessage
             variant="user"

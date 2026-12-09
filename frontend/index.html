@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- 本文件是聊天应用 SPA 入口 HTML 模板，声明页面元信息、主题色、PWA 清单与根挂载容器。 -->
+<!-- 本文件是聊天应用 SPA 入口 HTML 模板，声明页面元信息、Neutral Zinc 主题色、首帧防闪主题脚本、PWA 清单与根挂载容器。 -->
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
@@ -8,20 +8,31 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
     />
-    <meta name="theme-color" content="#204b32" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#11251c" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f5f5f5" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#111114" media="(prefers-color-scheme: dark)" />
     <meta name="color-scheme" content="light dark" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="aether" />
     <meta name="description" content="和 aether 聊聊，你的个人 AI 助手。" />
+    <link rel="icon" type="image/svg+xml" href="/app-icon.svg" />
     <link rel="icon" type="image/png" href="/app-icon.png" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <!-- 线上由 Cloudflare Fonts 边缘改写为同源 /cf-fonts/ 分片分发，不额外写 Google preconnect 避免冗余外联。 -->
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('aether_theme');
+          if (saved === 'light' || saved === 'dark') {
+            document.documentElement.dataset.theme = saved;
+          }
+        } catch (_) {}
+      })();
+    </script>
+    <!-- 线上由 Cloudflare Fonts 边缘改写为同源 /cf-fonts/ 分片分发，加载 Instrument Sans 与 JetBrains Mono。 -->
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Noto+Serif+SC:wght@400;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
     />
   </head>
   <body>

@@ -1,134 +1,133 @@
 ---
 version: alpha
-name: aether Forest Study
-description: Warm forest-green, parchment-cream, and soft-gold visual identity for the aether personal agent chat PWA and observability admin console.
+name: aether Neutral Zinc
+description: Calm OKLCH neutral zinc floating-island identity with restrained 5% luminous brand highlights and in-app light/dark switching for the aether personal agent chat PWA and observability admin console.
 ---
 
 # aether Design System
 
 ## Overview
 
-**aether** is a long-lived personal AI companion built for daily private use rather than public marketing spectacle. The interface evokes a **quiet botanical study desk at dusk**: a deep pine-forest desk mat framing warm cream note cards and amber-gold ink highlights, switching effortlessly into a lamp-lit nocturnal pine study when the operating system enters dark mode.
+**aether** is a long-lived personal AI companion built for daily private use rather than public marketing spectacle. The interface pairs a **95% low-noise OKLCH neutral Zinc floating-island chassis** with a **5% luminous orbital brand accent** (amber-to-violet gradient reserved exclusively for the obsidian orbital brand icon and high-signal status cues), transitioning cleanly between crisp daylight white-on-zinc and flat obsidian dark mode (`#111114`).
 
 Two surfaces share this single visual world while adapting their density to the job at hand:
 
-- **Chat PWA** (`@frontend/src/styles/token.css` + Tailwind v4 utilities in TSX): Calm, generous, and reading-first. A full-viewport forest canvas holds warm paper assistant bubbles, soft-gold user bubbles, and a floating rounded composer so a years-long conversation feels restful rather than crowded.
-- **Observability & Admin Console** (`@admin/src/styles/token.css` + Tailwind v4 utilities in TSX): Crisp, utilitarian, and information-dense. Structured operational cards sit on a muted parchment ground with restrained borders and compact typography so traces and usage summaries can be scanned at a glance.
+- **Chat PWA** (`@frontend/src/styles/token.css` + Tailwind v4 utilities in TSX): Calm, reading-first, and distraction-free. A soft neutral outer frame (`5px` desktop inset) holds a `20px`-rounded floating island with borderless editorial assistant prose (`14px / 22px`), restrained neutral user bubbles, a frosted top-right utility dock (with built-in light/dark toggle), and a `26px`-rounded floating multimodal composer.
+- **Observability & Admin Console** (`@admin/src/styles/token.css` + Tailwind v4 utilities in TSX): Crisp, utilitarian, and information-dense. Structured operational cards sit on a calm zinc canvas with `1px` translucent borders and compact sans/mono typography.
 
-The emotional tone is **warm, grounded, attentive, and unhurried** — never neon, never sterile white-and-gray, and never decorative for its own sake.
+The emotional tone is **calm, sharp, personal, and unhurried** — never cluttered, never pure `#000000` black, and never flooded with decorative gradients.
 
 ## Colors
 
-The palette is anchored by deep pine green (`primary`), warm butter-gold (`secondary`), cream paper surfaces, and pine-tinted ink — never pure `#000000` black or clinical `#FFFFFF` white. Light and dark modes switch automatically via `@media (prefers-color-scheme: dark)` without a manual theme toggle, preserving the same forest-and-gold identity across both appearances.
+The palette uses **perceptually uniform OKLCH Zinc neutrals** (`#F5F5F5` / `#FFFFFF` / `#171717` in light mode; `#111114` / `#18181D` / `#FAFAFA` in dark mode) with transparent border and fill steps. Appearance defaults to `@media (prefers-color-scheme: dark)` and supports an in-app light/dark toggle (`html[data-theme]`, persisted in `localStorage`).
 
 ```yaml
 colors:
-  primary: "#204b32"
-  primary-deep: "#173b29"
-  primary-hover: "#2f5b3d"
-  on-primary: "#fff4d6"
-  secondary: "#f6cf83"
-  on-secondary: "#173b29"
+  primary: "#171717"
+  primary-hover: "#27272a"
+  on-primary: "#fafafa"
+  secondary: "#ff8400"
+  on-secondary: "#ffffff"
   light:
-    canvas: "#f4f1e5"
-    surface: "#fffcf4"
-    surface-muted: "#ebe9d9"
-    code-surface: "#f7f4e8"
-    text: "#263d2d"
-    text-secondary: "#4d624c"
-    text-muted: "#606b53"
-    user-bubble: "#f6cf83"
-    user-text: "#1f3325"
-    error: "#a34332"
-    error-surface: "#fae8df"
-    warning: "#806020"
-    warning-surface: "#fff0c9"
+    canvas: "#f5f5f5"
+    surface: "#ffffff"
+    surface-muted: "#f4f4f5"
+    code-surface: "#f7f7f8"
+    text: "#0a0a0a"
+    text-secondary: "#3f3f46"
+    text-muted: "#63636c"
+    user-bubble: "#f4f4f5"
+    user-text: "#0a0a0a"
+    error: "#b91c1c"
+    error-surface: "#fef2f2"
+    warning: "#b45309"
+    warning-surface: "#fffbeb"
   dark:
-    primary: "#11251c"
-    on-primary: "#f1efdf"
-    canvas: "#101913"
-    surface: "#202e24"
-    surface-muted: "#2b3b2e"
-    code-surface: "#17231b"
-    text: "#ececde"
-    text-secondary: "#c5d0bf"
-    text-muted: "#a7b79e"
-    user-bubble: "#514329"
-    user-text: "#f5efe0"
-    error: "#ffb49d"
-    error-surface: "#452a23"
-    warning: "#edce8b"
-    warning-surface: "#393323"
+    primary: "#111114"
+    on-primary: "#fafafa"
+    canvas: "#111114"
+    surface: "#18181d"
+    surface-muted: "#222227"
+    code-surface: "#1b1b20"
+    text: "#fafafa"
+    text-secondary: "#d4d4d8"
+    text-muted: "#a1a1aa"
+    user-bubble: "#202026"
+    user-text: "#fafafa"
+    error: "#f87171"
+    error-surface: "#3b1c1c"
+    warning: "#fbbf24"
+    warning-surface: "#332515"
 ```
 
-- **Pine Forest (`{colors.primary}`, `{colors.primary-deep}`, `{colors.primary-hover}`)**: The architectural frame — chat viewport backdrop (enriched with an understated top warm-pine radial glow and soft top/bottom scroll edge fades), loading screen, light-mode primary actions, and focused audio controls. Paired exclusively with warm parchment-cream ink (`{colors.on-primary}`). In dark mode, the forest deepens to `{colors.dark.primary}` with `{colors.dark.on-primary}`, while primary CTA buttons shift to warm gold (`{colors.secondary}`) with deep forest ink (`{colors.on-secondary}`) so actions stand out clearly against dark pine surfaces.
-- **Warm Gold (`{colors.secondary}`, `{colors.on-secondary}`)**: The signature human-presence accent — user bubbles in light mode, keyboard focus rings, global text selection and search/quote highlights, quote markers, and dark-mode speech play controls. Always paired with deep forest ink (`{colors.on-secondary}` / `{colors.light.user-text}`), never white text. Inside user bubbles, text selection and quote/search highlights invert to green (`--user-selection-bg` / `--user-selection-fg`: deep pine `{colors.primary}` with `{colors.on-primary}` in light mode, and sage green `#acd5ac` with `{colors.on-secondary}` in dark mode) so selections stay clearly legible against the gold and amber-olive bubble surfaces.
-- **Warm Paper & Pine Surfaces**: Light mode stacks cream paper (`{colors.light.surface}`) over warm parchment (`{colors.light.canvas}`) and muted oat (`{colors.light.surface-muted}`); dark mode stacks soft pine-slate (`{colors.dark.surface}`) over deep moss (`{colors.dark.canvas}`) and elevated sage-slate (`{colors.dark.surface-muted}`).
-- **Forest-Tinted Ink**: Primary body copy uses deep pine ink (`{colors.light.text}` / `{colors.dark.text}`), stepping down through secondary (`{colors.light.text-secondary}` / `{colors.dark.text-secondary}`) and muted metadata (`{colors.light.text-muted}` / `{colors.dark.text-muted}`).
-- **Semantic Status**: Terracotta red (`{colors.light.error}` on `{colors.light.error-surface}`; `{colors.dark.error}` on `{colors.dark.error-surface}`) signals errors and failed requests. Ochre gold (`{colors.light.warning}` on `{colors.light.warning-surface}`; `{colors.dark.warning}` on `{colors.dark.warning-surface}`) signals warnings and in-flight notices.
-- **Extended Tokens**: Subtle hairlines (`--line`, `--line-strong`), translucent scrims, speech waveform tones, and categorical file-type badge pairs live in `@frontend/src/styles/token.css` and `@admin/src/styles/token.css`.
+- **Obsidian Primary & Zinc Floating Island (`{colors.primary}`, `{colors.light.canvas}`, `{colors.light.surface}`)**: In light mode, a soft `#F5F5F5` frame wraps a pure `#FFFFFF` `20px` island, with high-contrast `#171717` primary actions. In dark mode, the chat stream flattens onto `#111114` (`{colors.dark.canvas}`) to avoid muddy stacked gray washes, while elevated cards and popovers step cleanly to `#18181D` / `#222227` and primary actions invert to `#F4F4F5` with `#18181B` ink.
+- **5% Brand Energy Accent (`{colors.secondary}`)**: Warm amber-orange (`#FF8400` light / `#FFA13D` dark) anchors the orbital core brand icon, active audio waveform, quote indicator bars, and `20%` text selection tints without overwhelming reading surfaces.
+- **Neutral Zinc Ink**: Primary body copy uses crisp neutral ink (`{colors.light.text}` / `{colors.dark.text}`), stepping down through secondary (`{colors.light.text-secondary}` / `{colors.dark.text-secondary}`) and muted metadata (`{colors.light.text-muted}` / `{colors.dark.text-muted}`).
+- **Semantic Status & Categorical File Badges**: Light-mode file badges pair Tailwind `200`-level tinted surfaces with `600`-level ink; dark-mode badges pair `400`-level tints at `20%` opacity with `300`-level ink. Errors use `{colors.light.error}` / `{colors.dark.error}` on soft surfaces.
+- **Extended Tokens**: Transparent borders (`--line`, `--line-strong`), 6-stop eased scroll-fade scrims (`--fade-top`, `--fade-bottom`), OKLCH ambient composer glows, and syntax highlighting tokens live in `@frontend/src/styles/token.css` and `@admin/src/styles/token.css`.
 
 ## Typography
 
-aether uses a **dual-font hierarchy** tailored to the Forest Study aesthetic: editorial serif prose for reading and writing, paired with crisp native system UI sans-serif for controls and operational tables. The serif fonts (`Newsreader` for Latin + `Noto Serif SC` for Simplified Chinese) are linked via Google Fonts CSS2 in `frontend/index.html` and served through **Cloudflare Fonts** as same-origin `/cf-fonts/` unicode-range subsets with `font-display: swap` and system serif fallbacks.
+aether uses a **clean geometric sans + monospace hierarchy** with a strict **three-weight discipline (`400 / 500 / 600` — avoiding heavy `700` bold)**. `Instrument Sans` and `JetBrains Mono` load via Google Fonts CSS2 in `frontend/index.html` through Cloudflare Fonts with system CJK fallbacks (`PingFang SC`, `Hiragino Sans GB`).
 
-- **Chat Reading Stack (`--font-serif`)**: `'Newsreader', 'Noto Serif SC', Georgia, 'Songti SC', serif`. Chat bubbles and the message composer are set at **20px / 32px–34px** so serif strokes stay generous and restful over long sessions.
-- **UI Chrome & Admin Operational Stack (`--font-sans`)**: `system-ui, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif`. Top-dock controls, bubble action pills, modal chrome, and dense admin trace tables stay in crisp native sans-serif at **12px–15px**.
-- **Code & Technical Data (`--font-mono`)**: `ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace` for code blocks, inline code, tokens, timestamps, and diagnostic payloads.
+- **Golden Reading Rhythm (`body-chat`)**: `14px / 22px` (`1.57` line-height) at weight `400` for both chat prose and composer input, giving `2px` extra breathing room over standard `20px` UI text.
+- **UI Chrome & Controls (`body-ui`, `label-md`, `label-sm`)**: `14px / 20px` (`500` medium) for buttons, tabs, and navigation; `12px / 16px` for secondary metadata; `11px` for timestamps and uppercase code headers.
+- **Headings (Loose-Top / Tight-Bottom)**: Markdown `H1–H6` use `600` semibold with generous top padding (`16px–28px`) and tight `4px` bottom padding so headings visually bind to their following paragraphs. Inline `<strong>` uses `500` medium.
+- **Code & Technical Data (`code-md`)**: `JetBrains Mono` at `12px / 18px` (`1.5` ratio) for code blocks and inline snippets.
 
 ```yaml
 typography:
   display-lg:
-    fontFamily: "system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif"
-    fontSize: 30px
+    fontFamily: "'Instrument Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', ui-sans-serif, sans-serif"
+    fontSize: 28px
     fontWeight: 600
-    lineHeight: 1.25
+    lineHeight: 1.2
     letterSpacing: -0.02em
   headline-md:
-    fontFamily: "system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif"
-    fontSize: 24px
+    fontFamily: "'Instrument Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', ui-sans-serif, sans-serif"
+    fontSize: 20px
     fontWeight: 600
     lineHeight: 1.3
-    letterSpacing: -0.01em
+    letterSpacing: -0.02em
   body-chat:
-    fontFamily: "'Newsreader', 'Noto Serif SC', Georgia, 'Songti SC', serif"
-    fontSize: 20px
+    fontFamily: "'Instrument Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', ui-sans-serif, sans-serif"
+    fontSize: 14px
     fontWeight: 400
-    lineHeight: 1.6
-    letterSpacing: 0.005em
+    lineHeight: 1.57
+    letterSpacing: 0em
   body-ui:
-    fontFamily: "system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif"
-    fontSize: 15px
+    fontFamily: "'Instrument Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', ui-sans-serif, sans-serif"
+    fontSize: 14px
     fontWeight: 400
-    lineHeight: 1.5
+    lineHeight: 1.43
   body-admin:
-    fontFamily: "system-ui, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "'Instrument Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', ui-sans-serif, sans-serif"
     fontSize: 13px
     fontWeight: 400
     lineHeight: 1.5
   label-md:
-    fontFamily: "system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "'Instrument Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', ui-sans-serif, sans-serif"
     fontSize: 14px
-    fontWeight: 600
-    lineHeight: 1.35
+    fontWeight: 500
+    lineHeight: 1.43
   label-sm:
-    fontFamily: "system-ui, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "'Instrument Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', ui-sans-serif, sans-serif"
     fontSize: 12px
-    fontWeight: 600
-    lineHeight: 1.35
+    fontWeight: 500
+    lineHeight: 1.33
   code-md:
-    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
-    fontSize: 14px
+    fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+    fontSize: 12px
     fontWeight: 400
-    lineHeight: 1.6
+    lineHeight: 1.5
 ```
 
 ## Layout
 
-Spacing follows a **4px micro-unit and 8px primary rhythm**.
+Spacing follows a **4px base grid** with `2px / 3px / 5px / 6px / 10px` optical adjustments for controls and concentric shells.
 
-- **Chat PWA (`@frontend/src/styles/token.css`)**: Anchored to the live Visual Viewport (`100dvh` + `env(safe-area-inset-*)`) so mobile keyboards never clip the composer. The message feed scrolls smoothly behind a floating centered composer (max width `1040px`); assistant bubbles shrink-wrap content up to a comfortable `780px` reading measure, and user bubbles cap at `min(82%, 680px)` (`88%` below `700px`). Consecutive messages by the same speaker tighten to `4px`, while speaker switches breathe at `14px`.
-- **Admin Console (`@admin/src/styles/token.css`)**: Wide turn-grouped trace console (`<= 1280px`) on the parchment/moss canvas with a minimal sticky account selector and refresh bar above reverse-chronological turns. Each turn pairs a bounded input anchor (`<= 780px`) with side-by-side chronological step cards (horizontally scrollable when 4+ steps, expanding to `<= 780px` for single-step turns).
+- **Chat PWA (`@frontend/src/styles/token.css`)**: Anchored to the live Visual Viewport (`100dvh` + `env(safe-area-inset-*)`). On desktop, a `5px` outer neutral shell frames a `20px`-rounded floating island; on mobile (`< 700px`), the island runs edge-to-edge with `14px` horizontal safe padding. Both the virtualized message feed and floating composer share an aligned **`800px` max reading width**.
+- **Admin Console (`@admin/src/styles/token.css`)**: Wide turn-grouped trace console (`<= 1280px`) on the neutral zinc canvas with compact `36px` inputs and crisp `1px` borders.
 
 ```yaml
 spacing:
@@ -138,62 +137,65 @@ spacing:
   lg: 16px
   xl: 24px
   2xl: 32px
-  chat-max-width: 1040px
-  reading-measure: 780px
+  chat-max-width: 800px
+  reading-measure: 800px
 ```
 
 ## Elevation & Depth
 
-Depth comes from **warm tonal layering and forest-tinted shadows**, never harsh black drop shadows or frosted neon glass.
+Depth comes from **tonal surface separation, translucent borders, and whisper-soft OKLCH halos**, never heavy black drop shadows.
 
-1. **Ground Layer**: Deep forest green (`{colors.primary}` / `{colors.dark.primary}`) in chat, or warm parchment/moss canvas (`{colors.light.canvas}` / `{colors.dark.canvas}`) in admin and notebook modal views.
-2. **Surface Layer**: Warm cream paper (`{colors.light.surface}`) or dark pine-slate (`{colors.dark.surface}`) bubbles and cards. Every bubble pairs a delicate translucent border (`--bubble-border`) with a subtle 1px top inner highlight (`--bubble-highlight`) and soft forest-tinted ambient shadow (`rgb(12 36 23 / 8%)` in light mode) so cards feel like tactile stationery resting on a desk.
-3. **Floating Layer**: The floating chat composer, modals, and popovers step up one elevation tier (`--composer-shadow`, `--popover-shadow`) and deepen slightly on `:focus-within` to confirm active input focus.
-4. **Admin Containment**: Operational panels stay flatter — relying on surface contrast plus crisp `1px solid var(--line)` outlines rather than heavy shadows.
+1. **Shell & Island Layer**: `#F5F5F5` outer shell framing a `#FFFFFF` island in light mode; unified flat `#111114` surface in dark mode.
+2. **Scroll-Edge Layer**: 6-stop eased scroll-fade gradients (`0% → 92% → 72% → 44% → 18% → 0%`) at the top and bottom of the message feed eliminate harsh linear cutoffs.
+3. **Floating Layer**: Frosted utility dock (`--dock-bg`, `backdrop-blur-[12px]`), composer (`--composer-shadow` derived in OKLCH from `--text`), popovers (`--popover-shadow`), and modals (`--dialog-shadow`).
+4. **Admin Containment**: Flat surface contrast with `1px solid var(--line)` outlines.
 
 ## Shapes
 
-Corner geometry intentionally separates the **conversational** and **operational** surfaces:
+Strict **concentric border-radius progression (`R_outer = R_inner + padding`)**:
 
-- **Chat PWA**: Organic and tactile. Message bubbles use `20px` corners with grouped inner corners tucked asymmetrically to `6px–7px` so multi-bubble turns visually belong together. The floating composer uses `24px`, attachment/code cards use `12px–14px`, and utility buttons, pills, and audio controls use full pills (`9999px`).
-- **Admin Console**: Structured and crisp. Inputs and buttons standardize on `7px` (`admin-control`), panels and cards use `8px–12px`, and status indicators use pills or circles.
+- `4px`: inline code chips, kbd keycaps
+- `6px`: popover menu items, message action buttons
+- `8px`: standard `36px` buttons, inputs, tabs triggers, admin controls
+- `10px`: code blocks, tables, tabs lists, attachment cards
+- `12px–16px`: account popovers (`12px`), modals & settings cards (`16px`), user bubbles (`18px`)
+- `20px–26px`: desktop floating island (`20px` inside `5px` shell), floating composer (`26px`)
+- `9999px`: frosted top-right utility dock, status pills, circular icon controls
 
 ```yaml
 rounded:
   xs: 4px
-  admin-control: 7px
+  admin-control: 8px
   sm: 8px
-  md: 12px
-  lg: 20px
+  md: 10px
+  lg: 16px
   xl: 24px
   full: 9999px
 ```
 
 ## Motion & Micro-interaction
 
-Motion is **brief, physical, and purposeful**. Interactive feedback lands within `100ms–160ms` so clicks and hovers feel immediate; entering transient indicators decelerate smoothly (`180ms cubic-bezier(0.22, 1, 0.36, 1)`).
+Motion is **crisp, physical, and unified** around `cubic-bezier(0.22, 1, 0.36, 1)` (fast departure, smooth settle).
 
-- **Allowed ambient loops**: Only active system-state signals — initial loading mascot bounce/ripple, active thinking dots, active Read Aloud waveform/progress, and live in-flight admin indicators.
-- **No decorative motion**: Message replies render cleanly without artificial streaming/typewriter DOM animations.
-- **Reduced motion**: Every page honors `@media (prefers-reduced-motion: reduce)` by disabling ambient loops and transitions while preserving clear static state indicators.
+- **Allowed ambient loops**: Active connection loading ripple, thinking dots, active Read Aloud waveform/equalizer, and live admin status pulse.
+- **Hover-revealed secondary controls**: Code-block copy controls remain hidden at rest (`opacity-0`) and reveal on hover/focus (`opacity-100`), staying visible during active feedback (`已复制`).
+- **Reduced motion**: Every page honors `@media (prefers-reduced-motion: reduce)` by disabling loops and transitions while preserving clear static indicators.
 
 | Token | Duration | Delay | Timing Function | Usage |
 | :--- | :--- | :--- | :--- | :--- |
-| `press-feedback` | `100ms` | `0ms` | `cubic-bezier(0.2, 0.8, 0.2, 1)` | Active press, quote keycap, shadow response |
-| `state-change` | `140ms` | `0ms` | `ease` | Hover, focus shadow, border/opacity transitions |
-| `surface-enter` | `180ms` | `0ms` | `cubic-bezier(0.22, 1, 0.36, 1)` | Transient thinking or floating indicator entry |
+| `press-feedback` | `120ms` | `0ms` | `cubic-bezier(0.22, 1, 0.36, 1)` | Active press scale, quote keycap feedback |
+| `state-change` | `160ms` | `0ms` | `cubic-bezier(0.32, 0.72, 0, 1)` | Hover, focus halo, border/opacity transitions |
+| `surface-enter` | `200ms` | `0ms` | `cubic-bezier(0.22, 1, 0.36, 1)` | Popover, status tab, and drawer entry |
 
 ## Voice & Content Strategy
 
-- **Brand Name**: Always lowercase `aether` in chat UI, PWA titles, admin console, login emails, and assistant self-references. Never capitalize as `Aether` in product chrome.
-- **Tone of Voice**: Direct, calm, and companionable — like a reliable colleague who respects your time. Avoid marketing hype, exclamation-mark cheerleading, and hollow filler.
-- **Language & Copy**: Primary UI copy is natural, concise Simplified Chinese (`发送`、`重试`、`保存`、`复制`). Labels name the concrete action or state rather than vague words like `确定` or `提交`.
-- **Empty, Loading, and Error States**: Loading shows the calm mascot with minimal status copy and a clean retry affordance on failure. Error messages state plainly what failed and what the user can do next; sending failures preserve draft input for one-click retry.
-- **Technical Formatting**: Keep dates/timestamps unambiguous, code and model IDs in monospace, and token/cost/quota figures aligned for fast scanning.
+- **Brand Name & Mark**: Always lowercase `aether` paired with its obsidian-zinc orbital core mark (`/app-icon.svg`). Never reuse external reference product shapes.
+- **Tone of Voice**: Direct, calm, and companionable — concise Simplified Chinese UI copy (`发送`、`重试`、`保存`、`复制`).
+- **Iconography**: Single-silhouette `16px` line icons (`stroke-width: 1.6` in content/menus, `1.8` in primary dock) centered within a `24×24` safe box — never stacking two dense icons inside `16px`.
 
 ## Components
 
-Canonical design tokens live in `@frontend/src/styles/token.css` and `@admin/src/styles/token.css`, and components apply them directly via Tailwind v4 semantic utilities in TSX. Every component variant below encodes both light and dark surface pairings and meets WCAG AA text contrast.
+Canonical design tokens live in `@frontend/src/styles/token.css` and `@admin/src/styles/token.css`, mapped directly to Tailwind v4 semantic utilities.
 
 ```yaml
 components:
@@ -201,80 +203,74 @@ components:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.on-primary}"
     typography: "{typography.label-md}"
-    rounded: "{rounded.full}"
+    rounded: "{rounded.sm}"
     padding: 12px
   button-primary-hover:
     backgroundColor: "{colors.primary-hover}"
     textColor: "{colors.on-primary}"
     typography: "{typography.label-md}"
-    rounded: "{rounded.full}"
+    rounded: "{rounded.sm}"
     padding: 12px
   button-primary-dark:
-    backgroundColor: "{colors.dark.primary}"
-    textColor: "{colors.dark.on-primary}"
+    backgroundColor: "{colors.dark.on-primary}"
+    textColor: "{colors.dark.primary}"
     typography: "{typography.label-md}"
-    rounded: "{rounded.full}"
-    padding: 12px
-  button-accent:
-    backgroundColor: "{colors.secondary}"
-    textColor: "{colors.on-secondary}"
-    typography: "{typography.label-md}"
-    rounded: "{rounded.full}"
+    rounded: "{rounded.sm}"
     padding: 12px
   button-secondary:
     backgroundColor: "{colors.light.surface}"
     textColor: "{colors.light.text-secondary}"
     typography: "{typography.label-sm}"
-    rounded: "{rounded.admin-control}"
+    rounded: "{rounded.sm}"
     padding: 12px
   button-secondary-hover:
     backgroundColor: "{colors.light.surface-muted}"
     textColor: "{colors.light.text}"
     typography: "{typography.label-sm}"
-    rounded: "{rounded.admin-control}"
+    rounded: "{rounded.sm}"
     padding: 12px
   button-secondary-dark:
     backgroundColor: "{colors.dark.surface-muted}"
     textColor: "{colors.dark.text-secondary}"
     typography: "{typography.label-sm}"
-    rounded: "{rounded.admin-control}"
+    rounded: "{rounded.sm}"
     padding: 12px
   bubble-assistant-light:
     backgroundColor: "{colors.light.surface}"
     textColor: "{colors.light.text}"
     typography: "{typography.body-chat}"
     rounded: "{rounded.lg}"
-    padding: 16px
+    padding: 12px
   bubble-assistant-dark:
-    backgroundColor: "{colors.dark.surface}"
+    backgroundColor: "{colors.dark.canvas}"
     textColor: "{colors.dark.text}"
     typography: "{typography.body-chat}"
     rounded: "{rounded.lg}"
-    padding: 16px
+    padding: 12px
   bubble-user-light:
     backgroundColor: "{colors.light.user-bubble}"
     textColor: "{colors.light.user-text}"
     typography: "{typography.body-chat}"
     rounded: "{rounded.lg}"
-    padding: 16px
+    padding: 12px
   bubble-user-dark:
     backgroundColor: "{colors.dark.user-bubble}"
     textColor: "{colors.dark.user-text}"
     typography: "{typography.body-chat}"
     rounded: "{rounded.lg}"
-    padding: 16px
+    padding: 12px
   composer-light:
     backgroundColor: "{colors.light.surface}"
     textColor: "{colors.light.text}"
     typography: "{typography.body-chat}"
     rounded: "{rounded.xl}"
-    padding: 12px
+    padding: 10px
   composer-dark:
     backgroundColor: "{colors.dark.surface}"
     textColor: "{colors.dark.text}"
     typography: "{typography.body-chat}"
     rounded: "{rounded.xl}"
-    padding: 12px
+    padding: 10px
   code-block-light:
     backgroundColor: "{colors.light.code-surface}"
     textColor: "{colors.light.text}"
@@ -324,36 +320,29 @@ components:
     rounded: "{rounded.sm}"
     padding: 12px
   loading-stage:
-    backgroundColor: "{colors.primary-deep}"
-    textColor: "{colors.on-primary}"
+    backgroundColor: "{colors.light.canvas}"
+    textColor: "{colors.light.text-muted}"
     typography: "{typography.body-ui}"
     rounded: "{rounded.xs}"
     padding: 24px
 ```
 
-- **Floating Dock & Layered Account Menu**: Top-right chat utilities (Shared Files, History Search, Schedules, Account) group inside a single frosted deep-pine pill dock (`--dock-bg`, `--dock-border`, `--dock-highlight`) alongside the matching Read Aloud status pill. The Account popover separates identity header, icon-labeled navigation items, and a bottom terracotta sign-out action with hairline dividers.
-- **Message Bubbles**: Assistant bubbles sit on warm paper (`bubble-assistant-light` / `bubble-assistant-dark`) left-aligned; user bubbles sit on warm gold / amber-olive (`bubble-user-light` / `bubble-user-dark`) right-aligned. Time separators render as compact frosted forest pills. Pure image/file bubbles collapse padding to `6px` so media never looks double-framed.
-- **Inline Source Chips**: Markdown links carrying the `"source"` title render inline at the end of cited sentences as borderless, arrow-free full pills (`--source-chip-bg` / `--source-chip-fg`, transitioning to `--source-chip-hover-bg` / `--source-chip-hover-fg` on hover) in both Chat PWA and Admin Console, while ordinary prose links retain underlined accent text.
-- **Floating Composer & Docked Drawers**: Rounded `24px` paper vessel over the scrolling feed with an optional horizontal single-row attachment tray above the text input and a clean bottom action bar whose send button switches from forest green (light) to warm gold (dark). Warm docked drawers (`--drawer-surface`, `18px` top corners, collapsible handle bar) slide directly out from behind the composer's top edge without blocking regular chat input: while the agent is actively thinking or running tools, a compact left-aligned bookmark status ear-tab (`14px` top corners, animated three-dot pulse + concise sans-serif status copy) peeks out from behind the composer's top-left edge—or tucks one tier further back in `--surface-muted` whenever docked drawers sit below it—replacing any in-feed thinking bubble; when the agent launches its cloud computer, a compact live picture-in-picture drawer appears (entire card clickable to open the frameless read-only modal viewer; no redundant action buttons), automatically collapsing into a slim top bar above the credential drawer or generic form drawer (`@frontend/src/components/chat/composer/FormRequestDrawer.tsx`, supporting OTP autofill, confidential masked inputs, and multi-field structured controls) whenever the agent requests website credentials or user form input.
-- **Modals, Drawers & Lightboxes**: Built on native `<dialog>` (`@frontend/src/components/ModalDialog.tsx`) and unified via shared Tailwind dialog/button primitives (`DIALOG_SURFACE_CLASS`, `DIALOG_CLOSE_CLASS`, `BTN_PRIMARY_CLASS`, `BTN_SECONDARY_CLASS`), `--dialog-backdrop`, `--dialog-shadow`, `20px` corners, consistent header dividers, icon close buttons, and `12px`-radius `--canvas` inputs with soft focus rings across Collector Tokens, Saved Credentials, History Search, Shared Files, Schedules, and Skills; the live Desktop Viewer expands as a frameless 16:10 read-only rounded viewport over a blurred pine scrim paired with a detached frosted deep-pine floating status island underneath—eliminating double window chrome.
-- **Auth Card**: Login (`@frontend/src/components/login/LoginPage.tsx`) uses the forest-glow backdrop and centered `24px` paper card geometry (`50px` inputs, `12px` corners, unified primary/secondary buttons).
-- **Assistant Action Bar & Inline Read Aloud Player**: Subtle dashed divider tucked inside text-bearing assistant bubbles holding compact pill actions (Read Aloud and Copy) left-aligned to the prose edge. Activating Read Aloud expands an embedded paper capsule with animated waveform bars and a forest/gold play toggle while keeping Copy accessible below; Read Aloud floats as a compact deep-forest pill in the top-right when scrolled out of view.
-- **Admin Cards & Controls**: `1px solid var(--line)` bordered surfaces on the parchment/moss canvas, `7px`-radius inputs/buttons, and `3px` forest-border focus rings.
+- **Top-Left Brand Lockup & Top-Right Frosted Utility Dock**: Top-left floats the `24px` obsidian orbital `aether` mark + lowercase wordmark. Top-right houses Shared Files, History Search, Schedules (clean clock icon), **In-App Light/Dark Theme Toggle**, divider, and Account popover (`p-1`, `32px` items, synced appearance toggle).
+- **Messages**: Assistant prose renders borderless on the island canvas (`14px / 22px`) with loose-top/tight-bottom headings and subtle `26px` Copy/Read Aloud actions. User messages use soft neutral `18px` bubbles (`#F4F4F5` light / `#202026` dark).
+- **Floating Composer & Docked Drawers**: `26px`-rounded container (`p-2.5`) aligned to `800px` max width with OKLCH ambient focus glow, `32px` circular attach/send controls, `Ctrl ↵` keycap hint, and docked status/desktop/credential/form drawers above.
+- **Auth Card**: Centered `380px` `20px`-rounded card (`p-6`), `56px` `AetherBrandIcon`, `36px` inputs & primary button, and an in-app top-right `34px` theme toggle button.
 
 ## Do's and Don'ts
 
 ### Do
-- **Do** consume Tailwind v4 semantic `@theme` tokens mapped from `@frontend/src/styles/token.css` and `@admin/src/styles/token.css` directly in TSX instead of adding separate `.css` files or hardcoding raw hex values inside components.
-- **Do** design every new view and component for **both light and dark `prefers-color-scheme`** from the start, checking WCAG AA contrast (`>= 4.5:1`) in both modes.
-- **Do** keep chat prose in `--font-serif` at `20px` (`body-chat`) with comfortable line height and bounded reading width (`<= 780px`), while keeping UI controls and admin operational controls in crisp `--font-sans`.
-- **Do** use warm pine-tinted shadows and top inner highlights in chat, and crisp `1px` borders in admin.
+- **Do** consume Tailwind v4 semantic `@theme` tokens mapped from `@frontend/src/styles/token.css` and `@admin/src/styles/token.css` directly in TSX.
+- **Do** keep typography within the `400 / 500 / 600` three-weight scale, `14px / 22px` chat reading rhythm, and loose-top/tight-bottom heading spacing.
+- **Do** place theme switching inside the app UI (top-right utility dock, account menu, and login viewport corner) with `localStorage` persistence and `prefers-color-scheme` fallback.
+- **Do** follow concentric border-radius (`R_outer = R_inner + padding`) and keep `16px` line icons to a single uncluttered silhouette (`stroke-width: 1.6–1.8`).
 - **Do** respect `@media (prefers-reduced-motion: reduce)` and mobile `env(safe-area-inset-*)` / Visual Viewport metrics.
-- **Do** keep `aether` lowercase everywhere in product copy and chrome.
 
 ### Don't
-- **Don't** introduce cold generic grays, pure black (`#000000`), pure white (`#FFFFFF`), or purple/blue "AI neon" gradients and glows.
-- **Don't** add a manual light/dark theme toggle or persisted theme preference; appearance always follows the OS.
-- **Don't** load unsubsetted full CJK font binaries or block first paint on external font stylesheets; keep `font-display: swap` and rely on Cloudflare Fonts unicode-range subsets with clean system serif fallbacks.
-- **Don't** put white text on warm gold (`{colors.secondary}`); always pair gold with deep pine ink (`{colors.on-secondary}`).
-- **Don't** double-wrap media or file attachments inside padded cards inside padded bubbles, and don't add decorative streaming text animations or "Install App" banners inside chat.
-- **Don't** mix chat's soft `20px–24px` pill/bubble language haphazardly into dense admin tables, or vice versa.
+- **Don't** flood surfaces with gradients, pure `#000000` black, or stacked semi-transparent gray washes in dark mode.
+- **Don't** use `font-bold (700)` across routine UI copy or wrap assistant prose in heavy bordered cards.
+- **Don't** stack two complex shapes inside a `16px` icon or copy external reference brand marks.
+- **Don't** double-wrap pure media/file attachments or add decorative streaming text animations.

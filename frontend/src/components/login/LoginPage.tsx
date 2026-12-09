@@ -5,6 +5,8 @@ import { useAtomSet, useAtomValue } from '@effect/atom-react';
 import { Exit } from 'effect';
 import { formatCauseError } from '../../lib/errors.js';
 import { chatStateAtom, devSignInAtom, loginAtom, registerAtom } from '../../lib/runtime.js';
+import { useTheme } from '../../lib/theme.js';
+import { AetherBrandIcon, ThemeModeIcon } from '../AetherBrandIcon.js';
 import { PasswordInput } from '../PasswordInput.js';
 
 // Turnstile 由 Cloudflare 官方脚本提供，页面只持有公开 site key 与一次性令牌。
@@ -36,13 +38,13 @@ type ChallengeStatus = 'idle' | 'loading' | 'ready' | 'error';
 // LoginPage 管理登录/注册表单与 Turnstile 安全验证生命周期；令牌由 Effect SessionStorage 统一管理。
 export function LoginPage() {
   const initialUsername = useAtomValue(chatStateAtom, (state) => state.username);
-  const iconURL = useAtomValue(chatStateAtom, (state) => state.iconURL);
   const devLogin = useAtomValue(chatStateAtom, (state) => state.devLoginAvailable);
   const siteKey = useAtomValue(chatStateAtom, (state) => state.turnstileSiteKey);
   const sessionError = useAtomValue(chatStateAtom, (state) => state.error);
   const login = useAtomSet(loginAtom, { mode: 'promiseExit' });
   const register = useAtomSet(registerAtom, { mode: 'promiseExit' });
   const devSignIn = useAtomSet(devSignInAtom, { mode: 'promiseExit' });
+  const { theme, toggle: toggleTheme } = useTheme();
 
   const [mode, setMode] = useState<AuthMode>('login');
   const [username, setUsername] = useState(initialUsername);
@@ -177,36 +179,41 @@ export function LoginPage() {
   };
 
   return (
-    <main className="flex-1 min-h-0 overflow-y-auto w-full h-full bg-forest bg-forest-glow">
-      <div className="min-h-full flex items-center justify-center p-[24px] max-[699px]:p-[18px]">
+    <main className="relative flex-1 min-h-0 overflow-y-auto w-full h-full bg-forest">
+      <button
+        type="button"
+        className="absolute top-[max(16px,env(safe-area-inset-top))] right-[max(16px,env(safe-area-inset-right))] z-10 grid size-[34px] place-items-center rounded-full border border-dock-border bg-dock-bg text-ink-muted shadow-dock backdrop-blur-[12px] transition-[background-color,color,scale] duration-150 ease-out hover:bg-dock-hover hover:text-ink active:scale-[0.94] motion-reduce:transition-none [&_svg]:size-4 [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]" // enter-guard-allow: floating top-right theme toggle on login viewport
+        aria-label={theme === 'dark' ? '切换浅色外观' : '切换深色外观'}
+        title={theme === 'dark' ? '切换浅色外观' : '切换深色外观'}
+        onClick={toggleTheme}
+      >
+        <ThemeModeIcon theme={theme} />
+      </button>
+      <div className="min-h-full flex items-center justify-center p-6 max-[699px]:p-4">
         <form
-          className="w-[420px] max-w-full px-[32px] py-[34px] max-[699px]:px-[24px] max-[699px]:py-[26px] border border-bubble-border rounded-xl bg-surface shadow-dialog flex flex-col"
+          className="w-[380px] max-w-full px-6 py-7 border border-line-strong rounded-[20px] bg-surface shadow-dialog flex flex-col"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
           }}
         >
-          <img
-            className="size-[52px] rounded-[14px] overflow-hidden shadow-[0_4px_12px_rgb(12_36_23/22%)]"
-            src={iconURL}
-            alt="aether"
-            width="56"
-            height="56"
-          />
-          <h1 className="mt-[22px] text-[28px] leading-[38px] font-[650] tracking-[-0.02em]">
-            和 aether 聊聊
-          </h1>
-          <p className="mt-[8px] mb-[24px] text-[16px] leading-[25px] text-ink-muted">
-            {devLogin
-              ? '本地开发环境，一键进入测试对话。'
-              : mode === 'register'
-                ? '起个用户名和密码，马上开始对话。'
-                : '用用户名和密码登录，继续你的对话。'}
-          </p>
+          <div className="flex flex-col items-center text-center">
+            <AetherBrandIcon className="size-[56px] rounded-[16px]" />
+            <h1 className="mt-4 text-[20px] leading-[26px] font-semibold tracking-[-0.02em] text-ink">
+              欢迎回到 aether
+            </h1>
+            <p className="mt-1.5 mb-5 text-[13px] leading-[19px] text-ink-muted">
+              {devLogin
+                ? '本地开发环境，一键进入测试对话。'
+                : mode === 'register'
+                  ? '起个用户名和密码，马上开始对话。'
+                  : '私人常驻 Agent · 继续你的长期主对话。'}
+            </p>
+          </div>
 
           {!devLogin && (
             <div
-              className="mb-4 grid grid-cols-2 gap-1 rounded-xl border border-line bg-surface-muted p-1"
+              className="mb-4 grid grid-cols-2 gap-[2px] rounded-[10px] bg-surface-muted p-[3px]"
               role="tablist"
               aria-label="登录或注册"
             >
@@ -214,7 +221,7 @@ export function LoginPage() {
                 type="button"
                 role="tab"
                 aria-selected={mode === 'login'}
-                className={`min-h-9 rounded-lg text-[14.5px] font-semibold transition-colors duration-150 motion-reduce:transition-none ${
+                className={`h-8 rounded-[7px] text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
                   mode === 'login'
                     ? 'bg-surface text-ink shadow-row'
                     : 'bg-transparent text-ink-muted hover:text-ink'
@@ -228,7 +235,7 @@ export function LoginPage() {
                 type="button"
                 role="tab"
                 aria-selected={mode === 'register'}
-                className={`min-h-9 rounded-lg text-[14.5px] font-semibold transition-colors duration-150 motion-reduce:transition-none ${
+                className={`h-8 rounded-[7px] text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
                   mode === 'register'
                     ? 'bg-surface text-ink shadow-row'
                     : 'bg-transparent text-ink-muted hover:text-ink'
@@ -245,7 +252,7 @@ export function LoginPage() {
             <>
               <input
                 id="username"
-                className="w-full h-[50px] mb-[14px] px-[16px] rounded-md border border-line-strong bg-canvas text-[16px] placeholder:text-ink-muted transition-[border-color,box-shadow] duration-140 ease-in-out focus:border-forest-border focus:shadow-focus-ring focus-visible:outline-none motion-reduce:transition-none"
+                className="w-full h-9 mb-3 px-3 rounded-[8px] border border-line-strong bg-surface text-[14px] placeholder:text-ink-muted transition-[border-color,box-shadow] duration-150 ease-out focus:border-forest-border focus:shadow-focus-ring focus-visible:outline-none motion-reduce:transition-none"
                 type="text"
                 placeholder={mode === 'register' ? '用户名（手机号或昵称）' : '用户名'}
                 aria-label="用户名"
@@ -261,7 +268,7 @@ export function LoginPage() {
               />
               <PasswordInput
                 id="password"
-                className="mb-3.5 h-[50px] text-base"
+                className="mb-3 h-9 text-sm"
                 placeholder={mode === 'register' ? '设置密码（至少 8 位）' : '密码'}
                 ariaLabel="密码"
                 autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
@@ -274,20 +281,20 @@ export function LoginPage() {
           )}
 
           {!devLogin && siteKey && (
-            <div className="mb-3.5 flex flex-col gap-2">
+            <div className="mb-3 flex flex-col gap-2">
               <div ref={challengeContainer} />
               {challengeStatus === 'loading' && (
-                <p className="m-0 text-[13px] leading-5 text-ink-muted">正在加载安全验证…</p>
+                <p className="m-0 text-xs leading-4 text-ink-muted">正在加载安全验证…</p>
               )}
               {challengeStatus === 'error' && (
                 <div
-                  className="flex items-center justify-between gap-2 rounded-lg bg-error-soft px-3 py-2 text-[13.5px] text-error"
+                  className="flex items-center justify-between gap-2 rounded-[8px] bg-error-soft px-3 py-2 text-xs text-error"
                   role="alert"
                 >
                   <span>安全验证加载失败</span>
                   <button
                     type="button"
-                    className="bg-transparent text-accent-text underline shrink-0 font-semibold"
+                    className="bg-transparent text-accent-text underline shrink-0 font-medium"
                     disabled={busy}
                     onClick={() => setChallengeVersion((version) => version + 1)}
                   >
@@ -299,19 +306,19 @@ export function LoginPage() {
           )}
 
           {!devLogin && !siteKey && (
-            <p className="mb-[14px] text-[15px] text-error" role="alert">
+            <p className="mb-3 text-sm text-error" role="alert">
               登录服务暂不可用，请稍后再试
             </p>
           )}
 
           {(error || sessionError) && (
-            <p className="mb-[14px] text-[15px] text-error" role="alert">
+            <p className="mb-3 text-sm text-error" role="alert">
               {error || sessionError}
             </p>
           )}
 
           <button
-            className="mt-[6px] flex h-[48px] w-full items-center justify-center rounded-md bg-primary-action text-[16px] font-semibold text-primary-action-fg transition-[background-color,transform] duration-140 ease-in-out hover:enabled:bg-primary-action-hover active:enabled:scale-[0.98] motion-reduce:transition-none"
+            className="mt-1 flex h-9 w-full items-center justify-center rounded-[8px] bg-primary-action text-sm font-medium text-primary-action-fg transition-[background-color,transform] duration-150 ease-out hover:enabled:bg-primary-action-hover active:enabled:scale-[0.98] motion-reduce:transition-none"
             type="submit"
             disabled={busy || (!devLogin && !challengeToken)}
           >

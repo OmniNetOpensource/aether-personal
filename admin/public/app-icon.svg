@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="aeBg" x1="10" y1="6" x2="54" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#222228"/>
+      <stop offset="100%" stop-color="#101014"/>
+    </linearGradient>
+    <linearGradient id="aeOrbit" x1="10" y1="48" x2="54" y2="16" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFC157"/>
+      <stop offset="42%" stop-color="#FF8400"/>
+      <stop offset="76%" stop-color="#FF8EE5"/>
+      <stop offset="100%" stop-color="#D559FF"/>
+    </linearGradient>
+    <radialGradient id="aeCore" cx="38%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="68%" stop-color="#EFEFF4"/>
+      <stop offset="100%" stop-color="#C9C9D4"/>
+    </radialGradient>
+    <clipPath id="aeSphereClip">
+      <circle cx="32" cy="32" r="12.6"/>
+    </clipPath>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#aeBg)"/>
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="15.25" stroke="white" stroke-opacity="0.11" stroke-width="1.5"/>
+  <g transform="rotate(-28 32 32)">
+    <ellipse cx="32" cy="32" rx="22" ry="10.5" stroke="url(#aeOrbit)" stroke-width="4.8" opacity="0.6"/>
+  </g>
+  <circle cx="32" cy="32" r="11.5" fill="url(#aeCore)"/>
+  <g clip-path="url(#aeSphereClip)">
+    <g transform="rotate(-28 32 32)">
+      <path d="M 54 32 A 22 10.5 0 0 1 10 32" stroke="#15151A" stroke-width="8.4" stroke-linecap="butt"/>
+    </g>
+  </g>
+  <g transform="rotate(-28 32 32)">
+    <path d="M 54 32 A 22 10.5 0 0 1 10 32" stroke="url(#aeOrbit)" stroke-width="4.8" stroke-linecap="round"/>
+  </g>
+</svg>

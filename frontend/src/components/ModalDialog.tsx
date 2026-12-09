@@ -3,15 +3,15 @@
 import { Dialog } from '@base-ui/react/dialog';
 import type { ReactNode } from 'react';
 
-// 跨弹窗共用的纸面外壳、关闭按钮与主次操作按钮 Tailwind 基元类。
+// 跨弹窗共用的 Neutral Zinc 外壳、关闭按钮与主次操作按钮 Tailwind 基元类。
 export const DIALOG_SURFACE_CLASS =
-  'p-0 overflow-hidden border border-line rounded-lg bg-surface text-ink shadow-dialog';
+  'p-0 overflow-hidden border border-line-strong rounded-[16px] bg-surface text-ink shadow-dialog';
 export const DIALOG_CLOSE_CLASS =
-  'grid place-items-center flex-none size-9 p-0 border-0 rounded-[10px] bg-transparent text-ink-muted transition-[background-color,color] duration-140 ease-in-out hover:enabled:bg-surface-muted hover:enabled:text-ink motion-reduce:transition-none [&_svg]:size-[18px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-2 [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
+  'grid place-items-center flex-none size-8 p-0 border-0 rounded-[8px] bg-transparent text-ink-muted transition-[background-color,color] duration-150 ease-out hover:enabled:bg-surface-muted hover:enabled:text-ink motion-reduce:transition-none [&_svg]:size-4 [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
 export const BTN_PRIMARY_CLASS =
-  'inline-flex items-center justify-center min-h-10 px-4 py-2 rounded-[10px] border-0 bg-primary-action text-primary-action-fg text-sm font-semibold leading-5 no-underline whitespace-nowrap transition-[background-color,transform] duration-140 ease-in-out hover:enabled:bg-primary-action-hover active:enabled:scale-[0.98] motion-reduce:transition-none';
+  'inline-flex items-center justify-center h-9 px-4 py-2 rounded-[8px] border-0 bg-primary-action text-primary-action-fg text-sm font-medium leading-5 no-underline whitespace-nowrap transition-[background-color,transform] duration-150 ease-out hover:enabled:bg-primary-action-hover active:enabled:scale-[0.98] motion-reduce:transition-none';
 export const BTN_SECONDARY_CLASS =
-  'inline-flex items-center justify-center min-h-10 px-4 py-2 rounded-[10px] border border-line-strong bg-surface-muted text-ink text-sm font-semibold leading-5 no-underline whitespace-nowrap transition-[background-color,border-color,transform] duration-140 ease-in-out hover:enabled:bg-canvas active:enabled:scale-[0.98] motion-reduce:transition-none';
+  'inline-flex items-center justify-center h-9 px-4 py-2 rounded-[8px] border border-line-strong bg-surface text-ink text-sm font-medium leading-5 no-underline whitespace-nowrap transition-[background-color,border-color,transform] duration-150 ease-out hover:enabled:bg-surface-muted active:enabled:scale-[0.98] motion-reduce:transition-none';
 
 // ModalDialog 包装 Base UI 模态框的 Portal 隔离、焦点约束与关闭拦截，避免各浮层重复实现弹窗基础设施。
 export function ModalDialog({

@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
 import { bindAnalyticsSession, trackEvent } from '../../lib/analytics.js';
 import { chatStateAtom, signOutAtom, speechPlayerStateAtom } from '../../lib/runtime.js';
+import { useTheme } from '../../lib/theme.js';
+import { AetherBrandIcon, ThemeModeIcon } from '../AetherBrandIcon.js';
 import type { MessageComposerHandle } from './composer/MessageComposer.js';
 import { ChatMessageList } from './messages/ChatMessageList.js';
 import { MessageComposer } from './composer/MessageComposer.js';
@@ -22,6 +24,7 @@ export function ChatPage() {
   const token = useAtomValue(chatStateAtom, (state) => state.token);
   const speechStatus = useAtomValue(speechPlayerStateAtom, (state) => state.status);
   const signOut = useAtomSet(signOutAtom, { mode: 'promiseExit' });
+  const { theme, toggle: toggleTheme } = useTheme();
 
   const composer = useRef<MessageComposerHandle | null>(null);
   const accountWrap = useRef<HTMLDivElement>(null);
@@ -62,172 +65,191 @@ export function ChatPage() {
     };
   }, [accountOpen]);
 
-  // 右上角磨砂工具坞按钮与分层账号菜单项复用基元类，确保悬停、按压与焦点环一致。
+  // 右上角磨砂工具坞按钮与分层账号菜单项复用基元类，遵守 design.md 的 30px/32px 控件与 1.6/1.8 线宽规范。
   const actionButtonBaseClass =
-    'grid size-[38px] place-items-center rounded-full border-0 p-0 transition-[background-color,color,scale] duration-[140ms] ease-in-out hover:bg-dock-hover hover:text-gold active:scale-[0.93] motion-reduce:transition-none [&_svg]:size-[19px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.8] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
+    'grid size-[32px] place-items-center rounded-full border-0 p-0 transition-[background-color,color,scale] duration-[150ms] ease-out hover:bg-dock-hover hover:text-ink active:scale-[0.93] motion-reduce:transition-none [&_svg]:size-[16px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.8] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
   const accountItemBaseClass =
-    'flex min-h-[40px] w-full items-center gap-[10px] rounded-[10px] border-0 bg-transparent px-[10px] py-[8px] text-left text-[14.5px] leading-[20px] font-medium no-underline transition-colors duration-[140ms] ease-in-out focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:-outline-offset-2 motion-reduce:transition-none [&_svg]:size-[17px] [&_svg]:flex-none [&_svg]:fill-none [&_svg]:stroke-[1.8] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
-  const accountItemClass = `${accountItemBaseClass} text-ink hover:bg-surface-muted [&_svg]:stroke-ink-secondary`;
+    'flex h-8 w-full items-center gap-2 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left text-[13px] leading-[20px] font-normal no-underline transition-colors duration-[140ms] ease-out focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:-outline-offset-2 motion-reduce:transition-none [&_svg]:size-4 [&_svg]:flex-none [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
+  const accountItemClass = `${accountItemBaseClass} text-ink hover:bg-surface-muted [&_svg]:stroke-ink-muted`;
 
   return (
-    <main className="relative flex min-h-0 w-full flex-1 flex-col bg-forest bg-forest-glow">
-      <div
-        className="pointer-events-none absolute inset-x-0 top-0 z-[2] h-edge-top bg-fade-top" // enter-guard-allow: floating top scroll edge fade over message feed
-        aria-hidden="true"
-      />
-      <div
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-edge-bottom bg-fade-bottom" // enter-guard-allow: floating bottom scroll edge fade over message feed
-        aria-hidden="true"
-      />
-      <ChatMessageList
-        latestRequest={latestRequest}
-        focusSpeechRequest={focusSpeechRequest}
-        onSpeechOffscreenChange={setSpeechOffscreen}
-        onQuote={(quote) => {
-          trackEvent('quote_message');
-          composer.current?.insertQuote(quote);
-        }}
-      />
-      <MessageComposer composerRef={composer} />
-      <div
-        className="absolute top-[max(14px,env(safe-area-inset-top))] right-[max(18px,env(safe-area-inset-right))] z-[4] flex items-center gap-[8px]" // enter-guard-allow: floating top-right utility dock over message feed
-      >
-        {speechOffscreen &&
-          (speechStatus === 'loading' ||
-            speechStatus === 'playing' ||
-            speechStatus === 'paused') && (
-            <button
-              type="button"
-              className="inline-flex h-[46px] items-center gap-[7px] rounded-full border border-dock-border bg-dock-bg pr-[14px] pl-[13px] text-[13px] font-[550] text-on-forest shadow-dock backdrop-blur-[12px] transition-[background-color,scale] duration-[140ms] ease-in-out hover:bg-dock-hover active:scale-[0.96] motion-reduce:transition-none"
-              aria-label="回到正在朗读的消息"
-              title="回到正在朗读的消息"
-              onClick={() => {
-                setAccountOpen(false);
-                setFocusSpeechRequest((value) => value + 1);
-              }}
-            >
-              <span
-                className="inline-flex h-[12px] items-end gap-[2px] text-gold"
-                aria-hidden="true"
+    <main className="relative flex min-h-0 w-full flex-1 flex-col bg-forest p-[5px] max-[699px]:p-0">
+      <div className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-[20px] border border-line bg-island max-[699px]:rounded-none max-[699px]:border-0">
+        <div
+          className="pointer-events-none absolute inset-x-0 top-0 z-[2] h-edge-top bg-fade-top" // enter-guard-allow: floating top scroll edge fade over message feed
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-edge-bottom bg-fade-bottom" // enter-guard-allow: floating bottom scroll edge fade over message feed
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute top-[max(12px,env(safe-area-inset-top))] left-[max(16px,env(safe-area-inset-left))] z-[4] flex items-center gap-2" // enter-guard-allow: floating top-left brand lockup over message feed
+        >
+          <AetherBrandIcon className="size-6 rounded-[7px]" />
+          <span className="text-[15px] leading-5 font-semibold tracking-[-0.02em] text-ink">
+            aether
+          </span>
+        </div>
+        <ChatMessageList
+          latestRequest={latestRequest}
+          focusSpeechRequest={focusSpeechRequest}
+          onSpeechOffscreenChange={setSpeechOffscreen}
+          onQuote={(quote) => {
+            trackEvent('quote_message');
+            composer.current?.insertQuote(quote);
+          }}
+        />
+        <MessageComposer composerRef={composer} />
+        <div
+          className="absolute top-[max(10px,env(safe-area-inset-top))] right-[max(14px,env(safe-area-inset-right))] z-[4] flex items-center gap-2" // enter-guard-allow: floating top-right utility dock over message feed
+        >
+          {speechOffscreen &&
+            (speechStatus === 'loading' ||
+              speechStatus === 'playing' ||
+              speechStatus === 'paused') && (
+              <button
+                type="button"
+                className="inline-flex h-[38px] items-center gap-[6px] rounded-full border border-dock-border bg-dock-bg pr-[12px] pl-[11px] text-[12px] font-medium text-ink shadow-dock backdrop-blur-[12px] transition-[background-color,scale] duration-[150ms] ease-out hover:bg-dock-hover active:scale-[0.96] motion-reduce:transition-none"
+                aria-label="回到正在朗读的消息"
+                title="回到正在朗读的消息"
+                onClick={() => {
+                  setAccountOpen(false);
+                  setFocusSpeechRequest((value) => value + 1);
+                }}
               >
                 <span
-                  className={`h-[5px] w-[2px] rounded-[2px] bg-current${
-                    speechStatus === 'playing'
-                      ? ' animate-speech-eq motion-reduce:animate-none'
-                      : ''
-                  }`}
-                />
-                <span
-                  className={`h-[11px] w-[2px] rounded-[2px] bg-current${
-                    speechStatus === 'playing'
-                      ? ' animate-speech-eq [animation-delay:0.2s] motion-reduce:animate-none'
-                      : ''
-                  }`}
-                />
-                <span
-                  className={`h-[7px] w-[2px] rounded-[2px] bg-current${
-                    speechStatus === 'playing'
-                      ? ' animate-speech-eq [animation-delay:0.4s] motion-reduce:animate-none'
-                      : ''
-                  }`}
-                />
-              </span>
-              <span>
-                {speechStatus === 'loading'
-                  ? '生成中'
-                  : speechStatus === 'paused'
-                    ? '已暂停'
-                    : '朗读中'}
-              </span>
-            </button>
-          )}
-        <div className="relative" ref={accountWrap}>
-          <div
-            className="inline-flex items-center gap-[2px] rounded-full border border-dock-border bg-dock-bg p-[4px] shadow-dock backdrop-blur-[12px]"
-            role="toolbar"
-            aria-label="快捷工具"
-          >
-            <button
-              type="button"
-              className={`${actionButtonBaseClass} bg-transparent text-on-forest`}
-              aria-label="共享文件"
-              title="共享文件"
-              onClick={() => {
-                setAccountOpen(false);
-                setFilesOpen(true);
-                trackEvent('open_shared_files');
-              }}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9.5Z" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              className={`${actionButtonBaseClass} bg-transparent text-on-forest`}
-              aria-label="搜索历史聊天"
-              title="搜索历史聊天"
-              onClick={() => {
-                setAccountOpen(false);
-                setSearchOpen(true);
-                trackEvent('open_history_search');
-              }}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="10.5" cy="10.5" r="6.5" />
-                <path d="m16 16 4 4" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              className={`${actionButtonBaseClass} bg-transparent text-on-forest`}
-              aria-label="定时安排"
-              title="定时安排"
-              onClick={() => {
-                setAccountOpen(false);
-                setSchedulesOpen(true);
-                trackEvent('open_schedules');
-              }}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />
-                <path d="M8 3.5v3M16 3.5v3M3.5 9.5h17" />
-                <path d="M12 13v2.5l1.8 1.2" />
-              </svg>
-            </button>
-            <span className="mx-[2px] h-[18px] w-px bg-dock-border" aria-hidden="true" />
-            <button
-              type="button"
-              className={`${actionButtonBaseClass} ${
-                accountOpen ? 'bg-dock-hover text-gold' : 'bg-transparent text-on-forest'
-              }`}
-              ref={accountButton}
-              aria-label="账号"
-              aria-expanded={accountOpen}
-              title="账号"
-              onClick={() => setAccountOpen((open) => !open)}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="12" cy="8.5" r="3.5" />
-                <path d="M5.5 19.5a6.5 6.5 0 0 1 13 0" />
-              </svg>
-            </button>
-          </div>
-          {accountOpen && (
-            <div
-              className="absolute top-[calc(100%+10px)] right-0 flex w-[min(244px,calc(100vw-32px))] flex-col gap-[2px] rounded-[16px] border border-line bg-surface p-[6px] text-ink shadow-dialog animate-surface-pop motion-reduce:animate-none" // enter-guard-allow: floating account dropdown popover anchored to top dock
-              role="dialog"
-              aria-label="当前账号"
-            >
-              <div className="mb-[4px] border-b border-line px-[10px] pt-[8px] pb-[10px]">
-                <p className="mb-[2px] text-[11.5px] leading-[16px] text-ink-muted">当前账号</p>
-                <p
-                  className="truncate text-[14px] leading-[20px] font-semibold text-ink"
-                  title={username}
+                  className="inline-flex h-[12px] items-end gap-[2px] text-gold"
+                  aria-hidden="true"
                 >
-                  {username || '已登录账号'}
-                </p>
-              </div>
+                  <span
+                    className={`h-[5px] w-[2px] rounded-[2px] bg-current${
+                      speechStatus === 'playing'
+                        ? ' animate-speech-eq motion-reduce:animate-none'
+                        : ''
+                    }`}
+                  />
+                  <span
+                    className={`h-[11px] w-[2px] rounded-[2px] bg-current${
+                      speechStatus === 'playing'
+                        ? ' animate-speech-eq [animation-delay:0.2s] motion-reduce:animate-none'
+                        : ''
+                    }`}
+                  />
+                  <span
+                    className={`h-[7px] w-[2px] rounded-[2px] bg-current${
+                      speechStatus === 'playing'
+                        ? ' animate-speech-eq [animation-delay:0.4s] motion-reduce:animate-none'
+                        : ''
+                    }`}
+                  />
+                </span>
+                <span>
+                  {speechStatus === 'loading'
+                    ? '生成中'
+                    : speechStatus === 'paused'
+                      ? '已暂停'
+                      : '朗读中'}
+                </span>
+              </button>
+            )}
+          <div className="relative" ref={accountWrap}>
+            <div
+              className="inline-flex items-center gap-[2px] rounded-full border border-dock-border bg-dock-bg p-[3px] shadow-dock backdrop-blur-[12px]"
+              role="toolbar"
+              aria-label="快捷工具"
+            >
+              <button
+                type="button"
+                className={`${actionButtonBaseClass} bg-transparent text-ink-muted`}
+                aria-label="共享文件"
+                title="共享文件"
+                onClick={() => {
+                  setAccountOpen(false);
+                  setFilesOpen(true);
+                  trackEvent('open_shared_files');
+                }}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9.5Z" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className={`${actionButtonBaseClass} bg-transparent text-ink-muted`}
+                aria-label="搜索历史聊天"
+                title="搜索历史聊天"
+                onClick={() => {
+                  setAccountOpen(false);
+                  setSearchOpen(true);
+                  trackEvent('open_history_search');
+                }}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="10.5" cy="10.5" r="6.5" />
+                  <path d="m16 16 4 4" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className={`${actionButtonBaseClass} bg-transparent text-ink-muted`}
+                aria-label="定时安排"
+                title="定时安排"
+                onClick={() => {
+                  setAccountOpen(false);
+                  setSchedulesOpen(true);
+                  trackEvent('open_schedules');
+                }}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="8.5" />
+                  <path d="M12 7.5V12l3 2" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className={`${actionButtonBaseClass} bg-transparent text-ink-muted`}
+                aria-label={theme === 'dark' ? '切换浅色外观' : '切换深色外观'}
+                title={theme === 'dark' ? '切换浅色外观' : '切换深色外观'}
+                onClick={toggleTheme}
+              >
+                <ThemeModeIcon theme={theme} />
+              </button>
+              <span className="mx-[2px] h-[14px] w-px bg-dock-border" aria-hidden="true" />
+              <button
+                type="button"
+                className={`${actionButtonBaseClass} ${
+                  accountOpen ? 'bg-dock-hover text-ink' : 'bg-transparent text-ink-muted'
+                }`}
+                ref={accountButton}
+                aria-label="账号"
+                aria-expanded={accountOpen}
+                title="账号"
+                onClick={() => setAccountOpen((open) => !open)}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="8.5" r="3.5" />
+                  <path d="M5.5 19.5a6.5 6.5 0 0 1 13 0" />
+                </svg>
+              </button>
+            </div>
+            {accountOpen && (
+              <div
+                className="absolute top-[calc(100%+8px)] right-0 flex w-[min(228px,calc(100vw-32px))] flex-col gap-[2px] rounded-[12px] border border-line-strong bg-surface p-1 text-ink shadow-popover animate-surface-pop motion-reduce:animate-none" // enter-guard-allow: floating account dropdown popover anchored to top dock
+                role="dialog"
+                aria-label="当前账号"
+              >
+                <div className="mb-1 border-b border-line px-2 pt-2 pb-2">
+                  <p className="mb-[2px] text-[11px] leading-[14px] font-medium text-ink-muted">
+                    当前账号
+                  </p>
+                  <p
+                    className="truncate text-[13px] leading-[18px] font-semibold text-ink"
+                    title={username}
+                  >
+                    {username || '已登录账号'}
+                  </p>
+                </div>
               <button
                 type="button"
                 className={accountItemClass}
@@ -289,38 +311,43 @@ export function ChatPage() {
                 </svg>
                 <span>已保存账号</span>
               </button>
-              <button
-                type="button"
-                className={accountItemClass}
-                onClick={() => {
-                  setAccountOpen(false);
-                  setNotificationsOpen(true);
-                  trackEvent('open_notifications');
-                }}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M18 8a6 6 0 1 0-12 0c0 7-3 8.5-3 8.5h18s-3-1.5-3-8.5" />
-                  <path d="M10.3 20.5a2 2 0 0 0 3.4 0" />
-                </svg>
-                <span>消息通知</span>
-              </button>
-              <div className="mx-[6px] my-[4px] h-px bg-line" aria-hidden="true" />
-              <button
-                type="button"
-                className={`${accountItemBaseClass} text-error hover:bg-error-soft [&_svg]:stroke-error`}
-                disabled={signingOut}
-                onClick={async () => {
-                  setSigningOut(true);
-                  await signOut(undefined);
-                }}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" />
-                </svg>
-                <span>{signingOut ? '正在退出…' : '退出登录'}</span>
-              </button>
-            </div>
-          )}
+                <button
+                  type="button"
+                  className={accountItemClass}
+                  onClick={() => {
+                    setAccountOpen(false);
+                    setNotificationsOpen(true);
+                    trackEvent('open_notifications');
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M18 8a6 6 0 1 0-12 0c0 7-3 8.5-3 8.5h18s-3-1.5-3-8.5" />
+                    <path d="M10.3 20.5a2 2 0 0 0 3.4 0" />
+                  </svg>
+                  <span>消息通知</span>
+                </button>
+                <button type="button" className={accountItemClass} onClick={toggleTheme}>
+                  <ThemeModeIcon theme={theme} />
+                  <span>{theme === 'dark' ? '切换浅色外观' : '切换深色外观'}</span>
+                </button>
+                <div className="mx-1 my-1 h-px bg-line" aria-hidden="true" />
+                <button
+                  type="button"
+                  className={`${accountItemBaseClass} text-error hover:bg-error-soft [&_svg]:stroke-error`}
+                  disabled={signingOut}
+                  onClick={async () => {
+                    setSigningOut(true);
+                    await signOut(undefined);
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" />
+                  </svg>
+                  <span>{signingOut ? '正在退出…' : '退出登录'}</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
       {accountSettingsOpen && token && (

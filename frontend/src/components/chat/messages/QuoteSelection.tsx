@@ -122,7 +122,7 @@ export function QuoteCommentPopover({
     >
       <textarea
         ref={textareaRef}
-        className="max-h-[120px] min-h-[24px] min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent py-[4px] font-serif text-[17px] leading-[1.55] text-ink outline-none placeholder:text-ink-muted focus-visible:outline-0 scrollbar-thin-line"
+        className="max-h-[120px] min-h-[24px] min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent py-1 font-sans text-[14px] leading-[22px] text-ink outline-none placeholder:text-ink-muted focus-visible:outline-0 scrollbar-thin-line"
         rows={1}
         value={value}
         aria-label={ariaLabel}

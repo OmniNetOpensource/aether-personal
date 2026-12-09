@@ -21,7 +21,7 @@ const defaultMessageRowHeight = 120;
 const virtualOverscanCount = 6;
 const atBottomThreshold = 160;
 const pinnedBottomThreshold = 4;
-const listTrackClass = 'flow-root mx-auto w-full max-w-[1040px] px-[32px] max-[699px]:px-[16px]';
+const listTrackClass = 'flow-root mx-auto w-full max-w-[800px] px-6 max-[699px]:px-[14px]';
 
 // ChatMessageList 由 TanStack Virtual 计算可见行与偏移，并按展开、收起与贴底场景显式控制尺寸变化的滚动补偿。
 export function ChatMessageList({

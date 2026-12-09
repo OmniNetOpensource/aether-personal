@@ -29,24 +29,26 @@ import {
   type AnalyticsRange,
 } from './state.js';
 import { TimelinePage } from './Timeline.js';
+import { useTheme } from './theme.js';
 import { Empty } from './ui.js';
 
 const analyticsRangeOptions: readonly { readonly value: AnalyticsRange; readonly label: string }[] =
   [
-    { value: '24h', label: '24 小时' },
+    { value: '24h', label: '24h' },
     { value: '7d', label: '7 天' },
     { value: '30d', label: '30 天' },
   ];
 
 const tabOptions: readonly { readonly value: AdminTab; readonly label: string }[] = [
-  { value: 'trace', label: '运行过程' },
   { value: 'analytics', label: '使用统计' },
+  { value: 'trace', label: '运行过程' },
 ];
 
 // AdminApp 承载「运行过程」Trace 流与「使用统计」聚合看板，顶栏控件随当前视图切换。
 export function AdminApp() {
   useAtomMount(timelineAutoRefreshAtom);
 
+  const { theme, toggle: toggleTheme } = useTheme();
   const [activeTab, setActiveTab] = useAtom(activeTabAtom);
   const [analyticsRange, setAnalyticsRange] = useAtom(analyticsRangeAtom);
   const [selectedUser, setSelectedUser] = useAtom(selectedUserAtom);
@@ -117,15 +119,27 @@ export function AdminApp() {
     : () => triggerRefreshTimeline(undefined);
 
   const segmentedShellClass =
-    'inline-flex h-[38px] items-center rounded-[10px] border border-card-border bg-surface p-[3px] shadow-card';
+    'inline-flex h-[34px] items-center gap-[2px] rounded-[10px] border border-card-border bg-tab-track p-[3px]';
   const segmentedItemBaseClass =
-    'h-[30px] rounded-[7px] px-3 text-[13px] font-[550] whitespace-nowrap transition-[background-color,color] duration-[140ms] motion-reduce:transition-none';
+    'h-[26px] rounded-[7px] px-[11px] text-[12.5px] font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-[140ms] motion-reduce:transition-none';
 
   return (
-    <div className="min-h-screen bg-canvas px-5 pt-6 pb-10 max-[640px]:px-3 max-[640px]:pt-[14px] max-[640px]:pb-8">
+    <div className="min-h-screen bg-canvas px-5 pt-4 pb-10 max-[640px]:px-3 max-[640px]:pt-3 max-[640px]:pb-8">
       <main className="mx-auto max-w-[1280px]">
-        <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-[10px] bg-canvas pt-[10px] pb-4">
-          <div className="flex flex-wrap items-center gap-2 max-[640px]:w-full">
+        <header className="sticky top-0 z-10 mb-1 flex flex-wrap items-center justify-between gap-[10px] border-b border-line-subtle bg-canvas/95 py-3 backdrop-blur-xs">
+          <div className="flex flex-wrap items-center gap-2.5 max-[640px]:w-full">
+            <div className="mr-1 inline-flex items-center gap-2 select-none">
+              <img
+                src="/app-icon.svg"
+                alt=""
+                aria-hidden="true"
+                className="size-6 rounded-[6px] shadow-xs"
+              />
+              <span className="text-[14.5px] font-semibold tracking-[-0.02em] text-ink">
+                aether
+              </span>
+            </div>
+
             <div className={segmentedShellClass} role="tablist" aria-label="看板视图">
               {tabOptions.map((option) => {
                 const selected = activeTab === option.value;
@@ -137,8 +151,8 @@ export function AdminApp() {
                     aria-selected={selected}
                     className={`${segmentedItemBaseClass} ${
                       selected
-                        ? 'bg-tab-active-bg text-tab-active-fg'
-                        : 'bg-transparent text-ink-secondary hover:text-ink'
+                        ? 'bg-tab-active-bg text-tab-active-fg shadow-tab-active'
+                        : 'bg-transparent text-ink-muted hover:text-ink'
                     }`}
                     onClick={() => setActiveTab(option.value)}
                   >
@@ -148,10 +162,10 @@ export function AdminApp() {
               })}
             </div>
 
-            <div className="grid min-w-[168px] items-center max-[640px]:min-w-0 max-[640px]:flex-1">
+            <div className="grid min-w-[144px] items-center max-[640px]:min-w-0 max-[640px]:flex-1">
               <select
                 id="user-filter"
-                className="col-start-1 row-start-1 h-[38px] w-full min-w-0 cursor-pointer appearance-none rounded-[10px] border border-card-border bg-surface py-0 pr-[34px] pl-[13px] text-[13.5px] font-[550] text-ink shadow-card hover:border-line-strong"
+                className="col-start-1 row-start-1 h-[34px] w-full min-w-0 cursor-pointer appearance-none rounded-[10px] border border-card-border bg-surface py-0 pr-8 pl-3 text-[12.5px] font-medium text-ink shadow-card transition-[border-color] duration-[140ms] hover:border-line-strong motion-reduce:transition-none"
                 aria-label="选择账号"
                 value={selectedUser}
                 onChange={(event) => setSelectedUser(event.target.value)}
@@ -164,12 +178,16 @@ export function AdminApp() {
                 ))}
               </select>
               <svg
-                className="pointer-events-none col-start-1 row-start-1 mr-[11px] h-[5px] w-[10px] justify-self-end text-ink-muted"
-                viewBox="0 0 10 5"
-                fill="currentColor"
+                className="pointer-events-none col-start-1 row-start-1 mr-[10px] size-3.5 justify-self-end text-ink-muted"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <path d="M0 0L5 5L10 0Z" />
+                <path d="m6 9 6 6 6-6" />
               </svg>
             </div>
           </div>
@@ -186,8 +204,8 @@ export function AdminApp() {
                       aria-pressed={pressed}
                       className={`${segmentedItemBaseClass} ${
                         pressed
-                          ? 'bg-tab-active-bg text-tab-active-fg'
-                          : 'bg-transparent text-ink-secondary hover:text-ink'
+                          ? 'bg-tab-active-bg text-tab-active-fg shadow-tab-active'
+                          : 'bg-transparent text-ink-muted hover:text-ink'
                       }`}
                       onClick={() => setAnalyticsRange(option.value)}
                     >
@@ -198,24 +216,73 @@ export function AdminApp() {
               </div>
             ) : null}
 
-            <button
-              type="button"
-              className="inline-flex h-[38px] items-center gap-[6px] whitespace-nowrap rounded-[10px] border border-card-border bg-surface px-[14px] text-[13px] font-[550] text-ink-secondary shadow-card transition-[background-color,color,border-color] duration-[140ms] hover:bg-surface-muted hover:text-ink motion-reduce:transition-none"
-              disabled={busy}
-              onClick={triggerRefresh}
-            >
-              <span
-                className={
-                  busy
-                    ? 'inline-block leading-none animate-spin motion-reduce:animate-none'
-                    : 'inline-block leading-none'
-                }
-                aria-hidden="true"
+            <div className="inline-flex items-center gap-2">
+              <button
+                type="button"
+                className="inline-flex h-[34px] items-center gap-[6px] whitespace-nowrap rounded-[10px] border border-card-border bg-surface px-3 text-[12.5px] font-medium text-ink-secondary shadow-card transition-[background-color,color,border-color] duration-[140ms] hover:border-line-strong hover:bg-surface-muted hover:text-ink motion-reduce:transition-none"
+                disabled={busy}
+                onClick={triggerRefresh}
               >
-                ↻
-              </span>
-              {busy ? '更新中' : '刷新'}
-            </button>
+                <svg
+                  className={busy ? 'size-3.5 animate-spin motion-reduce:animate-none' : 'size-3.5'}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                  <path d="M21 3v6h-6" />
+                </svg>
+                {busy ? '更新中' : '刷新'}
+              </button>
+
+              <button
+                type="button"
+                className="grid size-[34px] place-items-center rounded-[10px] border border-card-border bg-surface text-ink-secondary shadow-card transition-[background-color,color,border-color] duration-[140ms] hover:border-line-strong hover:bg-surface-muted hover:text-ink motion-reduce:transition-none"
+                aria-label={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
+                title={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
+                onClick={toggleTheme}
+              >
+                {theme === 'dark' ? (
+                  <svg
+                    className="size-[15px]"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <circle cx="12" cy="12" r="4" />
+                    <path d="M12 2v2" />
+                    <path d="M12 20v2" />
+                    <path d="m4.93 4.93 1.41 1.41" />
+                    <path d="m17.66 17.66 1.41 1.41" />
+                    <path d="M2 12h2" />
+                    <path d="M20 12h2" />
+                    <path d="m6.34 17.66-1.41 1.41" />
+                    <path d="m19.07 4.93-1.41 1.41" />
+                  </svg>
+                ) : (
+                  <svg
+                    className="size-[15px]"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+                  </svg>
+                )}
+              </button>
+            </div>
           </div>
         </header>
 
@@ -237,7 +304,7 @@ export function AdminApp() {
           </div>
         ) : null}
 
-        <div aria-live="polite">
+        <div aria-live="polite" className="pt-3">
           {isAnalytics ? (
             !analyticsData ? (
               loadError ? (
@@ -296,7 +363,7 @@ export function AdminApp() {
         id="toast"
         role="status"
         aria-live="polite"
-        className={`pointer-events-none fixed bottom-6 left-1/2 z-50 max-w-[90vw] -translate-x-1/2 rounded-[9px] bg-forest px-[18px] py-[10px] text-[12.5px] leading-[1.6] text-on-forest shadow-lg shadow-forest-deep/15 transition-opacity duration-[160ms] dark:shadow-black/40 motion-reduce:transition-none ${toast ? 'opacity-100' : 'opacity-0'}`}
+        className={`pointer-events-none fixed bottom-6 left-1/2 z-50 max-w-[90vw] -translate-x-1/2 rounded-[10px] bg-forest px-[18px] py-[10px] text-[12.5px] leading-[1.6] text-on-forest shadow-toast transition-opacity duration-[160ms] motion-reduce:transition-none ${toast ? 'opacity-100' : 'opacity-0'}`}
       >
         {toast}
       </div>

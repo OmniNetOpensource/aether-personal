@@ -48,7 +48,7 @@ function CopyMessageButton({ text }: { text: string }) {
   return (
     <button
       type="button"
-      className={`inline-flex h-[28px] shrink-0 items-center gap-[5px] rounded-full border-0 bg-transparent pr-[10px] pl-[7px] text-[13px] font-medium whitespace-nowrap transition-[background-color,color] duration-[140ms] ease-in-out first:-ml-[7px] [[data-speech-dock]+&]:-ml-[7px] pointer-coarse:min-h-[36px] motion-reduce:transition-none [&_svg]:size-[15px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.9] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round] ${copyToneClass}`}
+      className={`inline-flex h-[26px] shrink-0 items-center gap-[5px] rounded-[6px] border-0 bg-transparent px-2 text-xs font-medium whitespace-nowrap transition-[background-color,color] duration-[140ms] ease-out first:-ml-2 [[data-speech-dock]+&]:-ml-2 pointer-coarse:min-h-[34px] motion-reduce:transition-none [&_svg]:size-[14px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round] ${copyToneClass}`}
       aria-label="复制这条消息"
       onClick={() => void copyText()}
     >
@@ -73,7 +73,7 @@ function CopyMessageButton({ text }: { text: string }) {
 export function AssistantMessageBubble({
   message,
   joinedWithPrevious,
-  endsGroup,
+  endsGroup: _endsGroup,
   expanded,
   onExpandedChange,
   enableSpeech = false,
@@ -87,28 +87,25 @@ export function AssistantMessageBubble({
 }) {
   const attachments = message.parts.filter((part) => part.type === 'image' || part.type === 'file');
   const hasText = message.text.trim() !== '';
-  // 纯图片或纯文件气泡收紧外层留白，避免媒体与文件卡片再被厚气泡框包一层。
+  // 纯图片或纯文件气泡保留轻量容器边框，正文消息采用无框编辑式排版（design.md 14px/22px）。
   const isPureMedia =
     !message.text && attachments.length > 0 && attachments.every((part) => part.type === 'image');
   const isPureFile =
     !message.text && attachments.length > 0 && attachments.every((part) => part.type === 'file');
-  const bubblePaddingClass =
+  const containerClass =
     isPureMedia || isPureFile
-      ? 'p-[6px] max-[699px]:p-[5px]'
-      : 'px-[18px] py-[11px] max-[699px]:px-[15px] max-[699px]:py-[10px]';
-  const bubbleCornerClass = `${joinedWithPrevious ? 'rounded-tl-[7px]' : ''} ${
-    endsGroup ? 'rounded-bl-[6px]' : 'rounded-bl-[7px]'
-  }`;
+      ? 'rounded-[14px] border border-bubble-border bg-surface p-[6px] shadow-card max-[699px]:p-[5px]'
+      : 'bg-transparent px-0.5 py-0.5';
 
   return (
-    <div className={`flex flex-row ${joinedWithPrevious ? 'mt-[4px]' : 'mt-[14px]'}`}>
+    <div className={`flex flex-row ${joinedWithPrevious ? 'mt-1.5' : 'mt-4'}`}>
       <article
-        className="flex w-fit min-w-0 max-w-[min(100%,780px)] flex-col items-stretch max-[699px]:max-w-full"
+        className="flex w-full min-w-0 max-w-full flex-col items-stretch"
         aria-label="aether"
       >
         <div
           data-chat-bubble
-          className={`min-w-0 max-w-full rounded-lg border border-bubble-border bg-surface shadow-card data-[quote-target]:outline-2 data-[quote-target]:outline-gold data-[quote-target]:outline-offset-4 ${bubblePaddingClass} ${bubbleCornerClass}`}
+          className={`min-w-0 max-w-full data-[quote-target]:rounded-sm data-[quote-target]:outline-2 data-[quote-target]:outline-gold data-[quote-target]:outline-offset-4 ${containerClass}`}
         >
           <CollapsibleMessage
             variant="assistant"
@@ -120,7 +117,7 @@ export function AssistantMessageBubble({
                 data-quote-body
                 data-quote-text
                 data-message-id={message.id}
-                className="font-serif text-[20px] tracking-[0.005em] [overflow-wrap:anywhere] data-[quote-target]:rounded-sm data-[quote-target]:outline-2 data-[quote-target]:outline-gold data-[quote-target]:outline-offset-4"
+                className="font-sans text-[14px] leading-[22px] font-normal text-ink [overflow-wrap:anywhere] data-[quote-target]:rounded-sm data-[quote-target]:outline-2 data-[quote-target]:outline-gold data-[quote-target]:outline-offset-4"
               >
                 <Markdown text={message.text} />
               </div>
@@ -150,7 +147,7 @@ export function AssistantMessageBubble({
             )}
           </CollapsibleMessage>
           {hasText ? (
-            <div className="mt-[10px] flex flex-wrap items-center justify-start gap-x-[4px] gap-y-[6px] border-t border-dashed border-line pt-[8px]">
+            <div className="mt-1.5 flex flex-wrap items-center justify-start gap-x-1 gap-y-1.5 pt-1">
               {enableSpeech ? <InlineSpeechPlayer messageID={message.id} /> : null}
               <CopyMessageButton text={message.text} />
             </div>
