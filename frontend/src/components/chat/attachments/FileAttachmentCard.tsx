@@ -231,7 +231,7 @@ function FileTypeBadgeView({
       </span>
       {uploading && (
         <span className="col-start-1 row-start-1 grid place-items-center bg-tray-scrim">
-          <span className="size-4 rounded-full border-2 border-on-forest/32 border-t-on-forest animate-spin [animation-duration:750ms] motion-reduce:animate-none" />
+          <span className="size-4 rounded-full border-2 border-on-scrim/32 border-t-on-scrim animate-spin [animation-duration:750ms] motion-reduce:animate-none" />
         </span>
       )}
     </span>

@@ -110,7 +110,7 @@ export function QuoteCommentPopover({
   return (
     <form
       ref={formRef}
-      className={`pointer-events-auto fixed z-30 flex w-[min(calc(100vw-24px),380px)] -translate-x-1/2 items-end gap-[6px] rounded-lg border-0 bg-surface py-[6px] pr-[6px] pl-[14px] text-ink shadow-popover transition-shadow duration-[140ms] ease-in-out focus-within:shadow-popover-focus motion-reduce:transition-none ${
+      className={`pointer-events-auto fixed z-30 flex w-[min(calc(100vw-24px),380px)] -translate-x-1/2 items-end gap-[6px] rounded-lg border border-line bg-surface py-[6px] pr-[6px] pl-[14px] text-ink shadow-popover transition-shadow duration-[140ms] ease-in-out focus-within:shadow-popover-focus motion-reduce:transition-none ${
         placement === 'above' ? 'translate-y-[calc(-100%-12px)]' : 'translate-y-[12px]'
       }`}
       style={{ left: clampedLeft, top }}
@@ -328,12 +328,12 @@ export function QuoteSelection({
       onClick={openComposer}
     >
       <span
-        className="absolute inset-0 rounded-[11px] bg-keycap-edge shadow-keycap transition-shadow duration-[100ms] ease-in-out group-active:shadow-keycap-active motion-reduce:transition-none" // enter-guard-allow: 3D keycap edge layer behind keycap face
+        className="absolute inset-0 rounded-[9px] bg-keycap-edge shadow-keycap transition-shadow duration-[100ms] ease-in-out group-active:shadow-keycap-active motion-reduce:transition-none" // enter-guard-allow: 3D keycap edge layer behind keycap face
         aria-hidden="true"
       />
-      <span className="relative inline-flex -translate-y-[4px] items-center gap-[6px] rounded-[11px] bg-keycap-face px-[15px] py-[7px] text-[14px] leading-[1.3] font-semibold text-on-forest shadow-[inset_0_1px_0_rgb(255_255_255/32%),inset_0_-1px_2px_rgb(0_0_0/24%)] transition-[translate,transform,filter] duration-[100ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] [text-shadow:0_-1px_0_rgb(0_0_0/32%)] group-hover:-translate-y-[5px] group-hover:brightness-[1.06] group-active:-translate-y-[1px] motion-reduce:transition-none">
+      <span className="relative inline-flex -translate-y-[3px] items-center gap-[6px] rounded-[9px] bg-keycap-face px-[12px] py-[6px] text-[12.5px] leading-[1.3] font-semibold text-keycap-fg shadow-[inset_0_1px_0_rgb(255_255_255/25%),inset_0_-1px_2px_rgb(0_0_0/16%)] transition-[translate,transform,filter] duration-[100ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] group-hover:-translate-y-[4px] group-hover:brightness-[1.05] group-active:-translate-y-[1px] motion-reduce:transition-none">
         <svg
-          className="size-[13px] shrink-0"
+          className="size-[12px] shrink-0"
           viewBox="0 0 24 24"
           fill="currentColor"
           aria-hidden="true"

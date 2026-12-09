@@ -56,21 +56,22 @@ export const InlineSpeechPlayer = memo(function InlineSpeechPlayer({
     playSpeech({ token, messageID });
   };
 
-  // 内联朗读胶囊各状态共用布局与按钮基元，保证加载、播放与出错态无缝切换。
+  // 内联朗读胶囊各状态共用布局与按钮基元，采用 10px 嵌入式圆角条，保证加载、播放与出错态无缝切换。
   const dockBaseClass =
-    'flex min-w-[min(360px,100%)] flex-[1_0_100%] items-center gap-[10px] border max-[699px]:min-w-[min(260px,100%)] max-[699px]:gap-[8px]';
-  const normalDockClass = `${dockBaseClass} rounded-full border-speech-border bg-speech-surface py-[5px] pr-[7px] pl-[5px]`;
+    'mb-1 flex min-w-[min(360px,100%)] flex-[1_0_100%] items-center gap-[10px] border max-[699px]:min-w-[min(260px,100%)] max-[699px]:gap-[8px]';
+  const normalDockClass = `${dockBaseClass} rounded-[10px] border-speech-border bg-speech-surface py-[5px] pr-[7px] pl-[5px]`;
   const playButtonClass =
-    'grid size-[30px] shrink-0 place-items-center rounded-full border-0 bg-speech-play-bg p-0 text-speech-play-fg transition-[scale] duration-[120ms] ease-in-out active:scale-[0.94] motion-reduce:transition-none [&_svg]:size-[12px] [&_svg]:fill-current';
+    'grid size-[26px] shrink-0 place-items-center rounded-[6px] border-0 bg-speech-play-bg p-0 text-speech-play-fg transition-[scale] duration-[120ms] ease-in-out active:scale-[0.94] motion-reduce:transition-none [&_svg]:size-[11px] [&_svg]:fill-current';
   const dismissButtonBaseClass =
-    'grid size-[22px] place-items-center rounded-full border-0 bg-transparent p-0 hover:bg-speech-surface-hover hover:text-ink [&_svg]:size-[12px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-2 [&_svg]:[stroke-linecap:round]';
+    'grid size-[22px] place-items-center rounded-[6px] border-0 bg-transparent p-0 hover:bg-speech-surface-hover hover:text-ink [&_svg]:size-[12px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.8] [&_svg]:[stroke-linecap:round]';
 
   if (speech.status === 'idle') {
     return (
       <button
         type="button"
-        className="inline-flex h-[28px] shrink-0 items-center gap-[5px] rounded-full border-0 bg-transparent pr-[10px] pl-[7px] text-[13px] font-medium whitespace-nowrap text-ink-muted transition-[background-color,color] duration-[140ms] ease-in-out first:-ml-[7px] hover:bg-speech-surface hover:text-accent-text pointer-coarse:min-h-[36px] motion-reduce:transition-none [&_svg]:size-[15px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.9] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]"
+        className="inline-grid size-7 shrink-0 place-items-center rounded-[6px] border-0 bg-transparent p-0 text-ink-muted transition-[background-color,color] duration-[140ms] ease-out first:-ml-1.5 hover:bg-surface-muted hover:text-ink pointer-coarse:size-8 motion-reduce:transition-none [&_svg]:size-[14px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]"
         aria-label="朗读这条消息"
+        title="朗读"
         onClick={startReadAloud}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -78,7 +79,6 @@ export const InlineSpeechPlayer = memo(function InlineSpeechPlayer({
           <path d="M15.5 8.5a5 5 0 0 1 0 7" />
           <path d="M18.5 6a8.5 8.5 0 0 1 0 12" />
         </svg>
-        <span>朗读</span>
       </button>
     );
   }
@@ -261,7 +261,7 @@ export const InlineSpeechPlayer = memo(function InlineSpeechPlayer({
         </span>
         <button
           type="button"
-          className="h-[22px] rounded-full border-0 bg-surface px-[7px] text-[11.5px] font-semibold text-ink tabular-nums shadow-xs hover:bg-speech-surface-hover"
+          className="h-[22px] rounded-[5px] border border-line bg-surface px-[6px] text-[11px] font-medium text-ink-secondary tabular-nums hover:bg-speech-surface-hover hover:text-ink"
           aria-label={`当前倍速 ${speech.playbackRate} 倍，点击切换`}
           title="切换朗读倍速"
           onClick={() => cycleSpeed(undefined)}

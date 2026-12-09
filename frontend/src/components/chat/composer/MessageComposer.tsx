@@ -154,7 +154,7 @@ function AttachmentTrayCard({
           aria-label={`${item.name} 上传中`}
         >
           <span
-            className="size-4 rounded-full border-2 border-on-forest/32 border-t-on-forest animate-spin [animation-duration:750ms] motion-reduce:animate-none"
+            className="size-4 rounded-full border-2 border-on-scrim/32 border-t-on-scrim animate-spin [animation-duration:750ms] motion-reduce:animate-none"
             aria-hidden="true"
           />
         </div>
@@ -163,7 +163,7 @@ function AttachmentTrayCard({
       {isFailed && (
         <button
           type="button"
-          className={`col-start-1 row-start-1 z-[1] flex flex-col justify-center gap-[1px] size-full rounded-none bg-tray-failed-scrim backdrop-blur-[2.5px] text-on-forest transition-colors duration-120 ease-in-out hover:enabled:bg-tray-failed-scrim-hover motion-reduce:transition-none ${
+          className={`col-start-1 row-start-1 z-[1] flex flex-col justify-center gap-[1px] size-full rounded-none bg-tray-failed-scrim backdrop-blur-[2.5px] text-on-scrim transition-colors duration-120 ease-in-out hover:enabled:bg-tray-failed-scrim-hover motion-reduce:transition-none ${
             isImage
               ? 'items-center text-center pt-2.5 px-[3px] pb-[3px]'
               : 'items-start text-left py-[3px] pl-2 pr-[26px]'
@@ -224,9 +224,9 @@ function AttachmentTrayCard({
         type="button"
         className={`col-start-1 row-start-1 z-[2] grid place-items-center p-0 transition-[background-color,color] duration-120 ease-in-out motion-reduce:transition-none ${
           isImage
-            ? 'self-start justify-self-end mt-0.5 mr-0.5 size-[18px] rounded-full bg-tray-close-bg text-on-forest hover:enabled:bg-tray-close-bg-hover'
+            ? 'self-start justify-self-end mt-0.5 mr-0.5 size-[18px] rounded-full bg-tray-close-bg text-on-scrim hover:enabled:bg-tray-close-bg-hover'
             : isFailed
-              ? 'self-center justify-self-end mr-[3px] size-[22px] rounded-[6px] bg-transparent text-on-forest/88 hover:enabled:bg-on-forest/18 hover:enabled:text-on-forest'
+              ? 'self-center justify-self-end mr-[3px] size-[22px] rounded-[6px] bg-transparent text-on-scrim/88 hover:enabled:bg-on-scrim/18 hover:enabled:text-on-scrim'
               : 'self-center justify-self-end mr-[3px] size-[22px] rounded-[6px] bg-transparent text-ink-muted hover:enabled:bg-line hover:enabled:text-ink'
         }`}
         disabled={disabled}

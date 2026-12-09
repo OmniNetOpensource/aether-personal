@@ -95,8 +95,10 @@
   /* 引用键帽与对话元素材质 */
   --quote-keycap-edge: linear-gradient(90deg, #18181b 0%, #27272a 15%, #27272a 85%, #18181b 100%);
   --quote-keycap-face: linear-gradient(180deg, #27272a 0%, #18181b 100%);
+  --quote-keycap-fg: #fafafa;
   --quote-keycap-shadow: 0 5px 12px oklch(0 0 0 / 0.24), 0 2px 4px oklch(0 0 0 / 0.16);
   --quote-keycap-shadow-active: 0 2px 4px oklch(0 0 0 / 0.2);
+  --on-scrim: #fafafa;
   --user-bubble: oklch(0.965 0.002 286);
   --user-bubble-border: oklch(0.9219 0 0 / 0.7);
   --user-bubble-highlight: inset 0 1px 0 oklch(1 0 0 / 0.8);
@@ -244,10 +246,12 @@
   --popover-shadow: 0 16px 40px oklch(0 0 0 / 0.56), 0 2px 8px oklch(0 0 0 / 0.36);
   --popover-shadow-focus: 0 20px 44px oklch(0 0 0 / 0.64), 0 4px 12px oklch(0 0 0 / 0.42);
 
-  --quote-keycap-edge: linear-gradient(90deg, #09090b 0%, #1c1c22 15%, #1c1c22 85%, #09090b 100%);
-  --quote-keycap-face: linear-gradient(180deg, #2b2b33 0%, #1d1d23 100%);
+  --quote-keycap-edge: linear-gradient(90deg, #d4d4d8 0%, #e4e4e7 15%, #e4e4e7 85%, #d4d4d8 100%);
+  --quote-keycap-face: linear-gradient(180deg, #ffffff 0%, #f4f4f5 100%);
+  --quote-keycap-fg: #18181b;
   --quote-keycap-shadow: 0 8px 18px oklch(0 0 0 / 0.58), 0 2px 5px oklch(0 0 0 / 0.44);
   --quote-keycap-shadow-active: 0 2px 5px oklch(0 0 0 / 0.44);
+  --on-scrim: #fafafa;
   --user-bubble: #202026;
   --user-bubble-border: oklch(0.3703 0.0119 285.81 / 0.4);
   --user-bubble-highlight: inset 0 1px 0 oklch(1 0 0 / 0.06);
@@ -376,10 +380,12 @@
     --popover-shadow: 0 16px 40px oklch(0 0 0 / 0.56), 0 2px 8px oklch(0 0 0 / 0.36);
     --popover-shadow-focus: 0 20px 44px oklch(0 0 0 / 0.64), 0 4px 12px oklch(0 0 0 / 0.42);
 
-    --quote-keycap-edge: linear-gradient(90deg, #09090b 0%, #1c1c22 15%, #1c1c22 85%, #09090b 100%);
-    --quote-keycap-face: linear-gradient(180deg, #2b2b33 0%, #1d1d23 100%);
+    --quote-keycap-edge: linear-gradient(90deg, #d4d4d8 0%, #e4e4e7 15%, #e4e4e7 85%, #d4d4d8 100%);
+    --quote-keycap-face: linear-gradient(180deg, #ffffff 0%, #f4f4f5 100%);
+    --quote-keycap-fg: #18181b;
     --quote-keycap-shadow: 0 8px 18px oklch(0 0 0 / 0.58), 0 2px 5px oklch(0 0 0 / 0.44);
     --quote-keycap-shadow-active: 0 2px 5px oklch(0 0 0 / 0.44);
+    --on-scrim: #fafafa;
     --user-bubble: #202026;
     --user-bubble-border: oklch(0.3703 0.0119 285.81 / 0.4);
     --user-bubble-highlight: inset 0 1px 0 oklch(1 0 0 / 0.06);
@@ -613,6 +619,8 @@
   --color-on-forest: var(--on-forest);
   --color-on-forest-muted: var(--on-forest-muted);
   --color-on-forest-error: var(--on-forest-error);
+  --color-on-scrim: var(--on-scrim);
+  --color-keycap-fg: var(--quote-keycap-fg);
   --color-island: var(--island-bg);
   --color-status-success: var(--status-success);
   --color-gold: var(--gold);

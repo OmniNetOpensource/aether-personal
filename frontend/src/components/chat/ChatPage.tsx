@@ -250,67 +250,67 @@ export function ChatPage() {
                     {username || '已登录账号'}
                   </p>
                 </div>
-              <button
-                type="button"
-                className={accountItemClass}
-                onClick={() => {
-                  setAccountOpen(false);
-                  setAccountSettingsOpen(true);
-                  trackEvent('open_account_settings');
-                }}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <circle cx="12" cy="8.5" r="3.5" />
-                  <path d="M5.5 19.5a6.5 6.5 0 0 1 13 0" />
-                </svg>
-                <span>账号与密码</span>
-              </button>
-              <button
-                type="button"
-                className={accountItemClass}
-                onClick={() => {
-                  setAccountOpen(false);
-                  setSkillsOpen(true);
-                  trackEvent('open_skills');
-                }}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M12 3 4.5 7.5 12 12l7.5-4.5L12 3Z" />
-                  <path d="M4.5 12.5 12 17l7.5-4.5" />
-                  <path d="M4.5 17 12 21l7.5-4" />
-                </svg>
-                <span>Skills</span>
-              </button>
-              <button
-                type="button"
-                className={accountItemClass}
-                onClick={() => {
-                  setAccountOpen(false);
-                  setCollectorOpen(true);
-                  trackEvent('open_collector');
-                }}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <circle cx="12" cy="12" r="8" />
-                  <path d="M12 8v4l2.5 2.5" />
-                </svg>
-                <span>消息采集</span>
-              </button>
-              <button
-                type="button"
-                className={accountItemClass}
-                onClick={() => {
-                  setAccountOpen(false);
-                  setCredentialsOpen(true);
-                  trackEvent('open_credentials');
-                }}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <rect x="4" y="11" width="16" height="10" rx="2.5" />
-                  <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
-                </svg>
-                <span>已保存账号</span>
-              </button>
+                <button
+                  type="button"
+                  className={accountItemClass}
+                  onClick={() => {
+                    setAccountOpen(false);
+                    setAccountSettingsOpen(true);
+                    trackEvent('open_account_settings');
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="8.5" r="3.5" />
+                    <path d="M5.5 19.5a6.5 6.5 0 0 1 13 0" />
+                  </svg>
+                  <span>账号与密码</span>
+                </button>
+                <button
+                  type="button"
+                  className={accountItemClass}
+                  onClick={() => {
+                    setAccountOpen(false);
+                    setSkillsOpen(true);
+                    trackEvent('open_skills');
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 3 4.5 7.5 12 12l7.5-4.5L12 3Z" />
+                    <path d="M4.5 12.5 12 17l7.5-4.5" />
+                    <path d="M4.5 17 12 21l7.5-4" />
+                  </svg>
+                  <span>Skills</span>
+                </button>
+                <button
+                  type="button"
+                  className={accountItemClass}
+                  onClick={() => {
+                    setAccountOpen(false);
+                    setCollectorOpen(true);
+                    trackEvent('open_collector');
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="8" />
+                    <path d="M12 8v4l2.5 2.5" />
+                  </svg>
+                  <span>消息采集</span>
+                </button>
+                <button
+                  type="button"
+                  className={accountItemClass}
+                  onClick={() => {
+                    setAccountOpen(false);
+                    setCredentialsOpen(true);
+                    trackEvent('open_credentials');
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="4" y="11" width="16" height="10" rx="2.5" />
+                    <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
+                  </svg>
+                  <span>已保存账号</span>
+                </button>
                 <button
                   type="button"
                   className={accountItemClass}

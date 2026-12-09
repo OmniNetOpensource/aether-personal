@@ -328,7 +328,7 @@ components:
 ```
 
 - **Top-Left Brand Lockup & Top-Right Frosted Utility Dock**: Top-left floats the `24px` obsidian orbital `aether` mark + lowercase wordmark. Top-right houses Shared Files, History Search, Schedules (clean clock icon), **In-App Light/Dark Theme Toggle**, divider, and Account popover (`p-1`, `32px` items, synced appearance toggle).
-- **Messages**: Assistant prose renders borderless on the island canvas (`14px / 22px`) with loose-top/tight-bottom headings and subtle `26px` Copy/Read Aloud actions. User messages use soft neutral `18px` bubbles (`#F4F4F5` light / `#202026` dark).
+- **Messages & Quote Keycap**: Assistant prose renders borderless on the island canvas (`14px / 22px`) with loose-top/tight-bottom headings. Bottom actions use uniform `28×28px` (`rounded-[6px]`) icon-only ghost buttons for Read Aloud and Copy (`14px` line icons, `stroke-width: 1.6`, in-place `Copy → Check` feedback), separated by a `1px × 12px` hairline divider from borderless `12px` `500`-weight `展开全文 / 收起` text; Read Aloud expands into a `10px`-rounded inline waveform bar. User messages use soft neutral `18px` bubbles (`#F4F4F5` light / `#202026` dark) with flush-left borderless `12px` `展开全文 / 收起`. The floating quote keycap uses dedicated paired contrast tokens (`--quote-keycap-fg`: `#FAFAFA` on dark obsidian in light mode, `#18181B` on pearl white in dark mode), and dark media/desktop scrims always use fixed `--on-scrim` (`#FAFAFA`).
 - **Floating Composer & Docked Drawers**: `26px`-rounded container (`p-2.5`) aligned to `800px` max width with OKLCH ambient focus glow, `32px` circular attach/send controls, `Ctrl ↵` keycap hint, and docked status/desktop/credential/form drawers above.
 - **Auth Card**: Centered `380px` `20px`-rounded card (`p-6`), `56px` `AetherBrandIcon`, `36px` inputs & primary button, and an in-app top-right `34px` theme toggle button.
 
@@ -339,9 +339,12 @@ components:
 - **Do** keep typography within the `400 / 500 / 600` three-weight scale, `14px / 22px` chat reading rhythm, and loose-top/tight-bottom heading spacing.
 - **Do** place theme switching inside the app UI (top-right utility dock, account menu, and login viewport corner) with `localStorage` persistence and `prefers-color-scheme` fallback.
 - **Do** follow concentric border-radius (`R_outer = R_inner + padding`) and keep `16px` line icons to a single uncluttered silhouette (`stroke-width: 1.6–1.8`).
+- **Do** use uniform `28×28px` icon-only ghost buttons (`14px` icon, `stroke-width: 1.6`) for message actions, borderless `12px` text for expand/collapse toggles, and dedicated foreground tokens (`--quote-keycap-fg`, `--on-scrim`) on fixed-dark or inverted surfaces.
 - **Do** respect `@media (prefers-reduced-motion: reduce)` and mobile `env(safe-area-inset-*)` / Visual Viewport metrics.
 
 ### Don't
+- **Don't** mix mismatched heights, radii, or text labels across adjacent message action buttons, or wrap long-message expand/collapse toggles in bulky centered pills or bordered boxes.
+- **Don't** bind theme-flipping foreground tokens (`--on-forest`) onto fixed-dark scrims, dark desktop canvases, or inverted keycaps (causing black-on-black text in light mode).
 - **Don't** flood surfaces with gradients, pure `#000000` black, or stacked semi-transparent gray washes in dark mode.
 - **Don't** use `font-bold (700)` across routine UI copy or wrap assistant prose in heavy bordered cards.
 - **Don't** stack two complex shapes inside a `16px` icon or copy external reference brand marks.

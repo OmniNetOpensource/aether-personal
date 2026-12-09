@@ -40,16 +40,19 @@ function CopyMessageButton({ text }: { text: string }) {
 
   const copyToneClass =
     copyState === 'copied'
-      ? 'text-accent-text hover:bg-speech-surface hover:text-accent-text'
+      ? 'text-ink hover:bg-surface-muted hover:text-ink'
       : copyState === 'failed'
-        ? 'text-error hover:bg-speech-surface hover:text-error'
-        : 'text-ink-muted hover:bg-speech-surface hover:text-accent-text';
+        ? 'text-error hover:bg-surface-muted hover:text-error'
+        : 'text-ink-muted hover:bg-surface-muted hover:text-ink';
+  const copyLabel =
+    copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败，重试' : '复制';
 
   return (
     <button
       type="button"
-      className={`inline-flex h-[26px] shrink-0 items-center gap-[5px] rounded-[6px] border-0 bg-transparent px-2 text-xs font-medium whitespace-nowrap transition-[background-color,color] duration-[140ms] ease-out first:-ml-2 [[data-speech-dock]+&]:-ml-2 pointer-coarse:min-h-[34px] motion-reduce:transition-none [&_svg]:size-[14px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round] ${copyToneClass}`}
-      aria-label="复制这条消息"
+      className={`inline-grid size-7 shrink-0 place-items-center rounded-[6px] border-0 bg-transparent p-0 transition-[background-color,color] duration-[140ms] ease-out first:-ml-1.5 [[data-speech-dock]+&]:-ml-1.5 pointer-coarse:size-8 motion-reduce:transition-none [&_svg]:size-[14px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round] ${copyToneClass}`}
+      aria-label={copyLabel}
+      title={copyLabel}
       onClick={() => void copyText()}
     >
       {copyState === 'copied' ? (
@@ -62,8 +65,8 @@ function CopyMessageButton({ text }: { text: string }) {
           <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
         </svg>
       )}
-      <span aria-live="polite">
-        {copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败，重试' : '复制'}
+      <span className="sr-only" aria-live="polite">
+        {copyLabel}
       </span>
     </button>
   );
@@ -111,6 +114,14 @@ export function AssistantMessageBubble({
             variant="assistant"
             expanded={expanded}
             onExpandedChange={onExpandedChange}
+            footerActions={
+              hasText ? (
+                <>
+                  {enableSpeech ? <InlineSpeechPlayer messageID={message.id} /> : null}
+                  <CopyMessageButton text={message.text} />
+                </>
+              ) : undefined
+            }
           >
             {message.text ? (
               <div
@@ -146,12 +157,6 @@ export function AssistantMessageBubble({
               ),
             )}
           </CollapsibleMessage>
-          {hasText ? (
-            <div className="mt-1.5 flex flex-wrap items-center justify-start gap-x-1 gap-y-1.5 pt-1">
-              {enableSpeech ? <InlineSpeechPlayer messageID={message.id} /> : null}
-              <CopyMessageButton text={message.text} />
-            </div>
-          ) : null}
         </div>
       </article>
     </div>

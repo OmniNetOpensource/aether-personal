@@ -494,7 +494,7 @@ export function DesktopViewer({
               />
               {effectiveState.kind !== 'live' && (
                 <div
-                  className="flex flex-col items-center justify-center gap-3.5 p-6 text-on-forest bg-desktop-canvas text-center text-sm"
+                  className="flex flex-col items-center justify-center gap-3.5 p-6 text-on-scrim bg-desktop-canvas text-center text-sm"
                   role="status"
                 >
                   {effectiveState.kind === 'connecting' && (
@@ -515,7 +515,7 @@ export function DesktopViewer({
                   {effectiveState.kind === 'error' && (
                     <button
                       type="button"
-                      className="appearance-none h-[34px] px-4 border border-dock-border rounded-full bg-on-forest/15 text-on-forest text-[13px] font-semibold cursor-pointer transition-[background-color,transform] duration-140 ease-in-out hover:bg-on-forest/22 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none"
+                      className="appearance-none h-[34px] px-4 border border-on-scrim/20 rounded-full bg-on-scrim/15 text-on-scrim text-[13px] font-semibold cursor-pointer transition-[background-color,transform] duration-140 ease-in-out hover:bg-on-scrim/22 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none"
                       onClick={() => setAttempt((value) => value + 1)}
                     >
                       重新连接

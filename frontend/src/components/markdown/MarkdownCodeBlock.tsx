@@ -102,7 +102,9 @@ export function MarkdownCodeBlock({ code, language }: { code: string; language: 
         <button
           type="button"
           className={`bg-transparent rounded-[5px] px-2 py-0.5 font-sans text-[11px] font-medium normal-case tracking-normal transition-[opacity,background-color,color] duration-150 hover:text-ink hover:bg-surface-muted ${
-            copyState === 'idle' ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100' : 'opacity-100'
+            copyState === 'idle'
+              ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+              : 'opacity-100'
           }`}
           onClick={() => void copyCode()}
           aria-label="复制代码"

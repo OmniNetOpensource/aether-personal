@@ -11,11 +11,13 @@ export function CollapsibleMessage({
   expanded,
   onExpandedChange,
   variant = 'assistant',
+  footerActions,
   children,
 }: {
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   variant?: 'assistant' | 'user';
+  footerActions?: ReactNode;
   children: ReactNode;
 }) {
   const clip = useRef<HTMLDivElement>(null);
@@ -59,6 +61,33 @@ export function CollapsibleMessage({
   const collapsed = overflows && !expanded;
   const collapsedFadeClass =
     "overflow-clip after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-[64px] after:content-['']"; // enter-guard-allow: bottom gradient fade overlay inside clipped collapsible message body
+  const toggleControl = overflows ? (
+    <button
+      ref={toggleButton}
+      type="button"
+      className={`inline-flex items-center border-0 bg-transparent p-0 font-sans text-[12px] leading-4 font-medium whitespace-nowrap text-ink-muted transition-colors duration-[140ms] ease-out hover:text-ink pointer-coarse:min-h-[32px] motion-reduce:transition-none ${
+        variant === 'user' ? 'self-start' : ''
+      }`}
+      aria-expanded={expanded}
+      aria-controls={bodyId}
+      onClick={() => {
+        if (expanded) {
+          const viewport = clip.current?.closest<HTMLElement>(
+            '[data-history-context-viewport], .history-context-viewport',
+          );
+          const button = toggleButton.current;
+          if (viewport && button) {
+            collapseButtonTop.current =
+              button.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+          }
+        }
+        onExpandedChange(!expanded);
+      }}
+    >
+      {expanded ? '收起' : '展开全文'}
+    </button>
+  ) : null;
+
   return (
     <>
       <div
@@ -87,44 +116,19 @@ export function CollapsibleMessage({
           {children}
         </div>
       </div>
-      {overflows && (
-        <div className="mt-[8px] flex justify-center">
-          <button
-            ref={toggleButton}
-            type="button"
-            className={`inline-flex min-h-[36px] items-center gap-[6px] rounded-full px-[16px] py-[6px] font-sans text-[14px] leading-[22px] font-medium transition-colors duration-[140ms] ease-in-out pointer-coarse:min-h-[44px] motion-reduce:transition-none ${
-              variant === 'user'
-                ? 'bg-user-quote-surface text-user-text hover:bg-user-quote-surface-hover'
-                : 'bg-accent-text/8 text-accent-text hover:bg-accent-text/14'
-            }`}
-            aria-expanded={expanded}
-            aria-controls={bodyId}
-            onClick={() => {
-              if (expanded) {
-                const viewport = clip.current?.closest<HTMLElement>(
-                  '[data-history-context-viewport], .history-context-viewport',
-                );
-                const button = toggleButton.current;
-                if (viewport && button) {
-                  collapseButtonTop.current =
-                    button.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-                }
-              }
-              onExpandedChange(!expanded);
-            }}
-          >
-            {expanded ? '收起' : '展开全文'}
-            <svg
-              className={`size-[15px]${expanded ? ' rotate-180' : ''}`}
-              viewBox="0 0 24 24"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path d="m6 9 6 6 6-6" stroke="currentColor" strokeWidth="1.8" />
-            </svg>
-          </button>
-        </div>
-      )}
+      {variant === 'assistant' ? (
+        footerActions || toggleControl ? (
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-0.5 gap-y-1.5">
+            {footerActions}
+            {footerActions && toggleControl ? (
+              <span className="mx-1.5 h-3 w-px shrink-0 bg-line" aria-hidden="true" />
+            ) : null}
+            {toggleControl}
+          </div>
+        ) : null
+      ) : toggleControl ? (
+        <div className="mt-2 flex items-center">{toggleControl}</div>
+      ) : null}
     </>
   );
 }
