@@ -2,6 +2,7 @@
 
 import { Effect, Layer, SubscriptionRef } from 'effect';
 import { AsyncResult, Atom } from 'effect/reactivity';
+import { flushAndResetAnalytics, trackEvent } from './analytics.js';
 import { ApiClientLive } from './api.js';
 import type { ChatSharedFileKind } from './chatApi.js';
 import { initialChatState, makeChatSession } from './ChatController.js';
@@ -213,6 +214,7 @@ export const retryConnectAtom = appRuntime.fn((_arg: void, get) =>
 
 export const signOutAtom = appRuntime.fn((_arg: void, get) =>
   Effect.gen(function* () {
+    flushAndResetAnalytics();
     const player = yield* get.result(speechPlayerAtom);
     yield* player.stop;
     return yield* withChatSession(get, (session) => session.signOut);
@@ -231,7 +233,19 @@ export const sendMessageAtom = appRuntime.fn<{
   readonly parts: readonly MessagePart[];
   readonly clientMessageID: string;
 }>()((args, get) =>
-  withChatSession(get, (session) => session.send(args.parts, args.clientMessageID)),
+  Effect.gen(function* () {
+    const sent = yield* withChatSession(get, (session) =>
+      session.send(args.parts, args.clientMessageID),
+    );
+    if (sent) {
+      const attachmentCount = args.parts.filter(
+        (part) => part.type === 'image' || part.type === 'file',
+      ).length;
+      const hasQuote = args.parts.some((part) => part.type === 'quote');
+      trackEvent('send_message', { attachment_count: attachmentCount, has_quote: hasQuote });
+    }
+    return sent;
+  }),
 );
 
 // withAttachmentUploadQueue 在动作 Atom 中获取当前活跃的上传队列并执行对应 Effect。
@@ -249,11 +263,12 @@ export const addAttachmentsAtom = appRuntime.fn<{
   readonly token: string;
   readonly files: readonly File[];
   readonly workspaceEnabled: boolean;
-}>()((args, get) =>
-  withAttachmentUploadQueue(get, (queue) =>
+}>()((args, get) => {
+  trackEvent('add_attachment', { count: args.files.length });
+  return withAttachmentUploadQueue(get, (queue) =>
     queue.addFiles(args.token, args.files, args.workspaceEnabled),
-  ),
-);
+  );
+});
 
 export const retryAttachmentAtom = appRuntime.fn<{
   readonly id: string;
@@ -307,7 +322,10 @@ function withSpeechPlayer<A, E>(
 export const playMessageSpeechAtom = appRuntime.fn<{
   readonly token: string;
   readonly messageID: string;
-}>()((args, get) => withSpeechPlayer(get, (player) => player.play(args.token, args.messageID)));
+}>()((args, get) => {
+  trackEvent('play_speech');
+  return withSpeechPlayer(get, (player) => player.play(args.token, args.messageID));
+});
 
 export const toggleMessageSpeechAtom = appRuntime.fn((_arg: void, get) =>
   withSpeechPlayer(get, (player) => player.togglePause),
@@ -413,6 +431,7 @@ export const submitCredentialRequestAtom = appRuntime.fn<{
 }>()((args, get) =>
   Effect.gen(function* () {
     yield* submitCredentialRequestEffect(args.token, args.requestID, args.input);
+    trackEvent('resolve_credential_request', { action: 'submit' });
     yield* withChatSession(get, (session) =>
       session.dismissPendingCredentialRequest(args.requestID),
     );
@@ -425,6 +444,7 @@ export const cancelCredentialRequestAtom = appRuntime.fn<{
 }>()((args, get) =>
   Effect.gen(function* () {
     yield* cancelCredentialRequestEffect(args.token, args.requestID);
+    trackEvent('resolve_credential_request', { action: 'cancel' });
     yield* withChatSession(get, (session) =>
       session.dismissPendingCredentialRequest(args.requestID),
     );
@@ -444,6 +464,7 @@ export const submitFormRequestAtom = appRuntime.fn<{
 }>()((args, get) =>
   Effect.gen(function* () {
     const created = yield* submitFormRequestEffect(args.token, args.requestID, args.values);
+    trackEvent('resolve_form_request', { action: 'submit' });
     yield* withChatSession(get, (session) =>
       session.dismissPendingFormRequest(args.requestID, created.message),
     );
@@ -456,6 +477,7 @@ export const cancelFormRequestAtom = appRuntime.fn<{
 }>()((args, get) =>
   Effect.gen(function* () {
     yield* cancelFormRequestEffect(args.token, args.requestID);
+    trackEvent('resolve_form_request', { action: 'cancel' });
     yield* withChatSession(get, (session) => session.dismissPendingFormRequest(args.requestID));
   }),
 );

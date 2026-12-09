@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
+import { bindAnalyticsSession, trackEvent } from '../../lib/analytics.js';
 import { chatStateAtom, signOutAtom, speechPlayerStateAtom } from '../../lib/runtime.js';
 import type { MessageComposerHandle } from './composer/MessageComposer.js';
 import { ChatMessageList } from './messages/ChatMessageList.js';
@@ -40,6 +41,9 @@ export function ChatPage() {
   const [latestRequest, setLatestRequest] = useState(0);
   const [speechOffscreen, setSpeechOffscreen] = useState(false);
   const [focusSpeechRequest, setFocusSpeechRequest] = useState(0);
+
+  // 登录后挂载埋点会话与前后台生命周期，退出或卸载时自动刷完缓冲队列。
+  useEffect(() => bindAnalyticsSession(token), [token]);
 
   // 点击账号浮层外部或按下 Escape 时收起菜单，避免遮挡消息阅读。
   useEffect(() => {
@@ -82,6 +86,7 @@ export function ChatPage() {
         focusSpeechRequest={focusSpeechRequest}
         onSpeechOffscreenChange={setSpeechOffscreen}
         onQuote={(quote) => {
+          trackEvent('quote_message');
           composer.current?.insertQuote(quote);
         }}
       />
@@ -152,6 +157,7 @@ export function ChatPage() {
               onClick={() => {
                 setAccountOpen(false);
                 setFilesOpen(true);
+                trackEvent('open_shared_files');
               }}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -166,6 +172,7 @@ export function ChatPage() {
               onClick={() => {
                 setAccountOpen(false);
                 setSearchOpen(true);
+                trackEvent('open_history_search');
               }}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -181,6 +188,7 @@ export function ChatPage() {
               onClick={() => {
                 setAccountOpen(false);
                 setSchedulesOpen(true);
+                trackEvent('open_schedules');
               }}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -228,6 +236,7 @@ export function ChatPage() {
                 onClick={() => {
                   setAccountOpen(false);
                   setAccountSettingsOpen(true);
+                  trackEvent('open_account_settings');
                 }}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -242,6 +251,7 @@ export function ChatPage() {
                 onClick={() => {
                   setAccountOpen(false);
                   setMemoriesOpen(true);
+                  trackEvent('open_memories');
                 }}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -256,6 +266,7 @@ export function ChatPage() {
                 onClick={() => {
                   setAccountOpen(false);
                   setSkillsOpen(true);
+                  trackEvent('open_skills');
                 }}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -271,6 +282,7 @@ export function ChatPage() {
                 onClick={() => {
                   setAccountOpen(false);
                   setCollectorOpen(true);
+                  trackEvent('open_collector');
                 }}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -285,6 +297,7 @@ export function ChatPage() {
                 onClick={() => {
                   setAccountOpen(false);
                   setCredentialsOpen(true);
+                  trackEvent('open_credentials');
                 }}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -299,6 +312,7 @@ export function ChatPage() {
                 onClick={() => {
                   setAccountOpen(false);
                   setNotificationsOpen(true);
+                  trackEvent('open_notifications');
                 }}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">

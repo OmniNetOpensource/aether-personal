@@ -1,6 +1,7 @@
 // 本文件是助手消息气泡组件：渲染可折叠的 Markdown 正文、底部朗读与复制操作栏，以及 aether 从工作区发回的独立图片与可下载文件气泡。
 
 import { useEffect, useRef, useState } from 'react';
+import { trackEvent } from '../../../lib/analytics.js';
 import type { ChatMessage } from '../../../lib/ChatController.js';
 import { Markdown } from '../../markdown/Markdown.js';
 import { CollapsibleMessage } from './CollapsibleMessage.js';
@@ -29,6 +30,7 @@ function CopyMessageButton({ text }: { text: string }) {
     try {
       await navigator.clipboard.writeText(text);
       setFeedback({ text, status: 'copied' });
+      trackEvent('copy_message');
     } catch {
       setFeedback({ text, status: 'failed' });
     }

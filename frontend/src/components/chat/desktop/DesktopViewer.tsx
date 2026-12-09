@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Deferred, Effect, Fiber, FiberHandle, Result, Schema } from 'effect';
+import { trackEvent } from '../../../lib/analytics.js';
 import { ModalDialog } from '../../ModalDialog.js';
 import { H264DesktopPlayer } from './H264DesktopPlayer.js';
 
@@ -322,6 +323,7 @@ export function DesktopViewer({
 
   const openExpanded = () => {
     setExpanded(true);
+    trackEvent('open_desktop_viewer');
   };
 
   const closeExpanded = () => {
