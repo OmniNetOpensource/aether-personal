@@ -6,11 +6,16 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
     curl ca-certificates ripgrep tmux python3 python3-pil nodejs npm xvfb x11-utils dbus-x11 \
-    libatspi2.0-0 at-spi2-core libgtk-3-0 libxdo3 xdotool xclip xfwm4 ffmpeg util-linux \
+    libatspi2.0-0 at-spi2-core libgtk-3-0 libxdo3 xdotool xclip xfwm4 ffmpeg util-linux scrot \
     fonts-noto-cjk fonts-noto-cjk-extra fonts-dejavu-core fonts-liberation poppler-utils \
     python3-websockets libxtst6 \
     qpdf pandoc jq zip unzip p7zip-full \
     libreoffice-core-nogui libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui
+# 安装正式消费版 Chrome 替代基础镜像自带的 Chrome for Testing wrapper，避免自动化特征暴露与强制 --disable-gpu。
+curl -fsSL https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o /tmp/google-chrome-stable.deb
+rm -f /usr/bin/google-chrome
+apt-get install -y --no-install-recommends /tmp/google-chrome-stable.deb
+rm -f /tmp/google-chrome-stable.deb
 rm -rf /var/lib/apt/lists/*
 
 # 将 uv、文档/数据处理及视频下载 Python 工具链安装到 PATH 默认命中的 python3，避免被基础镜像 /usr/local/bin/python3 与系统 /usr/bin/python3 路径差异遮蔽。
@@ -168,7 +173,7 @@ async function main() {
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
 
   const browser = await chromium.launch({
-    executablePath: '/usr/bin/google-chrome',
+    executablePath: '/usr/bin/google-chrome-stable',
     headless: true,
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
   });
@@ -1118,8 +1123,8 @@ DISPLAY_NAME = os.environ.get("DISPLAY", ":1")
 LISTEN_HOST = os.environ.get("AETHER_DESKTOP_HOST", "0.0.0.0")
 LISTEN_PORT = int(os.environ.get("AETHER_DESKTOP_PORT", "18092"))
 STREAM_API_KEY = os.environ.get("AIO_API_KEY", "").strip()
-SCREEN_WIDTH = 1024
-SCREEN_HEIGHT = 768
+SCREEN_WIDTH = 1440
+SCREEN_HEIGHT = 900
 FRAME_RATE = 30
 
 FLAG_KEYFRAME = 0x01
@@ -1314,11 +1319,11 @@ class DesktopStreamServer:
             "-x264-params",
             "repeat-headers=1:aud=1",
             "-b:v",
-            "2000k",
+            "2500k",
             "-maxrate",
-            "3000k",
+            "4000k",
             "-bufsize",
-            "1000k",
+            "1500k",
             "-flush_packets",
             "1",
             "-f",
@@ -1474,11 +1479,13 @@ uv --version >/dev/null
 zip -v >/dev/null
 unzip -v >/dev/null
 7z --help >/dev/null
+scrot --version >/dev/null
 
 # 主目录和显式浏览器配置都落在挂载点；保留基础镜像的旧主目录供运维查看。
 test "$(id -u user)" = 1000
 test "$(id -g user)" = 1000
-command -v google-chrome
+test -x /usr/bin/google-chrome-stable
+/usr/bin/google-chrome-stable --version >/dev/null
 install -d -o 1000 -g 1000 /mnt/workspace
 mv /home/user /opt/aether-default-home
 ln -s /mnt/workspace /home/user

@@ -1,4 +1,4 @@
-// 本文件实现由 Agent 启动时悬浮在输入框上方的迷你实时画中画抽屉及无框悬浮岛展开模态：点击整卡展开 4:3 只读画面，无缝复用 H.264 视频流，支持凭据/表单抽屉自动让位。
+// 本文件实现由 Agent 启动时悬浮在输入框上方的迷你实时画中画抽屉及无框悬浮岛展开模态：点击整卡展开 16:10 只读画面，无缝复用 H.264 视频流，支持凭据/表单抽屉自动让位。
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Deferred, Effect, Fiber, FiberHandle, Result, Schema } from 'effect';
@@ -125,7 +125,7 @@ export function DesktopViewer({
                       }
                       player?.dispose();
                       player = null;
-                      ws.close();
+                      ws.close(1000, 'desktop viewer closed');
                     }),
                 );
 
@@ -345,7 +345,7 @@ export function DesktopViewer({
 
   // 复用的视频画布槽与图标按钮样式，约束 H264DesktopPlayer 挂载进容器的 canvas。
   const screenSlotClass =
-    'flex items-center justify-center size-full min-h-0 overflow-hidden [&_canvas]:block [&_canvas]:size-full [&_canvas]:max-w-full [&_canvas]:max-h-full [&_canvas]:aspect-[4/3] [&_canvas]:object-contain [&_canvas]:select-none [&_canvas]:touch-none';
+    'flex items-center justify-center size-full min-h-0 overflow-hidden [&_canvas]:block [&_canvas]:size-full [&_canvas]:max-w-full [&_canvas]:max-h-full [&_canvas]:aspect-[16/10] [&_canvas]:object-contain [&_canvas]:select-none [&_canvas]:touch-none';
   const drawerIconBtnClass =
     'appearance-none border-0 bg-transparent text-ink-muted size-[30px] rounded-full grid place-items-center cursor-pointer shrink-0 transition-[background-color,color] duration-140 ease-in-out hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none [&_svg]:size-4 [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-2 [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
   const drawerShellClass = hasStackedDrawer
@@ -415,7 +415,7 @@ export function DesktopViewer({
               title="点击展开查看云电脑"
             >
               {/* 缩略画中画采用单格 grid 叠层呈现视频画布、加载占位与右下角全屏角标。 */}
-              <span className="grid w-[96px] h-[72px] max-[600px]:w-[80px] max-[600px]:h-[60px] rounded-[9px] overflow-hidden bg-desktop-canvas border border-line shrink-0 [&>*]:col-start-1 [&>*]:row-start-1">
+              <span className="grid w-[112px] h-[70px] max-[600px]:w-[96px] max-[600px]:h-[60px] rounded-[9px] overflow-hidden bg-desktop-canvas border border-line shrink-0 [&>*]:col-start-1 [&>*]:row-start-1">
                 <div ref={setPreviewNode} className={screenSlotClass} aria-hidden="true" />
                 {!expanded && effectiveState.kind !== 'live' && (
                   <span className="grid place-items-center bg-desktop-canvas" aria-hidden="true">
@@ -483,8 +483,8 @@ export function DesktopViewer({
               }
             }}
           >
-            {/* 4:3 无框只读画布容器；单格 grid 叠层承载视频与状态页。 */}
-            <div className="grid w-[min(1024px,100%,calc((100dvh-104px)*4/3))] max-h-[calc(100%-54px)] max-[600px]:w-[min(1024px,100%,calc((100dvh-86px)*4/3))] max-[600px]:max-h-[calc(100%-52px)] aspect-[4/3] rounded-[18px] max-[600px]:rounded-[14px] overflow-hidden bg-desktop-canvas ring-1 ring-dock-border shadow-dialog [&>*]:col-start-1 [&>*]:row-start-1">
+            {/* 16:10 无框只读画布容器；单格 grid 叠层承载视频与状态页。 */}
+            <div className="grid w-[min(1440px,100%,calc((100dvh-104px)*16/10))] max-h-[calc(100%-54px)] max-[600px]:w-[min(1440px,100%,calc((100dvh-86px)*16/10))] max-[600px]:max-h-[calc(100%-52px)] aspect-[16/10] rounded-[18px] max-[600px]:rounded-[14px] overflow-hidden bg-desktop-canvas ring-1 ring-dock-border shadow-dialog [&>*]:col-start-1 [&>*]:row-start-1">
               <div
                 ref={setExpandedNode}
                 className={screenSlotClass}

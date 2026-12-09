@@ -20,6 +20,13 @@ import (
 // errDesktopChanged 表示正常的生命周期切换，前端重新读取状态即可，不属于服务故障。
 var errDesktopChanged = errors.New("desktop state changed")
 
+// isNormalDesktopClose 判定浏览器主动关闭桌面流时的常见关闭码（含无参 close 发出的 1005），避免正常收起预览触发错误日志。
+func isNormalDesktopClose(status websocket.StatusCode) bool {
+	return status == websocket.StatusNormalClosure ||
+		status == websocket.StatusGoingAway ||
+		status == websocket.StatusNoStatusRcvd
+}
+
 // sandboxDesktop 使用首帧认证建立只读桌面视频流，避免把登录令牌写入 URL。
 func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -58,7 +65,7 @@ func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
 	// 只有最外层记录故障并显示固定错误，供应商地址和凭证不进入客户端消息。
 	fail := func(err error) {
 		status := websocket.CloseStatus(err)
-		if ctx.Err() != nil || status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway {
+		if ctx.Err() != nil || isNormalDesktopClose(status) {
 			connection.Close(websocket.StatusNormalClosure, "desktop disconnected")
 			return
 		}
@@ -144,7 +151,7 @@ func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
 	})
 	err = group.Wait()
 	status := websocket.CloseStatus(err)
-	if errors.Is(err, errDesktopChanged) || errors.Is(err, io.EOF) || ctx.Err() != nil || status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway {
+	if errors.Is(err, errDesktopChanged) || errors.Is(err, io.EOF) || ctx.Err() != nil || isNormalDesktopClose(status) {
 		connection.Close(websocket.StatusNormalClosure, "desktop disconnected")
 		return
 	}

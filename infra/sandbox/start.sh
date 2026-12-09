@@ -58,7 +58,7 @@ pids=()
 trap 'if ((${#pids[@]})); then kill "${pids[@]}" 2>/dev/null || true; fi' EXIT
 eval "$(dbus-launch --sh-syntax)"
 pids+=("$DBUS_SESSION_BUS_PID")
-Xvfb :1 -ac -screen 0 1024x768x24 -nolisten tcp &
+Xvfb :1 -ac -screen 0 1440x900x24 -nolisten tcp &
 xvfb_pid=$!
 pids+=("$xvfb_pid")
 for ((attempt=0; attempt<50; attempt++)); do
@@ -77,11 +77,29 @@ stream_pid=$!
 pids+=("$stream_pid")
 
 # 锁确保旧实例已退出；Chrome 的主机标识文件属于计算实例，销毁后需重新生成。
+# 空闲超时强制销毁实例会使 profile 残留 Crashed 标记，启动前重置为 Normal 以免弹出恢复页面气泡遮挡画面。
 rm -f browser-profile/SingletonLock browser-profile/SingletonCookie browser-profile/SingletonSocket
-google-chrome --no-sandbox --disable-dev-shm-usage --no-first-run --no-default-browser-check \
+python3 - <<'PY'
+import json, os
+
+path = "browser-profile/Default/Preferences"
+if os.path.isfile(path):
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    profile = data.setdefault("profile", {})
+    profile["exit_type"] = "Normal"
+    profile["exited_cleanly"] = True
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, separators=(",", ":"))
+    os.replace(tmp, path)
+PY
+/usr/bin/google-chrome-stable --no-sandbox --disable-dev-shm-usage --no-first-run --no-default-browser-check \
+    --hide-crash-restore-bubble --disable-blink-features=AutomationControlled --lang=zh-CN \
+    --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader \
     --force-renderer-accessibility --password-store=basic --remote-debugging-address=127.0.0.1 \
     --remote-debugging-port=9222 --user-data-dir=/mnt/workspace/browser-profile \
-    --window-size=1024,768 about:blank &
+    --window-position=0,0 --window-size=1440,900 --start-maximized about:blank &
 chrome_pid=$!
 pids+=("$chrome_pid")
 computer-use &

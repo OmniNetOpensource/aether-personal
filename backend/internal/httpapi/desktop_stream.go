@@ -13,8 +13,8 @@ import (
 
 const (
 	desktopStreamProtocol    = "h264v1"
-	desktopWidth             = 1024
-	desktopHeight            = 768
+	desktopWidth             = 1440
+	desktopHeight            = 900
 	desktopVideoHeaderBytes  = 9
 	desktopVideoFlagKeyframe = 0x01
 	// 容纳约 1.5 秒（30 FPS 下 1 个完整 GOP）的跨国网络抖动与突发帧，避免轻微拥塞就丢弃整段 P 帧。
