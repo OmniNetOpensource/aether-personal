@@ -80,9 +80,9 @@
   font-weight: 500;
   line-height: 1.45;
   text-decoration: none;
-  vertical-align: 0.12em;
+  vertical-align: 0.08em;
   white-space: nowrap;
-  overflow: hidden;
+  overflow: clip;
   text-overflow: ellipsis;
   transition:
     background-color var(--motion-state), /* enter-guard-allow: DESIGN.md vanilla CSS token */

@@ -550,9 +550,9 @@ p {
   font-weight: 500;
   line-height: 1.5;
   text-decoration: none;
-  vertical-align: 0.06em;
+  vertical-align: 0.04em;
   white-space: nowrap;
-  overflow: hidden;
+  overflow: clip;
   text-overflow: ellipsis;
   transition:
     background-color 140ms ease,
