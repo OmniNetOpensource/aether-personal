@@ -1,6 +1,7 @@
 // 本文件配置管理看板的 Vite+ 构建、TanStack Router 文件路由、本地开发 API 代理，以及格式化与静态检查规则。
 
 import { defineConfig } from 'vite-plus';
+import tailwindcss from '@tailwindcss/vite';
 import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import react from '@vitejs/plugin-react';
 
@@ -12,6 +13,7 @@ export default defineConfig({
       autoCodeSplitting: true,
       semicolons: true,
     }),
+    tailwindcss(),
     react(),
   ],
   build: {

@@ -16,6 +16,26 @@ import {
 import { Markdown } from './Markdown.js';
 import { Clampable, CopyButton, Empty } from './ui.js';
 
+// 卡片骨架、头部排版与代码区共用样式常量，统一轮次锚点卡与横向步骤卡的纸面层次与响应式约束。
+const traceCardBaseClass =
+  'rounded-[14px] px-5 py-4 max-[640px]:rounded-md max-[640px]:px-[15px] max-[640px]:py-[14px]';
+const stepCardSurfaceClass = `${traceCardBaseClass} min-w-0 border border-card-border bg-surface shadow-card`;
+const stepCardMultiClass = `${stepCardSurfaceClass} flex-[1_0_360px] max-w-[560px] max-[640px]:flex-[0_0_86vw] max-[640px]:max-w-none max-[640px]:snap-start`;
+const stepCardSingleClass = `${stepCardSurfaceClass} w-full flex-[0_1_780px] max-w-[780px] max-[640px]:flex-[1_1_100%] max-[640px]:max-w-none max-[640px]:snap-start`;
+const itemHeaderClass = 'mb-3 flex flex-wrap items-baseline justify-between gap-3';
+const itemWhoClass = 'inline-flex items-baseline gap-[10px]';
+const itemRoleBaseClass = 'text-[13px] font-[650] tracking-[0.01em]';
+const itemTimeBaseClass = 'font-mono text-[12px] tabular-nums';
+const blockLabelClass =
+  'mb-[6px] flex items-center justify-between gap-2 text-[11.5px] font-semibold text-ink-muted';
+const toolActionsClass = 'inline-flex flex-wrap items-center gap-2';
+const toolIoClass = 'flex flex-col gap-2';
+const codeWellClass = 'rounded-[10px] bg-code-surface px-[14px] py-[10px]';
+const codeTextClass =
+  'm-0 whitespace-pre-wrap font-mono text-[12.5px] leading-[1.6] text-ink [overflow-wrap:anywhere]';
+const fileNameClass = 'block truncate text-[13px] font-semibold leading-[1.4] text-ink';
+const mutedNoteClass = 'my-[6px] text-[12.5px] text-ink-muted';
+
 // TimelineViewProps 承载降序 Trace 渲染所需的外部状态与按需加载回调，自动刷新重绘后展开状态与全文不丢失。
 export interface TimelineViewProps {
   user: string;
@@ -56,7 +76,7 @@ function countLines(text: string): number {
 }
 
 // StepUsage 以单行等宽排版展示单步模型名、Token、缓存命中率与费用。
-function StepUsage({ usage }: { usage: TimelineUsage }) {
+function StepUsage({ usage, className }: { usage: TimelineUsage; className?: string }) {
   const cacheRate = formatCacheRate(usage);
   const inputTitle =
     usage.input_tokens != null
@@ -66,22 +86,24 @@ function StepUsage({ usage }: { usage: TimelineUsage }) {
       : undefined;
 
   return (
-    <div className="item-usage">
-      <span className="u-model">{shortModel(usage.model)}</span>
+    <div
+      className={`inline-flex flex-wrap items-baseline gap-[7px] font-mono text-[12px] tabular-nums text-ink-muted${className ? ` ${className}` : ''}`}
+    >
+      <span className="font-semibold text-ink-secondary">{shortModel(usage.model)}</span>
       {usage.input_tokens != null ? (
         <>
-          <span className="u-sep" aria-hidden="true">
+          <span className="opacity-45" aria-hidden="true">
             ·
           </span>
           <span title={inputTitle}>
             {`${formatCompact(usage.input_tokens)} in`}
-            {cacheRate ? <span className="u-cache">{` (${cacheRate})`}</span> : null}
+            {cacheRate ? <span className="text-accent-text">{` (${cacheRate})`}</span> : null}
           </span>
         </>
       ) : null}
       {usage.output_tokens != null ? (
         <>
-          <span className="u-sep" aria-hidden="true">
+          <span className="opacity-45" aria-hidden="true">
             ·
           </span>
           <span title={`输出 ${formatNumber(usage.output_tokens)}`}>
@@ -91,10 +113,10 @@ function StepUsage({ usage }: { usage: TimelineUsage }) {
       ) : null}
       {usage.cost != null ? (
         <>
-          <span className="u-sep" aria-hidden="true">
+          <span className="opacity-45" aria-hidden="true">
             ·
           </span>
-          <span className="u-cost">{formatMoney(usage.cost)}</span>
+          <span className="font-semibold text-ink">{formatMoney(usage.cost)}</span>
         </>
       ) : null}
     </div>
@@ -198,14 +220,18 @@ export function TimelinePage(props: TimelineViewProps) {
     );
   }
   if (!timeline || timeline.key !== user) {
-    return <div className="loading-card">正在读取运行过程…</div>;
+    return (
+      <div className="grid min-h-[180px] place-items-center rounded-[14px] border border-card-border bg-surface text-[13.5px] text-ink-muted shadow-card">
+        正在读取运行过程…
+      </div>
+    );
   }
 
   const { results, paired } = pairToolResults(timeline.items);
   const blocks = groupTurns(timeline.items, paired);
 
   return (
-    <section className="stream" aria-label="运行过程">
+    <section className="flex flex-col gap-6" aria-label="运行过程">
       {blocks.map((block) => {
         if (block.kind === 'summary') {
           return <InputNode key={block.key} item={block.item} {...props} />;
@@ -224,10 +250,10 @@ export function TimelinePage(props: TimelineViewProps) {
         <Empty title="暂无运行记录" description="该账号在最近 30 天内没有可展示的 Trace。" />
       ) : null}
       {timeline.next_cursor ? (
-        <div className="stream-more">
+        <div className="flex justify-center pt-2 pb-1">
           <button
             type="button"
-            className="load-more-btn"
+            className="h-9 rounded-[10px] border border-card-border bg-surface px-[18px] text-[13px] font-[550] text-ink-secondary shadow-card transition-[background-color,color] duration-[140ms] hover:bg-surface-muted hover:text-ink motion-reduce:transition-none"
             onClick={(event) => props.onLoadEarlier(event.currentTarget)}
           >
             加载更早的记录
@@ -250,12 +276,13 @@ function TurnSection({
   results: Map<string | undefined, TimelineItem>;
 } & TimelineViewProps) {
   const summary = formatTurnSummary(steps);
+  const isSingle = steps.length === 1;
 
   return (
-    <section className="turn">
+    <section className="flex flex-col gap-3">
       {anchor ? <InputNode item={anchor} turnSummary={summary} {...props} /> : null}
       {steps.length ? (
-        <div className={steps.length === 1 ? 'steps-row is-single' : 'steps-row'}>
+        <div className="scrollbar-steps flex items-start gap-3 overflow-x-auto px-[2px] pt-[2px] pb-[10px] max-[640px]:snap-x max-[640px]:snap-proximity">
           {steps.map(({ item, stepNumber }, index) => {
             if (item.role === 'assistant' && stepNumber != null) {
               return (
@@ -263,12 +290,15 @@ function TurnSection({
                   key={item.id ?? index}
                   item={item}
                   stepNumber={stepNumber}
+                  isSingle={isSingle}
                   results={results}
                   {...props}
                 />
               );
             }
-            return <ToolResultNode key={item.id ?? index} item={item} {...props} />;
+            return (
+              <ToolResultNode key={item.id ?? index} item={item} isSingle={isSingle} {...props} />
+            );
           })}
         </div>
       ) : null}
@@ -287,7 +317,7 @@ function LoadFullButton({ item, ...props }: { item: TimelineItem } & TimelineVie
   return (
     <button
       type="button"
-      className="expand-link load-full-link"
+      className="mt-2 inline-flex items-center bg-transparent py-[2px] text-[12.5px] font-semibold text-accent-text hover:underline"
       onClick={(event) => props.onLoadFull(item.id!, event.currentTarget)}
     >
       {item.image_count ? '加载全文与截图' : '加载完整内容'}
@@ -296,46 +326,72 @@ function LoadFullButton({ item, ...props }: { item: TimelineItem } & TimelineVie
 }
 
 // TimelineFiles 在消息原位置展示用户上传或沙箱分享的文件与图片链接；图片附缩略图预览，链接缺失时降级提示。
-function TimelineFiles({ item }: { item: TimelineItem }) {
+function TimelineFiles({ item, isUser = false }: { item: TimelineItem; isUser?: boolean }) {
   if (!item.files?.length) return null;
   return (
-    <ul className="timeline-files" aria-label="附件列表">
+    <ul className="mt-2 flex list-none flex-col gap-2 p-0 first:mt-0" aria-label="附件列表">
       {item.files.map((file, index) => (
-        <TimelineFileRow key={`${file.kind}:${file.name}:${file.size}:${index}`} file={file} />
+        <TimelineFileRow
+          key={`${file.kind}:${file.name}:${file.size}:${index}`}
+          file={file}
+          isUser={isUser}
+        />
       ))}
     </ul>
   );
 }
 
 // TimelineFileRow 渲染单条附件卡片：文件提供原文件名下载链接，图片同时提供新标签预览与下载。
-function TimelineFileRow({ file }: { file: TimelineFile }) {
+function TimelineFileRow({ file, isUser }: { file: TimelineFile; isUser: boolean }) {
   const isImage = file.kind === 'image';
   const displayName = file.name || (isImage ? '未命名图片' : '未命名文件');
   const sizeLabel = file.size > 0 ? formatFileSize(file.size) : '';
 
   return (
-    <li className="timeline-file">
+    <li
+      className={`flex min-w-0 items-center gap-[10px] rounded-sm border bg-surface px-[10px] py-2 ${isUser ? 'border-user-card-border' : 'border-line'}`}
+    >
       {isImage && file.url ? (
         <a
-          className="timeline-file-thumb"
+          className="block size-[38px] flex-none overflow-hidden rounded-control border border-line bg-code-surface"
           href={file.url}
           target="_blank"
           rel="noopener noreferrer"
           title={`查看原图：${displayName}`}
           aria-label={`查看原图：${displayName}`}
         >
-          <img src={file.url} alt={displayName} loading="lazy" />
+          <img
+            className="block size-full object-cover"
+            src={file.url}
+            alt={displayName}
+            loading="lazy"
+          />
         </a>
       ) : (
-        <span className="timeline-file-icon" aria-hidden="true">
+        <span
+          className="grid size-[38px] flex-none place-items-center overflow-hidden rounded-control border border-line bg-code-surface text-ink-secondary"
+          aria-hidden="true"
+        >
           {isImage ? (
-            <svg viewBox="0 0 24 24" fill="none">
+            <svg
+              className="size-[18px] stroke-current stroke-[1.7]"
+              viewBox="0 0 24 24"
+              fill="none"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
               <rect x="3.5" y="4.5" width="17" height="15" rx="2.2" />
               <circle cx="9" cy="10" r="1.5" />
               <path d="m4.5 16.5 4.8-4.5 3.4 3.2 2.5-2.3 4.3 3.6" />
             </svg>
           ) : (
-            <svg viewBox="0 0 24 24" fill="none">
+            <svg
+              className="size-[18px] stroke-current stroke-[1.7]"
+              viewBox="0 0 24 24"
+              fill="none"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
               <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
               <path d="M14 3v5h5" />
             </svg>
@@ -343,10 +399,10 @@ function TimelineFileRow({ file }: { file: TimelineFile }) {
         </span>
       )}
 
-      <div className="timeline-file-body">
+      <div className="min-w-0 flex-1">
         {file.download_url ? (
           <a
-            className="timeline-file-name is-link"
+            className={`${fileNameClass} hover:text-accent-text hover:underline hover:underline-offset-[0.16em]`}
             href={file.download_url}
             target="_blank"
             rel="noopener noreferrer"
@@ -356,21 +412,21 @@ function TimelineFileRow({ file }: { file: TimelineFile }) {
             {displayName}
           </a>
         ) : (
-          <span className="timeline-file-name" title={displayName}>
+          <span className={fileNameClass} title={displayName}>
             {displayName}
           </span>
         )}
-        <div className="timeline-file-meta">
+        <div className="mt-[2px] flex flex-wrap items-center gap-2 font-mono text-[11.5px] tabular-nums text-ink-muted">
           {sizeLabel ? <span>{sizeLabel}</span> : null}
           {!file.download_url && !file.url ? (
-            <span className="timeline-file-unavailable">链接暂不可用</span>
+            <span className="text-error">链接暂不可用</span>
           ) : null}
         </div>
       </div>
 
       {file.download_url ? (
         <a
-          className="timeline-file-action"
+          className="flex-none whitespace-nowrap rounded-control border border-line bg-code-surface px-[10px] py-[5px] text-[12px] font-semibold leading-[1.3] text-accent-text transition-[background-color,border-color] duration-[140ms] hover:border-line-strong hover:bg-surface-muted motion-reduce:transition-none"
           href={file.download_url}
           target="_blank"
           rel="noopener noreferrer"
@@ -387,13 +443,18 @@ function TimelineFileRow({ file }: { file: TimelineFile }) {
 // TimelineImages 统一展示输入与工具结果中的图片；尚未加载预览链接时先显示数量。
 function TimelineImages({ item }: { item: TimelineItem }) {
   return item.images?.length ? (
-    <div className="timeline-images">
+    <div className="mt-2 flex flex-wrap gap-[10px]">
       {item.images.map((url) => (
-        <img key={url} src={url} alt="截图" />
+        <img
+          key={url}
+          className="max-w-[min(100%,520px)] rounded-sm border border-line"
+          src={url}
+          alt="截图"
+        />
       ))}
     </div>
   ) : item.image_count ? (
-    <p className="muted-note">{`包含 ${item.image_count} 张截图`}</p>
+    <p className={mutedNoteClass}>{`包含 ${item.image_count} 张截图`}</p>
   ) : null;
 }
 
@@ -433,22 +494,29 @@ function InputNode({
             ? '系统通知'
             : '运行时提示';
 
-  const cardClass = `trace-item turn-anchor${isUser ? ' is-user' : ' is-summary'}`;
+  const cardClass = isUser
+    ? `${traceCardBaseClass} w-full max-w-[780px] border border-user-card-border bg-user-card text-user-text shadow-card`
+    : `${traceCardBaseClass} w-full max-w-[780px] border border-dashed border-line-strong bg-code-surface shadow-none`;
+  const metaToneClass = isUser ? 'text-ink-secondary' : 'text-ink-muted';
 
   return (
     <article className={cardClass}>
-      <header className="item-header">
-        <div className="item-who">
-          <span className="item-role">{title}</span>
-          <time className="item-time">{formatTime(item.at)}</time>
+      <header className={itemHeaderClass}>
+        <div className={itemWhoClass}>
+          <span
+            className={`${itemRoleBaseClass} ${isUser ? 'text-user-text' : 'text-ink-secondary'}`}
+          >
+            {title}
+          </span>
+          <time className={`${itemTimeBaseClass} ${metaToneClass}`}>{formatTime(item.at)}</time>
         </div>
         {item.is_summary && item.usage ? (
           <StepUsage usage={item.usage} />
         ) : turnSummary ? (
-          <span className="turn-meta">{turnSummary}</span>
+          <span className={`${itemTimeBaseClass} ${metaToneClass}`}>{turnSummary}</span>
         ) : null}
       </header>
-      <div className="item-blocks">
+      <div className="flex flex-col gap-[14px]">
         {view.text ? (
           <div>
             <Clampable
@@ -456,11 +524,15 @@ function InputNode({
               variant="prose"
               openState={props.openState}
             >
-              <div className="prose">{view.text}</div>
+              <div
+                className={`whitespace-pre-wrap text-[14.5px] leading-[1.68] [overflow-wrap:anywhere] ${isUser ? 'text-user-text' : 'text-ink'}`}
+              >
+                {view.text}
+              </div>
             </Clampable>
           </div>
         ) : null}
-        <TimelineFiles item={view} />
+        <TimelineFiles item={view} isUser={isUser} />
         <TimelineImages item={view} />
         <LoadFullButton item={item} {...props} />
       </div>
@@ -472,35 +544,39 @@ function InputNode({
 function AssistantNode({
   item,
   stepNumber,
+  isSingle,
   results,
   ...props
 }: {
   item: TimelineItem;
   stepNumber: number;
+  isSingle: boolean;
   results: Map<string | undefined, TimelineItem>;
 } & TimelineViewProps) {
   const view = fullView(item, props.fullItems);
   const hasReasoning = view.reasoning?.state === 'text' && Boolean(view.reasoning.text?.trim());
 
   return (
-    <article className="trace-item step-card">
-      <header className="item-header step-header">
-        <div className="item-who">
-          <span className="item-role">{`第 ${stepNumber} 步`}</span>
-          <time className="item-time">{formatTime(item.at)}</time>
+    <article className={isSingle ? stepCardSingleClass : stepCardMultiClass}>
+      <header className="mb-[6px] flex flex-wrap items-baseline justify-between gap-3">
+        <div className={itemWhoClass}>
+          <span className={`${itemRoleBaseClass} text-accent-text`}>{`第 ${stepNumber} 步`}</span>
+          <time className={`${itemTimeBaseClass} text-ink-muted`}>{formatTime(item.at)}</time>
         </div>
       </header>
-      {item.usage ? <StepUsage usage={item.usage} /> : null}
-      <div className="item-blocks">
+      {item.usage ? <StepUsage usage={item.usage} className="mb-3" /> : null}
+      <div className="flex flex-col gap-[14px]">
         {hasReasoning ? (
-          <div className="reasoning-block">
-            <div className="block-label">推理</div>
+          <div className="rounded-[10px] bg-code-surface px-[14px] py-[11px]">
+            <div className={blockLabelClass}>推理</div>
             <Clampable
               storageKey={`${item.id ?? item.at}:reasoning`}
               variant="prose"
               openState={props.openState}
             >
-              <div className="prose">{view.reasoning?.text ?? ''}</div>
+              <div className="whitespace-pre-wrap text-[13.5px] leading-[1.65] text-ink-secondary [overflow-wrap:anywhere]">
+                {view.reasoning?.text ?? ''}
+              </div>
             </Clampable>
           </div>
         ) : null}
@@ -551,33 +627,43 @@ function ToolCallBlock({
   const resultLines = countLines(resultText);
 
   return (
-    <div className="tool-call">
-      <div className="tool-header">
-        <div className="tool-title-group">
-          <span className="tool-name">{name}</span>
-          {!result ? <span className="status-dot running">等待返回</span> : null}
-          {finishedAt ? <time className="item-time">{formatTime(finishedAt)}</time> : null}
+    <div className="border-t border-line-subtle pt-[14px] first:border-t-0 first:pt-0">
+      <div className="mb-[10px] flex flex-wrap items-center justify-between gap-[10px]">
+        <div className="flex flex-wrap items-center gap-[9px]">
+          <span className="font-mono text-[13px] font-[650] text-accent-text">{name}</span>
+          {!result ? (
+            <span className="inline-flex items-center gap-[5px] text-[12px] font-[550] text-warning">
+              <span
+                className="size-[6px] rounded-full bg-current animate-admin-pulse motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              等待返回
+            </span>
+          ) : null}
+          {finishedAt ? (
+            <time className={`${itemTimeBaseClass} text-ink-muted`}>{formatTime(finishedAt)}</time>
+          ) : null}
         </div>
-        <div className="tool-actions">
+        <div className={toolActionsClass}>
           {toolCallId ? (
             <CopyButton label="调用 ID" value={toolCallId} notify={props.notify} />
           ) : null}
         </div>
       </div>
 
-      <div className="tool-io">
+      <div className={toolIoClass}>
         {formattedArgs.trim() ? (
-          <div className="code-well">
-            <div className="block-label">参数</div>
+          <div className={codeWellClass}>
+            <div className={blockLabelClass}>参数</div>
             <Clampable storageKey={`${toolCallId}:args`} variant="code" openState={props.openState}>
-              <pre className="code-text">{formattedArgs}</pre>
+              <pre className={codeTextClass}>{formattedArgs}</pre>
             </Clampable>
           </div>
         ) : null}
 
         {result && view ? (
-          <div className="code-well">
-            <div className="block-label">
+          <div className={codeWellClass}>
+            <div className={blockLabelClass}>
               <span>结果</span>
               {resultLines > 1 ? <span>{`${resultLines} 行`}</span> : null}
             </div>
@@ -587,7 +673,7 @@ function ToolCallBlock({
                 variant="code"
                 openState={props.openState}
               >
-                <pre className="code-text">{resultText}</pre>
+                <pre className={codeTextClass}>{resultText}</pre>
               </Clampable>
             ) : null}
             <TimelineFiles item={view} />
@@ -601,28 +687,32 @@ function ToolCallBlock({
 }
 
 // ToolResultNode 是找不到对应调用卡片时单独出现的工具结果。
-function ToolResultNode({ item, ...props }: { item: TimelineItem } & TimelineViewProps) {
+function ToolResultNode({
+  item,
+  isSingle,
+  ...props
+}: { item: TimelineItem; isSingle: boolean } & TimelineViewProps) {
   const view = fullView(item, props.fullItems);
   const resultText = view.text ?? '';
   const resultLines = countLines(resultText);
 
   return (
-    <article className="trace-item step-card">
-      <header className="item-header">
-        <div className="item-who">
-          <span className="item-role">工具结果</span>
-          <time className="item-time">{formatTime(item.at)}</time>
+    <article className={isSingle ? stepCardSingleClass : stepCardMultiClass}>
+      <header className={itemHeaderClass}>
+        <div className={itemWhoClass}>
+          <span className={`${itemRoleBaseClass} text-accent-text`}>工具结果</span>
+          <time className={`${itemTimeBaseClass} text-ink-muted`}>{formatTime(item.at)}</time>
         </div>
-        <div className="tool-actions">
-          <span className="muted-note">对应调用在更早记录中</span>
+        <div className={toolActionsClass}>
+          <span className={mutedNoteClass}>对应调用在更早记录中</span>
           {item.tool_call_id ? (
             <CopyButton label="调用 ID" value={item.tool_call_id} notify={props.notify} />
           ) : null}
         </div>
       </header>
-      <div className="tool-io">
-        <div className="code-well">
-          <div className="block-label">
+      <div className={toolIoClass}>
+        <div className={codeWellClass}>
+          <div className={blockLabelClass}>
             <span>结果</span>
             {resultLines > 1 ? <span>{`${resultLines} 行`}</span> : null}
           </div>
@@ -632,7 +722,7 @@ function ToolResultNode({ item, ...props }: { item: TimelineItem } & TimelineVie
               variant="code"
               openState={props.openState}
             >
-              <pre className="code-text">{resultText}</pre>
+              <pre className={codeTextClass}>{resultText}</pre>
             </Clampable>
           ) : null}
           <TimelineFiles item={view} />

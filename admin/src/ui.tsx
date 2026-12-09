@@ -7,12 +7,19 @@ const clampHeights: Record<'prose' | 'code', number> = {
   code: 156,
 };
 
+// 超长内容使用 mask-image 柔和渐隐截断，适配任意浅深表面，无需绝对定位遮罩层。
+const clampMaskClasses: Record<'prose' | 'code', string> = {
+  prose:
+    'max-h-[168px] overflow-hidden [-webkit-mask-image:linear-gradient(to_bottom,black_64%,transparent_100%)] [mask-image:linear-gradient(to_bottom,black_64%,transparent_100%)]',
+  code: 'max-h-[156px] overflow-hidden [-webkit-mask-image:linear-gradient(to_bottom,black_64%,transparent_100%)] [mask-image:linear-gradient(to_bottom,black_64%,transparent_100%)]',
+};
+
 // Empty 是列表为空或尚未选择账号时的占位说明。
 export function Empty({ title, description }: { title: string; description: string }) {
   return (
-    <div className="empty">
-      <h3>{title}</h3>
-      <p>{description}</p>
+    <div className="rounded-[14px] border border-card-border bg-surface px-6 py-14 text-center text-ink-muted shadow-card">
+      <h3 className="text-[15px] font-semibold text-ink">{title}</h3>
+      <p className="mt-2 text-[13px] leading-[1.7]">{description}</p>
     </div>
   );
 }
@@ -70,7 +77,7 @@ export function CopyButton({
   return (
     <button
       type="button"
-      className="subtle-action"
+      className="rounded-[5px] bg-transparent px-[6px] py-[2px] text-[12px] text-ink-muted transition-[background-color,color] duration-[120ms] hover:bg-surface-muted hover:text-ink motion-reduce:transition-none"
       title={title}
       aria-label={ariaLabel}
       onClick={copy}
@@ -120,13 +127,17 @@ export function Clampable({
 
   return (
     <>
-      <div className={`clamp clamp-${variant}${clamped ? ' is-clamped' : ''}`}>
-        <div ref={innerRef} className="clamp-inner">
+      <div>
+        <div ref={innerRef} className={clamped ? clampMaskClasses[variant] : undefined}>
           {children}
         </div>
       </div>
       {overflows ? (
-        <button type="button" className="expand-link" onClick={toggle}>
+        <button
+          type="button"
+          className="mt-[6px] inline-flex items-center bg-transparent py-[2px] text-[12.5px] font-semibold text-accent-text hover:underline"
+          onClick={toggle}
+        >
           {expanded ? '收起' : '展开全部'}
         </button>
       ) : null}

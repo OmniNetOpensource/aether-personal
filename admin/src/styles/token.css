@@ -1,0 +1,229 @@
+/* 本文件是管理看板唯一的手写样式表：定义 Forest Study 令牌、Tailwind v4 语义映射、关键帧动画与文档外壳基座。 */
+@import 'tailwindcss';
+
+:root {
+  color-scheme: light;
+  --forest: #204b32; /* enter-guard-allow: DESIGN.md token definition */
+  --forest-deep: #173b29; /* enter-guard-allow: DESIGN.md token definition */
+  --forest-hover: #2f5b3d; /* enter-guard-allow: DESIGN.md token definition */
+  --forest-border: #527457; /* enter-guard-allow: DESIGN.md token definition */
+  --on-forest: #fff4d6; /* enter-guard-allow: DESIGN.md token definition */
+  --on-forest-muted: #c4d1b7; /* enter-guard-allow: DESIGN.md token definition */
+  --gold: #f6cf83; /* enter-guard-allow: DESIGN.md token definition */
+  --gold-soft: #fff0c9; /* enter-guard-allow: DESIGN.md token definition */
+  --on-gold: #173b29; /* enter-guard-allow: DESIGN.md token definition */
+  --canvas: #f4f1e5; /* enter-guard-allow: DESIGN.md token definition */
+  --surface: #fffcf4; /* enter-guard-allow: DESIGN.md token definition */
+  --surface-muted: #ebe9d9; /* enter-guard-allow: DESIGN.md token definition */
+  --code-surface: #f7f4e8; /* enter-guard-allow: DESIGN.md token definition */
+  --user-card: #f9ebc6; /* enter-guard-allow: DESIGN.md token definition */
+  --user-card-border: rgb(122 86 24 / 16%);
+  --user-text: #1f3325; /* enter-guard-allow: DESIGN.md token definition */
+  --text: #263d2d; /* enter-guard-allow: DESIGN.md token definition */
+  --text-secondary: #4d624c; /* enter-guard-allow: DESIGN.md token definition */
+  --text-muted: #606b53; /* enter-guard-allow: DESIGN.md token definition */
+  --line: #d6dac5; /* enter-guard-allow: DESIGN.md token definition */
+  --line-subtle: #e6e8d8; /* enter-guard-allow: DESIGN.md token definition */
+  --line-strong: #b6c1a5; /* enter-guard-allow: DESIGN.md token definition */
+  --card-border: rgb(23 59 41 / 10%);
+  --card-highlight: inset 0 1px 0 rgb(255 255 255 / 72%);
+  --card-shadow: 0 1px 2px rgb(12 36 23 / 5%), 0 4px 14px rgb(12 36 23 / 5%);
+  --error: #a34332; /* enter-guard-allow: DESIGN.md token definition */
+  --error-soft: #fae8df; /* enter-guard-allow: DESIGN.md token definition */
+  --warning: #806020; /* enter-guard-allow: DESIGN.md token definition */
+  --shadow: #173b2920; /* enter-guard-allow: DESIGN.md token definition */
+  --accent-text: #204b32; /* enter-guard-allow: DESIGN.md token definition */
+  --source-chip-bg: rgb(32 75 50 / 7%);
+  --source-chip-fg: #4b614e; /* enter-guard-allow: DESIGN.md token definition */
+  --source-chip-hover-bg: rgb(32 75 50 / 15%);
+  --source-chip-hover-fg: #1b3f2a; /* enter-guard-allow: DESIGN.md token definition */
+}
+
+/* 系统外观改变时直接切换颜色变量，与主应用保持一致的深浅色响应。 */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --forest: #11251c; /* enter-guard-allow: DESIGN.md token definition */
+    --forest-deep: #0b1912; /* enter-guard-allow: DESIGN.md token definition */
+    --forest-hover: #213d2e; /* enter-guard-allow: DESIGN.md token definition */
+    --forest-border: #6d8e76; /* enter-guard-allow: DESIGN.md token definition */
+    --on-forest: #f1efdf; /* enter-guard-allow: DESIGN.md token definition */
+    --on-forest-muted: #b4c7b6; /* enter-guard-allow: DESIGN.md token definition */
+    --gold-soft: #393323; /* enter-guard-allow: DESIGN.md token definition */
+    --canvas: #101913; /* enter-guard-allow: DESIGN.md token definition */
+    --surface: #202e24; /* enter-guard-allow: DESIGN.md token definition */
+    --surface-muted: #2b3b2e; /* enter-guard-allow: DESIGN.md token definition */
+    --code-surface: #17231b; /* enter-guard-allow: DESIGN.md token definition */
+    --user-card: #38301f; /* enter-guard-allow: DESIGN.md token definition */
+    --user-card-border: rgb(246 207 131 / 18%);
+    --user-text: #f5efe0; /* enter-guard-allow: DESIGN.md token definition */
+    --text: #ececde; /* enter-guard-allow: DESIGN.md token definition */
+    --text-secondary: #c5d0bf; /* enter-guard-allow: DESIGN.md token definition */
+    --text-muted: #a7b79e; /* enter-guard-allow: DESIGN.md token definition */
+    --line: #3c4d3e; /* enter-guard-allow: DESIGN.md token definition */
+    --line-subtle: #2c3b2f; /* enter-guard-allow: DESIGN.md token definition */
+    --line-strong: #5c715c; /* enter-guard-allow: DESIGN.md token definition */
+    --card-border: rgb(236 236 222 / 9%);
+    --card-highlight: inset 0 1px 0 rgb(255 255 255 / 5%);
+    --card-shadow: 0 2px 4px rgb(0 0 0 / 26%), 0 8px 18px rgb(0 0 0 / 16%);
+    --error: #ffb49d; /* enter-guard-allow: DESIGN.md token definition */
+    --error-soft: #452a23; /* enter-guard-allow: DESIGN.md token definition */
+    --warning: #edce8b; /* enter-guard-allow: DESIGN.md token definition */
+    --shadow: #0006; /* enter-guard-allow: DESIGN.md token definition */
+    --accent-text: #acd5ac; /* enter-guard-allow: DESIGN.md token definition */
+    --source-chip-bg: rgb(236 236 222 / 9%);
+    --source-chip-fg: #bac9b6; /* enter-guard-allow: DESIGN.md token definition */
+    --source-chip-hover-bg: rgb(246 207 131 / 22%);
+    --source-chip-hover-fg: #f6cf83; /* enter-guard-allow: DESIGN.md token definition */
+  }
+}
+
+/* 同步管理看板字体、圆角与轻量状态动画到 Tailwind v4。 */
+@theme {
+  --font-sans:
+    system-ui, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --radius-xs: 4px;
+  --radius-control: 7px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+
+  --animate-admin-pulse: admin-pulse 1.5s ease-in-out infinite;
+  --animate-admin-breathe: admin-breathe 1.6s ease-in-out infinite;
+
+  @keyframes admin-pulse {
+    0%,
+    100% {
+      opacity: 0.4;
+      transform: scale(0.88);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.12);
+    }
+  }
+  @keyframes admin-breathe {
+    0%,
+    100% {
+      opacity: 0.55;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+}
+
+/* 将管理看板深浅色变量映射为 Tailwind v4 语义色与阴影令牌。 */
+@theme inline {
+  --color-forest: var(--forest);
+  --color-forest-deep: var(--forest-deep);
+  --color-forest-hover: var(--forest-hover);
+  --color-forest-border: var(--forest-border);
+  --color-on-forest: var(--on-forest);
+  --color-on-forest-muted: var(--on-forest-muted);
+  --color-gold: var(--gold);
+  --color-gold-soft: var(--gold-soft);
+  --color-on-gold: var(--on-gold);
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-code-surface: var(--code-surface);
+  --color-user-card: var(--user-card);
+  --color-user-card-border: var(--user-card-border);
+  --color-user-text: var(--user-text);
+  --color-ink: var(--text);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-line: var(--line);
+  --color-line-subtle: var(--line-subtle);
+  --color-line-strong: var(--line-strong);
+  --color-card-border: var(--card-border);
+  --color-error: var(--error);
+  --color-error-soft: var(--error-soft);
+  --color-warning: var(--warning);
+  --color-accent-text: var(--accent-text);
+  --color-source-chip-bg: var(--source-chip-bg);
+  --color-source-chip-fg: var(--source-chip-fg);
+  --color-source-chip-hover-bg: var(--source-chip-hover-bg);
+  --color-source-chip-hover-fg: var(--source-chip-hover-fg);
+
+  --shadow-card: var(--card-shadow), var(--card-highlight);
+}
+
+/* 横向步骤行细滚动条工具类。 */
+@utility scrollbar-steps {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent; /* enter-guard-allow: DESIGN.md token definition */
+  &::-webkit-scrollbar {
+    height: 7px;
+  }
+  &::-webkit-scrollbar-thumb {
+    background: var(--line-strong); /* enter-guard-allow: DESIGN.md token definition */
+    border-radius: 999px;
+  }
+}
+
+/* 管理看板文档基础样式与统一控件焦点环。 */
+@layer base {
+  :root {
+    font-family: var(--font-sans); /* enter-guard-allow: DESIGN.md token definition */
+    color: var(--text); /* enter-guard-allow: DESIGN.md token definition */
+    background: var(--canvas); /* enter-guard-allow: DESIGN.md token definition */
+    font-synthesis: none;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+  }
+  button,
+  input,
+  select {
+    font: inherit;
+    border-radius: 7px;
+  }
+  button,
+  a,
+  input,
+  select {
+    -webkit-tap-highlight-color: transparent;
+  }
+  button {
+    border: 0;
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: wait;
+    opacity: 0.55;
+  }
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 3px solid var(--forest-border); /* enter-guard-allow: DESIGN.md token definition */
+    outline-offset: 3px;
+  }
+  input,
+  select {
+    min-height: 38px;
+    border: 1px solid var(--line); /* enter-guard-allow: DESIGN.md token definition */
+    background: var(--surface); /* enter-guard-allow: DESIGN.md token definition */
+    padding: 8px 11px;
+    color: var(--text); /* enter-guard-allow: DESIGN.md token definition */
+    font-size: 12px;
+  }
+  input::placeholder {
+    color: var(--text-muted); /* enter-guard-allow: DESIGN.md token definition */
+  }
+  h1,
+  h2,
+  h3,
+  p {
+    margin: 0;
+  }
+}

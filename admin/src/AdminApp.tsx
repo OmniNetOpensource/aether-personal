@@ -79,31 +79,45 @@ export function AdminApp() {
   const timelineBusy = AsyncResult.isWaiting(refreshTimelineResult);
 
   return (
-    <div className="console-page">
-      <main className="console-shell">
-        <header className="toolbar">
-          <select
-            id="user-filter"
-            className="account-select"
-            aria-label="选择账号"
-            value={selectedUser}
-            onChange={(event) => setSelectedUser(event.target.value)}
-          >
-            <option value="">选择账号</option>
-            {[...knownUsers].map(([id, username]) => (
-              <option key={id} value={id}>
-                {username}
-              </option>
-            ))}
-          </select>
+    <div className="min-h-screen bg-canvas px-5 pt-6 pb-10 max-[640px]:px-3 max-[640px]:pt-[14px] max-[640px]:pb-8">
+      <main className="mx-auto max-w-[1280px]">
+        <header className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-canvas pt-[10px] pb-4">
+          <div className="grid min-w-[220px] max-w-[calc(100%-104px)] items-center max-[640px]:min-w-0 max-[640px]:max-w-none max-[640px]:flex-1">
+            <select
+              id="user-filter"
+              className="col-start-1 row-start-1 h-[38px] w-full min-w-0 cursor-pointer appearance-none rounded-[10px] border border-card-border bg-surface py-0 pr-[34px] pl-[13px] text-[13.5px] font-[550] text-ink shadow-card hover:border-line-strong"
+              aria-label="选择账号"
+              value={selectedUser}
+              onChange={(event) => setSelectedUser(event.target.value)}
+            >
+              <option value="">选择账号</option>
+              {[...knownUsers].map(([id, username]) => (
+                <option key={id} value={id}>
+                  {username}
+                </option>
+              ))}
+            </select>
+            <svg
+              className="pointer-events-none col-start-1 row-start-1 mr-[11px] h-[5px] w-[10px] justify-self-end text-ink-muted"
+              viewBox="0 0 10 5"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M0 0L5 5L10 0Z" />
+            </svg>
+          </div>
           <button
             type="button"
-            className="refresh-btn"
+            className="inline-flex h-[38px] items-center gap-[6px] whitespace-nowrap rounded-[10px] border border-card-border bg-surface px-[14px] text-[13px] font-[550] text-ink-secondary shadow-card transition-[background-color,color,border-color] duration-[140ms] hover:bg-surface-muted hover:text-ink motion-reduce:transition-none"
             disabled={timelineBusy}
             onClick={() => triggerRefreshTimeline(undefined)}
           >
             <span
-              className={timelineBusy ? 'refresh-icon is-spinning' : 'refresh-icon'}
+              className={
+                timelineBusy
+                  ? 'inline-block leading-none animate-spin motion-reduce:animate-none'
+                  : 'inline-block leading-none'
+              }
               aria-hidden="true"
             >
               ↻
@@ -113,12 +127,15 @@ export function AdminApp() {
         </header>
 
         {loadError ? (
-          <div className="load-error" role="alert">
+          <div
+            className="mb-[14px] flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-[10px] bg-error-soft px-[14px] py-[11px] text-[13px] leading-[1.6] text-error"
+            role="alert"
+          >
             <span>{`${loadError}${snapshot ? ' 当前保留上次成功的数据。' : ''}`}</span>
             {authExpired ? (
               <button
                 type="button"
-                className="expand-link"
+                className="inline-flex items-center bg-transparent py-[2px] text-[12.5px] font-semibold text-error hover:underline"
                 onClick={() => window.location.reload()}
               >
                 刷新页面
@@ -139,7 +156,9 @@ export function AdminApp() {
                 }
               />
             ) : (
-              <div className="loading-card">正在读取运行数据…</div>
+              <div className="grid min-h-[180px] place-items-center rounded-[14px] border border-card-border bg-surface text-[13.5px] text-ink-muted shadow-card">
+                正在读取运行数据…
+              </div>
             )
           ) : (
             <TimelinePage
@@ -155,7 +174,12 @@ export function AdminApp() {
         </div>
       </main>
 
-      <div id="toast" role="status" aria-live="polite" className={toast ? 'show' : ''}>
+      <div
+        id="toast"
+        role="status"
+        aria-live="polite"
+        className={`pointer-events-none fixed bottom-6 left-1/2 z-50 max-w-[90vw] -translate-x-1/2 rounded-[9px] bg-forest px-[18px] py-[10px] text-[12.5px] leading-[1.6] text-on-forest shadow-lg shadow-forest-deep/15 transition-opacity duration-[160ms] dark:shadow-black/40 motion-reduce:transition-none ${toast ? 'opacity-100' : 'opacity-0'}`}
+      >
         {toast}
       </div>
     </div>
