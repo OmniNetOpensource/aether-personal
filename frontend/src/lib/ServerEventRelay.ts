@@ -1,4 +1,4 @@
-// 本文件是前端唯一接触聊天 WebSocket 的中转：通过 Effect Scope 管理已登录用户的单向推送连接，并用 Schema 校验解码下行事件。
+// 本文件是前端唯一接触聊天 WebSocket 的中转：通过 Effect Scope 管理已登录用户的推送连接，解码下行事件并上报页面前台活跃态。
 
 import { Effect, Queue, Result, Schema, Scope } from 'effect';
 import { WsConnectionError } from './errors.js';
@@ -10,9 +10,10 @@ export type RelaySignal =
   | { readonly _tag: 'Event'; readonly event: ServerEvent }
   | { readonly _tag: 'Closed'; readonly reason: string };
 
-// ServerEventConnection 暴露一条活跃推送连接的信号队列与主动关闭能力。
+// ServerEventConnection 暴露一条活跃推送连接的信号队列、前台活跃态上报与主动关闭能力。
 export interface ServerEventConnection {
   readonly signals: Queue.Dequeue<RelaySignal>;
+  readonly sendPresence: (active: boolean) => Effect.Effect<void>;
   readonly close: Effect.Effect<void>;
 }
 
@@ -22,11 +23,13 @@ const decodeServerEvent = Schema.decodeUnknownResult(ServerEventFromJsonSchema);
 export function openServerEventConnection(
   baseURL: string,
   token: string,
+  getActive: () => boolean,
   lastChangeCursor?: string,
 ): Effect.Effect<ServerEventConnection, WsConnectionError, Scope.Scope> {
   return Effect.gen(function* () {
     const signals = yield* Queue.unbounded<RelaySignal>();
     let intentionallyClosed = false;
+    let helloSent = false;
     let closedEmitted = false;
 
     const emitClosed = (reason: string) => {
@@ -59,9 +62,11 @@ export function openServerEventConnection(
           JSON.stringify({
             type: 'hello',
             token,
+            active: getActive(),
             ...(lastChangeCursor ? { last_change_cursor: lastChangeCursor } : {}),
           }),
         );
+        helloSent = true;
       } catch {
         channel.close();
       }
@@ -95,6 +100,15 @@ export function openServerEventConnection(
 
     return {
       signals,
+      sendPresence: (active: boolean) =>
+        Effect.sync(() => {
+          if (intentionallyClosed || !helloSent || channel.readyState !== WebSocket.OPEN) return;
+          try {
+            channel.send(JSON.stringify({ type: 'presence', active }));
+          } catch {
+            channel.close();
+          }
+        }),
       close: Effect.sync(() => {
         if (!intentionallyClosed) channel.close();
       }),

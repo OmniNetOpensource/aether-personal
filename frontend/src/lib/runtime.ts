@@ -119,9 +119,17 @@ export const chatBrowserLifecycleAtom = appRuntime.atom((get) =>
         const suspend = () => {
           runSessionTask(session.suspend);
         };
+        const updatePresence = (active: boolean) => {
+          runSessionTask(session.setPageActive(active));
+        };
         const visibility = () => {
-          if (document.hidden) suspend();
-          else resume();
+          updatePresence(!document.hidden && document.hasFocus());
+        };
+        const focus = () => {
+          updatePresence(!document.hidden);
+        };
+        const blur = () => {
+          updatePresence(false);
         };
         const sessionChanged = (event: StorageEvent) => {
           if (event.key !== 'aether_session') return;
@@ -136,9 +144,12 @@ export const chatBrowserLifecycleAtom = appRuntime.atom((get) =>
         window.addEventListener('offline', suspend);
         window.addEventListener('pageshow', resume);
         window.addEventListener('pagehide', suspend);
+        window.addEventListener('focus', focus);
+        window.addEventListener('blur', blur);
         window.addEventListener('storage', sessionChanged);
         document.addEventListener('visibilitychange', visibility);
         resize();
+        visibility();
 
         return () => {
           window.visualViewport?.removeEventListener('resize', resize);
@@ -148,6 +159,8 @@ export const chatBrowserLifecycleAtom = appRuntime.atom((get) =>
           window.removeEventListener('offline', suspend);
           window.removeEventListener('pageshow', resume);
           window.removeEventListener('pagehide', suspend);
+          window.removeEventListener('focus', focus);
+          window.removeEventListener('blur', blur);
           window.removeEventListener('storage', sessionChanged);
           document.removeEventListener('visibilitychange', visibility);
         };

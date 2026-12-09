@@ -148,6 +148,11 @@ const reconnectDelaysSeconds = [1, 2, 4, 8, 15] as const;
 
 const offlineConnectError = '当前处于离线状态，恢复网络后将自动连接';
 
+// readPageActive 判断当前页面是否处于前台可见且获焦状态，用于同步服务端 Web Push 免打扰判定。
+function readPageActive(): boolean {
+  return typeof document === 'undefined' || (!document.hidden && document.hasFocus());
+}
+
 // resolveCurrentStatus 在 Main 运行期间规范化展示文案；滚动发布遇到未携带该字段的旧后端时默认回落为「思考中」。
 function resolveCurrentStatus(mainThinking: boolean, rawStatus?: string): string {
   if (!mainThinking) return '';
@@ -204,6 +209,7 @@ export interface ChatSession {
   readonly getState: Effect.Effect<ChatState>;
   readonly reconnect: Effect.Effect<void>;
   readonly retryConnect: Effect.Effect<void>;
+  readonly setPageActive: (active: boolean) => Effect.Effect<void>;
   readonly suspend: Effect.Effect<void>;
   readonly register: (
     username: string,
@@ -310,6 +316,7 @@ export const makeChatSession: Effect.Effect<
   let historyLoaded = false;
   let authConfigLoaded = false;
   let suspended = false;
+  let pageActive = readPageActive();
   let devLoginAttempted = false;
   // 重连按变更序号续推，历史分页只按已读取的历史页推进；迟到的旧回复不应跳过中间一页。
   let lastChangeCursor: string | undefined;
@@ -617,6 +624,7 @@ export const makeChatSession: Effect.Effect<
           const connection = yield* openServerEventConnection(
             baseURL,
             token,
+            () => pageActive,
             lastChangeCursor,
           ).pipe(Effect.option);
           if (connection._tag === 'None') return '';
@@ -828,6 +836,7 @@ export const makeChatSession: Effect.Effect<
 
   const reconnect = Effect.gen(function* () {
     suspended = false;
+    pageActive = readPageActive();
     if (!navigator.onLine) return;
     const current = yield* getState;
     if (current.token) {
@@ -838,8 +847,11 @@ export const makeChatSession: Effect.Effect<
         yield* FiberHandle.run(bootstrapHandle, bootstrapAuthenticated(current.token), {
           onlyIfMissing: true,
         });
+      } else if (activeConnection) {
+        yield* activeConnection.sendPresence(pageActive);
       } else {
-        yield* startConnectionLoop(false);
+        reconnectAttempt = 0;
+        yield* startConnectionLoop(true);
       }
       return;
     }
@@ -847,6 +859,32 @@ export const makeChatSession: Effect.Effect<
       yield* FiberHandle.run(bootstrapHandle, loadAuthConfig(true), { onlyIfMissing: true });
     }
   });
+
+  // setPageActive 同步当前页面前台活跃态而不主动断开 WS；若切回前台时连接已断，则重置退避并立即重连。
+  const setPageActive = (active: boolean): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      const changed = pageActive !== active;
+      pageActive = active;
+      if (changed && activeConnection) {
+        yield* activeConnection.sendPresence(active);
+      }
+      if (!active || suspended || !navigator.onLine) return;
+      const current = yield* getState;
+      if (current.token) {
+        if (!historyLoaded) {
+          yield* FiberHandle.run(bootstrapHandle, bootstrapAuthenticated(current.token), {
+            onlyIfMissing: true,
+          });
+        } else if (!activeConnection) {
+          reconnectAttempt = 0;
+          yield* startConnectionLoop(true);
+        }
+        return;
+      }
+      if (!authConfigLoaded) {
+        yield* FiberHandle.run(bootstrapHandle, loadAuthConfig(true), { onlyIfMissing: true });
+      }
+    });
 
   // retryConnect 供首屏连接失败提示页立即触发重连，跳过当前退避等待。
   const retryConnect = Effect.gen(function* () {
@@ -916,6 +954,7 @@ export const makeChatSession: Effect.Effect<
     getState,
     reconnect,
     retryConnect,
+    setPageActive,
     suspend,
 
     register: (username, password, turnstileToken) =>

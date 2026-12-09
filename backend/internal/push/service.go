@@ -91,7 +91,7 @@ func activePresenceKey(userID uuid.UUID) string {
 	return "chat:active:" + userID.String()
 }
 
-// MarkActive 登记或续期一条前台可见的聊天 WebSocket 连接；在建连与每次心跳成功后调用。
+// MarkActive 登记或续期一条处于前台可见态的聊天 WebSocket 连接；在建连、切回前台与前台心跳成功后调用。
 func (s *Service) MarkActive(ctx context.Context, userID uuid.UUID, connID string) {
 	if s == nil || s.redisClient == nil || connID == "" {
 		return
@@ -107,7 +107,7 @@ func (s *Service) MarkActive(ctx context.Context, userID uuid.UUID, connID strin
 	}
 }
 
-// MarkInactive 在聊天 WebSocket 断开时立即移除该连接的在线条目，使后续通知可立刻送达离线设备。
+// MarkInactive 在聊天连接切入后台或断开时立即移除该连接的在线条目，使后续通知可立刻送达设备。
 func (s *Service) MarkInactive(userID uuid.UUID, connID string) {
 	if s == nil || s.redisClient == nil || connID == "" {
 		return

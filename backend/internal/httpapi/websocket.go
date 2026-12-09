@@ -1,4 +1,4 @@
-// 本文件是已登录用户的聊天实时推送通道：首帧校验会话并确认同步游标，之后借助 Redis 广播跨实例唤醒推送增量消息与思考状态。
+// 本文件是已登录用户的聊天实时推送通道：首帧校验会话、断点游标与初始前台态，之后通过独立读协程接收前台切换帧并借助 Redis 广播跨实例推送增量消息与思考状态。
 
 package httpapi
 
@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
@@ -20,11 +21,18 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// helloFrame 是前端建连后发出的唯一上行帧：用令牌鉴权并携带断点游标，之后连接只用于服务端推送。
+// helloFrame 是前端建连后发出的首帧：用令牌鉴权并携带断点游标与初始前台活跃态。
 type helloFrame struct {
 	Type             string `json:"type"`
 	Token            string `json:"token"`
 	LastChangeCursor *int64 `json:"last_change_cursor,string"`
+	Active           *bool  `json:"active"`
+}
+
+// clientFrame 是握手完成后前端发送的轻量上行控制帧，目前仅用于汇报页面前台活跃态切换。
+type clientFrame struct {
+	Type   string `json:"type"`
+	Active *bool  `json:"active"`
 }
 
 // chatConnection 保存单条 WebSocket 连接的唤醒与流式推送通道；通道均带缓冲并采用非阻塞投递，防止慢连接阻塞全局订阅协程。
@@ -152,7 +160,7 @@ func (s *server) listenForUserMessages(ctx context.Context) {
 	}
 }
 
-// chatWebSocket 处理已登录用户的单向实时推送连接：首帧 hello 认证后交由 CloseRead 维持控制帧，主循环只响应唤醒与心跳。
+// chatWebSocket 处理已登录用户的聊天实时推送连接：首帧 hello 认证并登记初始前台态，之后读协程维护控制帧与前台态切换，主循环响应唤醒、流式增量与心跳。
 func (s *server) chatWebSocket(w http.ResponseWriter, r *http.Request) {
 	// 鉴权靠 hello 中的令牌而非 Cookie，跨站页面无法冒用身份，因此不校验 Origin（Web 客户端可能部署在其他域名）。
 	connection, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -204,7 +212,10 @@ func (s *server) chatWebSocket(w http.ResponseWriter, r *http.Request) {
 	conn := s.connections.add(session.UserID)
 	defer s.connections.remove(session.UserID, conn)
 	connID := uuid.NewString()
-	s.push.MarkActive(ctx, session.UserID, connID)
+	active := hello.Active == nil || *hello.Active
+	if active {
+		s.push.MarkActive(ctx, session.UserID, connID)
+	}
 	defer s.push.MarkInactive(session.UserID, connID)
 
 	if err := relay.send(ctx, readyEvent{Type: "ready", ChangeCursor: changeCursor}); err != nil {
@@ -217,39 +228,86 @@ func (s *server) chatWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 握手完成后不再接受任何业务上行帧；CloseRead 自动处理 Ping/Pong/Close 控制帧并在对端断开时取消 ctx。
-	ctx = connection.CloseRead(ctx)
+	// 独立读协程持续消费控制帧（Ping/Pong/Close）与前台切换帧，只更新原子态并做非阻塞通知，绝不阻塞 Pong 读取。
+	var desiredActive atomic.Bool
+	desiredActive.Store(active)
+	presenceChanged := make(chan struct{}, 1)
+	readCtx, cancelRead := context.WithCancel(ctx)
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		defer cancelRead()
+		for {
+			var frame clientFrame
+			if err := wsjson.Read(readCtx, connection, &frame); err != nil {
+				return
+			}
+			if frame.Type != "presence" || frame.Active == nil {
+				connection.Close(websocket.StatusPolicyViolation, "invalid client frame")
+				return
+			}
+			desiredActive.Store(*frame.Active)
+			select {
+			case presenceChanged <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	defer func() {
+		cancelRead()
+		connection.CloseNow()
+		<-readDone
+	}()
+
+	// syncPresence 仅在主循环协程内把最新前台活跃态同步到 Redis，避免读协程与心跳续期并发踩踏。
+	syncPresence := func(renewActive bool) {
+		nextActive := desiredActive.Load()
+		if nextActive != active {
+			active = nextActive
+			if active {
+				s.push.MarkActive(readCtx, session.UserID, connID)
+			} else {
+				s.push.MarkInactive(session.UserID, connID)
+			}
+			return
+		}
+		if renewActive && active {
+			s.push.MarkActive(readCtx, session.UserID, connID)
+		}
+	}
 
 	heartbeat := time.NewTicker(30 * time.Second)
 	defer heartbeat.Stop()
 	for {
 		select {
-		case <-ctx.Done():
+		case <-readCtx.Done():
 			return
 		case <-s.wsCtx.Done():
 			connection.Close(websocket.StatusGoingAway, "server shutting down")
 			return
+		case <-presenceChanged:
+			syncPresence(false)
 		case <-conn.wake:
-			if err := s.pushChatMessages(ctx, relay, session.UserID, &changeCursor); err != nil {
+			if err := s.pushChatMessages(readCtx, relay, session.UserID, &changeCursor); err != nil {
 				return
 			}
 		case streamEvent := <-conn.stream:
-			if err := s.pushStreamEvent(ctx, relay, streamEvent); err != nil {
+			if err := s.pushStreamEvent(readCtx, relay, streamEvent); err != nil {
 				return
 			}
 		case <-conn.resync:
-			if err := s.pushStreamSnapshot(ctx, relay, session.UserID); err != nil {
+			if err := s.pushStreamSnapshot(readCtx, relay, session.UserID); err != nil {
 				return
 			}
 		case <-heartbeat.C:
-			pingContext, cancelPing := context.WithTimeout(ctx, 10*time.Second)
+			pingContext, cancelPing := context.WithTimeout(readCtx, 10*time.Second)
 			err := connection.Ping(pingContext)
 			cancelPing()
 			if err != nil {
 				return
 			}
-			s.push.MarkActive(ctx, session.UserID, connID)
-			if err := s.pushChatMessages(ctx, relay, session.UserID, &changeCursor); err != nil {
+			syncPresence(true)
+			if err := s.pushChatMessages(readCtx, relay, session.UserID, &changeCursor); err != nil {
 				return
 			}
 		}
