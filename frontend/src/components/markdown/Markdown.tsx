@@ -41,9 +41,9 @@ const TABLE_CELL_CLASS = 'min-w-[100px] px-3 py-2 border-b border-line align-top
 
 // 行内信息来源采用无框轻雾短签，紧跟引用句末而不撑高正文行距，悬停时再强化对比。
 const SOURCE_CHIP_CLASS =
-  'inline-block max-w-[11em] m-0 ml-1 px-[6px] py-[1px] rounded-[5px] bg-source-chip-bg text-source-chip-fg text-[11px] font-medium leading-[17px] no-underline align-[1px] whitespace-nowrap overflow-clip text-ellipsis transition-[background-color,color] duration-140 ease-out hover:bg-source-chip-hover-bg hover:text-source-chip-hover-fg motion-reduce:transition-none';
+  'inline-block max-w-[11em] m-0 ml-1 px-[6px] py-[1px] rounded-[5px] bg-source-chip-bg text-source-chip-fg text-[12px] font-medium leading-[18px] no-underline align-[1px] whitespace-nowrap overflow-clip text-ellipsis transition-[background-color,color] duration-140 ease-out hover:bg-source-chip-hover-bg hover:text-source-chip-hover-fg motion-reduce:transition-none';
 const MARKDOWN_ROOT_CLASS =
-  'min-w-0 max-w-full font-sans text-[14px] leading-[22px] font-normal text-ink [overflow-wrap:anywhere] [&>*:first-child]:mt-0 [&>*:first-child]:pt-0 [&>*:last-child]:mb-0 [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-[0.25em] [&_.katex]:text-[1.05em] [&>ul:has(.katex)]:max-w-full [&>ul:has(.katex)]:overflow-x-auto [&>ul:has(.katex)]:overflow-y-hidden [&>ul:has(.katex)]:py-[0.1em] [&>ol:has(.katex)]:max-w-full [&>ol:has(.katex)]:overflow-x-auto [&>ol:has(.katex)]:overflow-y-hidden [&>ol:has(.katex)]:py-[0.1em]';
+  'min-w-0 max-w-full font-sans text-[16px] leading-[26px] font-normal text-ink [overflow-wrap:anywhere] [&>*:first-child]:mt-0 [&>*:first-child]:pt-0 [&>*:last-child]:mb-0 [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-[0.25em] [&_.katex]:text-[1.05em] [&>ul:has(.katex)]:max-w-full [&>ul:has(.katex)]:overflow-x-auto [&>ul:has(.katex)]:overflow-y-hidden [&>ul:has(.katex)]:py-[0.1em] [&>ol:has(.katex)]:max-w-full [&>ol:has(.katex)]:overflow-x-auto [&>ol:has(.katex)]:overflow-y-hidden [&>ol:has(.katex)]:py-[0.1em]';
 
 // 合并组件预设样式与 HAST 透传类名，避免覆写插件生成的语义标记。
 function joinClassNames(...classes: Array<string | undefined>): string {
@@ -146,7 +146,7 @@ function MarkdownPre({ node, children }: ComponentProps<'pre'> & { node?: Elemen
   return <MarkdownCodeBlock code={code} language={language} />;
 }
 
-// 统一映射 Markdown 语义元素到 design.md 排版律：标题上松下紧、400/500/600 三档字重与 14px/22px 正文节奏。
+// 统一映射 Markdown 语义元素到 design.md 排版律：标题上松下紧、400/500/600 三档字重与 16px/26px 正文节奏。
 const markdownComponents = {
   p: ({ className, node: _node, ...props }: ComponentProps<'p'> & { node?: unknown }) => (
     <p {...props} className={joinClassNames(`my-2 ${KATEX_SCROLL_CLASS}`, className)} />
@@ -155,7 +155,7 @@ const markdownComponents = {
     <h1
       {...props}
       className={joinClassNames(
-        `${HEADING_BASE_CLASS} pt-7 pb-1 text-[22px] leading-[28px] tracking-[-0.02em]`,
+        `${HEADING_BASE_CLASS} pt-7 pb-1 text-[24px] leading-[32px] tracking-[-0.02em]`,
         className,
       )}
     />
@@ -164,7 +164,7 @@ const markdownComponents = {
     <h2
       {...props}
       className={joinClassNames(
-        `${HEADING_BASE_CLASS} pt-6 pb-1 text-[17px] leading-[24px]`,
+        `${HEADING_BASE_CLASS} pt-6 pb-1 text-[20px] leading-[28px]`,
         className,
       )}
     />
@@ -173,7 +173,7 @@ const markdownComponents = {
     <h3
       {...props}
       className={joinClassNames(
-        `${HEADING_BASE_CLASS} pt-4 pb-1 text-[15px] leading-[22px]`,
+        `${HEADING_BASE_CLASS} pt-4 pb-1 text-[17px] leading-[25px]`,
         className,
       )}
     />
@@ -182,7 +182,7 @@ const markdownComponents = {
     <h4
       {...props}
       className={joinClassNames(
-        `${HEADING_BASE_CLASS} pt-4 pb-1 text-[14px] leading-[22px]`,
+        `${HEADING_BASE_CLASS} pt-4 pb-1 text-[16px] leading-[25px]`,
         className,
       )}
     />
@@ -191,7 +191,7 @@ const markdownComponents = {
     <h5
       {...props}
       className={joinClassNames(
-        `${HEADING_BASE_CLASS} pt-4 pb-1 text-[14px] leading-[22px]`,
+        `${HEADING_BASE_CLASS} pt-4 pb-1 text-[16px] leading-[25px]`,
         className,
       )}
     />
@@ -200,7 +200,7 @@ const markdownComponents = {
     <h6
       {...props}
       className={joinClassNames(
-        `${HEADING_BASE_CLASS} pt-4 pb-1 text-[14px] leading-[22px]`,
+        `${HEADING_BASE_CLASS} pt-4 pb-1 text-[16px] leading-[25px]`,
         className,
       )}
     />
@@ -270,7 +270,7 @@ const markdownComponents = {
     <code
       {...props}
       className={joinClassNames(
-        'px-1 py-[1px] border border-line rounded-[4px] bg-code-surface font-mono text-[12px] leading-5',
+        'px-1 py-[1px] border border-line rounded-[4px] bg-code-surface font-mono text-[14px] leading-[21px]',
         className,
       )}
     />

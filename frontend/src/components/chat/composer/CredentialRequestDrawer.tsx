@@ -131,9 +131,9 @@ export function CredentialRequestDrawer({
   const ghostBtnClass =
     'appearance-none border border-transparent bg-transparent text-ink-secondary font-[inherit] text-xs font-[550] h-7 px-[9px] rounded-full inline-flex items-center gap-1 cursor-pointer transition-[background-color,color] duration-140 ease-in-out hover:enabled:bg-surface-muted hover:enabled:text-ink disabled:opacity-48 disabled:cursor-default motion-reduce:transition-none';
   const inputBoxClass =
-    'flex items-center gap-1.5 min-h-[38px] pl-[11px] pr-2 rounded-[11px] bg-surface border border-line-strong transition-[border-color,box-shadow] duration-140 ease-in-out focus-within:border-forest-border focus-within:shadow-focus-ring motion-reduce:transition-none';
+    'flex items-center gap-1.5 min-h-[42px] pl-[11px] pr-2 rounded-[11px] bg-surface border border-line-strong transition-[border-color,box-shadow] duration-140 ease-in-out focus-within:border-forest-border focus-within:shadow-focus-ring motion-reduce:transition-none';
   const inputFieldClass =
-    'flex-1 min-w-0 border-0 outline-0 focus-visible:outline-0 bg-transparent text-ink font-[inherit] text-[13.5px] py-[7px] placeholder:text-ink-muted/72';
+    'flex-1 min-w-0 border-0 outline-0 focus-visible:outline-0 bg-transparent text-ink font-[inherit] text-[16px] leading-6 py-[7px] placeholder:text-ink-muted/72';
 
   return (
     <section
@@ -181,8 +181,8 @@ export function CredentialRequestDrawer({
             </svg>
           </span>
           <span className="min-w-0 flex flex-wrap items-center gap-[7px]">
-            <span className="m-0 text-[14.5px] leading-5 font-[650] text-ink">{`登录 ${request.site_name}`}</span>
-            <span className="font-mono text-[11.5px] leading-4 px-2 py-[1px] rounded-full bg-surface border border-line text-ink-secondary">
+            <span className="m-0 text-[16px] leading-6 font-[650] text-ink">{`登录 ${request.site_name}`}</span>
+            <span className="font-mono text-[12.5px] leading-4 px-2 py-[1px] rounded-full bg-surface border border-line text-ink-secondary">
               {request.site}
             </span>
             {collapsed && <span className="text-xs text-ink-muted">· 点击展开填写</span>}
@@ -226,7 +226,7 @@ export function CredentialRequestDrawer({
       >
         <div className="overflow-hidden">
           <div className="pt-2.5 flex flex-col gap-[11px]">
-            <p className="m-0 text-[13px] leading-[18px] text-ink-muted">{request.reason}</p>
+            <p className="m-0 text-[14.5px] leading-[21px] text-ink-muted">{request.reason}</p>
 
             {hasSavedAccounts && (
               <div className="flex flex-col gap-1.5">
@@ -243,7 +243,7 @@ export function CredentialRequestDrawer({
                         {account.username.trim().slice(0, 1).toUpperCase() || '?'}
                       </span>
                       <span
-                        className="text-[13.5px] font-[550] text-ink truncate"
+                        className="text-[15px] font-[550] text-ink truncate"
                         title={account.username}
                       >
                         {account.username}
@@ -251,7 +251,7 @@ export function CredentialRequestDrawer({
                     </div>
                     <button
                       type="button"
-                      className="appearance-none border-0 bg-primary-action text-primary-action-fg font-[inherit] text-[12.5px] font-semibold px-3 py-[5px] rounded-full cursor-pointer shrink-0 transition-[background-color,opacity] duration-140 ease-in-out hover:enabled:bg-primary-action-hover disabled:opacity-60 disabled:cursor-default motion-reduce:transition-none"
+                      className="appearance-none border-0 bg-primary-action text-primary-action-fg font-[inherit] text-[14px] font-semibold px-3 py-[5px] rounded-full cursor-pointer shrink-0 transition-[background-color,opacity] duration-140 ease-in-out hover:enabled:bg-primary-action-hover disabled:opacity-60 disabled:cursor-default motion-reduce:transition-none"
                       disabled={submitting}
                       onClick={() => void handleUseSaved(account.id)}
                     >
@@ -261,7 +261,7 @@ export function CredentialRequestDrawer({
                 ))}
                 <button
                   type="button"
-                  className="appearance-none border-0 bg-transparent text-ink-secondary font-[inherit] text-[12.5px] font-[550] py-0.5 cursor-pointer self-start hover:enabled:text-ink"
+                  className="appearance-none border-0 bg-transparent text-ink-secondary font-[inherit] text-[14px] font-[550] py-0.5 cursor-pointer self-start hover:enabled:text-ink"
                   disabled={submitting}
                   onClick={() => setShowNewForm((prev) => !prev)}
                 >
@@ -347,7 +347,7 @@ export function CredentialRequestDrawer({
 
                 {error && (
                   <p
-                    className="m-0 px-[11px] py-2 rounded-[10px] bg-error-soft text-error text-[12.5px] leading-[18px]"
+                    className="m-0 px-[11px] py-2 rounded-[10px] bg-error-soft text-error text-[14px] leading-[20px]"
                     role="alert"
                   >
                     {error}
@@ -367,7 +367,7 @@ export function CredentialRequestDrawer({
                   </span>
                   <button
                     type="submit"
-                    className="appearance-none border-0 bg-primary-action text-primary-action-fg font-[inherit] text-[13px] font-semibold px-[15px] py-[7px] rounded-full cursor-pointer inline-flex items-center gap-[7px] transition-[background-color,opacity] duration-140 ease-in-out hover:enabled:bg-primary-action-hover disabled:opacity-60 disabled:cursor-default motion-reduce:transition-none"
+                    className="appearance-none border-0 bg-primary-action text-primary-action-fg font-[inherit] text-[14.5px] font-semibold px-[15px] py-[7px] rounded-full cursor-pointer inline-flex items-center gap-[7px] transition-[background-color,opacity] duration-140 ease-in-out hover:enabled:bg-primary-action-hover disabled:opacity-60 disabled:cursor-default motion-reduce:transition-none"
                     disabled={submitting || !username.trim() || !password}
                   >
                     {submitting && (
@@ -384,7 +384,7 @@ export function CredentialRequestDrawer({
 
             {!showNewForm && error && (
               <p
-                className="m-0 px-[11px] py-2 rounded-[10px] bg-error-soft text-error text-[12.5px] leading-[18px]"
+                className="m-0 px-[11px] py-2 rounded-[10px] bg-error-soft text-error text-[14px] leading-[20px]"
                 role="alert"
               >
                 {error}

@@ -12,7 +12,7 @@ description: Calm OKLCH neutral zinc floating-island identity with restrained 5%
 
 Two surfaces share this single visual world while adapting their density to the job at hand:
 
-- **Chat PWA** (`@frontend/src/styles/token.css` + Tailwind v4 utilities in TSX): Calm, reading-first, and distraction-free. A soft neutral outer frame (`5px` desktop inset) holds a `20px`-rounded floating island with borderless editorial assistant prose (`14px / 22px`), restrained neutral user bubbles, a frosted top-right utility dock (with built-in light/dark toggle), and a `26px`-rounded floating multimodal composer.
+- **Chat PWA** (`@frontend/src/styles/token.css` + Tailwind v4 utilities in TSX): Calm, reading-first, and distraction-free. A soft neutral outer frame (`5px` desktop inset) holds a `20px`-rounded floating island with borderless editorial assistant prose (`16px / 26px`), restrained neutral user bubbles, a frosted top-right utility dock (with built-in light/dark toggle), and a `26px`-rounded floating multimodal composer.
 - **Observability & Admin Console** (`@admin/src/styles/token.css` + Tailwind v4 utilities in TSX): Crisp, utilitarian, and information-dense. Structured operational cards sit on a calm zinc canvas with `1px` translucent borders and compact sans/mono typography.
 
 The emotional tone is **calm, sharp, personal, and unhurried** — never cluttered, never pure `#000000` black, and never flooded with decorative gradients.
@@ -70,36 +70,36 @@ colors:
 
 aether uses a **clean geometric sans + monospace hierarchy** with a strict **three-weight discipline (`400 / 500 / 600` — avoiding heavy `700` bold)**. `Instrument Sans` and `JetBrains Mono` load via Google Fonts CSS2 in `frontend/index.html` through Cloudflare Fonts with system CJK fallbacks (`PingFang SC`, `Hiragino Sans GB`).
 
-- **Golden Reading Rhythm (`body-chat`)**: `14px / 22px` (`1.57` line-height) at weight `400` for both chat prose and composer input, giving `2px` extra breathing room over standard `20px` UI text.
-- **UI Chrome & Controls (`body-ui`, `label-md`, `label-sm`)**: `14px / 20px` (`500` medium) for buttons, tabs, and navigation; `12px / 16px` for secondary metadata; `11px` for timestamps and uppercase code headers.
-- **Headings (Loose-Top / Tight-Bottom)**: Markdown `H1–H6` use `600` semibold with generous top padding (`16px–28px`) and tight `4px` bottom padding so headings visually bind to their following paragraphs. Inline `<strong>` uses `500` medium.
-- **Code & Technical Data (`code-md`)**: `JetBrains Mono` at `12px / 18px` (`1.5` ratio) for code blocks and inline snippets.
+- **Golden Reading Rhythm (`body-chat`)**: `16px / 26px` (`1.625` line-height) at weight `400` for both chat prose and composer input on a standard `16px` (`1rem`) root scale, preventing iOS Safari/PWA input auto-zoom across every `<input>`, `<textarea>`, and `<select>`.
+- **UI Chrome & Controls (`body-ui`, `label-md`, `label-sm`)**: `14px–15px / 20px` (`500` medium) for buttons, tabs, and navigation; `13px–13.5px / 18px` for secondary metadata; `12px–12.5px` for timestamps and uppercase code headers.
+- **Headings (Loose-Top / Tight-Bottom)**: Markdown `H1–H6` (`24px / 20px / 17px / 16px`) use `600` semibold with generous top padding (`16px–28px`) and tight `4px` bottom padding so headings visually bind to their following paragraphs. Inline `<strong>` uses `500` medium.
+- **Code & Technical Data (`code-md`)**: `JetBrains Mono` at `14px / 21px` (`1.5` ratio) for code blocks and inline snippets.
 
 ```yaml
 typography:
   display-lg:
     fontFamily: "'Instrument Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', ui-sans-serif, sans-serif"
-    fontSize: 28px
+    fontSize: 32px
     fontWeight: 600
     lineHeight: 1.2
     letterSpacing: -0.02em
   headline-md:
     fontFamily: "'Instrument Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', ui-sans-serif, sans-serif"
-    fontSize: 20px
+    fontSize: 22px
     fontWeight: 600
     lineHeight: 1.3
     letterSpacing: -0.02em
   body-chat:
     fontFamily: "'Instrument Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', ui-sans-serif, sans-serif"
-    fontSize: 14px
+    fontSize: 16px
     fontWeight: 400
-    lineHeight: 1.57
+    lineHeight: 1.625
     letterSpacing: 0em
   body-ui:
     fontFamily: "'Instrument Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', ui-sans-serif, sans-serif"
-    fontSize: 14px
+    fontSize: 15px
     fontWeight: 400
-    lineHeight: 1.43
+    lineHeight: 1.45
   body-admin:
     fontFamily: "'Instrument Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', ui-sans-serif, sans-serif"
     fontSize: 13px
@@ -107,17 +107,17 @@ typography:
     lineHeight: 1.5
   label-md:
     fontFamily: "'Instrument Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', ui-sans-serif, sans-serif"
-    fontSize: 14px
+    fontSize: 15px
     fontWeight: 500
-    lineHeight: 1.43
+    lineHeight: 1.4
   label-sm:
     fontFamily: "'Instrument Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', ui-sans-serif, sans-serif"
-    fontSize: 12px
+    fontSize: 13px
     fontWeight: 500
-    lineHeight: 1.33
+    lineHeight: 1.38
   code-md:
     fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
-    fontSize: 12px
+    fontSize: 14px
     fontWeight: 400
     lineHeight: 1.5
 ```
@@ -327,19 +327,19 @@ components:
     padding: 24px
 ```
 
-- **Top-Left Brand Lockup & Top-Right Frosted Utility Dock**: Top-left floats the `24px` `aether` brand icon (`/app-icon.png`) + lowercase wordmark. Top-right houses Shared Files, History Search, Schedules (clean clock icon), **In-App Light/Dark Theme Toggle**, divider, and Account popover (`p-1`, `32px` items, synced appearance toggle).
-- **Messages & Quote Keycap**: Assistant prose renders borderless on the island canvas (`14px / 22px`) with loose-top/tight-bottom headings, progressive WebSocket streaming, and on-demand ```` ```openui ```` generative UI blocks (`@openuidev/react-lang`) styled natively with Neutral Zinc cards, metrics, charts, tables, steps, and segmented tabs. Bottom actions use uniform `28×28px` (`rounded-[6px]`) icon-only ghost buttons for Read Aloud and Copy (`14px` line icons, `stroke-width: 1.6`, in-place `Copy → Check` feedback), separated by a `1px × 12px` hairline divider from borderless `12px` `500`-weight `展开全文 / 收起` text; Read Aloud expands into a `10px`-rounded inline waveform bar. User messages use soft neutral `18px` bubbles (`#F4F4F5` light / `#202026` dark) with flush-left borderless `12px` `展开全文 / 收起`. The floating quote keycap uses dedicated paired contrast tokens (`--quote-keycap-fg`: `#FAFAFA` on dark obsidian in light mode, `#18181B` on pearl white in dark mode), and dark media/desktop scrims always use fixed `--on-scrim` (`#FAFAFA`).
+- **Top-Left Brand Lockup & Top-Right Frosted Utility Dock**: Top-left floats the `24px` `aether` brand icon (`/app-icon.png`) + lowercase wordmark. Top-right houses Shared Files, History Search, Schedules (clean clock icon), **In-App Light/Dark Theme Toggle**, divider, and Account popover (`p-1`, `36px` items, synced appearance toggle).
+- **Messages & Quote Keycap**: Assistant prose renders borderless on the island canvas (`16px / 26px`) with loose-top/tight-bottom headings, progressive WebSocket streaming, and on-demand ```` ```openui ```` generative UI blocks (`@openuidev/react-lang`) styled natively with Neutral Zinc cards, metrics, charts, tables, steps, and segmented tabs. Bottom actions use uniform `28×28px` (`rounded-[6px]`) icon-only ghost buttons for Read Aloud and Copy (`14px` line icons, `stroke-width: 1.6`, in-place `Copy → Check` feedback), separated by a `1px × 12px` hairline divider from borderless `13.5px` `500`-weight `展开全文 / 收起` text; Read Aloud expands into a `10px`-rounded inline waveform bar. User messages use soft neutral `18px` bubbles (`#F4F4F5` light / `#202026` dark) with flush-left borderless `13.5px` `展开全文 / 收起`. The floating quote keycap uses dedicated paired contrast tokens (`--quote-keycap-fg`: `#FAFAFA` on dark obsidian in light mode, `#18181B` on pearl white in dark mode), and dark media/desktop scrims always use fixed `--on-scrim` (`#FAFAFA`).
 - **Floating Composer & Docked Drawers**: `26px`-rounded container (`p-2.5`) aligned to `800px` max width with OKLCH ambient focus glow, `32px` circular attach/send controls, `Ctrl ↵` keycap hint, and docked status/desktop/credential/form drawers above.
-- **Auth Card**: Centered `380px` `20px`-rounded card (`p-6`), `56px` `AetherBrandIcon`, `36px` inputs & primary button, and an in-app top-right `34px` theme toggle button.
+- **Auth Card**: Centered `380px` `20px`-rounded card (`p-6`), `56px` `AetherBrandIcon`, `40px` `16px`-font inputs & primary button, and an in-app top-right `34px` theme toggle button.
 
 ## Do's and Don'ts
 
 ### Do
 - **Do** consume Tailwind v4 semantic `@theme` tokens mapped from `@frontend/src/styles/token.css` and `@admin/src/styles/token.css` directly in TSX.
-- **Do** keep typography within the `400 / 500 / 600` three-weight scale, `14px / 22px` chat reading rhythm, and loose-top/tight-bottom heading spacing.
+- **Do** keep typography within the `400 / 500 / 600` three-weight scale, `16px / 26px` chat reading rhythm (`>= 16px` on all form controls to prevent iOS auto-zoom), and loose-top/tight-bottom heading spacing.
 - **Do** place theme switching inside the app UI (top-right utility dock, account menu, and login viewport corner) with `localStorage` persistence and `prefers-color-scheme` fallback.
 - **Do** follow concentric border-radius (`R_outer = R_inner + padding`) and keep `16px` line icons to a single uncluttered silhouette (`stroke-width: 1.6–1.8`).
-- **Do** use uniform `28×28px` icon-only ghost buttons (`14px` icon, `stroke-width: 1.6`) for message actions, borderless `12px` text for expand/collapse toggles, and dedicated foreground tokens (`--quote-keycap-fg`, `--on-scrim`) on fixed-dark or inverted surfaces.
+- **Do** use uniform `28×28px` icon-only ghost buttons (`14px` icon, `stroke-width: 1.6`) for message actions, borderless `13.5px` text for expand/collapse toggles, and dedicated foreground tokens (`--quote-keycap-fg`, `--on-scrim`) on fixed-dark or inverted surfaces.
 - **Do** respect `@media (prefers-reduced-motion: reduce)` and mobile `env(safe-area-inset-*)` / Visual Viewport metrics.
 
 ### Don't

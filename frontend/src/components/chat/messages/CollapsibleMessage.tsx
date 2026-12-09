@@ -69,7 +69,7 @@ export function CollapsibleMessage({
       <button
         ref={toggleButton}
         type="button"
-        className={`inline-flex items-center border-0 bg-transparent p-0 font-sans text-[12px] leading-4 font-medium whitespace-nowrap text-ink-muted transition-colors duration-[140ms] ease-out hover:text-ink pointer-coarse:min-h-[32px] motion-reduce:transition-none ${
+        className={`inline-flex items-center border-0 bg-transparent p-0 font-sans text-[13.5px] leading-5 font-medium whitespace-nowrap text-ink-muted transition-colors duration-[140ms] ease-out hover:text-ink pointer-coarse:min-h-[32px] motion-reduce:transition-none ${
           variant === 'user' ? 'self-start' : ''
         }`}
         aria-expanded={expanded}

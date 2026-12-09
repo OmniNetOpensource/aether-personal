@@ -241,7 +241,7 @@ export function ChatHistorySearch({
             </div>
           ) : (
             <>
-              <div className="flex justify-between items-baseline gap-4 pt-[18px] px-[22px] pb-[9px] text-ink-muted text-[13px] leading-[22px] max-[600px]:pt-4 max-[600px]:px-5 max-[600px]:pb-2 max-[600px]:text-xs">
+              <div className="flex justify-between items-baseline gap-4 pt-[18px] px-[22px] pb-[9px] text-ink-muted text-[14px] leading-[22px] max-[600px]:pt-4 max-[600px]:px-5 max-[600px]:pb-2 max-[600px]:text-xs">
                 <span className="wrap-anywhere">包含“{state.keyword}”的消息</span>
                 <span className="whitespace-nowrap">最新在前</span>
               </div>
@@ -282,7 +282,7 @@ export function ChatHistorySearch({
                         <span className="block text-lg leading-[1.7] wrap-anywhere whitespace-pre-wrap">
                           <SearchHighlight text={hit.excerpt} keyword={state.keyword} />
                         </span>
-                        <span className="block mt-2 text-ink-secondary text-[13px] leading-[22px]">
+                        <span className="block mt-2 text-ink-secondary text-[14.5px] leading-[22px]">
                           查看上下文{' '}
                           <span className="ml-[3px]" aria-hidden="true">
                             →
@@ -294,7 +294,7 @@ export function ChatHistorySearch({
                 </ul>
               )}
               {state.error && (
-                <p className="py-2 px-[22px] text-error text-[15px]" role="alert">
+                <p className="py-2 px-[22px] text-error text-[16px]" role="alert">
                   {state.error}
                 </p>
               )}

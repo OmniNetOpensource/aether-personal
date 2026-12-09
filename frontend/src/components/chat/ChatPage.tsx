@@ -69,7 +69,7 @@ export function ChatPage() {
   const actionButtonBaseClass =
     'grid size-[32px] place-items-center rounded-full border-0 p-0 transition-[background-color,color,scale] duration-[150ms] ease-out hover:bg-dock-hover hover:text-ink active:scale-[0.93] motion-reduce:transition-none [&_svg]:size-[16px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.8] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
   const accountItemBaseClass =
-    'flex h-8 w-full items-center gap-2 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left text-[13px] leading-[20px] font-normal no-underline transition-colors duration-[140ms] ease-out focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:-outline-offset-2 motion-reduce:transition-none [&_svg]:size-4 [&_svg]:flex-none [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
+    'flex h-9 w-full items-center gap-2 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left text-[14.5px] leading-[22px] font-normal no-underline transition-colors duration-[140ms] ease-out focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:-outline-offset-2 motion-reduce:transition-none [&_svg]:size-4 [&_svg]:flex-none [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
   const accountItemClass = `${accountItemBaseClass} text-ink hover:bg-surface-muted [&_svg]:stroke-ink-muted`;
 
   return (
@@ -87,7 +87,7 @@ export function ChatPage() {
           className="pointer-events-none absolute top-[max(12px,env(safe-area-inset-top))] left-[max(16px,env(safe-area-inset-left))] z-[4] flex items-center gap-2" // enter-guard-allow: floating top-left brand lockup over message feed
         >
           <AetherBrandIcon className="size-6 rounded-[7px]" />
-          <span className="text-[15px] leading-5 font-semibold tracking-[-0.02em] text-ink">
+          <span className="text-[17px] leading-6 font-semibold tracking-[-0.02em] text-ink">
             aether
           </span>
         </div>
@@ -110,7 +110,7 @@ export function ChatPage() {
               speechStatus === 'paused') && (
               <button
                 type="button"
-                className="inline-flex h-[38px] items-center gap-[6px] rounded-full border border-dock-border bg-dock-bg pr-[12px] pl-[11px] text-[12px] font-medium text-ink shadow-dock backdrop-blur-[12px] transition-[background-color,scale] duration-[150ms] ease-out hover:bg-dock-hover active:scale-[0.96] motion-reduce:transition-none"
+                className="inline-flex h-[38px] items-center gap-[6px] rounded-full border border-dock-border bg-dock-bg pr-[12px] pl-[11px] text-[13.5px] font-medium text-ink shadow-dock backdrop-blur-[12px] transition-[background-color,scale] duration-[150ms] ease-out hover:bg-dock-hover active:scale-[0.96] motion-reduce:transition-none"
                 aria-label="回到正在朗读的消息"
                 title="回到正在朗读的消息"
                 onClick={() => {
@@ -240,11 +240,11 @@ export function ChatPage() {
                 aria-label="当前账号"
               >
                 <div className="mb-1 border-b border-line px-2 pt-2 pb-2">
-                  <p className="mb-[2px] text-[11px] leading-[14px] font-medium text-ink-muted">
+                  <p className="mb-[2px] text-[12px] leading-[16px] font-medium text-ink-muted">
                     当前账号
                   </p>
                   <p
-                    className="truncate text-[13px] leading-[18px] font-semibold text-ink"
+                    className="truncate text-[15px] leading-[20px] font-semibold text-ink"
                     title={username}
                   >
                     {username || '已登录账号'}

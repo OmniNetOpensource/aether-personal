@@ -199,10 +199,10 @@ export function LoginPage() {
         >
           <div className="flex flex-col items-center text-center">
             <AetherBrandIcon className="size-[56px] rounded-[16px]" />
-            <h1 className="mt-4 text-[20px] leading-[26px] font-semibold tracking-[-0.02em] text-ink">
+            <h1 className="mt-4 text-[22px] leading-[28px] font-semibold tracking-[-0.02em] text-ink">
               欢迎回到 aether
             </h1>
-            <p className="mt-1.5 mb-5 text-[13px] leading-[19px] text-ink-muted">
+            <p className="mt-1.5 mb-5 text-[14.5px] leading-[21px] text-ink-muted">
               {devLogin
                 ? '本地开发环境，一键进入测试对话。'
                 : mode === 'register'
@@ -221,7 +221,7 @@ export function LoginPage() {
                 type="button"
                 role="tab"
                 aria-selected={mode === 'login'}
-                className={`h-8 rounded-[7px] text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
+                className={`h-8 rounded-[7px] text-[14.5px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
                   mode === 'login'
                     ? 'bg-surface text-ink shadow-row'
                     : 'bg-transparent text-ink-muted hover:text-ink'
@@ -235,7 +235,7 @@ export function LoginPage() {
                 type="button"
                 role="tab"
                 aria-selected={mode === 'register'}
-                className={`h-8 rounded-[7px] text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
+                className={`h-8 rounded-[7px] text-[14.5px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
                   mode === 'register'
                     ? 'bg-surface text-ink shadow-row'
                     : 'bg-transparent text-ink-muted hover:text-ink'
@@ -252,7 +252,7 @@ export function LoginPage() {
             <>
               <input
                 id="username"
-                className="w-full h-9 mb-3 px-3 rounded-[8px] border border-line-strong bg-surface text-[14px] placeholder:text-ink-muted transition-[border-color,box-shadow] duration-150 ease-out focus:border-forest-border focus:shadow-focus-ring focus-visible:outline-none motion-reduce:transition-none"
+                className="w-full h-10 mb-3 px-3 rounded-[8px] border border-line-strong bg-surface text-[16px] placeholder:text-ink-muted transition-[border-color,box-shadow] duration-150 ease-out focus:border-forest-border focus:shadow-focus-ring focus-visible:outline-none motion-reduce:transition-none"
                 type="text"
                 placeholder={mode === 'register' ? '用户名（手机号或昵称）' : '用户名'}
                 aria-label="用户名"
@@ -268,7 +268,7 @@ export function LoginPage() {
               />
               <PasswordInput
                 id="password"
-                className="mb-3 h-9 text-sm"
+                className="mb-3 h-10 text-base"
                 placeholder={mode === 'register' ? '设置密码（至少 8 位）' : '密码'}
                 ariaLabel="密码"
                 autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
@@ -318,7 +318,7 @@ export function LoginPage() {
           )}
 
           <button
-            className="mt-1 flex h-9 w-full items-center justify-center rounded-[8px] bg-primary-action text-sm font-medium text-primary-action-fg transition-[background-color,transform] duration-150 ease-out hover:enabled:bg-primary-action-hover active:enabled:scale-[0.98] motion-reduce:transition-none"
+            className="mt-1 flex h-10 w-full items-center justify-center rounded-[8px] bg-primary-action text-[15px] font-medium text-primary-action-fg transition-[background-color,transform] duration-150 ease-out hover:enabled:bg-primary-action-hover active:enabled:scale-[0.98] motion-reduce:transition-none"
             type="submit"
             disabled={busy || (!devLogin && !challengeToken)}
           >

@@ -107,7 +107,7 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
   const loadError = AsyncResult.isFailure(result) ? '暂时无法读取采集令牌列表，请稍后重试。' : '';
   const error = actionError || loadError;
 
-  const smallSecondaryBtnClass = `${BTN_SECONDARY_CLASS} min-h-[34px]! py-[5px]! px-3! text-[13px]!`;
+  const smallSecondaryBtnClass = `${BTN_SECONDARY_CLASS} min-h-[34px]! py-[5px]! px-3! text-[14px]!`;
 
   return (
     <ModalDialog
@@ -125,7 +125,7 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
           >
             消息采集
           </h2>
-          <p className="mt-0.5 mb-0 text-[12.5px] leading-[18px] text-ink-muted">
+          <p className="mt-0.5 mb-0 text-[14px] leading-[20px] text-ink-muted">
             外部通知静默上报，紧急即时唤醒、日常累积汇总
           </p>
         </div>
@@ -142,17 +142,17 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
         </button>
       </header>
       <div className="pt-4 px-5 pb-5">
-        <p className="m-0 mb-3.5 text-ink-secondary text-[13.5px] leading-[1.55]">
+        <p className="m-0 mb-3.5 text-ink-secondary text-[15px] leading-[1.6]">
           外部采集器将通知/消息静默上报到数据库，重要或紧急消息会即时唤醒
           aether，普通消息累积到一定时间或长度后自动汇总一次；平时也可随时在对话里查询历史采集记录。
         </p>
 
         <div className="mb-3.5 py-3 px-3.5 border border-line rounded-md bg-canvas">
-          <p className="m-0 mb-1.5 text-[12.5px] font-semibold text-ink-muted">
+          <p className="m-0 mb-1.5 text-[14px] font-semibold text-ink-muted">
             事件上报地址（POST）
           </p>
           <div className="flex items-center gap-2">
-            <code className="flex-1 min-w-0 wrap-anywhere font-mono text-[12.5px] leading-[1.5] text-ink">
+            <code className="flex-1 min-w-0 wrap-anywhere font-mono text-[14px] leading-[1.5] text-ink">
               {ingestURL}
             </code>
             <button
@@ -167,11 +167,11 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
 
         {createdToken && (
           <div className="mb-3.5 py-3 px-3.5 border border-forest-border rounded-md bg-gold-soft">
-            <p className="m-0 mb-1.5 text-[12.5px] font-semibold text-ink-muted">
+            <p className="m-0 mb-1.5 text-[14px] font-semibold text-ink-muted">
               新采集令牌（仅显示这一次）
             </p>
             <div className="flex items-center gap-2">
-              <code className="flex-1 min-w-0 wrap-anywhere font-mono text-[12.5px] leading-[1.5] text-ink">
+              <code className="flex-1 min-w-0 wrap-anywhere font-mono text-[14px] leading-[1.5] text-ink">
                 {createdToken}
               </code>
               <button
@@ -182,7 +182,7 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
                 {copiedField === 'token' ? '已复制' : '复制'}
               </button>
             </div>
-            <p className="mt-2 mb-0 text-[12.5px] text-warning">
+            <p className="mt-2 mb-0 text-[14px] text-warning">
               关闭弹层后无法再次查看明文，请立刻填入本地采集器的 config.json。
             </p>
           </div>
@@ -191,7 +191,7 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
         <form className="flex gap-2 mb-4" onSubmit={handleCreate}>
           <input
             type="text"
-            className="flex-1 min-w-0 min-h-[42px] py-2 px-3 border border-line-strong rounded-md bg-canvas text-ink text-[14.5px] transition-[border-color,box-shadow] duration-140 ease-in-out focus:border-forest-border focus:shadow-focus-ring focus-visible:outline-none motion-reduce:transition-none"
+            className="flex-1 min-w-0 min-h-[42px] py-2 px-3 border border-line-strong rounded-md bg-canvas text-ink text-[16px] transition-[border-color,box-shadow] duration-140 ease-in-out focus:border-forest-border focus:shadow-focus-ring focus-visible:outline-none motion-reduce:transition-none"
             value={name}
             maxLength={80}
             placeholder="输入采集器名称，如 MacBook 通知中心"
@@ -204,7 +204,7 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
         </form>
 
         {error && (
-          <p className="m-0 mb-3 py-2.5 px-3 rounded-sm bg-error-soft text-error text-[13.5px]">
+          <p className="m-0 mb-3 py-2.5 px-3 rounded-sm bg-error-soft text-error text-[15px]">
             {error}
           </p>
         )}
@@ -218,8 +218,8 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
                   className="flex items-center justify-between gap-2.5 py-[11px] px-3.5 border border-line rounded-md bg-canvas"
                 >
                   <div className="min-w-0">
-                    <p className="m-0 text-[14.5px] font-semibold wrap-anywhere">{item.name}</p>
-                    <p className="mt-0.5 mb-0 text-[12.5px] text-ink-muted">
+                    <p className="m-0 text-[16px] font-semibold wrap-anywhere">{item.name}</p>
+                    <p className="mt-0.5 mb-0 text-[14px] text-ink-muted">
                       创建于 {formatTime(item.created_at)} · 最后上报{' '}
                       {formatTime(item.last_used_at)}
                     </p>
@@ -236,10 +236,10 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
               ))}
             </ul>
           ) : (
-            <p className="m-0 text-ink-muted text-[13.5px]">还没有创建采集令牌。</p>
+            <p className="m-0 text-ink-muted text-[15px]">还没有创建采集令牌。</p>
           )
         ) : (
-          !loadError && <p className="m-0 text-ink-muted text-[13.5px]">正在读取…</p>
+          !loadError && <p className="m-0 text-ink-muted text-[15px]">正在读取…</p>
         )}
       </div>
     </ModalDialog>

@@ -44,7 +44,7 @@ export const OpenUIBlock = memo(function OpenUIBlock({
   const trimmed = code.trim();
   if (!trimmed) {
     return isStreaming ? (
-      <div className="my-2.5 rounded-[12px] border border-line bg-surface-muted/60 px-3.5 py-2.5 text-[12px] text-ink-muted">
+      <div className="my-2.5 rounded-[12px] border border-line bg-surface-muted/60 px-3.5 py-2.5 text-[13.5px] text-ink-muted">
         正在生成视图…
       </div>
     ) : null;
@@ -65,7 +65,7 @@ export const OpenUIBlock = memo(function OpenUIBlock({
           onError={handleError}
         />
         {isStreaming && !hasRoot ? (
-          <div className="rounded-[12px] border border-line bg-surface-muted/60 px-3.5 py-2.5 text-[12px] text-ink-muted">
+          <div className="rounded-[12px] border border-line bg-surface-muted/60 px-3.5 py-2.5 text-[13.5px] text-ink-muted">
             正在生成视图…
           </div>
         ) : null}

@@ -51,7 +51,7 @@ export function UserMessageBubble({
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
 }) {
-  // 纯图片或纯文件气泡收紧外层留白，含正文或引用时沿用 design.md 的 14px/22px 克制气泡内边距。
+  // 纯图片或纯文件气泡收紧外层留白，含正文或引用时沿用 design.md 的 16px/26px 克制气泡内边距。
   const isPureAttachments =
     message.parts.length > 0 &&
     message.parts.every((part) => part.type === 'image' || part.type === 'file');
@@ -62,9 +62,9 @@ export function UserMessageBubble({
     endsGroup ? 'rounded-br-[6px]' : 'rounded-br-[6px]'
   }`;
   const userTextClass =
-    'font-sans text-[14px] leading-[22px] font-normal whitespace-pre-wrap [overflow-wrap:anywhere]';
+    'font-sans text-[16px] leading-[26px] font-normal whitespace-pre-wrap [overflow-wrap:anywhere]';
   const sentQuoteBlockquoteClass =
-    'm-0 max-h-[150px] overflow-auto border-l-2 border-user-quote-bar pl-[10px] font-sans text-[13px] leading-[20px] whitespace-pre-wrap opacity-[0.88] [overflow-wrap:anywhere]';
+    'm-0 max-h-[150px] overflow-auto border-l-2 border-user-quote-bar pl-[10px] font-sans text-[14.5px] leading-[22px] whitespace-pre-wrap opacity-[0.88] [overflow-wrap:anywhere]';
   const blocks = groupMessageParts(message.parts);
 
   return (
@@ -100,7 +100,7 @@ export function UserMessageBubble({
                     {block.items.map((item, itemIndex) =>
                       item.type === 'image' ? (
                         <div
-                          className="size-[64px] shrink-0 overflow-hidden rounded-md border border-user-file-border bg-user-file-surface text-user-text no-underline transition-[background-color,border-color] duration-[120ms] ease-in-out motion-reduce:transition-none [&>button]:size-full [&>button]:rounded-none [&>button>img]:size-full [&>button>img]:object-cover [&>span]:grid [&>span]:size-full [&>span]:place-items-center [&>span]:p-[4px] [&>span]:text-center [&>span]:text-[10px] [&>span]:leading-[1.2] [&>span]:text-user-file-muted"
+                          className="size-[64px] shrink-0 overflow-hidden rounded-md border border-user-file-border bg-user-file-surface text-user-text no-underline transition-[background-color,border-color] duration-[120ms] ease-in-out motion-reduce:transition-none [&>button]:size-full [&>button]:rounded-none [&>button>img]:size-full [&>button>img]:object-cover [&>span]:grid [&>span]:size-full [&>span]:place-items-center [&>span]:p-[4px] [&>span]:text-center [&>span]:text-[11px] [&>span]:leading-[1.2] [&>span]:text-user-file-muted"
                           key={itemIndex}
                         >
                           <ImagePreview image={item.image} />

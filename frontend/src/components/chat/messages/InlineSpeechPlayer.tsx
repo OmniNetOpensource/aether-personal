@@ -99,7 +99,7 @@ export const InlineSpeechPlayer = memo(function InlineSpeechPlayer({
           />
         </button>
         <div className="flex min-w-0 flex-1 flex-col gap-[5px] pr-[4px]">
-          <span className="text-[12.5px] leading-[1.2] text-ink-muted">正在生成语音…</span>
+          <span className="text-[14px] leading-[1.2] text-ink-muted">正在生成语音…</span>
           <div
             className="h-[3px] w-full overflow-hidden rounded-full bg-speech-wave-idle"
             aria-hidden="true"
@@ -129,12 +129,12 @@ export const InlineSpeechPlayer = memo(function InlineSpeechPlayer({
         className={`${dockBaseClass} rounded-md border-error/22 bg-error-soft px-[10px] py-[7px] text-error`}
         role="alert"
       >
-        <span className="min-w-0 flex-1 text-[12.5px] leading-[1.4]">
+        <span className="min-w-0 flex-1 text-[14px] leading-[1.4]">
           {speech.error || '朗读语音生成失败，请重试'}
         </span>
         <button
           type="button"
-          className="h-[24px] shrink-0 rounded-full border-0 bg-error px-[10px] text-[12px] font-semibold text-surface"
+          className="h-[26px] shrink-0 rounded-full border-0 bg-error px-[10px] text-[13px] font-semibold text-surface"
           onClick={startReadAloud}
         >
           重试
@@ -255,13 +255,13 @@ export const InlineSpeechPlayer = memo(function InlineSpeechPlayer({
       </div>
 
       <div className="inline-flex shrink-0 items-center gap-[6px]">
-        <span className="text-[11.5px] tracking-[-0.01em] text-ink-muted tabular-nums">
+        <span className="text-[12.5px] tracking-[-0.01em] text-ink-muted tabular-nums">
           {formatClock(speech.currentTime)}
           {duration > 0 ? ` / ${formatClock(duration)}` : ''}
         </span>
         <button
           type="button"
-          className="h-[22px] rounded-[5px] border border-line bg-surface px-[6px] text-[11px] font-medium text-ink-secondary tabular-nums hover:bg-speech-surface-hover hover:text-ink"
+          className="h-[24px] rounded-[5px] border border-line bg-surface px-[6px] text-[12px] font-medium text-ink-secondary tabular-nums hover:bg-speech-surface-hover hover:text-ink"
           aria-label={`当前倍速 ${speech.playbackRate} 倍，点击切换`}
           title="切换朗读倍速"
           onClick={() => cycleSpeed(undefined)}

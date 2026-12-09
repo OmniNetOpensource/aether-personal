@@ -269,7 +269,7 @@ export function ChatSharedFiles({
                 type="button"
                 role="tab"
                 aria-selected={kind === tab.value}
-                className={`min-h-[34px] py-[5px] px-2.5 border-0 rounded-[9px] text-[13.5px] font-[550] leading-5 transition-[background-color,color,box-shadow] duration-140 ease-in-out motion-reduce:transition-none ${
+                className={`min-h-[34px] py-[5px] px-2.5 border-0 rounded-[9px] text-[15px] font-[550] leading-5 transition-[background-color,color,box-shadow] duration-140 ease-in-out motion-reduce:transition-none ${
                   kind === tab.value
                     ? 'text-accent-text bg-surface shadow-row'
                     : 'text-ink-secondary bg-transparent hover:text-ink'
@@ -392,7 +392,7 @@ export function ChatSharedFiles({
             </p>
           ) : (
             <>
-              <div className="flex justify-between items-baseline gap-4 pt-[18px] px-[22px] pb-[9px] text-ink-muted text-[13px] leading-[22px] max-[600px]:pt-4 max-[600px]:px-5 max-[600px]:pb-2 max-[600px]:text-xs">
+              <div className="flex justify-between items-baseline gap-4 pt-[18px] px-[22px] pb-[9px] text-ink-muted text-[14px] leading-[22px] max-[600px]:pt-4 max-[600px]:px-5 max-[600px]:pb-2 max-[600px]:text-xs">
                 <span className="wrap-anywhere">
                   {trimmedKeyword ? `文件名包含“${trimmedKeyword}”` : '对话中收发的附件'}
                 </span>
@@ -412,7 +412,7 @@ export function ChatSharedFiles({
                 ))}
               </ul>
               {activeState.error && (
-                <p className="py-2 px-[22px] text-error text-[15px]" role="alert">
+                <p className="py-2 px-[22px] text-error text-[16px]" role="alert">
                   {activeState.error}
                 </p>
               )}
@@ -550,10 +550,7 @@ function SharedFileRow({
       </div>
 
       <div className="flex-1 min-w-0">
-        <div
-          className="text-[14.5px] font-semibold leading-5 text-ink truncate"
-          title={displayName}
-        >
+        <div className="text-[16px] font-semibold leading-6 text-ink truncate" title={displayName}>
           {displayName}
         </div>
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 mt-[3px] text-xs leading-[18px] text-ink-muted">

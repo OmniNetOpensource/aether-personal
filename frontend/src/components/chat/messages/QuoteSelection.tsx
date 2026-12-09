@@ -122,7 +122,7 @@ export function QuoteCommentPopover({
     >
       <textarea
         ref={textareaRef}
-        className="max-h-[120px] min-h-[24px] min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent py-1 font-sans text-[14px] leading-[22px] text-ink outline-none placeholder:text-ink-muted focus-visible:outline-0 scrollbar-thin-line"
+        className="max-h-[120px] min-h-[26px] min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent py-1 font-sans text-[16px] leading-[26px] text-ink outline-none placeholder:text-ink-muted focus-visible:outline-0 scrollbar-thin-line"
         rows={1}
         value={value}
         aria-label={ariaLabel}
@@ -331,7 +331,7 @@ export function QuoteSelection({
         className="absolute inset-0 rounded-[9px] bg-keycap-edge shadow-keycap transition-shadow duration-[100ms] ease-in-out group-active:shadow-keycap-active motion-reduce:transition-none" // enter-guard-allow: 3D keycap edge layer behind keycap face
         aria-hidden="true"
       />
-      <span className="relative inline-flex -translate-y-[3px] items-center gap-[6px] rounded-[9px] bg-keycap-face px-[12px] py-[6px] text-[12.5px] leading-[1.3] font-semibold text-keycap-fg shadow-[inset_0_1px_0_rgb(255_255_255/25%),inset_0_-1px_2px_rgb(0_0_0/16%)] transition-[translate,transform,filter] duration-[100ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] group-hover:-translate-y-[4px] group-hover:brightness-[1.05] group-active:-translate-y-[1px] motion-reduce:transition-none">
+      <span className="relative inline-flex -translate-y-[3px] items-center gap-[6px] rounded-[9px] bg-keycap-face px-[12px] py-[6px] text-[14px] leading-[1.3] font-semibold text-keycap-fg shadow-[inset_0_1px_0_rgb(255_255_255/25%),inset_0_-1px_2px_rgb(0_0_0/16%)] transition-[translate,transform,filter] duration-[100ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] group-hover:-translate-y-[4px] group-hover:brightness-[1.05] group-active:-translate-y-[1px] motion-reduce:transition-none">
         <svg
           className="size-[12px] shrink-0"
           viewBox="0 0 24 24"

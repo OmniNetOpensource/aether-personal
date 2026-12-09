@@ -161,7 +161,7 @@ export function ChatNotifications({ token, onClose }: { token: string; onClose: 
           >
             消息通知
           </h2>
-          <p className="mt-0.5 text-[12.5px] leading-[18px] text-ink-muted">
+          <p className="mt-0.5 text-[14px] leading-[20px] text-ink-muted">
             离开页面后，在最终回复与等待填写凭据时提醒这台设备
           </p>
         </div>
@@ -180,17 +180,17 @@ export function ChatNotifications({ token, onClose }: { token: string; onClose: 
 
       <div className="flex flex-col gap-4 px-5 pt-4.5 pb-5.5">
         {busyAction === 'loading' && !deviceState && (
-          <p className="m-0 text-[14.5px] leading-6 text-ink-muted">正在检查当前设备通知状态…</p>
+          <p className="m-0 text-[16px] leading-6 text-ink-muted">正在检查当前设备通知状态…</p>
         )}
 
         {deviceState?.kind === 'unconfigured' && (
-          <div className="rounded-xl border border-line bg-canvas px-4 py-3.5 text-[14px] leading-6 text-ink-secondary">
+          <div className="rounded-xl border border-line bg-canvas px-4 py-3.5 text-[15.5px] leading-6 text-ink-secondary">
             当前部署尚未配置设备推送密钥（VAPID），暂时无法开启系统通知。
           </div>
         )}
 
         {deviceState?.kind === 'ios_browser_guide' && (
-          <div className="flex flex-col gap-2.5 rounded-xl bg-gold-soft px-4 py-3.5 text-[14px] leading-6 text-warning">
+          <div className="flex flex-col gap-2.5 rounded-xl bg-gold-soft px-4 py-3.5 text-[15.5px] leading-6 text-warning">
             <p className="m-0 font-semibold">iPhone / iPad 需先添加到主屏幕才能开启通知</p>
             <ol className="m-0 flex flex-col gap-1.5 pl-5">
               <li>点击浏览器底部的「分享」按钮，选择「添加到主屏幕」。</li>
@@ -200,7 +200,7 @@ export function ChatNotifications({ token, onClose }: { token: string; onClose: 
         )}
 
         {deviceState?.kind === 'unsupported' && (
-          <div className="rounded-xl border border-line bg-canvas px-4 py-3.5 text-[14px] leading-6 text-ink-secondary">
+          <div className="rounded-xl border border-line bg-canvas px-4 py-3.5 text-[15.5px] leading-6 text-ink-secondary">
             当前浏览器环境不支持 Web Push 系统通知。建议使用最新版 Safari（iOS 需添加到主屏幕）、
             Edge、Chrome 或 Firefox，并确保通过 HTTPS 访问。
           </div>
@@ -208,7 +208,7 @@ export function ChatNotifications({ token, onClose }: { token: string; onClose: 
 
         {deviceState?.kind === 'denied' && (
           <div className="flex flex-col gap-3">
-            <div className="rounded-xl bg-gold-soft px-4 py-3.5 text-[14px] leading-6 text-warning">
+            <div className="rounded-xl bg-gold-soft px-4 py-3.5 text-[15.5px] leading-6 text-warning">
               通知权限已被浏览器或系统关闭。请到浏览器站点设置或手机系统「通知」中允许 aether
               发送通知，然后点击下方重新检查。
             </div>
@@ -227,9 +227,9 @@ export function ChatNotifications({ token, onClose }: { token: string; onClose: 
 
         {deviceState?.kind === 'disabled' && (
           <div className="flex flex-col gap-3.5">
-            <div className="rounded-xl border border-line bg-canvas px-4 py-3.5 text-[14px] leading-6 text-ink-secondary">
+            <div className="rounded-xl border border-line bg-canvas px-4 py-3.5 text-[15.5px] leading-6 text-ink-secondary">
               <p className="m-0 font-semibold text-ink">此设备尚未开启通知</p>
-              <p className="mt-1 mb-0 text-[13.5px] text-ink-muted">
+              <p className="mt-1 mb-0 text-[14.5px] text-ink-muted">
                 仅在页面处于后台或关闭状态时推送；每台常用设备需分别开启，退出登录时会自动解绑。
               </p>
             </div>
@@ -248,9 +248,9 @@ export function ChatNotifications({ token, onClose }: { token: string; onClose: 
 
         {deviceState?.kind === 'enabled' && (
           <div className="flex flex-col gap-3.5">
-            <div className="rounded-xl border border-line bg-canvas px-4 py-3.5 text-[14px] leading-6 text-ink-secondary">
+            <div className="rounded-xl border border-line bg-canvas px-4 py-3.5 text-[15.5px] leading-6 text-ink-secondary">
               <p className="m-0 font-semibold text-accent-text">此设备已开启通知</p>
-              <p className="mt-1 mb-0 text-[13.5px] text-ink-muted">
+              <p className="mt-1 mb-0 text-[14.5px] text-ink-muted">
                 当你切到后台或关闭页面时，最终回复与凭据填写提醒会发送到这台设备的系统通知栏。
               </p>
             </div>
@@ -278,7 +278,7 @@ export function ChatNotifications({ token, onClose }: { token: string; onClose: 
         {errorMessage && (
           <div className="flex flex-col gap-2.5">
             <p
-              className="m-0 rounded-lg bg-error-soft px-3 py-2 text-[13.5px] text-error"
+              className="m-0 rounded-lg bg-error-soft px-3 py-2 text-[14.5px] text-error"
               role="alert"
             >
               {errorMessage}
@@ -299,7 +299,7 @@ export function ChatNotifications({ token, onClose }: { token: string; onClose: 
         )}
 
         {noticeMessage && (
-          <p className="m-0 text-[13.5px] text-accent-text" role="status">
+          <p className="m-0 text-[14.5px] text-accent-text" role="status">
             {noticeMessage}
           </p>
         )}

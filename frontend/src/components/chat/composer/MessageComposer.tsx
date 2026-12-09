@@ -137,10 +137,10 @@ function AttachmentTrayCard({
             }`}
             title={`${item.name} (${formatFileSize(item.size)})`}
           >
-            <span className="text-[13px] font-medium leading-[1.25] text-ink truncate">
+            <span className="text-[14px] font-medium leading-[1.25] text-ink truncate">
               {item.name}
             </span>
-            <span className="text-[11px] leading-[1.2] text-ink-muted truncate">
+            <span className="text-[12px] leading-[1.2] text-ink-muted truncate">
               {formatFileSize(item.size)}
             </span>
           </span>
@@ -175,7 +175,7 @@ function AttachmentTrayCard({
         >
           {isImage ? (
             <>
-              <span className="inline-flex items-center gap-[3px] text-[11.5px] font-semibold leading-[1.2]">
+              <span className="inline-flex items-center gap-[3px] text-[12.5px] font-semibold leading-[1.2]">
                 <svg
                   className="size-3 shrink-0"
                   viewBox="0 0 24 24"
@@ -191,11 +191,11 @@ function AttachmentTrayCard({
                   />
                 </svg>
               </span>
-              <span className="max-w-full text-[10px] leading-[1.2] opacity-92 truncate">失败</span>
+              <span className="max-w-full text-[11px] leading-[1.2] opacity-92 truncate">失败</span>
             </>
           ) : (
             <>
-              <span className="inline-flex items-center gap-[3px] text-[11.5px] font-semibold leading-[1.2]">
+              <span className="inline-flex items-center gap-[3px] text-[12.5px] font-semibold leading-[1.2]">
                 <svg
                   className="size-3 shrink-0"
                   viewBox="0 0 24 24"
@@ -212,7 +212,7 @@ function AttachmentTrayCard({
                 </svg>
                 <span>失败 · 重试</span>
               </span>
-              <span className="max-w-full text-[10px] leading-[1.2] opacity-92 truncate">
+              <span className="max-w-full text-[11px] leading-[1.2] opacity-92 truncate">
                 {item.error}
               </span>
             </>
@@ -296,10 +296,10 @@ function QuoteTrayCard({
           </svg>
         </span>
         <span className="flex flex-col flex-1 min-w-0 overflow-hidden gap-[1px]">
-          <span className="text-[13px] font-medium leading-[1.25] text-ink truncate">
+          <span className="text-[14px] font-medium leading-[1.25] text-ink truncate">
             {primary}
           </span>
-          <span className="text-[11px] leading-[1.2] text-ink-muted truncate">{secondary}</span>
+          <span className="text-[12px] leading-[1.2] text-ink-muted truncate">{secondary}</span>
         </span>
       </button>
       <button
@@ -638,7 +638,7 @@ export function MessageComposer({
             </span>
             <span
               key={currentStatus}
-              className="min-w-0 truncate font-sans text-[13px] font-medium leading-[18px] tracking-[0.01em] text-ink-secondary animate-status-text motion-reduce:animate-none"
+              className="min-w-0 truncate font-sans text-[14.5px] font-medium leading-[20px] tracking-[0.01em] text-ink-secondary animate-status-text motion-reduce:animate-none"
             >
               {currentStatus}
             </span>
@@ -731,7 +731,7 @@ export function MessageComposer({
           <textarea
             ref={textareaRef}
             id="message-input"
-            className={`relative block w-full min-w-0 min-h-9 max-h-[240px] border-0 outline-none focus-visible:outline-0 resize-none overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] font-sans text-[14px] leading-[22px] text-ink pt-0.5 px-1.5 pb-1 bg-transparent placeholder:text-ink-muted scrollbar-thin-line transition-opacity duration-150 ease-out motion-reduce:transition-none${
+            className={`relative block w-full min-w-0 min-h-9 max-h-[240px] border-0 outline-none focus-visible:outline-0 resize-none overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] font-sans text-[16px] leading-[26px] text-ink pt-0.5 px-1.5 pb-1 bg-transparent placeholder:text-ink-muted scrollbar-thin-line transition-opacity duration-150 ease-out motion-reduce:transition-none${
               sending ? ' opacity-45' : ''
             }`}
             rows={1}
@@ -799,10 +799,10 @@ export function MessageComposer({
               </svg>
             </button>
             <span
-              className="inline-flex items-center gap-1 ms-auto me-1 text-ink-muted text-[11px] leading-4 select-none pointer-coarse:invisible"
+              className="inline-flex items-center gap-1 ms-auto me-1 text-ink-muted text-[12px] leading-4 select-none pointer-coarse:invisible"
               aria-hidden="true"
             >
-              <kbd className="px-1 border border-line-strong rounded-[4px] font-mono text-[10px]">
+              <kbd className="px-1 border border-line-strong rounded-[4px] font-mono text-[11px]">
                 Ctrl
               </kbd>
               <span>↵</span>

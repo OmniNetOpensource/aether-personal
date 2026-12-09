@@ -25,9 +25,9 @@ const SYNTAX_TOKEN_CLASS: Record<SyntaxSpan['type'], string | undefined> = {
   constant: 'text-syntax-constant',
   operator: 'text-syntax-operator',
 };
-const CODE_LINE_CLASS = 'block min-h-[18px]';
+const CODE_LINE_CLASS = 'block min-h-[21px]';
 const CODE_LINE_NUMBER_CLASS =
-  'inline-block w-[2em] mr-[1.25em] text-ink-muted text-[11px] text-right select-none';
+  'inline-block w-[2em] mr-[1.25em] text-ink-muted text-[12px] text-right select-none';
 
 // 代码块先展示可复制的原文，WebGPU 完成推理后再着色。
 export function MarkdownCodeBlock({ code, language }: { code: string; language: string }) {
@@ -97,11 +97,11 @@ export function MarkdownCodeBlock({ code, language }: { code: string; language: 
       className="group max-w-full min-w-0 my-3 overflow-hidden border border-line rounded-[10px] bg-code-surface"
       data-language={language}
     >
-      <header className="flex min-h-8 items-center justify-between gap-4 px-3 py-1.5 border-b border-line bg-code-header text-ink-muted font-mono text-[11px] font-medium uppercase tracking-[0.04em]">
+      <header className="flex min-h-8 items-center justify-between gap-4 px-3 py-1.5 border-b border-line bg-code-header text-ink-muted font-mono text-[12px] font-medium uppercase tracking-[0.04em]">
         <span>{language || 'text'}</span>
         <button
           type="button"
-          className={`bg-transparent rounded-[5px] px-2 py-0.5 font-sans text-[11px] font-medium normal-case tracking-normal transition-[opacity,background-color,color] duration-150 hover:text-ink hover:bg-surface-muted ${
+          className={`bg-transparent rounded-[5px] px-2 py-0.5 font-sans text-[12px] font-medium normal-case tracking-normal transition-[opacity,background-color,color] duration-150 hover:text-ink hover:bg-surface-muted ${
             copyState === 'idle'
               ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
               : 'opacity-100'
@@ -115,7 +115,7 @@ export function MarkdownCodeBlock({ code, language }: { code: string; language: 
         </button>
       </header>
       <pre
-        className="max-w-full m-0 overflow-x-auto px-4 py-2.5 font-mono text-[12px] leading-[18px] [tab-size:2]"
+        className="max-w-full m-0 overflow-x-auto px-4 py-2.5 font-mono text-[14px] leading-[21px] [tab-size:2]"
         tabIndex={0}
       >
         <code className="block w-max min-w-full">

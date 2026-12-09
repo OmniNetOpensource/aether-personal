@@ -499,14 +499,14 @@ export function ChatMessageList({
       >
         <div data-chat-list-header className={`${listTrackClass} pt-[64px]`}>
           {quoteError && (
-            <p className="text-[15px] text-on-forest-error" role="status">
+            <p className="text-[16px] text-on-forest-error" role="status">
               {quoteError}
             </p>
           )}
           {chatError && (
             <button
               type="button"
-              className="bg-transparent p-[8px] text-left text-[15px] text-on-forest-error"
+              className="bg-transparent p-[8px] text-left text-[16px] text-on-forest-error"
               onClick={() => void loadHistory(false)}
             >
               {chatError}
@@ -515,7 +515,7 @@ export function ChatMessageList({
           {hasMoreHistory && hasMessages && (
             <button
               type="button"
-              className="mx-auto mb-[18px] block bg-transparent px-[12px] py-[8px] text-[14px] text-on-forest-muted"
+              className="mx-auto mb-[18px] block bg-transparent px-[12px] py-[8px] text-[15px] text-on-forest-muted"
               disabled={loadingHistory}
               onClick={loadOlderHistory}
             >
@@ -559,7 +559,7 @@ export function ChatMessageList({
         </div>
         <div data-chat-list-footer className={`${listTrackClass} pb-chat-footer`}>
           {mainFailed ? (
-            <p className="text-[15px] text-on-forest-error" role="alert">
+            <p className="text-[16px] text-on-forest-error" role="alert">
               回复失败，请再发一条消息重试。
             </p>
           ) : null}

@@ -389,7 +389,7 @@ export function DesktopViewer({
                 className="size-[7px] rounded-full bg-ft-sheet-fg ring-[3px] ring-ft-sheet-bg shrink-0"
                 aria-hidden="true"
               />
-              <span className="text-[13.5px] font-[650] text-ink leading-[1.3]">电脑运行中</span>
+              <span className="text-[15px] font-[650] text-ink leading-[1.3]">电脑运行中</span>
               <span className="text-xs text-ink-muted truncate">
                 {hasStackedDrawer ? '· 已自动折叠，点击展开' : `· ${drawerStatusLabel} · 点击展开`}
               </span>
@@ -442,10 +442,8 @@ export function DesktopViewer({
                     className="size-[7px] rounded-full bg-ft-sheet-fg ring-[3px] ring-ft-sheet-bg shrink-0"
                     aria-hidden="true"
                   />
-                  <span className="text-[13.5px] font-[650] text-ink leading-[1.3]">
-                    电脑运行中
-                  </span>
-                  <span className="text-[11px] font-[550] py-px px-2 rounded-full bg-surface-muted text-ink-secondary leading-[1.5]">
+                  <span className="text-[15px] font-[650] text-ink leading-[1.3]">电脑运行中</span>
+                  <span className="text-[12.5px] font-[550] py-px px-2 rounded-full bg-surface-muted text-ink-secondary leading-[1.5]">
                     {drawerStatusLabel}
                   </span>
                 </span>
@@ -515,7 +513,7 @@ export function DesktopViewer({
                   {effectiveState.kind === 'error' && (
                     <button
                       type="button"
-                      className="appearance-none h-[34px] px-4 border border-on-scrim/20 rounded-full bg-on-scrim/15 text-on-scrim text-[13px] font-semibold cursor-pointer transition-[background-color,transform] duration-140 ease-in-out hover:bg-on-scrim/22 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none"
+                      className="appearance-none h-[34px] px-4 border border-on-scrim/20 rounded-full bg-on-scrim/15 text-on-scrim text-[14.5px] font-semibold cursor-pointer transition-[background-color,transform] duration-140 ease-in-out hover:bg-on-scrim/22 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none"
                       onClick={() => setAttempt((value) => value + 1)}
                     >
                       重新连接
@@ -532,7 +530,7 @@ export function DesktopViewer({
               aria-label="云电脑状态条"
             >
               <span
-                className="inline-flex items-center gap-[7px] pr-1.5 text-[12.5px] font-medium leading-none whitespace-nowrap text-on-forest"
+                className="inline-flex items-center gap-[7px] pr-1.5 text-[14px] font-medium leading-none whitespace-nowrap text-on-forest"
                 role="status"
                 aria-live="polite"
               >

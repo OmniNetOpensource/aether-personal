@@ -91,7 +91,7 @@ export function AssistantMessageBubble({
   const attachments = message.parts.filter((part) => part.type === 'image' || part.type === 'file');
   const hasText = message.text.trim() !== '';
   const isStreaming = message.isStreaming === true;
-  // 纯图片或纯文件气泡保留轻量容器边框，正文消息采用无框编辑式排版（design.md 14px/22px）。
+  // 纯图片或纯文件气泡保留轻量容器边框，正文消息采用无框编辑式排版（design.md 16px/26px）。
   const isPureMedia =
     !message.text && attachments.length > 0 && attachments.every((part) => part.type === 'image');
   const isPureFile =
@@ -130,7 +130,7 @@ export function AssistantMessageBubble({
                 data-quote-body
                 data-quote-text
                 data-message-id={message.id}
-                className="font-sans text-[14px] leading-[22px] font-normal text-ink [overflow-wrap:anywhere] data-[quote-target]:rounded-sm data-[quote-target]:outline-2 data-[quote-target]:outline-gold data-[quote-target]:outline-offset-4"
+                className="font-sans text-[16px] leading-[26px] font-normal text-ink [overflow-wrap:anywhere] data-[quote-target]:rounded-sm data-[quote-target]:outline-2 data-[quote-target]:outline-gold data-[quote-target]:outline-offset-4"
               >
                 <Markdown text={message.text} isStreaming={isStreaming} />
               </div>

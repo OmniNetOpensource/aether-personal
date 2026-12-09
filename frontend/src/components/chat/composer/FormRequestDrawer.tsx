@@ -226,9 +226,9 @@ export function FormRequestDrawer({
   const ghostBtnClass =
     'appearance-none border border-transparent bg-transparent text-ink-secondary font-[inherit] text-xs font-[550] h-7 px-[9px] rounded-full inline-flex items-center gap-1 cursor-pointer transition-[background-color,color] duration-140 ease-in-out hover:enabled:bg-surface-muted hover:enabled:text-ink disabled:opacity-48 disabled:cursor-default motion-reduce:transition-none';
   const inputBoxClass =
-    'flex items-center gap-1.5 min-h-[38px] pl-[11px] pr-2 rounded-[11px] bg-surface border border-line-strong transition-[border-color,box-shadow] duration-140 ease-in-out focus-within:border-forest-border focus-within:shadow-focus-ring motion-reduce:transition-none';
+    'flex items-center gap-1.5 min-h-[42px] pl-[11px] pr-2 rounded-[11px] bg-surface border border-line-strong transition-[border-color,box-shadow] duration-140 ease-in-out focus-within:border-forest-border focus-within:shadow-focus-ring motion-reduce:transition-none';
   const inputFieldClass =
-    'flex-1 min-w-0 border-0 outline-0 focus-visible:outline-0 bg-transparent text-ink font-[inherit] text-[13.5px] leading-5 py-[7px] placeholder:text-ink-muted/72';
+    'flex-1 min-w-0 border-0 outline-0 focus-visible:outline-0 bg-transparent text-ink font-[inherit] text-[16px] leading-6 py-[7px] placeholder:text-ink-muted/72';
 
   // renderField 按字段类型与保密属性渲染对应控件、标签、说明与掩码切换按钮。
   const renderField = (field: PendingFormField) => {
@@ -244,7 +244,7 @@ export function FormRequestDrawer({
         <div key={field.name} className="flex flex-col gap-1 min-w-0">
           <label
             htmlFor={fieldID}
-            className="flex items-center gap-2 px-[11px] py-2 rounded-[11px] bg-surface border border-line text-[13px] text-ink cursor-pointer transition-colors duration-140 ease-in-out hover:border-line-strong motion-reduce:transition-none"
+            className="flex items-center gap-2 px-[11px] py-2 rounded-[11px] bg-surface border border-line text-[14.5px] text-ink cursor-pointer transition-colors duration-140 ease-in-out hover:border-line-strong motion-reduce:transition-none"
           >
             <input
               id={fieldID}
@@ -260,7 +260,7 @@ export function FormRequestDrawer({
             </span>
           </label>
           {field.description && (
-            <span className="text-[11.5px] leading-4 text-ink-muted">{field.description}</span>
+            <span className="text-[13px] leading-[18px] text-ink-muted">{field.description}</span>
           )}
         </div>
       );
@@ -281,7 +281,7 @@ export function FormRequestDrawer({
           {field.required && <span className="text-error font-bold">*</span>}
         </label>
         {secret && (
-          <span className="inline-flex items-center gap-[3px] text-[11px] font-[550] leading-[15px] px-1.5 py-px rounded-full bg-surface-muted text-ink-secondary shrink-0">
+          <span className="inline-flex items-center gap-[3px] text-[12px] font-[550] leading-4 px-1.5 py-px rounded-full bg-surface-muted text-ink-secondary shrink-0">
             <svg
               className="size-[11px] fill-none stroke-current stroke-2"
               viewBox="0 0 24 24"
@@ -333,7 +333,7 @@ export function FormRequestDrawer({
                     role="radio"
                     aria-checked={selected}
                     disabled={submitting}
-                    className={`appearance-none border text-[12.5px] font-[550] leading-[18px] px-[11px] py-[5px] rounded-full inline-flex items-center gap-[5px] cursor-pointer transition-[background-color,border-color,color] duration-140 ease-in-out disabled:opacity-60 disabled:cursor-default motion-reduce:transition-none ${
+                    className={`appearance-none border text-[14px] font-[550] leading-5 px-[11px] py-[5px] rounded-full inline-flex items-center gap-[5px] cursor-pointer transition-[background-color,border-color,color] duration-140 ease-in-out disabled:opacity-60 disabled:cursor-default motion-reduce:transition-none ${
                       selected
                         ? 'bg-primary-action border-primary-action text-primary-action-fg'
                         : 'bg-surface border-line-strong text-ink-secondary hover:enabled:border-forest-border hover:enabled:text-ink'
@@ -348,7 +348,7 @@ export function FormRequestDrawer({
               })}
             </div>
             {field.description && (
-              <span className="text-[11.5px] leading-4 text-ink-muted">{field.description}</span>
+              <span className="text-[13px] leading-[18px] text-ink-muted">{field.description}</span>
             )}
           </div>
         );
@@ -373,7 +373,7 @@ export function FormRequestDrawer({
             </select>
           </div>
           {field.description && (
-            <span className="text-[11.5px] leading-4 text-ink-muted">{field.description}</span>
+            <span className="text-[13px] leading-[18px] text-ink-muted">{field.description}</span>
           )}
         </div>
       );
@@ -394,7 +394,7 @@ export function FormRequestDrawer({
                   type="button"
                   aria-pressed={selected}
                   disabled={submitting}
-                  className={`appearance-none border text-[12.5px] font-[550] leading-[18px] px-[11px] py-[5px] rounded-full inline-flex items-center gap-[5px] cursor-pointer transition-[background-color,border-color,color] duration-140 ease-in-out disabled:opacity-60 disabled:cursor-default motion-reduce:transition-none ${
+                  className={`appearance-none border text-[14px] font-[550] leading-5 px-[11px] py-[5px] rounded-full inline-flex items-center gap-[5px] cursor-pointer transition-[background-color,border-color,color] duration-140 ease-in-out disabled:opacity-60 disabled:cursor-default motion-reduce:transition-none ${
                     selected
                       ? 'bg-primary-action border-primary-action text-primary-action-fg'
                       : 'bg-surface border-line-strong text-ink-secondary hover:enabled:border-forest-border hover:enabled:text-ink'
@@ -416,7 +416,7 @@ export function FormRequestDrawer({
             })}
           </div>
           {field.description && (
-            <span className="text-[11.5px] leading-4 text-ink-muted">{field.description}</span>
+            <span className="text-[13px] leading-[18px] text-ink-muted">{field.description}</span>
           )}
         </div>
       );
@@ -429,7 +429,7 @@ export function FormRequestDrawer({
           <div className="flex items-start gap-1.5 px-[11px] py-[7px] rounded-[11px] bg-surface border border-line-strong transition-[border-color,box-shadow] duration-140 ease-in-out focus-within:border-forest-border focus-within:shadow-focus-ring motion-reduce:transition-none">
             <textarea
               id={fieldID}
-              className={`flex-1 min-w-0 min-h-[48px] max-h-[140px] border-0 outline-0 focus-visible:outline-0 resize-y bg-transparent text-ink font-[inherit] text-[13.5px] leading-5 placeholder:text-ink-muted/72${
+              className={`flex-1 min-w-0 min-h-[52px] max-h-[140px] border-0 outline-0 focus-visible:outline-0 resize-y bg-transparent text-ink font-[inherit] text-[16px] leading-6 placeholder:text-ink-muted/72${
                 secret && !isRevealed ? ' [-webkit-text-security:disc]' : ''
               }`}
               rows={2}
@@ -442,7 +442,7 @@ export function FormRequestDrawer({
             {eyeButton}
           </div>
           {field.description && (
-            <span className="text-[11.5px] leading-4 text-ink-muted">{field.description}</span>
+            <span className="text-[13px] leading-[18px] text-ink-muted">{field.description}</span>
           )}
         </div>
       );
@@ -469,7 +469,7 @@ export function FormRequestDrawer({
             id={fieldID}
             className={`${inputFieldClass}${
               isOTP
-                ? ' font-mono text-[17px] font-semibold tracking-[0.22em] placeholder:font-sans placeholder:text-[13.5px] placeholder:font-normal placeholder:tracking-normal'
+                ? ' font-mono text-[18px] font-semibold tracking-[0.22em] placeholder:font-sans placeholder:text-[15px] placeholder:font-normal placeholder:tracking-normal'
                 : ''
             }`}
             type={inputType}
@@ -484,7 +484,7 @@ export function FormRequestDrawer({
           {eyeButton}
         </div>
         {field.description && (
-          <span className="text-[11.5px] leading-4 text-ink-muted">{field.description}</span>
+          <span className="text-[13px] leading-[18px] text-ink-muted">{field.description}</span>
         )}
       </div>
     );
@@ -536,8 +536,8 @@ export function FormRequestDrawer({
             </svg>
           </span>
           <span className="min-w-0 flex flex-wrap items-center gap-[7px]">
-            <span className="m-0 text-[14.5px] leading-5 font-[650] text-ink">{request.title}</span>
-            <span className="text-[11.5px] leading-4 px-2 py-px rounded-full bg-surface border border-line text-ink-secondary">
+            <span className="m-0 text-[16px] leading-6 font-[650] text-ink">{request.title}</span>
+            <span className="text-[12.5px] leading-4 px-2 py-px rounded-full bg-surface border border-line text-ink-secondary">
               {badgeText}
             </span>
             {collapsed && <span className="text-xs text-ink-muted">· 已收起，点击展开填写</span>}
@@ -585,7 +585,9 @@ export function FormRequestDrawer({
             onSubmit={(event) => void handleSubmit(event)}
           >
             {request.description && (
-              <p className="m-0 text-[13px] leading-[18px] text-ink-muted">{request.description}</p>
+              <p className="m-0 text-[14.5px] leading-[21px] text-ink-muted">
+                {request.description}
+              </p>
             )}
 
             <div className="max-h-[min(320px,42dvh)] overflow-y-auto scrollbar-thin-line flex flex-col gap-2.5 pr-1 py-px">
@@ -602,7 +604,7 @@ export function FormRequestDrawer({
 
             {error && (
               <p
-                className="m-0 px-[11px] py-2 rounded-[10px] bg-error-soft text-error text-[12.5px] leading-[18px]"
+                className="m-0 px-[11px] py-2 rounded-[10px] bg-error-soft text-error text-[14px] leading-[20px]"
                 role="alert"
               >
                 {error}
@@ -628,7 +630,7 @@ export function FormRequestDrawer({
               </span>
               <button
                 type="submit"
-                className="appearance-none border-0 bg-primary-action text-primary-action-fg font-[inherit] text-[13px] font-semibold px-4 py-[7px] rounded-full cursor-pointer inline-flex items-center gap-[7px] transition-[background-color,opacity] duration-140 ease-in-out hover:enabled:bg-primary-action-hover disabled:opacity-60 disabled:cursor-default motion-reduce:transition-none"
+                className="appearance-none border-0 bg-primary-action text-primary-action-fg font-[inherit] text-[14.5px] font-semibold px-4 py-[7px] rounded-full cursor-pointer inline-flex items-center gap-[7px] transition-[background-color,opacity] duration-140 ease-in-out hover:enabled:bg-primary-action-hover disabled:opacity-60 disabled:cursor-default motion-reduce:transition-none"
                 disabled={submitting || !canSubmit}
               >
                 {submitting && (

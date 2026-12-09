@@ -37,7 +37,7 @@ export function PasswordInput({
     >
       <input
         id={id}
-        className="h-full min-w-0 flex-1 border-0 bg-transparent px-4 text-ink placeholder:text-ink-muted focus:outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+        className="h-full min-w-0 flex-1 border-0 bg-transparent px-4 text-[16px] text-ink placeholder:text-ink-muted focus:outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
         type={visible ? 'text' : 'password'}
         placeholder={placeholder}
         aria-label={ariaLabel}
@@ -53,7 +53,7 @@ export function PasswordInput({
       />
       <button
         type="button"
-        className="mr-1.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-transparent text-ink-muted transition-colors duration-150 motion-reduce:transition-none hover:enabled:bg-surface-muted hover:enabled:text-ink focus-visible:outline-2 focus-visible:outline-gold disabled:opacity-50"
+        className="mr-1.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-transparent text-ink-muted transition-colors duration-150 motion-reduce:transition-none hover:enabled:bg-surface-muted hover:enabled:text-ink focus-visible:outline-2 focus-visible:outline-gold disabled:opacity-50"
         aria-label={visible ? '隐藏密码' : '显示密码'}
         aria-pressed={visible}
         disabled={disabled}

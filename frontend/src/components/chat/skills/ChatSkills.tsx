@@ -100,7 +100,7 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
           {!authExpired && hasList && (
             <button
               type="button"
-              className={`${BTN_SECONDARY_CLASS} md:hidden min-h-[34px]! px-3! py-1! text-[13px]!`}
+              className={`${BTN_SECONDARY_CLASS} md:hidden min-h-[34px]! px-3! py-1! text-[14px]!`}
               aria-label={mobileListOpen ? '返回正文' : '展开 Skill 列表'}
               aria-expanded={mobileListOpen}
               onClick={() => setMobileListOpen((open) => !open)}
@@ -115,7 +115,7 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
             >
               Skills
             </h2>
-            <p className="mt-0.5 text-[12.5px] leading-[18px] text-ink-muted truncate max-md:hidden">
+            <p className="mt-0.5 text-[14px] leading-[20px] text-ink-muted truncate max-md:hidden">
               内置与个人工作流规范，启用后 aether 按需自动加载
             </p>
           </div>
@@ -124,7 +124,7 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
           {!authExpired && hasList && (
             <button
               type="button"
-              className={`${BTN_SECONDARY_CLASS} min-h-[34px]! px-3! py-1! text-[13px]!`}
+              className={`${BTN_SECONDARY_CLASS} min-h-[34px]! px-3! py-1! text-[14px]!`}
               disabled={listResult.waiting}
               onClick={handleRefresh}
             >
@@ -145,7 +145,7 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
           role="alert"
         >
           <section className="w-[400px] max-w-full px-6 py-7 border border-line rounded-lg bg-surface text-ink shadow-card flex flex-col items-center gap-2.5">
-            <h3 className="m-0 text-[17px] leading-6 font-semibold">登录已失效</h3>
+            <h3 className="m-0 text-[19px] leading-7 font-semibold">登录已失效</h3>
             <p className="m-0 text-sm leading-[22px] text-ink-muted">
               当前会话已过期，请刷新页面或重新登录后查看 Skills。
             </p>
@@ -167,7 +167,7 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
           role="alert"
         >
           <section className="w-[400px] max-w-full px-6 py-7 border border-line rounded-lg bg-surface text-ink shadow-card flex flex-col items-center gap-2.5">
-            <h3 className="m-0 text-[17px] leading-6 font-semibold">无法读取 Skills</h3>
+            <h3 className="m-0 text-[19px] leading-7 font-semibold">无法读取 Skills</h3>
             <p className="m-0 text-sm leading-[22px] text-ink-muted">
               {formatCauseError(listResult.cause, 'Skills 列表加载失败，请稍后重试')}
             </p>
@@ -213,7 +213,7 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
             <div className="flex-none px-3 pb-3 border-b border-line">
               <input
                 type="search"
-                className="w-full h-9 px-2.5 py-1.5 border border-line-strong rounded-md bg-canvas text-ink text-[13px] transition-[border-color,box-shadow] focus:border-forest-border focus:shadow-focus-ring focus-visible:outline-none"
+                className="w-full h-10 px-2.5 py-1.5 border border-line-strong rounded-md bg-canvas text-ink text-[16px] transition-[border-color,box-shadow] focus:border-forest-border focus:shadow-focus-ring focus-visible:outline-none"
                 aria-label="搜索 Skills"
                 placeholder="搜索名称、标识或触发说明…"
                 value={searchText}
@@ -226,7 +226,7 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
               aria-label="Skills"
             >
               {filteredSkills.length === 0 ? (
-                <div className="px-3.5 py-5 text-[13px] text-ink-muted text-center">
+                <div className="px-3.5 py-5 text-[14.5px] text-ink-muted text-center">
                   <p className="m-0">
                     {searchText.trim()
                       ? `没有匹配“${searchText.trim()}”的 Skill`
@@ -257,11 +257,11 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
                       }}
                     >
                       <div className="flex items-center justify-between gap-2 min-w-0">
-                        <span className="flex-1 min-w-0 truncate text-[13.5px] font-semibold">
+                        <span className="flex-1 min-w-0 truncate text-[15px] font-semibold">
                           {item.name}
                         </span>
                         <span
-                          className={`flex-none px-1.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                          className={`flex-none px-1.5 py-0.5 rounded-full text-[12px] font-semibold ${
                             item.source === 'builtin'
                               ? 'bg-gold-soft text-warning'
                               : 'bg-surface border border-line text-ink-secondary'
@@ -271,11 +271,11 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2 min-w-0">
-                        <span className="flex-1 min-w-0 truncate font-mono text-[11.5px] text-ink-muted">
+                        <span className="flex-1 min-w-0 truncate font-mono text-[12.5px] text-ink-muted">
                           {item.slug}
                         </span>
                         {!item.enabled && (
-                          <span className="flex-none text-[11px] font-semibold text-ink-muted">
+                          <span className="flex-none text-[12px] font-semibold text-ink-muted">
                             已停用
                           </span>
                         )}
@@ -296,7 +296,7 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
             {!activeSummary ? (
               <div className="flex-1 min-h-0 flex items-center justify-center p-7 bg-canvas text-center text-ink-muted">
                 <section className="w-[420px] max-w-full px-6 py-7 border border-line rounded-lg bg-surface text-ink shadow-card flex flex-col items-center gap-2.5">
-                  <h3 className="m-0 text-[17px] leading-6 font-semibold">还没有可用 Skill</h3>
+                  <h3 className="m-0 text-[19px] leading-7 font-semibold">还没有可用 Skill</h3>
                   <p className="m-0 text-sm leading-[22px] text-ink-muted">
                     直接在聊天里让 aether 帮你把常用流程整理为个人 Skill。
                   </p>
@@ -366,12 +366,12 @@ function SkillDetailView({
       <div className="flex-none flex flex-wrap items-center justify-between gap-2.5 px-5 py-3 max-md:px-3.5 bg-surface border-b border-line">
         <div className="flex flex-col gap-0.5 min-w-0">
           <div className="flex items-center flex-wrap gap-2 min-w-0">
-            <h3 className="m-0 text-[15px] leading-5 font-semibold text-ink break-words">
+            <h3 className="m-0 text-[17px] leading-6 font-semibold text-ink break-words">
               {summary.name}
             </h3>
             <span className="font-mono text-xs text-ink-muted">{summary.slug}</span>
             <span
-              className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+              className={`px-2 py-0.5 rounded-full text-[12px] font-semibold ${
                 summary.source === 'builtin'
                   ? 'bg-gold-soft text-warning'
                   : 'bg-surface-muted text-ink-secondary'
@@ -380,7 +380,7 @@ function SkillDetailView({
               {summary.source === 'builtin' ? '内置' : '个人'}
             </span>
             {!summary.enabled && (
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-surface-muted text-ink-muted">
+              <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-surface-muted text-ink-muted">
                 已停用
               </span>
             )}
@@ -393,7 +393,7 @@ function SkillDetailView({
         </div>
         <button
           type="button"
-          className={`${BTN_SECONDARY_CLASS} flex-none min-h-[32px]! px-3! py-1! text-[13px]!`}
+          className={`${BTN_SECONDARY_CLASS} flex-none min-h-[32px]! px-3! py-1! text-[14px]!`}
           disabled={!detail}
           onClick={() => void copyContent()}
         >
@@ -421,7 +421,7 @@ function SkillDetailView({
               role="alert"
             >
               <section className="w-[400px] max-w-full px-6 py-7 border border-line rounded-lg bg-surface text-ink shadow-card flex flex-col items-center gap-2.5">
-                <h3 className="m-0 text-[17px] leading-6 font-semibold">读取失败</h3>
+                <h3 className="m-0 text-[19px] leading-7 font-semibold">读取失败</h3>
                 <p className="m-0 text-sm leading-[22px] text-ink-muted">
                   {formatCauseError(detailResult.cause, '无法读取该 Skill 正文')}
                 </p>
@@ -431,7 +431,7 @@ function SkillDetailView({
               </section>
             </div>
           ) : (
-            <article className="px-7 pt-6 pb-8 max-md:px-4.5 max-md:pt-5 max-md:pb-6.5 border border-line rounded-lg max-md:rounded-md bg-surface shadow-card text-[19px] leading-[1.75]">
+            <article className="px-7 pt-6 pb-8 max-md:px-4.5 max-md:pt-5 max-md:pb-6.5 border border-line rounded-lg max-md:rounded-md bg-surface shadow-card">
               <Markdown text={detailResult.value.content} />
             </article>
           )}

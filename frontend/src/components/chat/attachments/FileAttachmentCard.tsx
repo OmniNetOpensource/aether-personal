@@ -269,10 +269,10 @@ export function FileAttachmentCard({
     : 'flex flex-col min-w-0 flex-1';
   const nameClass = isTray
     ? 'text-sm leading-[1.3] font-medium truncate'
-    : 'text-[15px] leading-[22px] font-medium truncate';
+    : 'text-[16px] leading-[24px] font-medium truncate';
   const sizeClass = isTray
     ? 'text-xs leading-[1.25] text-user-file-muted truncate'
-    : 'text-[13px] leading-[18px] text-ink-muted';
+    : 'text-[14px] leading-[20px] text-ink-muted';
   const title = `${file.name} (${formatFileSize(file.size)})`;
 
   if (!file.url) {

@@ -162,7 +162,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
           {!authExpired && hasSchedules && (
             <button
               type="button"
-              className={`${BTN_SECONDARY_CLASS} md:hidden min-h-[34px]! px-3! py-1! text-[13px]!`}
+              className={`${BTN_SECONDARY_CLASS} md:hidden min-h-[34px]! px-3! py-1! text-[14px]!`}
               aria-label={mobileListOpen ? '返回详情' : '展开安排列表'}
               aria-expanded={mobileListOpen}
               onClick={() => setMobileListOpen((open) => !open)}
@@ -177,7 +177,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
             >
               定时安排
             </h2>
-            <p className="mt-0.5 text-[12.5px] leading-[18px] text-ink-muted truncate max-md:hidden">
+            <p className="mt-0.5 text-[14px] leading-[20px] text-ink-muted truncate max-md:hidden">
               {hasSchedules
                 ? pausedCount > 0
                   ? `生效中 ${activeCount} 项 · 已暂停 ${pausedCount} 项 · ${recurringCount} 项周期 · ${onceCount} 项一次性`
@@ -191,7 +191,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
           {!authExpired && hasLoaded && (
             <button
               type="button"
-              className={`${BTN_SECONDARY_CLASS} min-h-[34px]! px-3! py-1! text-[13px]!`}
+              className={`${BTN_SECONDARY_CLASS} min-h-[34px]! px-3! py-1! text-[14px]!`}
               disabled={schedulesResult.waiting}
               onClick={handleRefresh}
             >
@@ -212,7 +212,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
           role="alert"
         >
           <section className="w-[400px] max-w-full px-6 py-7 border border-line rounded-lg bg-surface text-ink shadow-card flex flex-col items-center gap-2.5">
-            <h3 className="m-0 text-[17px] leading-6 font-semibold">登录已失效</h3>
+            <h3 className="m-0 text-[19px] leading-7 font-semibold">登录已失效</h3>
             <p className="m-0 text-sm leading-[22px] text-ink-muted">
               当前会话已过期，请刷新页面或重新登录后查看定时安排。
             </p>
@@ -234,7 +234,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
           role="alert"
         >
           <section className="w-[400px] max-w-full px-6 py-7 border border-line rounded-lg bg-surface text-ink shadow-card flex flex-col items-center gap-2.5">
-            <h3 className="m-0 text-[17px] leading-6 font-semibold">无法读取定时安排</h3>
+            <h3 className="m-0 text-[19px] leading-7 font-semibold">无法读取定时安排</h3>
             <p className="m-0 text-sm leading-[22px] text-ink-muted">
               {formatCauseError(schedulesResult.cause, '定时安排加载失败，请稍后重试')}
             </p>
@@ -246,7 +246,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
       ) : !hasSchedules ? (
         <div className="flex-1 min-h-0 flex items-center justify-center p-7 bg-canvas text-center text-ink-muted">
           <section className="w-[420px] max-w-full px-6 py-7 border border-line rounded-lg bg-surface text-ink shadow-card flex flex-col items-center gap-2.5">
-            <h3 className="m-0 text-[17px] leading-6 font-semibold">还没有定时安排</h3>
+            <h3 className="m-0 text-[19px] leading-7 font-semibold">还没有定时安排</h3>
             <p className="m-0 text-sm leading-[22px] text-ink-muted">
               到期时 aether 会自动收到保存的上下文并执行提醒、巡检或周期总结；直接在聊天里告诉
               aether 即可创建。
@@ -296,7 +296,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
               </div>
               <input
                 type="search"
-                className="w-full h-9 px-2.5 py-1.5 border border-line-strong rounded-md bg-canvas text-ink text-[13px] transition-[border-color,box-shadow] focus:border-forest-border focus:shadow-focus-ring focus-visible:outline-none"
+                className="w-full h-10 px-2.5 py-1.5 border border-line-strong rounded-md bg-canvas text-ink text-[16px] transition-[border-color,box-shadow] focus:border-forest-border focus:shadow-focus-ring focus-visible:outline-none"
                 aria-label="搜索定时安排"
                 placeholder="搜索标题、上下文或 Cron…"
                 value={searchText}
@@ -310,7 +310,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
               aria-label="全部定时安排"
             >
               {filteredSchedules.length === 0 ? (
-                <p className="px-3.5 py-5 text-[13px] text-ink-muted text-center">
+                <p className="px-3.5 py-5 text-[14.5px] text-ink-muted text-center">
                   没有符合当前筛选条件的定时安排
                 </p>
               ) : (
@@ -335,17 +335,17 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                       }}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span className="flex-1 min-w-0 text-[13.5px] leading-5 font-semibold text-ink break-words line-clamp-2">
+                        <span className="flex-1 min-w-0 text-[15px] leading-[22px] font-semibold text-ink break-words line-clamp-2">
                           {item.title}
                         </span>
                         <div className="flex-none flex items-center gap-1">
                           {item.paused && (
-                            <span className="px-1.5 py-0.5 rounded-xs border border-line bg-canvas text-ink-muted text-[11px] font-semibold leading-4 whitespace-nowrap">
+                            <span className="px-1.5 py-0.5 rounded-xs border border-line bg-canvas text-ink-muted text-[12px] font-semibold leading-4 whitespace-nowrap">
                               已暂停
                             </span>
                           )}
                           <span
-                            className={`px-1.5 py-0.5 rounded-xs text-[11px] font-semibold leading-4 whitespace-nowrap ${
+                            className={`px-1.5 py-0.5 rounded-xs text-[12px] font-semibold leading-4 whitespace-nowrap ${
                               isRecurring
                                 ? 'bg-surface-muted text-accent-text'
                                 : 'bg-gold-soft text-warning'
@@ -366,7 +366,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                             : formatRelativeCountdown(item.next_run_at, nowMs)}
                         </span>
                         <span
-                          className={`flex-none text-[11.5px] ${
+                          className={`flex-none text-[12.5px] ${
                             item.paused && isRecurring ? '' : 'font-mono tabular-nums'
                           }`}
                         >
@@ -376,7 +376,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                         </span>
                       </div>
                       {isRecurring && (
-                        <div className="font-mono text-[11.5px] text-ink-muted truncate">
+                        <div className="font-mono text-[12.5px] text-ink-muted truncate">
                           {item.cron} · {item.timezone}
                         </div>
                       )}
@@ -432,7 +432,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                     <dl className="m-0 grid grid-cols-2 max-sm:grid-cols-1 gap-3 p-4 rounded-md bg-canvas border border-line">
                       <div className="flex flex-col gap-0.5">
                         <dt className="text-xs font-medium text-ink-muted">下次触发</dt>
-                        <dd className="m-0 font-mono text-[13.5px] font-semibold text-ink tabular-nums">
+                        <dd className="m-0 font-mono text-[15px] font-semibold text-ink tabular-nums">
                           {activeSchedule.paused ? (
                             <span className="font-sans font-medium text-ink-secondary">
                               {activeSchedule.cron !== null
@@ -449,7 +449,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
 
                       <div className="flex flex-col gap-0.5">
                         <dt className="text-xs font-medium text-ink-muted">触发规则</dt>
-                        <dd className="m-0 text-[13.5px] text-ink">
+                        <dd className="m-0 text-[15px] text-ink">
                           {activeSchedule.cron !== null ? (
                             <code className="font-mono font-semibold">{activeSchedule.cron}</code>
                           ) : (
@@ -461,7 +461,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                       {activeSchedule.timezone !== null && (
                         <div className="flex flex-col gap-0.5">
                           <dt className="text-xs font-medium text-ink-muted">执行时区</dt>
-                          <dd className="m-0 font-mono text-[13.5px] text-ink">
+                          <dd className="m-0 font-mono text-[15px] text-ink">
                             {activeSchedule.timezone}
                           </dd>
                         </div>
@@ -479,7 +479,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
 
                     <section className="flex flex-col gap-2">
                       <div className="flex items-center justify-between gap-2">
-                        <h4 className="m-0 text-[13px] font-semibold text-ink-secondary">
+                        <h4 className="m-0 text-[14.5px] font-semibold text-ink-secondary">
                           执行上下文
                         </h4>
                         <button
@@ -490,7 +490,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                           {copiedContextID === activeSchedule.id ? '已复制' : '复制内容'}
                         </button>
                       </div>
-                      <div className="px-4 py-3.5 rounded-md border border-line bg-canvas text-[14.5px] leading-6 text-ink whitespace-pre-wrap break-words">
+                      <div className="px-4 py-3.5 rounded-md border border-line bg-canvas text-[16px] leading-[26px] text-ink whitespace-pre-wrap break-words">
                         {activeSchedule.context}
                       </div>
                     </section>

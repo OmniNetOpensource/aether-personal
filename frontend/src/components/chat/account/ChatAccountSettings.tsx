@@ -112,7 +112,7 @@ export function ChatAccountSettings({ onClose }: { onClose: () => void }) {
           >
             账号与密码
           </h2>
-          <p className="mt-0.5 text-[12.5px] leading-[18px] text-ink-muted">
+          <p className="mt-0.5 text-[14px] leading-[20px] text-ink-muted">
             修改登录用户名或更新登录密码
           </p>
         </div>
@@ -132,7 +132,7 @@ export function ChatAccountSettings({ onClose }: { onClose: () => void }) {
       <div className="flex flex-col gap-4.5 px-5 pt-4.5 pb-5.5">
         <form className="flex flex-col gap-2.5" onSubmit={handleSaveUsername}>
           <label
-            className="text-[13.5px] font-semibold text-ink-secondary"
+            className="text-[15px] font-semibold text-ink-secondary"
             htmlFor="account-username-input"
           >
             用户名
@@ -140,7 +140,7 @@ export function ChatAccountSettings({ onClose }: { onClose: () => void }) {
           <div className="flex items-stretch gap-2 max-sm:flex-col">
             <input
               id="account-username-input"
-              className="min-h-11 min-w-0 flex-1 rounded-xl border border-line-strong bg-canvas px-3 text-[15px] text-ink placeholder:text-ink-muted transition-[border-color,box-shadow] duration-150 focus:border-forest-border focus:shadow-focus-ring focus:outline-none disabled:opacity-60"
+              className="min-h-11 min-w-0 flex-1 rounded-xl border border-line-strong bg-canvas px-3 text-[16px] text-ink placeholder:text-ink-muted transition-[border-color,box-shadow] duration-150 focus:border-forest-border focus:shadow-focus-ring focus:outline-none disabled:opacity-60"
               type="text"
               value={username}
               placeholder="2 到 64 个字符，不含空格"
@@ -165,24 +165,24 @@ export function ChatAccountSettings({ onClose }: { onClose: () => void }) {
           </div>
           {usernameError && (
             <p
-              className="m-0 rounded-lg bg-error-soft px-3 py-2 text-[13.5px] text-error"
+              className="m-0 rounded-lg bg-error-soft px-3 py-2 text-[14.5px] text-error"
               role="alert"
             >
               {usernameError}
             </p>
           )}
-          {usernameNotice && <p className="m-0 text-[13.5px] text-accent-text">{usernameNotice}</p>}
+          {usernameNotice && <p className="m-0 text-[14.5px] text-accent-text">{usernameNotice}</p>}
         </form>
 
         <form
           className="flex flex-col gap-2.5 border-t border-line pt-4.5"
           onSubmit={handleSavePassword}
         >
-          <p className="m-0 text-[13.5px] font-semibold text-ink-secondary">修改密码</p>
+          <p className="m-0 text-[15px] font-semibold text-ink-secondary">修改密码</p>
           <div className="flex flex-col gap-2.5">
             <PasswordInput
               id="account-current-password"
-              className="h-11 text-[15px]"
+              className="h-11 text-[16px]"
               placeholder="当前密码"
               ariaLabel="当前密码"
               autoComplete="current-password"
@@ -195,7 +195,7 @@ export function ChatAccountSettings({ onClose }: { onClose: () => void }) {
             />
             <PasswordInput
               id="account-new-password"
-              className="h-11 text-[15px]"
+              className="h-11 text-[16px]"
               placeholder="新密码（至少 8 位）"
               ariaLabel="新密码"
               autoComplete="new-password"
@@ -209,13 +209,13 @@ export function ChatAccountSettings({ onClose }: { onClose: () => void }) {
           </div>
           {passwordError && (
             <p
-              className="m-0 rounded-lg bg-error-soft px-3 py-2 text-[13.5px] text-error"
+              className="m-0 rounded-lg bg-error-soft px-3 py-2 text-[14.5px] text-error"
               role="alert"
             >
               {passwordError}
             </p>
           )}
-          {passwordNotice && <p className="m-0 text-[13.5px] text-accent-text">{passwordNotice}</p>}
+          {passwordNotice && <p className="m-0 text-[14.5px] text-accent-text">{passwordNotice}</p>}
           <div className="mt-0.5 flex justify-end">
             <button
               type="submit"

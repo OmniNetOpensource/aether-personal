@@ -14,10 +14,10 @@ const TextBlock = defineComponent({
   component: ({ props }) => {
     const toneClass =
       props.variant === 'muted'
-        ? 'text-[12.5px] leading-[19px] text-ink-muted'
+        ? 'text-[14px] leading-[21px] text-ink-muted'
         : props.variant === 'lead'
-          ? 'text-[14.5px] leading-[22px] font-medium text-ink'
-          : 'text-[13.5px] leading-[21px] text-ink-secondary';
+          ? 'text-[16px] leading-[25px] font-medium text-ink'
+          : 'text-[15px] leading-[23px] text-ink-secondary';
     return <p className={`m-0 whitespace-pre-wrap ${toneClass}`}>{props.text}</p>;
   },
 });
@@ -42,7 +42,7 @@ const Badge = defineComponent({
               : 'bg-surface-muted text-ink-secondary';
     return (
       <span
-        className={`inline-flex items-center rounded-full px-2 py-[2px] text-[11px] leading-4 font-medium whitespace-nowrap ${toneClass}`}
+        className={`inline-flex items-center rounded-full px-2 py-[2px] text-[12px] leading-4 font-medium whitespace-nowrap ${toneClass}`}
       >
         {props.label}
       </span>
@@ -77,10 +77,10 @@ const Callout = defineComponent({
             : 'text-ink';
     return (
       <div className={`rounded-[12px] border px-3.5 py-3 ${boxClass}`}>
-        <div className={`text-[13px] leading-[18px] font-semibold ${titleClass}`}>
+        <div className={`text-[14.5px] leading-[20px] font-semibold ${titleClass}`}>
           {props.title}
         </div>
-        <p className="mt-1 mb-0 text-[13px] leading-[20px] text-ink-secondary whitespace-pre-wrap">
+        <p className="mt-1 mb-0 text-[14.5px] leading-[22px] text-ink-secondary whitespace-pre-wrap">
           {props.body}
         </p>
       </div>
@@ -108,14 +108,14 @@ const Metric = defineComponent({
             : 'text-ink-muted';
     return (
       <div className="min-w-0 rounded-[12px] border border-line bg-surface px-3.5 py-3 shadow-bubble">
-        <div className="truncate text-[11.5px] leading-4 font-medium text-ink-muted">
+        <div className="truncate text-[13px] leading-[18px] font-medium text-ink-muted">
           {props.label}
         </div>
-        <div className="mt-1.5 font-mono text-[19px] leading-[24px] font-semibold tracking-[-0.02em] tabular-nums text-ink">
+        <div className="mt-1.5 font-mono text-[21px] leading-[26px] font-semibold tracking-[-0.02em] tabular-nums text-ink">
           {props.value}
         </div>
         {props.delta ? (
-          <div className={`mt-1 truncate text-[11.5px] leading-4 font-medium ${deltaClass}`}>
+          <div className={`mt-1 truncate text-[13px] leading-[18px] font-medium ${deltaClass}`}>
             {props.delta}
           </div>
         ) : null}
@@ -165,7 +165,7 @@ const BarChart = defineComponent({
     return (
       <div className="rounded-[12px] border border-line bg-surface px-3.5 py-3 shadow-bubble">
         {props.title ? (
-          <div className="mb-2.5 text-[13px] leading-[18px] font-semibold text-ink">
+          <div className="mb-2.5 text-[14.5px] leading-[20px] font-semibold text-ink">
             {props.title}
           </div>
         ) : null}
@@ -175,9 +175,9 @@ const BarChart = defineComponent({
             const pct = Math.max(4, Math.round((safeVal / maxVal) * 100));
             return (
               <div key={`${item.label}:${index}`} className="flex flex-col gap-1">
-                <div className="flex items-baseline justify-between gap-2 text-[12px] leading-4">
+                <div className="flex items-baseline justify-between gap-2 text-[13.5px] leading-5">
                   <span className="truncate font-medium text-ink">{item.label}</span>
-                  <span className="shrink-0 font-mono text-[11.5px] font-medium tabular-nums text-ink-secondary">
+                  <span className="shrink-0 font-mono text-[13px] font-medium tabular-nums text-ink-secondary">
                     {item.display ?? String(item.value)}
                   </span>
                 </div>
@@ -212,17 +212,17 @@ const Table = defineComponent({
     return (
       <div className="max-w-full overflow-x-auto rounded-[12px] border border-line bg-surface shadow-bubble">
         {props.caption ? (
-          <div className="border-b border-line px-3 py-2 text-[12px] font-medium text-ink-muted">
+          <div className="border-b border-line px-3 py-2 text-[13.5px] font-medium text-ink-muted">
             {props.caption}
           </div>
         ) : null}
-        <table className="w-full border-collapse text-[12.5px] leading-[18px]">
+        <table className="w-full border-collapse text-[14px] leading-5">
           <thead>
             <tr className="bg-surface-muted/70">
               {columns.map((col, idx) => (
                 <th
                   key={`${col}:${idx}`}
-                  className="border-b border-line px-3 py-2 text-left text-[11.5px] font-medium whitespace-nowrap text-ink-muted"
+                  className="border-b border-line px-3 py-2 text-left text-[13px] font-medium whitespace-nowrap text-ink-muted"
                 >
                   {col}
                 </th>
@@ -261,11 +261,11 @@ const KeyValueItem = defineComponent({
   }),
   component: ({ props }) => (
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 border-b border-line py-2 last:border-b-0 first:pt-0 last:pb-0">
-      <span className="text-[12.5px] font-medium text-ink-muted">{props.label}</span>
+      <span className="text-[14px] font-medium text-ink-muted">{props.label}</span>
       <div className="text-right">
-        <span className="text-[13px] font-medium tabular-nums text-ink">{props.value}</span>
+        <span className="text-[14.5px] font-medium tabular-nums text-ink">{props.value}</span>
         {props.note ? (
-          <span className="ml-1.5 text-[11.5px] text-ink-muted">{props.note}</span>
+          <span className="ml-1.5 text-[13px] text-ink-muted">{props.note}</span>
         ) : null}
       </div>
     </div>
@@ -306,9 +306,9 @@ const StepItem = defineComponent({
           <span className={`size-2 rounded-full ${dotClass}`} />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] leading-[19px] font-medium text-ink">{props.title}</div>
+          <div className="text-[14.5px] leading-[21px] font-medium text-ink">{props.title}</div>
           {props.detail ? (
-            <div className="mt-0.5 text-[12.5px] leading-[18px] text-ink-muted whitespace-pre-wrap">
+            <div className="mt-0.5 text-[14px] leading-[20px] text-ink-muted whitespace-pre-wrap">
               {props.detail}
             </div>
           ) : null}
@@ -354,11 +354,11 @@ const Card = defineComponent({
   component: ({ props, renderNode }) => (
     <section className="rounded-[14px] border border-line bg-surface p-4 shadow-bubble">
       <header className="mb-3">
-        <h3 className="m-0 text-[14px] leading-[20px] font-semibold tracking-[-0.01em] text-ink">
+        <h3 className="m-0 text-[16px] leading-[22px] font-semibold tracking-[-0.01em] text-ink">
           {props.title}
         </h3>
         {props.subtitle ? (
-          <p className="mt-0.5 mb-0 text-[12px] leading-4 text-ink-muted">{props.subtitle}</p>
+          <p className="mt-0.5 mb-0 text-[13.5px] leading-5 text-ink-muted">{props.subtitle}</p>
         ) : null}
       </header>
       <div className="flex flex-col gap-2.5">{renderNode(props.children ?? [])}</div>
@@ -412,7 +412,7 @@ function InteractiveTabs({
               type="button"
               role="tab"
               aria-selected={selected}
-              className={`h-[26px] rounded-[7px] px-2.5 text-[12px] font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-[140ms] motion-reduce:transition-none ${
+              className={`h-[28px] rounded-[7px] px-2.5 text-[13.5px] font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-[140ms] motion-reduce:transition-none ${
                 selected
                   ? 'bg-surface text-ink shadow-bubble'
                   : 'bg-transparent text-ink-muted hover:text-ink'
