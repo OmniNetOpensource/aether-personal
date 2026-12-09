@@ -24,21 +24,21 @@ import (
 
 // server 共享请求处理所需的连接池、Redis 客户端、服务配置与对象存储。
 type server struct {
-	wsCtx        context.Context
-	drainCtx     context.Context
-	databasePool *pgxpool.Pool
-	redisClient  *redis.Client
-	queries      *database.Queries
-	appConfig    config.Config
+	wsCtx            context.Context
+	drainCtx         context.Context
+	databasePool     *pgxpool.Pool
+	redisClient      *redis.Client
+	queries          *database.Queries
+	appConfig        config.Config
 	httpClient       *http.Client
 	speechHTTPClient *http.Client
 	cfAccess         *cfAccessVerifier
 	connections      *chatConnections
-	services     *services.Store
-	agents       *agent.Manager
-	storage      *storage.Store
-	sandbox      *sandbox.Store
-	push         *push.Service
+	services         *services.Store
+	agents           *agent.Manager
+	storage          *storage.Store
+	sandbox          *sandbox.Store
+	push             *push.Service
 }
 
 // NewHandler 装配聊天与管理接口；聊天输入落库后经 Redis 跨实例唤醒 Agent 与聊天推送，排空时摘流并在关闭 HTTP 时断开 WebSocket。
@@ -64,11 +64,11 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 		},
 		cfAccess:    newCFAccessVerifier(appConfig.CFAccessTeamDomain, appConfig.CFAccessAUD, httpClient),
 		connections: newChatConnections(),
-		services:     serviceSettings,
-		agents:       agents,
-		storage:      objectStore,
-		sandbox:      sandbox.New(databasePool, redisClient, serviceSettings, objectStore, appConfig.Sandbox, notifyChat),
-		push:         pushService,
+		services:    serviceSettings,
+		agents:      agents,
+		storage:     objectStore,
+		sandbox:     sandbox.New(databasePool, redisClient, serviceSettings, objectStore, appConfig.Sandbox, notifyChat),
+		push:        pushService,
 	}
 	go s.listenForUserMessages(wsCtx)
 
@@ -91,6 +91,8 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("DELETE /api/credentials/{id}", s.requireChatUser(s.deleteUserCredential))
 	mux.HandleFunc("POST /api/credential-requests/{id}/submit", s.requireChatUser(s.submitCredentialRequest))
 	mux.HandleFunc("POST /api/credential-requests/{id}/cancel", s.requireChatUser(s.cancelCredentialRequest))
+	mux.HandleFunc("POST /api/form-requests/{id}/submit", s.requireChatUser(s.submitFormRequest))
+	mux.HandleFunc("POST /api/form-requests/{id}/cancel", s.requireChatUser(s.cancelFormRequest))
 	mux.HandleFunc("GET /api/push/config", s.requireChatUser(s.getPushConfig))
 	mux.HandleFunc("POST /api/push/subscriptions", s.requireChatUser(s.upsertPushSubscription))
 	mux.HandleFunc("DELETE /api/push/subscriptions", s.requireChatUser(s.deletePushSubscription))

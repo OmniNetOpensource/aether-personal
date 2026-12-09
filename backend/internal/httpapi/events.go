@@ -20,7 +20,7 @@ type readyEvent struct {
 	Type         string `json:"type"`
 }
 
-// messagesEvent 推送增量可见消息，并携带 Main 处理状态、当前动作文案、失败状态、云电脑运行态与待填凭据抽屉请求。
+// messagesEvent 推送增量可见消息，并携带 Main 处理状态、当前动作文案、失败状态、云电脑运行态、待填凭据与待填表单抽屉请求。
 type messagesEvent struct {
 	ChangeCursor             int64                     `json:"change_cursor,string"`
 	Type                     string                    `json:"type"`
@@ -29,6 +29,7 @@ type messagesEvent struct {
 	MainFailed               bool                      `json:"main_failed"`
 	DesktopRunning           bool                      `json:"desktop_running"`
 	PendingCredentialRequest *pendingCredentialRequest `json:"pending_credential_request"`
+	PendingFormRequest       *pendingFormRequest       `json:"pending_form_request"`
 	chatMessages
 }
 

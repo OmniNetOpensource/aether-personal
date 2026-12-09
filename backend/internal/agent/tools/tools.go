@@ -68,6 +68,7 @@ var searchableDeferredTools = []Tool{
 	scheduleTool,
 	searchCollectorEventsTool,
 	credentialsTool,
+	requestFormTool,
 }
 
 // sandboxDeferredTools 是由 launch_sandbox 启动成功后一次性下发 Schema、再经 call_tool 调用的电脑与浏览器工具集合。

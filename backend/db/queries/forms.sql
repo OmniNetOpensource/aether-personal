@@ -1,0 +1,33 @@
+-- 本文件提供 Agent 待填通用表单请求的读写与终态推进查询，以及提交后写入用户可见脱敏消息的语句（sqlc 据此生成代码）。
+
+-- name: SupersedePendingFormRequests :exec
+-- 在新建待填表单请求前，将同一用户未处理的旧表单置为 superseded，守住单用户至多一条 pending 不变量。
+UPDATE form_requests
+SET status = 'superseded', resolved_at = now()
+WHERE user_id = $1 AND status = 'pending';
+
+-- name: InsertFormRequest :one
+-- 写入一条新的 pending 通用表单请求，供前端输入框上方抽屉展示。
+INSERT INTO form_requests (user_id, title, description, submit_label, fields, status)
+VALUES ($1, $2, $3, $4, $5, 'pending')
+RETURNING id, title, description, submit_label, fields, status, created_at;
+
+-- name: GetPendingFormRequest :one
+-- 按部分唯一索引点查当前用户唯一的 pending 通用表单请求，无待处理请求时返回 pgx.ErrNoRows。
+SELECT id, title, description, submit_label, fields, created_at
+FROM form_requests
+WHERE user_id = $1 AND status = 'pending';
+
+-- name: ResolveFormRequest :one
+-- 原子地将指定 pending 表单推进到终态（submitted 或 cancelled），并发重复提交或已取代时返回 pgx.ErrNoRows。
+UPDATE form_requests
+SET status = $3, resolved_at = now()
+WHERE id = $1 AND user_id = $2 AND status = 'pending'
+RETURNING id, title, description, submit_label, fields, status, created_at, resolved_at;
+
+-- name: InsertVisibleFormMessage :one
+-- 写入用户提交表单后的消息行：对聊天界面展示脱敏后的 user_text，同时将真实提交载荷保存在 content 中供 Main 继续执行。
+INSERT INTO messages (user_id, role, content, sender, visible)
+VALUES ($1, 'user', $2, 'user', true)
+RETURNING id, role, sender, client_message_id, content, created_at,
+    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor;

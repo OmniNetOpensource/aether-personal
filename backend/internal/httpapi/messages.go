@@ -33,7 +33,7 @@ type chatMessages struct {
 	Messages []chatMessage `json:"messages"`
 }
 
-// initialMessagesResponse 用于首屏加载：一次返回最新一页历史、实时推送游标、Main 运行状态与当前动作文案、云电脑运行态与待填凭据抽屉请求。
+// initialMessagesResponse 用于首屏加载：一次返回最新一页历史、实时推送游标、Main 运行状态与当前动作文案、云电脑运行态、待填凭据与待填表单抽屉请求。
 type initialMessagesResponse struct {
 	Messages                 []chatMessage             `json:"messages"`
 	ChangeCursor             int64                     `json:"change_cursor,string"`
@@ -42,6 +42,7 @@ type initialMessagesResponse struct {
 	MainFailed               bool                      `json:"main_failed"`
 	DesktopRunning           bool                      `json:"desktop_running"`
 	PendingCredentialRequest *pendingCredentialRequest `json:"pending_credential_request"`
+	PendingFormRequest       *pendingFormRequest       `json:"pending_form_request"`
 }
 
 // createMessageResponse 在消息落库后立即返还带预览签名的消息与变更游标，避免前端等待 WS 回推。
@@ -89,6 +90,11 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request, userID uui
 		internalError(w, r, "load pending credential request", err)
 		return
 	}
+	pendingForm, err := s.loadPendingFormRequest(ctx, userID)
+	if err != nil {
+		internalError(w, r, "load pending form request", err)
+		return
+	}
 	desktopRunning, err := s.sandbox.IsDesktopRunning(ctx, userID)
 	if err != nil {
 		internalError(w, r, "load desktop running state", err)
@@ -102,6 +108,7 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request, userID uui
 		MainFailed:               failed,
 		DesktopRunning:           desktopRunning,
 		PendingCredentialRequest: pendingCredential,
+		PendingFormRequest:       pendingForm,
 	})
 }
 

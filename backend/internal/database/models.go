@@ -73,6 +73,18 @@ type CredentialRequest struct {
 	ResolvedAt *time.Time
 }
 
+type FormRequest struct {
+	ID          uuid.UUID
+	UserID      uuid.UUID
+	Title       string
+	Description string
+	SubmitLabel string
+	Fields      []byte
+	Status      string
+	CreatedAt   time.Time
+	ResolvedAt  *time.Time
+}
+
 type LoginRateLimit struct {
 	Scope           string
 	KeyHash         []byte
