@@ -464,6 +464,7 @@ const triggerTitles: Record<string, string> = {
   schedule_event: '定时任务触发',
   collector_digest: '外部消息汇总触发',
   credential_event: '账号凭据回应',
+  form_event: '表单填写回应',
   reflection: '闲置后台反思',
   memory_update: '闲置记忆整理',
   recent_followup: '闲置近期跟进',
