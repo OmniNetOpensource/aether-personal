@@ -309,11 +309,14 @@ func (r *Runner) resolveToolCall(call toolCall) resolvedToolCall {
 }
 
 // turnStatusTracker 在单轮并发工具执行期间汇总在飞工具的状态文案，仅在派生结果变化时更新 Redis 租约状态并广播聊天刷新。
+// run_code 外层脚本与内部子工具分开计数：当某个 run_code 正有子工具在飞时，其外层占位暂时让位，避免把单步子调用误判为异类并发。
 type turnStatusTracker struct {
 	runner        *Runner
 	ctx           context.Context
 	mu            sync.Mutex
 	active        map[string]int
+	idleCodeModes int
+	codeModeLabel string
 	lastPublished string
 }
 
@@ -338,6 +341,13 @@ func (t *turnStatusTracker) deriveLocked() string {
 			return MultiToolStatus
 		}
 	}
+	if t.idleCodeModes > 0 && t.codeModeLabel != "" && t.codeModeLabel != single {
+		single = t.codeModeLabel
+		distinct++
+		if distinct > 1 {
+			return MultiToolStatus
+		}
+	}
 	if distinct == 0 {
 		return DefaultThinkingStatus
 	}
@@ -357,7 +367,7 @@ func (t *turnStatusTracker) syncLocked() {
 	t.runner.setStatus(next)
 }
 
-// enter 登记一个工具的开始，返回结束时须调用的释放函数；无文案的工具保持当前状态不变。
+// enter 登记一个普通工具的开始，返回结束时须调用的释放函数；无文案的工具保持当前状态不变。
 func (t *turnStatusTracker) enter(label string) func() {
 	if label == "" {
 		return func() {}
@@ -378,7 +388,57 @@ func (t *turnStatusTracker) enter(label string) func() {
 	}
 }
 
-// executeToolCalls 并发执行同轮所有工具调用，全部工具默认无序；有先后依赖的步骤由模型分轮调用或在单条命令内串联。
+// enterCodeMode 登记一次 run_code 执行，返回子工具登记函数与外层脚本结束释放函数。
+func (t *turnStatusTracker) enterCodeMode(label string) (func(string) func(), func()) {
+	subInFlight := 0
+	t.mu.Lock()
+	if label != "" {
+		t.codeModeLabel = label
+	}
+	t.idleCodeModes++
+	t.syncLocked()
+	t.mu.Unlock()
+
+	enterSubTool := func(subLabel string) func() {
+		if subLabel == "" {
+			return func() {}
+		}
+		t.mu.Lock()
+		if subInFlight == 0 {
+			t.idleCodeModes--
+		}
+		subInFlight++
+		t.active[subLabel]++
+		t.syncLocked()
+		t.mu.Unlock()
+		return func() {
+			t.mu.Lock()
+			if count := t.active[subLabel] - 1; count <= 0 {
+				delete(t.active, subLabel)
+			} else {
+				t.active[subLabel] = count
+			}
+			subInFlight--
+			if subInFlight == 0 {
+				t.idleCodeModes++
+			}
+			t.syncLocked()
+			t.mu.Unlock()
+		}
+	}
+
+	leaveCodeMode := func() {
+		t.mu.Lock()
+		if subInFlight == 0 {
+			t.idleCodeModes--
+		}
+		t.syncLocked()
+		t.mu.Unlock()
+	}
+	return enterSubTool, leaveCodeMode
+}
+
+// executeToolCalls 并发执行同轮所有工具调用，全部工具默认无序；有先后依赖或循环过滤的步骤可经 run_code 在单轮内显式编排。
 // 本轮共享一个内联字符预算，单条或同轮累计超限时自动将完整原文落库 tool_outputs 并写入冻结预览。
 func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls []toolCall) error {
 	if len(calls) == 0 {
@@ -394,6 +454,17 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 	execute := func(index int) {
 		call := calls[index]
 		resolved := resolvedCalls[index]
+		if resolved.ok && resolved.name == tools.RunCodeName {
+			enterSubTool, leaveCodeMode := tracker.enterCodeMode(resolved.tool.StatusText)
+			defer leaveCodeMode()
+			result, err := r.executeCodeMode(ctx, stepID, resolved.arguments, enterSubTool)
+			if err != nil {
+				toolErrors[index] = err
+				return
+			}
+			toolErrors[index] = r.saveToolResult(ctx, stepID, call, resolved, result, budget)
+			return
+		}
 		if resolved.ok {
 			leave := tracker.enter(resolved.tool.StatusText)
 			defer leave()
@@ -433,6 +504,57 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 		}
 	}
 	return nil
+}
+
+// executeCodeMode 运行 JavaScript 编排脚本：外部工具在事务外执行，数据库工具在校验租约的短事务内提交。
+func (r *Runner) executeCodeMode(ctx context.Context, stepID uuid.UUID, arguments string, enterSubTool func(string) func()) (string, error) {
+	return tools.ExecuteCodeMode(ctx, arguments, func(subCtx context.Context, tool tools.Tool, args string) (string, error) {
+		leave := enterSubTool(tool.StatusText)
+		defer leave()
+		if tool.OutsideTransaction {
+			output, err := tool.Execute(subCtx, r.toolDeps, nil, r.userID, args)
+			if err != nil {
+				if subCtx.Err() != nil {
+					return "", err
+				}
+				slog.Error("tool execution failed: "+tool.Name,
+					"user_id", r.userID,
+					"step_id", stepID,
+					"tool", tool.Name,
+					"via", tools.RunCodeName,
+					errorcollector.IncludeSelf(),
+					"error", err,
+				)
+				return "Error: " + err.Error(), nil
+			}
+			return output, nil
+		}
+		var output string
+		err := pgx.BeginFunc(subCtx, r.databasePool, func(tx pgx.Tx) error {
+			queries := database.New(tx)
+			if err := r.lockAndVerifyLease(subCtx, queries); err != nil {
+				return err
+			}
+			var execErr error
+			output, execErr = tool.Execute(subCtx, r.toolDeps, queries, r.userID, args)
+			return execErr
+		})
+		if err != nil {
+			if errors.Is(err, errLostLease) || subCtx.Err() != nil {
+				return "", err
+			}
+			slog.Error("tool execution failed: "+tool.Name,
+				"user_id", r.userID,
+				"step_id", stepID,
+				"tool", tool.Name,
+				"via", tools.RunCodeName,
+				errorcollector.IncludeSelf(),
+				"error", err,
+			)
+			return "Error: " + err.Error(), nil
+		}
+		return output, nil
+	})
 }
 
 // saveToolResult 在校验租约后保存单个工具的回执并通知聊天刷新；超限时与 tool_outputs 同事务原子提交。

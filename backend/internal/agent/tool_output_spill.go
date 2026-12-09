@@ -67,20 +67,36 @@ func (r *Runner) prepareToolResultMessage(ctx context.Context, queries *database
 	noSpill := resolved.ok && resolved.tool.NoSpill
 	trimmed := strings.TrimSpace(result)
 
-	// 可见气泡工具（如 sandbox_send_file）仅检查回执文本长度，不改动展示给用户的 parts。
+	// 可见气泡工具（如 sandbox_send_file 或包含发文件的 run_code）同时兼容纯文本与多模态内容数组，不改动展示给用户的 parts。
 	if resolved.ok && resolved.tool.UserVisibleParts && strings.HasPrefix(trimmed, "{") {
 		var visible struct {
-			Content string          `json:"content"`
+			Content json.RawMessage `json:"content"`
 			Parts   json.RawMessage `json:"parts"`
 		}
-		if json.Unmarshal([]byte(trimmed), &visible) == nil && len(visible.Parts) > 0 {
-			contentText, err := r.maybeSpillText(ctx, queries, stepID, call.ID, resolved.name, visible.Content, noSpill, budget)
-			if err != nil {
-				return nil, nil, false, err
+		if json.Unmarshal([]byte(trimmed), &visible) == nil && len(visible.Parts) > 0 && len(visible.Content) > 0 {
+			var contentValue any
+			var textContent string
+			if json.Unmarshal(visible.Content, &textContent) == nil {
+				spilled, err := r.maybeSpillText(ctx, queries, stepID, call.ID, resolved.name, textContent, noSpill, budget)
+				if err != nil {
+					return nil, nil, false, err
+				}
+				contentValue = spilled
+			} else if resolved.tool.ContentArray {
+				var items []json.RawMessage
+				if json.Unmarshal(visible.Content, &items) == nil {
+					spilled, err := r.maybeSpillContentArray(ctx, queries, stepID, call.ID, resolved.name, items, string(visible.Content), noSpill, budget)
+					if err != nil {
+						return nil, nil, false, err
+					}
+					contentValue = spilled
+				}
 			}
-			sender := "main"
-			encoded, err := json.Marshal(map[string]any{"role": "tool", "tool_call_id": call.ID, "content": contentText, "parts": visible.Parts})
-			return encoded, &sender, true, err
+			if contentValue != nil {
+				sender := "main"
+				encoded, err := json.Marshal(map[string]any{"role": "tool", "tool_call_id": call.ID, "content": contentValue, "parts": visible.Parts})
+				return encoded, &sender, true, err
+			}
 		}
 	}
 
