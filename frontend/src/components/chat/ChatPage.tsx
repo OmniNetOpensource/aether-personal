@@ -1,4 +1,4 @@
-// 本文件组合聊天列表、输入框、共享文件、历史搜索、定时安排、只读记忆、Skills 管理与账号入口；状态通过 Effect Atom 细粒度订阅。
+// 本文件组合聊天列表、输入框、共享文件、历史搜索、只读定时安排、只读记忆、只读 Skills 与账号入口；状态通过 Effect Atom 细粒度订阅。
 
 import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';

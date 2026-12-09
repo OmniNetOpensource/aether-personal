@@ -37,4 +37,4 @@ Respect the system limits (`slug <= 64`, `name <= 80`, `description <= 300`, `co
 2. Summarize concisely to the user:
    - The saved `slug` and `name`
    - When `aether` will automatically trigger it
-   - The core steps/rules captured, and remind them they can edit or toggle it anytime in the **Skills** menu or by asking in chat.
+   - The core steps/rules captured, and remind them they can view it anytime in the **Skills** menu, or ask in chat to edit, toggle, or delete it.

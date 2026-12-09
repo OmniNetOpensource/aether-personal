@@ -26,21 +26,8 @@ import {
   updateCredentialPasswordEffect,
 } from './credentials.js';
 import type { SubmitCredentialInput } from './credentials.js';
-import {
-  createScheduleEffect,
-  deleteScheduleEffect,
-  fetchSchedulesEffect,
-  updateScheduleEffect,
-} from './schedules.js';
-import type { CreateScheduleInput, UpdateScheduleInput } from './schedules.js';
-import {
-  createSkillEffect,
-  deleteSkillEffect,
-  fetchSkillDetailEffect,
-  fetchSkillsEffect,
-  updateSkillEffect,
-} from './skills.js';
-import type { CreateSkillInput, UpdateSkillInput } from './skills.js';
+import { fetchSchedulesEffect } from './schedules.js';
+import { fetchSkillDetailEffect, fetchSkillsEffect } from './skills.js';
 import {
   fetchOAuthAuthorizeContextEffect,
   fetchOAuthConnectionsEffect,
@@ -446,29 +433,13 @@ export const dismissPendingCredentialRequestAtom = appRuntime.fn<string>()((requ
   withChatSession(get, (session) => session.dismissPendingCredentialRequest(requestID)),
 );
 
-// ---- 定时安排（schedule）看板 Atom ----
+// ---- 定时安排（schedule）只读看板 Atom ----
 
 export const schedulesAtom = Atom.family((token: string) =>
   appRuntime.atom(fetchSchedulesEffect(token)),
 );
 
-export const createScheduleAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly input: CreateScheduleInput;
-}>()((args) => createScheduleEffect(args.token, args.input));
-
-export const updateScheduleAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly scheduleID: string;
-  readonly input: UpdateScheduleInput;
-}>()((args) => updateScheduleEffect(args.token, args.scheduleID, args.input));
-
-export const deleteScheduleAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly scheduleID: string;
-}>()((args) => deleteScheduleEffect(args.token, args.scheduleID));
-
-// ---- Skills 管理 Atom ----
+// ---- Skills 只读查看 Atom ----
 
 export const skillsAtom = Atom.family((token: string) => appRuntime.atom(fetchSkillsEffect(token)));
 
@@ -480,22 +451,6 @@ export const skillDetailAtom = Atom.family((key: string) =>
     return fetchSkillDetailEffect(token, slug);
   }),
 );
-
-export const createSkillAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly input: CreateSkillInput;
-}>()((args) => createSkillEffect(args.token, args.input));
-
-export const updateSkillAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly slug: string;
-  readonly input: UpdateSkillInput;
-}>()((args) => updateSkillEffect(args.token, args.slug, args.input));
-
-export const deleteSkillAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly slug: string;
-}>()((args) => deleteSkillEffect(args.token, args.slug));
 
 // ---- Web Push 设备通知 Atom ----
 

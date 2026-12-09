@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// skillTool 向 Main 暴露内置与个人 Skills 的读取、列举与维护命令，与前端 HTTP 管理接口共享事务级咨询锁。
+// skillTool 向 Main 暴露内置与个人 Skills 的读取、列举与维护命令，写操作受用户级事务咨询锁串行化保护。
 var skillTool = Tool{
 	Name:       skills.ToolName,
 	StatusText: "正在查看技能",
