@@ -1,4 +1,4 @@
-// 本文件把登录用户连接到由 Agent 启动的实时桌面（支持只读查看与人工接管控制）；认证先于云端访问，不提供用户主动开机。
+// 本文件把登录用户连接到由 Agent 启动的只读实时桌面；认证先于云端访问，不提供用户主动开机或接管控制。
 
 package httpapi
 
@@ -11,22 +11,16 @@ import (
 	"net/http"
 	"time"
 
-	e2b "github.com/aliyun-fc/e2b-go-sdk"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/sync/errgroup"
 )
 
-const desktopControlTakenCloseCode = websocket.StatusCode(4003)
-
 // errDesktopChanged 表示正常的生命周期切换，前端重新读取状态即可，不属于服务故障。
 var errDesktopChanged = errors.New("desktop state changed")
 
-// errDesktopControlTaken 表示同一用户在另一窗口抢占了桌面控制权，旧控制连接应优雅退回只读。
-var errDesktopControlTaken = errors.New("desktop control taken by another session")
-
-// sandboxDesktop 使用首帧认证与模式声明（默认 view 只读，control 接管控制），避免把登录令牌写入 URL。
+// sandboxDesktop 使用首帧认证建立只读桌面视频流，避免把登录令牌写入 URL。
 func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	connection, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -49,11 +43,10 @@ func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
 	authContext, stopAuth := context.WithTimeout(ctx, 5*time.Second)
 	err = wsjson.Read(authContext, connection, &hello)
 	stopAuth()
-	if err != nil || hello.Type != "hello" || hello.Token == "" || len(hello.Token) > 128 || (hello.Mode != "" && hello.Mode != "view" && hello.Mode != "control") {
+	if err != nil || hello.Type != "hello" || hello.Token == "" || len(hello.Token) > 128 || (hello.Mode != "" && hello.Mode != "view") {
 		connection.Close(websocket.StatusPolicyViolation, "unauthorized")
 		return
 	}
-	controlling := hello.Mode == "control"
 	session, err := s.findSession(ctx, hello.Token)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -96,45 +89,7 @@ func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 接管控制模式持有一把带 TTL 的 Redis 锁并立刻续期实例；连接结束时原子释锁，保证 Agent 不会被永久阻塞。
-	var controlHolder string
-	var lastKeepAlive time.Time
-	keepAliveInterval := s.sandbox.KeepAliveInterval()
-	if controlling {
-		lockContext, stopLock := context.WithTimeout(ctx, 5*time.Second)
-		controlHolder, err = s.sandbox.AcquireDesktopControl(lockContext, session.UserID)
-		stopLock()
-		if err != nil {
-			fail(err)
-			return
-		}
-		defer func() {
-			releaseCtx, stopRelease := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer stopRelease()
-			if releaseErr := s.sandbox.ReleaseDesktopControl(releaseCtx, session.UserID, controlHolder); releaseErr != nil {
-				slog.Error("release desktop control lock failed", "user_id", session.UserID, "error", releaseErr)
-			}
-		}()
-		keepContext, stopKeep := context.WithTimeout(ctx, 10*time.Second)
-		err = s.sandbox.KeepAlive(keepContext, session.UserID, desktop.ID)
-		stopKeep()
-		var missing *e2b.NotFoundError
-		if errors.As(err, &missing) {
-			markInactive(desktop.ID)
-			if writeErr := wsjson.Write(ctx, connection, map[string]string{"type": "state", "state": "missing"}); writeErr != nil {
-				return
-			}
-			connection.Close(websocket.StatusNormalClosure, "desktop is not running")
-			return
-		}
-		if err != nil {
-			fail(err)
-			return
-		}
-		lastKeepAlive = time.Now()
-	}
-
-	// 上行控制、下行视频（含背压丢帧）与 5 秒状态巡检共用取消上下文；任一结束即收回全部 goroutine。
+	// 下行视频（含背压丢帧）、只读上行守卫与 5 秒状态巡检共用取消上下文；任一结束即收回全部 goroutine。
 	group, streamContext := errgroup.WithContext(ctx)
 	provider, err := desktop.Open(streamContext)
 	if err != nil {
@@ -150,10 +105,9 @@ func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		return
 	}
-	connection.SetReadLimit(128 << 10)
-	group.Go(func() error { return relayDesktopControl(streamContext, provider, connection, controlling) })
-	group.Go(func() error { return relayDesktopDownstream(streamContext, provider, connection, controlling) })
-	// 会话注销、实例退出或实例 ID 更换均终止旧流；只读路径不续期实例，控制路径续期接管锁并按间隔保活实例。
+	group.Go(func() error { return rejectDesktopInput(streamContext, connection) })
+	group.Go(func() error { return relayDesktopDownstream(streamContext, provider, connection) })
+	// 会话注销、实例退出或实例 ID 更换均终止旧流；只读路径不续期实例。
 	group.Go(func() error {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
@@ -173,54 +127,22 @@ func (s *server) sandboxDesktop(w http.ResponseWriter, r *http.Request) {
 					stopCheck()
 					return err
 				}
-				if controlling {
-					stillOwner, err := s.sandbox.RenewDesktopControl(checkContext, session.UserID, controlHolder)
-					if err != nil {
-						stopCheck()
-						return err
-					}
-					if !stillOwner {
-						stopCheck()
-						return errDesktopControlTaken
-					}
-				}
 				current, err := s.sandbox.Desktop(checkContext, session.UserID)
+				stopCheck()
 				if err != nil {
-					stopCheck()
 					return err
 				}
 				if current.State != "running" {
-					stopCheck()
 					markInactive(desktop.ID)
 					return errDesktopChanged
 				}
 				if current.ID != desktop.ID {
-					stopCheck()
 					return errDesktopChanged
 				}
-				if controlling && time.Since(lastKeepAlive) >= keepAliveInterval {
-					err = s.sandbox.KeepAlive(checkContext, session.UserID, desktop.ID)
-					stopCheck()
-					var missing *e2b.NotFoundError
-					if errors.As(err, &missing) {
-						markInactive(desktop.ID)
-						return errDesktopChanged
-					}
-					if err != nil {
-						return err
-					}
-					lastKeepAlive = time.Now()
-					continue
-				}
-				stopCheck()
 			}
 		}
 	})
 	err = group.Wait()
-	if errors.Is(err, errDesktopControlTaken) {
-		connection.Close(desktopControlTakenCloseCode, "desktop control taken")
-		return
-	}
 	status := websocket.CloseStatus(err)
 	if errors.Is(err, errDesktopChanged) || errors.Is(err, io.EOF) || ctx.Err() != nil || status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway {
 		connection.Close(websocket.StatusNormalClosure, "desktop disconnected")

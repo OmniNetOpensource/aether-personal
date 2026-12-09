@@ -29,7 +29,7 @@ const (
 	desktopStreamMetadataVersion = "h264v2"
 )
 
-// Store 共享无状态依赖；跨后端容器使用 Redis 互斥锁保护实例创建、运行活跃态和桌面接管状态。
+// Store 共享无状态依赖；跨后端容器使用 Redis 互斥锁保护实例创建与运行活跃态。
 type Store struct {
 	queries         *database.Queries
 	redisClient     *redis.Client
@@ -234,11 +234,8 @@ func (s *Store) resetIdleTimeout(ctx context.Context, userID uuid.UUID, instance
 	return s.markDesktopActive(cleanup, userID, instance.SandboxID(), s.config.Timeout)
 }
 
-// Launch 在 Agent 需要操作个人电脑时校验桌面接管状态并启动工作区实例，完成后归还配置的空闲超时策略。
+// Launch 在 Agent 需要操作个人电脑时启动或复用工作区实例，完成后归还配置的空闲超时策略。
 func (s *Store) Launch(ctx context.Context, userID uuid.UUID) (err error) {
-	if err := s.requireNotControlled(ctx, userID); err != nil {
-		return err
-	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	instance, _, err := s.ensure(ctx, userID)
@@ -251,33 +248,6 @@ func (s *Store) Launch(ctx context.Context, userID uuid.UUID) (err error) {
 		}
 	}()
 	return nil
-}
-
-// KeepAlive 在用户接管桌面期间刷新 FC 实例与 Redis 活跃键的空闲超时，防止操作途中被自动销毁；仅控制连接调用。
-func (s *Store) KeepAlive(ctx context.Context, userID uuid.UUID, sandboxID string) error {
-	if err := s.config.Validate(); err != nil {
-		return err
-	}
-	client, err := s.client(ctx)
-	if err != nil {
-		return err
-	}
-	if err := client.SetSandboxTimeout(ctx, sandboxID, int(s.config.Timeout.Seconds())); err != nil {
-		return err
-	}
-	return s.markDesktopActive(ctx, userID, sandboxID, s.config.Timeout)
-}
-
-// KeepAliveInterval 返回控制连接刷新实例超时的周期，确保始终显著短于配置的空闲超时时间。
-func (s *Store) KeepAliveInterval() time.Duration {
-	half := s.config.Timeout / 2
-	if half < 30*time.Second {
-		return 30 * time.Second
-	}
-	if half > 2*time.Minute {
-		return 2 * time.Minute
-	}
-	return half
 }
 
 // client 为工具执行和桌面监控创建同地域客户端；凭证由启动环境变量注入。

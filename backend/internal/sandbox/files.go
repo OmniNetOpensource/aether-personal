@@ -180,9 +180,6 @@ func (s *Store) ImportFile(ctx context.Context, userID uuid.UUID, rawSource, raw
 	if err != nil {
 		return "Error: " + err.Error(), nil
 	}
-	if err := s.requireNotControlled(ctx, userID); err != nil {
-		return "", err
-	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	instance, token, err := s.ensure(ctx, userID)
@@ -220,9 +217,6 @@ func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) 
 	targetPath, err := cleanWorkspacePath(rawPath)
 	if err != nil {
 		return "Error: " + err.Error(), nil, nil
-	}
-	if err := s.requireNotControlled(ctx, userID); err != nil {
-		return "", nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
@@ -319,9 +313,6 @@ func (s *Store) readWorkspaceBytes(ctx context.Context, userID uuid.UUID, rawPat
 	targetPath, err = cleanWorkspacePath(rawPath)
 	if err != nil {
 		return "", nil, "Error: " + err.Error(), nil
-	}
-	if err := s.requireNotControlled(ctx, userID); err != nil {
-		return "", nil, "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()

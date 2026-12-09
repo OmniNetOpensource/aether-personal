@@ -47,11 +47,8 @@ func ConnectMCP(ctx context.Context, endpoint, token, traffic string) (*mcp.Clie
 		MaxRetries: -1, DisableStandaloneSSE: true}, nil)
 }
 
-// Call 执行登记过的工具；用户接管桌面期间直接拒接，避免与用户争抢键鼠。
+// Call 执行登记过的沙箱 MCP 工具，并在调用结束后归还实例空闲超时策略。
 func (s *Store) Call(ctx context.Context, userID uuid.UUID, name, arguments string) (output string, err error) {
-	if err := s.requireNotControlled(ctx, userID); err != nil {
-		return "", err
-	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	instance, token, err := s.ensure(ctx, userID)

@@ -70,7 +70,7 @@ xfwm4 --replace &
 window_manager_pid=$!
 pids+=("$window_manager_pid")
 
-# 实时桌面流接入 Agent 的同一个 X11 桌面：按需推 30 FPS H.264 并接收控制输入；只读与接管权限由后端代理强制执行。
+# 实时桌面流接入 Agent 的同一个 X11 桌面：按需推 30 FPS 只读 H.264 画面流。
 # WebSocket 入口由 FC 私有流量令牌与本实例 AIO_API_KEY 双重鉴权。
 /usr/bin/python3 /opt/aether/desktop_stream.py &
 stream_pid=$!

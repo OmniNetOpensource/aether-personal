@@ -1,11 +1,11 @@
-// 本文件实现由 Agent 启动时悬浮在输入框上方的迷你实时画中画抽屉及无框悬浮岛展开模态：点击整卡展开 4:3 纯画面，无缝复用 H.264 视频流，支持接管控制与凭据/表单抽屉自动让位。
+// 本文件实现由 Agent 启动时悬浮在输入框上方的迷你实时画中画抽屉及无框悬浮岛展开模态：点击整卡展开 4:3 只读画面，无缝复用 H.264 视频流，支持凭据/表单抽屉自动让位。
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Deferred, Effect, Fiber, FiberHandle, Result, Schema } from 'effect';
 import { ModalDialog } from '../../ModalDialog.js';
 import { H264DesktopPlayer } from './H264DesktopPlayer.js';
 
-// 观察状态来自后端边界；运行中的连接在 ready 后切换为 H.264 视频帧与控制指令流，不与聊天消息混用。
+// 观察状态来自后端边界；运行中的连接在 ready 后切换为只读 H.264 视频帧流，不与聊天消息混用。
 const DesktopStateSchema = Schema.Literals([
   'unconfigured',
   'unallocated',
@@ -15,9 +15,7 @@ const DesktopStateSchema = Schema.Literals([
   'killing',
   'killed',
 ]);
-type DesktopMode = 'view' | 'control';
 
-const desktopControlTakenCloseCode = 4003;
 const desktopStreamStalledCloseCode = 4004;
 // 沙箱 ffmpeg 持续 30 FPS 推流；前台可见时连续 12 秒无任何解码帧上屏则判定画面卡死，主动断开触发重连。
 const desktopStreamStallTimeoutMs = 12_000;
@@ -42,7 +40,7 @@ type ViewerState =
   | { readonly kind: 'stopped' }
   | { readonly kind: 'error'; readonly message: string };
 
-// DesktopViewer 仅在 Agent 启动云电脑后挂载于输入框上方：默认迷你实时画中画，点击整卡无缝展开无框模态并支持接管控制。
+// DesktopViewer 仅在 Agent 启动云电脑后挂载于输入框上方：默认迷你实时画中画，点击整卡无缝展开无框只读模态。
 export function DesktopViewer({
   token,
   agentThinking = false,
@@ -59,17 +57,14 @@ export function DesktopViewer({
 
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [mode, setMode] = useState<DesktopMode>('view');
   const [state, setState] = useState<ViewerState>({ kind: 'connecting' });
-  const [notice, setNotice] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   // 凭据或通用表单抽屉出现时电脑抽屉自动折叠让位，处理完毕后自动恢复；展开模态不受影响。
   const effectiveCollapsed = collapsed || hasStackedDrawer;
   const shouldStream = expanded || !effectiveCollapsed;
-  const isControlling = expanded && mode === 'control';
 
-  // 在渲染提交前同步当前画布挂载槽：抽屉展开态与模态只读态切换时直接迁移同一块 canvas，避免断流黑屏。
+  // 在渲染提交前同步当前画布挂载槽：抽屉展开态与全屏只读模态切换时直接迁移同一块 canvas，避免断流黑屏。
   useLayoutEffect(() => {
     const target = expanded
       ? expandedScreen.current
@@ -79,28 +74,19 @@ export function DesktopViewer({
     activeScreen.current = target;
     if (target && playerRef.current) {
       playerRef.current.attach(target);
-      if (isControlling) {
-        playerRef.current.focus();
-      }
     }
-  }, [expanded, effectiveCollapsed, isControlling]);
+  }, [expanded, effectiveCollapsed]);
 
   useEffect(() => {
     if (!shouldStream) return;
-    const controlling = mode === 'control';
     const program = Effect.scoped(
       Effect.gen(function* () {
         const connectionHandle = yield* FiberHandle.make<void, never>();
 
-        // 单次连接循环：建立带 mode 的认证 WebSocket，收到 ready 后交由 WebCodecs H.264 播放器渲染与交互。
+        // 单次连接循环：建立只读认证 WebSocket，收到 ready 后交由 WebCodecs H.264 播放器硬解上屏。
         const runSessionLoop: Effect.Effect<void> = Effect.gen(function* () {
           while (!document.hidden) {
             if (!navigator.onLine) {
-              if (controlling) {
-                setNotice('网络已断开，已退出控制模式。');
-                setMode('view');
-                return;
-              }
               setState({ kind: 'error', message: '网络已断开，恢复网络后会重新连接。' });
               return;
             }
@@ -160,7 +146,7 @@ export function DesktopViewer({
 
                 channel.addEventListener('open', () => {
                   try {
-                    channel.send(JSON.stringify({ type: 'hello', token, mode }));
+                    channel.send(JSON.stringify({ type: 'hello', token }));
                   } catch {
                     channel.close();
                   }
@@ -196,7 +182,6 @@ export function DesktopViewer({
                     // 云端实例已停止或失效：后端已同步清除活跃态，停止重试并收起模态。
                     keepStatus = true;
                     retryable = false;
-                    if (controlling) setMode('view');
                     setExpanded(false);
                     setState({ kind: 'stopped' });
                     return;
@@ -206,13 +191,11 @@ export function DesktopViewer({
                     channel.close(1000, 'desktop container hidden');
                     return;
                   }
-                  // 后端与前端双重执行模式隔离：只读不绑定键鼠，接管时自动聚焦画布并启用中文输入与剪贴板。
                   const instance = new H264DesktopPlayer({
                     container: target,
                     channel,
                     width: decoded.success.width,
                     height: decoded.success.height,
-                    controlling,
                     onFirstFrame: () => {
                       lastFrameAt = Date.now();
                       // 收到首帧后把超时协程切换为轻量级周期巡检，热路径只更新时间戳，避免 30 FPS 频繁重建 Fiber。
@@ -243,22 +226,13 @@ export function DesktopViewer({
                         ),
                       );
                       setState({ kind: 'live' });
-                      if (controlling) {
-                        instance.focus();
-                      }
                     },
                     onFrame: () => {
                       lastFrameAt = Date.now();
                     },
-                    onClipboard: (text) => {
-                      if (navigator.clipboard?.writeText) {
-                        void navigator.clipboard.writeText(text).catch(() => {});
-                      }
-                    },
                     onUnsupported: () => {
                       keepStatus = true;
                       retryable = false;
-                      if (controlling) setMode('view');
                       setState({
                         kind: 'error',
                         message:
@@ -274,18 +248,7 @@ export function DesktopViewer({
                 const outcome = yield* Deferred.await(closed);
                 yield* FiberHandle.clear(handshakeHandle);
                 if (outcome.code === 1008) {
-                  if (controlling) setMode('view');
                   setState({ kind: 'error', message: '登录已失效，请重新登录后查看电脑。' });
-                  return false;
-                }
-                // 控制连接任何非主动切换的断开都自动退回只读并给出原因，绝不在后台静默重抢控制锁。
-                if (controlling) {
-                  if (outcome.code === desktopControlTakenCloseCode) {
-                    setNotice('已在其他窗口接管控制，当前已切回只读。');
-                  } else if (!outcome.keepStatus) {
-                    setNotice('控制连接已断开，已切回只读。');
-                  }
-                  setMode('view');
                   return false;
                 }
                 if (!outcome.keepStatus) {
@@ -310,29 +273,20 @@ export function DesktopViewer({
           setState(nextState);
         };
 
-        // 仅在页面可见时保持连接；页面隐藏或断网时立即释放控制权并退回只读。
+        // 仅在页面可见且在线时保持连接，切后台或断网时主动断开释放流量。
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             const onVisibility = () => {
               if (document.hidden) {
-                if (controlling) {
-                  setNotice('页面切到后台，已自动退出控制。');
-                  setMode('view');
-                }
                 stop({ kind: 'hidden' });
               } else {
                 start();
               }
             };
             const onOffline = () => {
-              if (controlling) {
-                setNotice('网络已断开，已退出控制模式。');
-                setMode('view');
-              }
               stop({ kind: 'error', message: '网络已断开，恢复网络后会重新连接。' });
             };
             const onPageHide = () => {
-              if (controlling) setMode('view');
               stop({ kind: 'hidden' });
             };
 
@@ -362,33 +316,22 @@ export function DesktopViewer({
     return () => {
       Effect.runFork(Fiber.interrupt(fiber));
     };
-  }, [token, mode, attempt, shouldStream]);
+  }, [token, attempt, shouldStream]);
 
   const openExpanded = () => {
-    setNotice(null);
     setExpanded(true);
   };
 
   const closeExpanded = () => {
-    setNotice(null);
-    setMode('view');
     setExpanded(false);
-  };
-
-  const toggleControl = () => {
-    setNotice(null);
-    setMode((current) => (current === 'control' ? 'view' : 'control'));
   };
 
   const effectiveState: ViewerState = shouldStream ? state : { kind: 'connecting' };
   const drawerStatusLabel = agentThinking ? 'Agent 正在操作' : '空闲待命中';
   const drawerHint =
-    effectiveState.kind === 'error' ? effectiveState.message : '点击画面展开查看，可随时接管控制';
+    effectiveState.kind === 'error' ? effectiveState.message : '点击画面展开查看实时桌面';
 
   const islandStatusLabel = (() => {
-    if (isControlling) {
-      return effectiveState.kind === 'live' ? '控制中' : '正在接管…';
-    }
     if (effectiveState.kind === 'live') {
       return agentThinking ? 'Agent 操作中' : '云电脑';
     }
@@ -398,9 +341,9 @@ export function DesktopViewer({
     return '连接中…';
   })();
 
-  // 复用的视频画布槽与图标按钮样式，同时约束 H264DesktopPlayer 挂载进容器的 canvas 与零占位中文输入法输入框。
+  // 复用的视频画布槽与图标按钮样式，约束 H264DesktopPlayer 挂载进容器的 canvas。
   const screenSlotClass =
-    'flex items-center justify-center size-full min-h-0 overflow-hidden [&_canvas]:block [&_canvas]:size-full [&_canvas]:max-w-full [&_canvas]:max-h-full [&_canvas]:aspect-[4/3] [&_canvas]:object-contain [&_canvas]:select-none [&_canvas]:touch-none [&_input]:flex-none [&_input]:basis-0 [&_input]:size-0 [&_input]:m-0 [&_input]:p-0 [&_input]:border-0 [&_input]:opacity-0 [&_input]:overflow-hidden [&_input]:pointer-events-none';
+    'flex items-center justify-center size-full min-h-0 overflow-hidden [&_canvas]:block [&_canvas]:size-full [&_canvas]:max-w-full [&_canvas]:max-h-full [&_canvas]:aspect-[4/3] [&_canvas]:object-contain [&_canvas]:select-none [&_canvas]:touch-none';
   const drawerIconBtnClass =
     'appearance-none border-0 bg-transparent text-ink-muted size-[30px] rounded-full grid place-items-center cursor-pointer shrink-0 transition-[background-color,color] duration-140 ease-in-out hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none [&_svg]:size-4 [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-2 [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
   const drawerShellClass = hasStackedDrawer
@@ -436,7 +379,7 @@ export function DesktopViewer({
               type="button"
               className="appearance-none border-0 bg-transparent text-inherit flex-1 min-w-0 flex items-center gap-2 py-1 px-1.5 rounded-[10px] cursor-pointer text-left transition-colors duration-140 ease-in-out hover:bg-canvas focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none"
               onClick={openExpanded}
-              title="点击展开查看并接管电脑"
+              title="点击展开查看云电脑"
             >
               <span
                 className="size-[7px] rounded-full bg-ft-sheet-fg ring-[3px] ring-ft-sheet-bg shrink-0"
@@ -467,7 +410,7 @@ export function DesktopViewer({
               type="button"
               className="appearance-none border-0 bg-transparent text-inherit text-left flex-1 min-w-0 flex items-center gap-3 py-1 px-1.5 rounded-md cursor-pointer transition-colors duration-140 ease-in-out hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none"
               onClick={openExpanded}
-              title="点击展开查看并接管电脑"
+              title="点击展开查看云电脑"
             >
               {/* 缩略画中画采用单格 grid 叠层呈现视频画布、加载占位与右下角全屏角标。 */}
               <span className="grid w-[96px] h-[72px] max-[600px]:w-[80px] max-[600px]:h-[60px] rounded-[9px] overflow-hidden bg-desktop-canvas border border-line shrink-0 [&>*]:col-start-1 [&>*]:row-start-1">
@@ -524,32 +467,25 @@ export function DesktopViewer({
       {expanded && (
         <ModalDialog
           closeOnBackdrop={false}
-          closeOnEscape={!isControlling}
           className="fixed top-0 inset-x-0 bottom-auto w-full h-app-screen max-w-none max-h-none m-0 p-0 overflow-hidden border-0 rounded-none bg-transparent text-on-forest backdrop:bg-forest-deep/60 dark:backdrop:bg-canvas/75 backdrop:backdrop-blur-[8px]"
           ariaLabel="aether 云电脑"
           onClose={closeExpanded}
         >
-          {/* 透明铺满舞台承接暗幕点击：只读态点画面与胶囊外任意暗幕即可收起，控制态禁用防误触。 */}
+          {/* 透明铺满舞台承接暗幕点击：点画面与胶囊外任意暗幕即可收起。 */}
           <div
             className="size-full pt-[max(20px,env(safe-area-inset-top))] px-6 pb-[max(20px,env(safe-area-inset-bottom))] max-[600px]:pt-[max(12px,env(safe-area-inset-top))] max-[600px]:px-2.5 max-[600px]:pb-[max(14px,env(safe-area-inset-bottom))] flex flex-col items-center justify-center gap-3.5 max-[600px]:gap-3"
             onClick={(event) => {
-              if (!isControlling && event.target === event.currentTarget) {
+              if (event.target === event.currentTarget) {
                 closeExpanded();
               }
             }}
           >
-            {/* 4:3 无框画布容器，接管控制时亮起暖金微光描边；单格 grid 叠层承载视频、状态页与底部轻提示。 */}
-            <div
-              className={`grid w-[min(1024px,100%,calc((100dvh-104px)*4/3))] max-h-[calc(100%-54px)] max-[600px]:w-[min(1024px,100%,calc((100dvh-86px)*4/3))] max-[600px]:max-h-[calc(100%-52px)] aspect-[4/3] rounded-[18px] max-[600px]:rounded-[14px] overflow-hidden bg-desktop-canvas transition-shadow duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none [&>*]:col-start-1 [&>*]:row-start-1 ${
-                isControlling
-                  ? 'ring-2 ring-gold shadow-[0_0_32px] shadow-gold/25'
-                  : 'ring-1 ring-dock-border shadow-dialog'
-              }`}
-            >
+            {/* 4:3 无框只读画布容器；单格 grid 叠层承载视频与状态页。 */}
+            <div className="grid w-[min(1024px,100%,calc((100dvh-104px)*4/3))] max-h-[calc(100%-54px)] max-[600px]:w-[min(1024px,100%,calc((100dvh-86px)*4/3))] max-[600px]:max-h-[calc(100%-52px)] aspect-[4/3] rounded-[18px] max-[600px]:rounded-[14px] overflow-hidden bg-desktop-canvas ring-1 ring-dock-border shadow-dialog [&>*]:col-start-1 [&>*]:row-start-1">
               <div
                 ref={expandedScreen}
                 className={screenSlotClass}
-                aria-label={isControlling ? '可操作的云电脑桌面画面' : 'Agent 的只读桌面画面'}
+                aria-label="Agent 的只读桌面画面"
               />
               {effectiveState.kind !== 'live' && (
                 <div
@@ -569,9 +505,7 @@ export function DesktopViewer({
                         ? '页面回到前台后恢复查看。'
                         : effectiveState.kind === 'stopped'
                           ? '电脑已停止运行。'
-                          : isControlling
-                            ? '正在切换为控制模式…'
-                            : '正在连接电脑画面…'}
+                          : '正在连接电脑画面…'}
                   </p>
                   {effectiveState.kind === 'error' && (
                     <button
@@ -584,64 +518,25 @@ export function DesktopViewer({
                   )}
                 </div>
               )}
-              {notice && (
-                <div
-                  className="self-end justify-self-center mx-3.5 mb-3.5 inline-flex items-center gap-2 max-w-[calc(100%-28px)] py-1.5 pr-2 pl-3.5 rounded-full bg-forest-deep/85 border border-gold/42 shadow-dock backdrop-blur-lg text-on-forest text-[12.5px] leading-[1.4]"
-                  role="status"
-                >
-                  <span>{notice}</span>
-                  <button
-                    type="button"
-                    className="appearance-none border-0 size-6 rounded-full bg-transparent text-on-forest-muted grid place-items-center cursor-pointer flex-none transition-[background-color,color] duration-140 ease-in-out hover:bg-on-forest/15 hover:text-on-forest focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none [&_svg]:size-[13px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-2 [&_svg]:[stroke-linecap:round]"
-                    onClick={() => setNotice(null)}
-                    aria-label="关闭提示"
-                  >
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M18 6 6 18M6 6l12 12" />
-                    </svg>
-                  </button>
-                </div>
-              )}
             </div>
 
-            {/* 底部外置磨砂胶囊岛：复用深松绿工具坞材质，容纳状态、接管切换与关闭。 */}
+            {/* 底部外置磨砂胶囊岛：复用深松绿工具坞材质，容纳运行状态与关闭按钮。 */}
             <div
-              className={`inline-flex items-center gap-1 h-10 max-w-full py-1 pr-[5px] pl-3 rounded-full bg-forest-deep/85 border shadow-dock backdrop-blur-lg text-on-forest flex-none transition-colors duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
-                isControlling ? 'border-gold/42' : 'border-dock-border'
-              }`}
+              className="inline-flex items-center gap-1 h-10 max-w-full py-1 pr-[5px] pl-3 rounded-full bg-forest-deep/85 border border-dock-border shadow-dock backdrop-blur-lg text-on-forest flex-none"
               role="toolbar"
-              aria-label="云电脑控制条"
+              aria-label="云电脑状态条"
             >
               <span
-                className={`inline-flex items-center gap-[7px] pr-1.5 text-[12.5px] font-medium leading-none whitespace-nowrap ${
-                  isControlling ? 'text-gold' : 'text-on-forest'
-                }`}
+                className="inline-flex items-center gap-[7px] pr-1.5 text-[12.5px] font-medium leading-none whitespace-nowrap text-on-forest"
                 role="status"
                 aria-live="polite"
               >
                 <span
-                  className={`size-[7px] rounded-full flex-none ${
-                    isControlling
-                      ? 'bg-gold ring-[3px] ring-gold/25'
-                      : 'bg-ft-sheet-fg ring-[3px] ring-ft-sheet-fg/20'
-                  }`}
+                  className="size-[7px] rounded-full flex-none bg-ft-sheet-fg ring-[3px] ring-ft-sheet-fg/20"
                   aria-hidden="true"
                 />
                 <span>{islandStatusLabel}</span>
               </span>
-              {(effectiveState.kind === 'live' || isControlling) && (
-                <button
-                  type="button"
-                  className={`appearance-none border-0 h-[30px] px-[13px] rounded-full text-xs font-semibold leading-none whitespace-nowrap cursor-pointer transition-[background-color,filter,transform] duration-140 ease-in-out active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none ${
-                    isControlling
-                      ? 'bg-gold text-on-gold hover:brightness-95'
-                      : 'bg-on-forest/15 text-on-forest hover:bg-on-forest/22'
-                  }`}
-                  onClick={toggleControl}
-                >
-                  {isControlling ? '交还 Agent' : '接管控制'}
-                </button>
-              )}
               <span className="w-px h-4 bg-dock-border mx-0.5 flex-none" aria-hidden="true" />
               <button
                 type="button"

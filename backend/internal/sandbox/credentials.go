@@ -21,9 +21,6 @@ func (s *Store) FillCredential(ctx context.Context, userID, credentialID uuid.UU
 	if field != "username" && field != "password" {
 		return "Error: field must be username or password", nil
 	}
-	if err := s.requireNotControlled(ctx, userID); err != nil {
-		return "", err
-	}
 	credential, err := s.queries.GetUserCredential(ctx, database.GetUserCredentialParams{
 		ID:     credentialID,
 		UserID: userID,

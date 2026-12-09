@@ -18,7 +18,6 @@ export function ModalDialog({
   open = true,
   canClose = true,
   closeOnBackdrop = true,
-  closeOnEscape = true,
   className,
   ariaLabel,
   ariaLabelledBy,
@@ -28,7 +27,6 @@ export function ModalDialog({
   open?: boolean;
   canClose?: boolean;
   closeOnBackdrop?: boolean;
-  closeOnEscape?: boolean;
   className?: string;
   ariaLabel?: string;
   ariaLabelledBy?: string;
@@ -55,9 +53,8 @@ export function ModalDialog({
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
       onKeyDown={(event) => {
-        // 输入法组词或嵌套子弹窗打开时，不拦截属于内层元素的 Escape 按键；远程接管控制时交由画布转发给云电脑。
+        // 输入法组词或嵌套子弹窗打开时，不拦截属于内层元素的 Escape 按键。
         if (
-          closeOnEscape &&
           event.key === 'Escape' &&
           !event.nativeEvent.isComposing &&
           event.target instanceof Element &&
@@ -70,7 +67,7 @@ export function ModalDialog({
       }}
       onCancel={(event) => {
         event.preventDefault();
-        if (closeOnEscape && canClose) onClose();
+        if (canClose) onClose();
       }}
       onClick={(event) => {
         if (!closeOnBackdrop || !canClose || event.target !== event.currentTarget) return;
