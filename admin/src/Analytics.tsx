@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { formatNumber, formatRelativeTime, type AnalyticsReport } from './api.js';
 import type { AnalyticsRange } from './state.js';
 
-// featureCatalog 登记前端全部 18 个埋点功能的中英文映射，用于渲染排行并补全 0 次使用的功能。
+// featureCatalog 登记前端全部 17 个埋点功能的中英文映射，用于渲染排行并补全 0 次使用的功能。
 const featureCatalog: readonly (readonly [string, string])[] = [
   ['send_message', '发送消息'],
   ['app_open', '打开应用'],
@@ -15,7 +15,6 @@ const featureCatalog: readonly (readonly [string, string])[] = [
   ['open_shared_files', '共享文件'],
   ['open_history_search', '搜索历史聊天'],
   ['open_schedules', '定时安排'],
-  ['open_memories', '查看记忆'],
   ['open_skills', 'Skills'],
   ['open_collector', '消息采集'],
   ['open_credentials', '已保存账号'],

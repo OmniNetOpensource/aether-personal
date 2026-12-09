@@ -53,7 +53,7 @@ export function ModalDialog({
       }}
     >
       <Dialog.Portal>
-        {/* forceRender 确保嵌套弹窗（如文件图片预览、记忆 MCP 弹层）也渲染各自遮罩。 */}
+        {/* forceRender 确保嵌套弹窗（如文件图片预览）也渲染各自遮罩。 */}
         <Dialog.Backdrop forceRender className={`fixed inset-0 z-50 ${backdropClassName}`} />
         <Dialog.Viewport className="fixed inset-0 z-50 flex items-center justify-center">
           <Dialog.Popup

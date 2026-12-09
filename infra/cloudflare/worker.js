@@ -1,15 +1,8 @@
-// 本文件是 Cloudflare Worker 入口：将 /api/* 业务接口与公开协议/健康检查端点安全转发到后端源站，其余路径交给静态资源托管。
+// 本文件是 Cloudflare Worker 入口：将 /api/* 业务接口与健康检查端点安全转发到后端源站，其余路径交给静态资源托管。
 
-// protocolMethods 登记必须固定在根路径的健康检查与外部 OAuth 2.1 / MCP 协议端点及其允许的 HTTP 方法。
+// protocolMethods 登记必须固定在根路径的健康检查端点及其允许的 HTTP 方法。
 const protocolMethods = new Map([
   ['/healthz', 'GET'],
-  ['/.well-known/oauth-protected-resource', 'GET, OPTIONS'],
-  ['/.well-known/oauth-protected-resource/mcp/memory', 'GET, OPTIONS'],
-  ['/.well-known/oauth-authorization-server', 'GET, OPTIONS'],
-  ['/mcp/memory', 'GET, POST, DELETE'],
-  ['/oauth/register', 'POST'],
-  ['/oauth/token', 'POST'],
-  ['/oauth/revoke', 'POST'],
 ]);
 
 export default {
@@ -18,14 +11,14 @@ export default {
     const isApiRoute = url.pathname.startsWith('/api/');
     const protocolMethod = isApiRoute ? undefined : protocolMethods.get(url.pathname);
     if (!isApiRoute && !protocolMethod) {
-      // 公开分享阅读页 /s/<token> 与 OAuth 授权确认页 /oauth/authorize 复用 SPA 根外壳，缺失的静态资源路径仍原样返回 404。
+      // 公开分享阅读页 /s/<token> 复用 SPA 根外壳，缺失的静态资源路径仍原样返回 404。
       if (
-        (url.pathname === '/oauth/authorize' || /^\/s\/[^/]+$/.test(url.pathname)) &&
+        /^\/s\/[^/]+$/.test(url.pathname) &&
         (request.method === 'GET' || request.method === 'HEAD')
       ) {
         return env.ASSETS.fetch(new Request(new URL('/', url.origin), request));
       }
-      if (/^\/(api|admin|mcp|oauth|\.well-known)(\/|$)/.test(url.pathname)) {
+      if (/^\/(api|admin)(\/|$)/.test(url.pathname)) {
         return new Response('Not found', { status: 404 });
       }
       return env.ASSETS.fetch(request);

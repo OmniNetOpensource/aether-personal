@@ -48,7 +48,6 @@ type Tool struct {
 var eagerMainTools = []Tool{
 	searchMessageTool,
 	readMessageTool,
-	memoryTool,
 	skillTool,
 	searchGoogleTool,
 	searchWeixinTool,

@@ -7,7 +7,6 @@ import { ApiClientLive } from './api.js';
 import type { ChatSharedFileKind } from './chatApi.js';
 import { initialChatState, makeChatSession } from './ChatController.js';
 import type { ChatSession, ChatState } from './ChatController.js';
-import { fetchMemoryFileContentEffect, fetchMemoryFilesEffect } from './memories.js';
 import { makeAttachmentUploadQueue } from './messageAttachments.js';
 import type {
   AttachmentUploadQueue,
@@ -31,14 +30,7 @@ import { cancelFormRequestEffect, submitFormRequestEffect } from './forms.js';
 import type { FormFieldValue } from './forms.js';
 import { fetchSchedulesEffect } from './schedules.js';
 import { fetchSkillDetailEffect, fetchSkillsEffect } from './skills.js';
-import {
-  fetchOAuthAuthorizeContextEffect,
-  fetchOAuthConnectionsEffect,
-  revokeOAuthConnectionEffect,
-  submitOAuthAuthorizeDecisionEffect,
-} from './oauth.js';
-import type { OAuthAuthorizeParams } from './oauth.js';
-import { SessionStorage, SessionStorageLive } from './platform.js';
+import { SessionStorageLive } from './platform.js';
 import {
   completeDefaultPushEffect,
   disableDevicePushEffect,
@@ -342,54 +334,6 @@ export const seekMessageSpeechAtom = appRuntime.fn<number>()((seconds, get) =>
 export const cycleSpeechSpeedAtom = appRuntime.fn((_arg: void, get) =>
   withSpeechPlayer(get, (player) => player.cycleSpeed),
 );
-
-// ---- 只读记忆与 OAuth 2.1 Atom ----
-
-export const browserSessionAtom = appRuntime.atom(
-  Effect.gen(function* () {
-    const storage = yield* SessionStorage;
-    return yield* storage.readSession;
-  }),
-);
-
-export const clearBrowserSessionAtom = appRuntime.fn(() =>
-  Effect.gen(function* () {
-    const storage = yield* SessionStorage;
-    yield* storage.clearSession;
-  }),
-);
-
-export const memoryFilesAtom = Atom.family((token: string) =>
-  appRuntime.atom(fetchMemoryFilesEffect(token)),
-);
-
-export const memoryFileContentAtom = Atom.family((key: string) =>
-  appRuntime.atom(() => {
-    const separator = key.indexOf('\0');
-    const token = key.slice(0, separator);
-    const path = key.slice(separator + 1);
-    return fetchMemoryFileContentEffect(token, path);
-  }),
-);
-
-export const oauthAuthorizeContextAtom = Atom.family((search: string) =>
-  appRuntime.atom(fetchOAuthAuthorizeContextEffect(search)),
-);
-
-export const submitOAuthDecisionAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly params: OAuthAuthorizeParams;
-  readonly approve: boolean;
-}>()((args) => submitOAuthAuthorizeDecisionEffect(args.token, args.params, args.approve));
-
-export const oauthConnectionsAtom = Atom.family((token: string) =>
-  appRuntime.atom(fetchOAuthConnectionsEffect(token)),
-);
-
-export const revokeOAuthConnectionAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly connectionID: string;
-}>()((args) => revokeOAuthConnectionEffect(args.token, args.connectionID));
 
 // ---- 外部消息采集令牌 Atom ----
 

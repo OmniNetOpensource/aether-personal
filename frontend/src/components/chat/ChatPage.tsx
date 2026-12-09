@@ -1,4 +1,4 @@
-// 本文件组合聊天列表、输入框、共享文件、历史搜索、只读定时安排、只读记忆、只读 Skills 与账号入口；状态通过 Effect Atom 细粒度订阅。
+// 本文件组合聊天列表、输入框、共享文件、历史搜索、只读定时安排、只读 Skills 与账号入口；状态通过 Effect Atom 细粒度订阅。
 
 import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -12,7 +12,6 @@ import { ChatHistorySearch } from './history/ChatHistorySearch.js';
 import { ChatAccountSettings } from './account/ChatAccountSettings.js';
 import { ChatCollectorTokens } from './collector/ChatCollectorTokens.js';
 import { ChatSavedCredentials } from './credentials/ChatSavedCredentials.js';
-import { ChatMemories } from './memories/ChatMemories.js';
 import { ChatNotifications } from './notifications/ChatNotifications.js';
 import { ChatSchedules } from './schedules/ChatSchedules.js';
 import { ChatSkills } from './skills/ChatSkills.js';
@@ -31,7 +30,6 @@ export function ChatPage() {
   const [schedulesOpen, setSchedulesOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
-  const [memoriesOpen, setMemoriesOpen] = useState(false);
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [collectorOpen, setCollectorOpen] = useState(false);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
@@ -250,21 +248,6 @@ export function ChatPage() {
                 className={accountItemClass}
                 onClick={() => {
                   setAccountOpen(false);
-                  setMemoriesOpen(true);
-                  trackEvent('open_memories');
-                }}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5v-13Z" />
-                  <path d="M8 7h8M8 11h6" />
-                </svg>
-                <span>查看记忆</span>
-              </button>
-              <button
-                type="button"
-                className={accountItemClass}
-                onClick={() => {
-                  setAccountOpen(false);
                   setSkillsOpen(true);
                   trackEvent('open_skills');
                 }}
@@ -344,15 +327,6 @@ export function ChatPage() {
         <ChatAccountSettings
           onClose={() => {
             setAccountSettingsOpen(false);
-            requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
-          }}
-        />
-      )}
-      {memoriesOpen && token && (
-        <ChatMemories
-          token={token}
-          onClose={() => {
-            setMemoriesOpen(false);
             requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
           }}
         />

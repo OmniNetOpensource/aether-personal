@@ -1,4 +1,4 @@
-// 本文件是 httpapi 包的总入口：创建 server 并注册健康检查、公开消息分享、远程记忆 MCP 与 OAuth 2.1、管理与 WebSocket 等全部 HTTP 路由。
+// 本文件是 httpapi 包的总入口：创建 server 并注册健康检查、公开消息分享、聊天业务接口、管理与 WebSocket 等全部 HTTP 路由。
 
 package httpapi
 
@@ -81,8 +81,6 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.Handle("GET /admin/analytics", s.requireAdmin(http.HandlerFunc(s.adminAnalytics)))
 	mux.Handle("GET /admin/timeline", s.requireAdmin(http.HandlerFunc(s.adminTimeline)))
 	mux.Handle("GET /admin/timeline/messages/{id}", s.requireAdmin(http.HandlerFunc(s.adminTimelineMessage)))
-	mux.HandleFunc("GET /api/memory-files", s.requireChatUser(s.listMemoryFiles))
-	mux.HandleFunc("GET /api/memory-files/content", s.requireChatUser(s.getMemoryFileContent))
 	mux.HandleFunc("GET /api/skills", s.requireChatUser(s.listSkills))
 	mux.HandleFunc("GET /api/skills/{slug}", s.requireChatUser(s.getSkill))
 	mux.HandleFunc("GET /api/schedules", s.requireChatUser(s.listSchedules))
@@ -101,24 +99,6 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("POST /api/push/subscriptions", s.requireChatUser(s.upsertPushSubscription))
 	mux.HandleFunc("DELETE /api/push/subscriptions", s.requireChatUser(s.deletePushSubscription))
 	mux.HandleFunc("POST /api/push/test", s.requireChatUser(s.sendTestPushNotification))
-	// 显式声明方法以与下方 GET / 静态资源兜底共存于 Go ServeMux，避免启动期路由冲突。
-	mux.HandleFunc("GET /.well-known/oauth-protected-resource", s.oauthProtectedResourceMetadata)
-	mux.HandleFunc("OPTIONS /.well-known/oauth-protected-resource", s.oauthProtectedResourceMetadata)
-	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp/memory", s.oauthProtectedResourceMetadata)
-	mux.HandleFunc("OPTIONS /.well-known/oauth-protected-resource/mcp/memory", s.oauthProtectedResourceMetadata)
-	mux.HandleFunc("GET /.well-known/oauth-authorization-server", s.oauthAuthorizationServerMetadata)
-	mux.HandleFunc("OPTIONS /.well-known/oauth-authorization-server", s.oauthAuthorizationServerMetadata)
-	mux.HandleFunc("POST /oauth/register", s.oauthRegisterClient)
-	mux.HandleFunc("POST /oauth/token", s.oauthToken)
-	mux.HandleFunc("POST /oauth/revoke", s.oauthRevoke)
-	mux.HandleFunc("GET /api/oauth/authorize/context", s.oauthAuthorizeContext)
-	mux.HandleFunc("POST /api/oauth/authorize/decision", s.requireChatUser(s.oauthAuthorizeDecision))
-	mux.HandleFunc("GET /api/oauth/connections", s.requireChatUser(s.listOAuthConnections))
-	mux.HandleFunc("DELETE /api/oauth/connections/{id}", s.requireChatUser(s.deleteOAuthConnection))
-	memoryMCP := s.newMemoryMCPHandler()
-	mux.Handle("GET /mcp/memory", memoryMCP)
-	mux.Handle("POST /mcp/memory", memoryMCP)
-	mux.Handle("DELETE /mcp/memory", memoryMCP)
 	mux.Handle("GET /admin/chatgpt", s.requireAdmin(http.HandlerFunc(s.adminChatGPT)))
 	mux.Handle("POST /admin/chatgpt/start", s.requireAdmin(http.HandlerFunc(s.startAdminChatGPT)))
 	mux.Handle("POST /admin/chatgpt/complete", s.requireAdmin(http.HandlerFunc(s.completeAdminChatGPT)))
@@ -147,7 +127,6 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	// 兜底拦截未注册的 /api/* 路径，防止本地启用 FrontendDir 时落入下方静态文件服务器。
 	mux.Handle("/api/", http.NotFoundHandler())
 	if appConfig.FrontendDir != "" {
-		mux.HandleFunc("GET /oauth/authorize", s.serveFrontendShell)
 		mux.HandleFunc("GET /s/{token}", s.serveFrontendShell)
 		mux.Handle("GET /", http.FileServer(http.Dir(appConfig.FrontendDir)))
 	}

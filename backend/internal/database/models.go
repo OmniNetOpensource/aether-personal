@@ -108,14 +108,6 @@ type MainWork struct {
 	UserID uuid.UUID
 }
 
-type MemoryFile struct {
-	ID        uuid.UUID
-	UserID    uuid.UUID
-	Path      string
-	Content   string
-	UpdatedAt time.Time
-}
-
 type Message struct {
 	ID                     uuid.UUID
 	UserID                 uuid.UUID
@@ -143,39 +135,6 @@ type MessageShare struct {
 type MessageShareItem struct {
 	ShareID   uuid.UUID
 	MessageID uuid.UUID
-}
-
-type OauthAuthorizationCode struct {
-	CodeHash      []byte
-	ClientID      uuid.UUID
-	UserID        uuid.UUID
-	RedirectUri   string
-	CodeChallenge string
-	Scope         string
-	Resource      string
-	ExpiresAt     time.Time
-	CreatedAt     time.Time
-}
-
-type OauthClient struct {
-	ID           uuid.UUID
-	ClientName   string
-	RedirectUris []string
-	CreatedAt    time.Time
-}
-
-type OauthToken struct {
-	ID               uuid.UUID
-	ClientID         uuid.UUID
-	UserID           uuid.UUID
-	Scope            string
-	Resource         string
-	AccessTokenHash  []byte
-	AccessExpiresAt  time.Time
-	RefreshTokenHash []byte
-	RefreshExpiresAt time.Time
-	CreatedAt        time.Time
-	LastUsedAt       *time.Time
 }
 
 type PushSubscription struct {

@@ -1,6 +1,6 @@
 # aether Web/PWA
 
-Vite+ + TanStack Router + React 19 + TypeScript + Tailwind CSS v4 + Effect 4（`effect` + `@effect/atom-react`）实现邮箱登录、Main 聊天、只读记忆弹窗浏览与远程记忆 MCP OAuth 授权确认，以纯静态 SPA 部署。桌面直接使用浏览器，移动端安装同一份 Web 应用为 PWA。构建产物仅为静态 HTML/JS/CSS 与 PWA 资源，浏览器通过 Go WebSocket 恢复登录与聊天。
+Vite+ + TanStack Router + React 19 + TypeScript + Tailwind CSS v4 + Effect 4（`effect` + `@effect/atom-react`）实现登录、Main 聊天与只读信息浏览，以纯静态 SPA 部署。桌面直接使用浏览器，移动端安装同一份 Web 应用为 PWA。构建产物仅为静态 HTML/JS/CSS 与 PWA 资源，浏览器通过 Go WebSocket 恢复登录与聊天。
 
 ## 本地运行
 
@@ -19,7 +19,7 @@ pnpm install --frozen-lockfile
 pnpm run dev
 ```
 
-打开命令输出的地址，默认是 `localhost:3000`。Vite+ 提供 React 热更新，并将 `/api/*`、`/.well-known`、`/mcp` 与 `/oauth/*` 代理至本地后端：页面打开即建立 WebSocket，收到后端 `ready` 事件前显示 loading，登录、历史与收发都走这条连接。端口已占用时可使用 `pnpm run dev -- --port 3001`。
+打开命令输出的地址，默认是 `localhost:3000`。Vite+ 提供 React 热更新，并将 `/api/*` 代理至本地后端：页面打开即建立 WebSocket，收到后端 `ready` 事件前显示 loading，登录、历史与收发都走这条连接。端口已占用时可使用 `pnpm run dev -- --port 3001`。
 
 构建、静态检查与格式化：
 
@@ -52,14 +52,14 @@ PWA 清单设置 `display: standalone`，安装后以独立窗口打开。多尺
 | 文件 | 职责 |
 | --- | --- |
 | `index.html`、`vite.config.ts` | SPA 入口 HTML 模板、Vite+ 构建与 TanStack Router 文件路由插件配置、本地开发代理及格式化/检查规则 |
-| `src/main.tsx`、`src/routes/`、`src/routeTree.gen.ts` | 浏览器入口、`RegistryProvider`、`/` 与 `/oauth/authorize` 文件路由与自动生成的路由树 |
+| `src/main.tsx`、`src/routes/`、`src/routeTree.gen.ts` | 浏览器入口、`RegistryProvider`、文件路由与自动生成的路由树 |
 | `src/App.tsx` | 主聊天入口：挂载 scoped 聊天会话与浏览器前后台生命周期 Atom，切换 loading、登录页与聊天页 |
 | `src/lib/errors.ts`、`src/lib/runtime.ts` | `Data.TaggedError` 领域错误体系、统一错误文案格式化与 `Atom.runtime` 服务层装配 |
 | `src/lib/ChatController.ts` | 纯 Effect 聊天会话控制器（`Scope`/`FiberHandle`/`Deferred`/`SubscriptionRef`）：登录、历史、消息回执、思考动态、退避重连与幂等重发 |
 | `src/lib/serverEvents.ts`、`src/lib/ServerEventRelay.ts` | `Schema` 定义的 WebSocket 事件结构与唯一连接中转 |
-| `src/lib/api.ts`、`src/lib/memories.ts`、`src/lib/oauth.ts` | 基于 `effect/http` + `Schema` 的同源 HTTP 服务、只读记忆与 OAuth 2.1 接口 |
+| `src/lib/api.ts` | 基于 `effect/http` + `Schema` 的同源 HTTP 服务 |
 | `src/components/ModalDialog.tsx` | 原生 `<dialog>` 模态框公共封装 |
-| `src/components/chat/` | 聊天布局、TanStack Virtual 消息列表、折叠、引用、历史搜索、共享文件、只读桌面、只读记忆与 MCP 弹窗、消息采集及多模态输入框 |
+| `src/components/chat/` | 聊天布局、TanStack Virtual 消息列表、折叠、引用、历史搜索、共享文件、只读桌面、只读 Skills、定时安排、消息采集及多模态输入框 |
 | `src/components/login/`、`src/components/markdown/` | 邮箱验证码登录、Markdown/KaTeX/GPU Lexer 渲染与公共 LRU 缓存 |
 | `src/lib/platform.ts` | 浏览器登录存储与安全链接校验 |
 | `src/styles/style.css`、`src/styles/palette.css` | Tailwind CSS v4 接入、`@theme inline` 语义令牌映射与随系统切换的森林绿深浅色样式 |

@@ -134,7 +134,7 @@ export interface AttachmentUploadQueue {
   readonly clear: Effect.Effect<void>;
 }
 
-// formatFileSize 把字节数转为易读的 B / KB / MB 文本，供文件卡片与记忆列表共用。
+// formatFileSize 把字节数转为易读的 B / KB / MB 文本，供文件卡片与列表展示使用。
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;

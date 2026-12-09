@@ -10,7 +10,6 @@ export type AnalyticsEventName =
   | 'open_shared_files'
   | 'open_history_search'
   | 'open_schedules'
-  | 'open_memories'
   | 'open_skills'
   | 'open_collector'
   | 'open_credentials'

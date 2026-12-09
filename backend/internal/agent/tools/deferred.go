@@ -23,7 +23,7 @@ const (
 // scheduleGuidelines 在检索到 schedule 工具时附带下发，说明时区与触发事件语义。
 const scheduleGuidelines = `Schedule rules:
 - Write context for your future self: when it fires you see only that context and the conversation, so include what to do, needed background, and how to deliver the result.
-- Give one-time times with an explicit offset and recurring rules with an explicit IANA timezone. current_time markers are UTC; check memory for the person's timezone, or ask when unknown.
+- Give one-time times with an explicit offset and recurring rules with an explicit IANA timezone. current_time markers are UTC; use the person's known timezone from the conversation, or ask when unknown.
 - A user-role message named schedule_event is that saved context arriving when due, not a new message from the person; follow the instructions inside it.`
 
 // toolSearchDefinitionWithCollector 与 toolSearchDefinitionWithoutCollector 按用户是否启用外部采集提供对应的工具描述，
