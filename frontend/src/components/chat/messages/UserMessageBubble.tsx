@@ -52,28 +52,55 @@ export function UserMessageBubble({
   onExpandedChange: (expanded: boolean) => void;
 }) {
   // 纯图片或纯文件气泡收紧外层留白，含正文或引用时沿用标准内边距。
-  const bubbleModifier =
+  const isPureAttachments =
     message.parts.length > 0 &&
-    message.parts.every((part) => part.type === 'image' || part.type === 'file')
-      ? 'bubble--attachments'
-      : '';
+    message.parts.every((part) => part.type === 'image' || part.type === 'file');
+  const bubblePaddingClass = isPureAttachments
+    ? 'p-[8px] max-[699px]:p-[7px]'
+    : 'px-[18px] py-[11px] max-[699px]:px-[15px] max-[699px]:py-[10px]';
+  const bubbleCornerClass = `${joinedWithPrevious ? 'rounded-tr-[7px]' : ''} ${
+    endsGroup ? 'rounded-br-[6px]' : 'rounded-br-[7px]'
+  }`;
+  const userTextClass =
+    'font-serif text-[20px] leading-[32px] tracking-[0.005em] whitespace-pre-wrap [overflow-wrap:anywhere]';
+  const sentQuoteBlockquoteClass =
+    'm-0 max-h-[150px] overflow-auto border-l-[3px] border-user-quote-bar pl-[10px] font-serif text-[16px] leading-[1.55] whitespace-pre-wrap opacity-[0.92] [overflow-wrap:anywhere]';
   const blocks = groupMessageParts(message.parts);
 
   return (
-    <div className={`message-row user-row ${joinedWithPrevious ? 'joined' : ''}`}>
-      <article className="message-column" aria-label="你">
+    <div className={`flex flex-row justify-end ${joinedWithPrevious ? 'mt-[4px]' : 'mt-[14px]'}`}>
+      <article
+        className="flex min-w-0 max-w-[min(82%,680px)] flex-col items-end max-[699px]:max-w-[88%]"
+        aria-label="你"
+      >
         <div
-          className={`bubble user-bubble ${bubbleModifier} ${joinedWithPrevious ? 'join-top' : ''} ${endsGroup ? 'group-end' : ''}`}
+          data-chat-bubble
+          data-user-bubble
+          className={`min-w-0 max-w-full rounded-lg border border-user-bubble-border bg-user-bubble text-user-text shadow-user-bubble data-[quote-target]:outline-2 data-[quote-target]:outline-gold data-[quote-target]:outline-offset-4 ${bubblePaddingClass} ${bubbleCornerClass}`}
         >
-          <CollapsibleMessage expanded={expanded} onExpandedChange={onExpandedChange}>
-            <div data-quote-body data-message-id={message.id}>
+          <CollapsibleMessage
+            variant="user"
+            expanded={expanded}
+            onExpandedChange={onExpandedChange}
+          >
+            <div
+              data-quote-body
+              data-message-id={message.id}
+              className="data-[quote-target]:rounded-sm data-[quote-target]:outline-2 data-[quote-target]:outline-gold data-[quote-target]:outline-offset-4"
+            >
               {blocks.map((block, index) =>
                 block.type === 'attachments' ? (
-                  <div className="user-attachments" key={index} aria-label="消息附件">
+                  <div
+                    className={`flex max-w-full flex-nowrap items-center gap-[8px] overflow-x-auto overflow-y-hidden overscroll-x-contain scrollbar-thin-user ${
+                      isPureAttachments ? 'm-0' : 'mb-[8px] last:mb-0'
+                    }`}
+                    key={index}
+                    aria-label="消息附件"
+                  >
                     {block.items.map((item, itemIndex) =>
                       item.type === 'image' ? (
                         <div
-                          className="user-attachment-card user-attachment-card--image"
+                          className="size-[64px] shrink-0 overflow-hidden rounded-md border border-user-file-border bg-user-file-surface text-user-text no-underline transition-[background-color,border-color] duration-[120ms] ease-in-out motion-reduce:transition-none [&>button]:size-full [&>button]:rounded-none [&>button>img]:size-full [&>button>img]:object-cover [&>span]:grid [&>span]:size-full [&>span]:place-items-center [&>span]:p-[4px] [&>span]:text-center [&>span]:text-[10px] [&>span]:leading-[1.2] [&>span]:text-user-file-muted"
                           key={itemIndex}
                         >
                           <ImagePreview image={item.image} />
@@ -85,32 +112,47 @@ export function UserMessageBubble({
                   </div>
                 ) : block.type === 'quote' ? (
                   block.quote.comment ? (
-                    <div className="sent-quote-group" key={index}>
+                    <div
+                      className="mb-[10px] flex flex-col gap-[6px] rounded-md bg-user-quote-surface px-[11px] py-[9px]"
+                      key={index}
+                    >
                       <button
                         type="button"
-                        className="sent-quote"
+                        data-sent-quote
+                        className="mb-0 block w-full rounded-sm bg-transparent py-[2px] pr-[4px] pl-0 text-left text-inherit transition-colors duration-[140ms] ease-in-out hover:bg-user-quote-surface-hover motion-reduce:transition-none"
                         onClick={() => onQuoteNavigate(block.quote)}
                         aria-label="查看引用原文"
                       >
-                        <blockquote>{block.quote.text}</blockquote>
+                        <blockquote className={sentQuoteBlockquoteClass}>
+                          {block.quote.text}
+                        </blockquote>
                       </button>
-                      <p className="user-text sent-quote-comment" data-quote-text>
+                      <p className={`m-0 ${userTextClass}`} data-quote-text>
                         {block.quote.comment}
                       </p>
                     </div>
                   ) : (
                     <button
                       type="button"
-                      className="sent-quote"
+                      data-sent-quote
+                      className="mb-[8px] block w-full rounded-md bg-user-quote-surface px-[12px] py-[9px] text-left text-inherit transition-colors duration-[140ms] ease-in-out hover:bg-user-quote-surface-hover motion-reduce:transition-none"
                       key={index}
                       onClick={() => onQuoteNavigate(block.quote)}
                       aria-label="查看引用原文"
                     >
-                      <blockquote>{block.quote.text}</blockquote>
+                      <blockquote className={sentQuoteBlockquoteClass}>
+                        {block.quote.text}
+                      </blockquote>
                     </button>
                   )
                 ) : (
-                  <p className="user-text" data-quote-text key={index}>
+                  <p
+                    className={`${userTextClass}${
+                      index > 0 && blocks[index - 1]?.type === 'text' ? ' mt-[6px]' : ''
+                    }`}
+                    data-quote-text
+                    key={index}
+                  >
                     {block.text}
                   </p>
                 ),

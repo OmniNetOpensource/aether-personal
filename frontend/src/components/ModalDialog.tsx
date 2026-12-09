@@ -3,6 +3,16 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 
+// 跨弹窗共用的纸面外壳、关闭按钮与主次操作按钮 Tailwind 基元类。
+export const DIALOG_SURFACE_CLASS =
+  'm-auto p-0 overflow-hidden border border-line rounded-lg bg-surface text-ink shadow-dialog backdrop:bg-dialog-backdrop backdrop:backdrop-blur-[2px]';
+export const DIALOG_CLOSE_CLASS =
+  'grid place-items-center flex-none size-9 p-0 border-0 rounded-[10px] bg-transparent text-ink-muted transition-[background-color,color] duration-140 ease-in-out hover:enabled:bg-surface-muted hover:enabled:text-ink motion-reduce:transition-none [&_svg]:size-[18px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-2 [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
+export const BTN_PRIMARY_CLASS =
+  'inline-flex items-center justify-center min-h-10 px-4 py-2 rounded-[10px] border-0 bg-primary-action text-primary-action-fg text-sm font-semibold leading-5 no-underline whitespace-nowrap transition-[background-color,transform] duration-140 ease-in-out hover:enabled:bg-primary-action-hover active:enabled:scale-[0.98] motion-reduce:transition-none';
+export const BTN_SECONDARY_CLASS =
+  'inline-flex items-center justify-center min-h-10 px-4 py-2 rounded-[10px] border border-line-strong bg-surface-muted text-ink text-sm font-semibold leading-5 no-underline whitespace-nowrap transition-[background-color,border-color,transform] duration-140 ease-in-out hover:enabled:bg-canvas active:enabled:scale-[0.98] motion-reduce:transition-none';
+
 // ModalDialog 包装原生模态框的焦点约束与关闭交互，避免各浮层重复实现 showModal 与关闭监听。
 export function ModalDialog({
   open = true,

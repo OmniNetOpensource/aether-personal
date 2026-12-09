@@ -56,11 +56,20 @@ export const InlineSpeechPlayer = memo(function InlineSpeechPlayer({
     playSpeech({ token, messageID });
   };
 
+  // 内联朗读胶囊各状态共用布局与按钮基元，保证加载、播放与出错态无缝切换。
+  const dockBaseClass =
+    'flex min-w-[min(360px,100%)] flex-[1_0_100%] items-center gap-[10px] border max-[699px]:min-w-[min(260px,100%)] max-[699px]:gap-[8px]';
+  const normalDockClass = `${dockBaseClass} rounded-full border-speech-border bg-speech-surface py-[5px] pr-[7px] pl-[5px]`;
+  const playButtonClass =
+    'grid size-[30px] shrink-0 place-items-center rounded-full border-0 bg-speech-play-bg p-0 text-speech-play-fg transition-[scale] duration-[120ms] ease-in-out active:scale-[0.94] motion-reduce:transition-none [&_svg]:size-[12px] [&_svg]:fill-current';
+  const dismissButtonBaseClass =
+    'grid size-[22px] place-items-center rounded-full border-0 bg-transparent p-0 hover:bg-speech-surface-hover hover:text-ink [&_svg]:size-[12px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-2 [&_svg]:[stroke-linecap:round]';
+
   if (speech.status === 'idle') {
     return (
       <button
         type="button"
-        className="bubble-action-btn"
+        className="inline-flex h-[28px] shrink-0 items-center gap-[5px] rounded-full border-0 bg-transparent pr-[10px] pl-[7px] text-[13px] font-medium whitespace-nowrap text-ink-muted transition-[background-color,color] duration-[140ms] ease-in-out first:-ml-[7px] hover:bg-speech-surface hover:text-accent-text pointer-coarse:min-h-[36px] motion-reduce:transition-none [&_svg]:size-[15px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.9] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]"
         aria-label="朗读这条消息"
         onClick={startReadAloud}
       >
@@ -76,25 +85,31 @@ export const InlineSpeechPlayer = memo(function InlineSpeechPlayer({
 
   if (speech.status === 'loading') {
     return (
-      <div className="speech-inline-dock" role="status" aria-live="polite">
+      <div data-speech-dock className={normalDockClass} role="status" aria-live="polite">
         <button
           type="button"
-          className="speech-play-btn"
+          className={playButtonClass}
           aria-label="取消生成语音"
           title="取消"
           onClick={() => stopSpeech(undefined)}
         >
-          <span className="speech-spinner" aria-hidden="true" />
+          <span
+            className="size-[13px] rounded-full border-2 border-current border-r-transparent animate-spin [animation-duration:750ms] motion-reduce:animate-none"
+            aria-hidden="true"
+          />
         </button>
-        <div className="speech-loading-track">
-          <span className="speech-loading-label">正在生成语音…</span>
-          <div className="speech-loading-rail" aria-hidden="true">
-            <div className="speech-loading-bar" />
+        <div className="flex min-w-0 flex-1 flex-col gap-[5px] pr-[4px]">
+          <span className="text-[12.5px] leading-[1.2] text-ink-muted">正在生成语音…</span>
+          <div
+            className="h-[3px] w-full overflow-hidden rounded-full bg-speech-wave-idle"
+            aria-hidden="true"
+          >
+            <div className="h-full w-[36%] rounded-full bg-speech-wave-played animate-speech-loading motion-reduce:animate-none" />
           </div>
         </div>
         <button
           type="button"
-          className="speech-dismiss-btn"
+          className={`${dismissButtonBaseClass} text-ink-muted`}
           aria-label="取消朗读"
           title="取消"
           onClick={() => stopSpeech(undefined)}
@@ -109,14 +124,24 @@ export const InlineSpeechPlayer = memo(function InlineSpeechPlayer({
 
   if (speech.status === 'error') {
     return (
-      <div className="speech-inline-dock is-error" role="alert">
-        <span className="speech-error-text">{speech.error || '朗读语音生成失败，请重试'}</span>
-        <button type="button" className="speech-retry-btn" onClick={startReadAloud}>
+      <div
+        data-speech-dock
+        className={`${dockBaseClass} rounded-md border-error/22 bg-error-soft px-[10px] py-[7px] text-error`}
+        role="alert"
+      >
+        <span className="min-w-0 flex-1 text-[12.5px] leading-[1.4]">
+          {speech.error || '朗读语音生成失败，请重试'}
+        </span>
+        <button
+          type="button"
+          className="h-[24px] shrink-0 rounded-full border-0 bg-error px-[10px] text-[12px] font-semibold text-surface"
+          onClick={startReadAloud}
+        >
           重试
         </button>
         <button
           type="button"
-          className="speech-dismiss-btn"
+          className={`${dismissButtonBaseClass} text-inherit`}
           aria-label="关闭朗读错误提示"
           title="关闭"
           onClick={() => stopSpeech(undefined)}
@@ -175,10 +200,10 @@ export const InlineSpeechPlayer = memo(function InlineSpeechPlayer({
   };
 
   return (
-    <div className="speech-inline-dock" aria-label="语音朗读播放器">
+    <div data-speech-dock className={normalDockClass} aria-label="语音朗读播放器">
       <button
         type="button"
-        className="speech-play-btn"
+        className={playButtonClass}
         aria-label={isPlaying ? '暂停朗读' : '继续朗读'}
         title={isPlaying ? '暂停' : '继续'}
         onClick={() => toggleSpeech(undefined)}
@@ -197,7 +222,7 @@ export const InlineSpeechPlayer = memo(function InlineSpeechPlayer({
 
       <div
         ref={waveRef}
-        className="speech-waveform"
+        className="flex h-[24px] min-w-[96px] flex-1 cursor-pointer touch-none items-center justify-between gap-[2px] px-[2px] select-none max-[699px]:[&>span:nth-child(even)]:hidden"
         role="slider"
         tabIndex={0}
         aria-label="朗读进度"
@@ -216,21 +241,27 @@ export const InlineSpeechPlayer = memo(function InlineSpeechPlayer({
           return (
             <span
               key={index}
-              className={isLive ? 'is-live' : isPlayed ? 'is-played' : undefined}
+              className={`w-[2.5px] rounded-full transition-[background-color,transform] duration-[120ms] ease-in-out motion-reduce:transition-none ${
+                isLive
+                  ? 'bg-speech-wave-played animate-speech-bar motion-reduce:animate-none'
+                  : isPlayed
+                    ? 'bg-speech-wave-played'
+                    : 'bg-speech-wave-idle'
+              }`}
               style={{ height: `${height}px` }}
             />
           );
         })}
       </div>
 
-      <div className="speech-meta-right">
-        <span className="speech-time">
+      <div className="inline-flex shrink-0 items-center gap-[6px]">
+        <span className="text-[11.5px] tracking-[-0.01em] text-ink-muted tabular-nums">
           {formatClock(speech.currentTime)}
           {duration > 0 ? ` / ${formatClock(duration)}` : ''}
         </span>
         <button
           type="button"
-          className="speech-speed-btn"
+          className="h-[22px] rounded-full border-0 bg-surface px-[7px] text-[11.5px] font-semibold text-ink tabular-nums shadow-xs hover:bg-speech-surface-hover"
           aria-label={`当前倍速 ${speech.playbackRate} 倍，点击切换`}
           title="切换朗读倍速"
           onClick={() => cycleSpeed(undefined)}
@@ -239,7 +270,7 @@ export const InlineSpeechPlayer = memo(function InlineSpeechPlayer({
         </button>
         <button
           type="button"
-          className="speech-dismiss-btn"
+          className={`${dismissButtonBaseClass} text-ink-muted`}
           aria-label="停止朗读并收起"
           title="停止"
           onClick={() => stopSpeech(undefined)}

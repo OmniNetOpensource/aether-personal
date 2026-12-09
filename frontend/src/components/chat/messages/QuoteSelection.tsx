@@ -17,7 +17,7 @@ function quoteTextNodes(root: Element): Text[] {
     if (
       node instanceof Text &&
       node.parentElement?.closest('[data-quote-text]') &&
-      !node.parentElement.closest('button, header, .katex-mathml, [hidden]')
+      !node.parentElement.closest('button, header, .katex-mathml, [hidden], [aria-hidden="true"]')
     )
       nodes.push(node);
     node = walker.nextNode();
@@ -110,7 +110,9 @@ export function QuoteCommentPopover({
   return (
     <form
       ref={formRef}
-      className={`quote-popover quote-popover--${placement}`}
+      className={`pointer-events-auto fixed z-30 flex w-[min(calc(100vw-24px),380px)] -translate-x-1/2 items-end gap-[6px] rounded-lg border-0 bg-surface py-[6px] pr-[6px] pl-[14px] text-ink shadow-popover transition-shadow duration-[140ms] ease-in-out focus-within:shadow-popover-focus motion-reduce:transition-none ${
+        placement === 'above' ? 'translate-y-[calc(-100%-12px)]' : 'translate-y-[12px]'
+      }`}
       style={{ left: clampedLeft, top }}
       aria-label={ariaLabel}
       onSubmit={(event) => {
@@ -120,7 +122,7 @@ export function QuoteCommentPopover({
     >
       <textarea
         ref={textareaRef}
-        className="quote-popover-input"
+        className="max-h-[120px] min-h-[24px] min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent py-[4px] font-serif text-[17px] leading-[1.55] text-ink outline-none placeholder:text-ink-muted focus-visible:outline-0 scrollbar-thin-line"
         rows={1}
         value={value}
         aria-label={ariaLabel}
@@ -140,7 +142,7 @@ export function QuoteCommentPopover({
       />
       <button
         type="submit"
-        className="quote-popover-submit"
+        className="grid size-[32px] shrink-0 place-items-center rounded-full bg-gold p-0 text-on-gold focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:outline-offset-2 [&_svg]:block [&_svg]:size-[17px]"
         aria-label="插入引用"
         title="插入引用（Enter）"
       >
@@ -320,15 +322,18 @@ export function QuoteSelection({
   return (
     <button
       type="button"
-      className="quote-toolbar"
+      className="group fixed z-20 -translate-x-1/2 translate-y-[calc(-100%-28px)] rounded-[11px] border-0 bg-transparent p-0 whitespace-nowrap select-none"
       style={{ left: selection.left, top: selection.top }}
       onPointerDown={(event) => event.preventDefault()}
       onClick={openComposer}
     >
-      <span className="quote-toolbar-edge" aria-hidden="true" />
-      <span className="quote-toolbar-face">
+      <span
+        className="absolute inset-0 rounded-[11px] bg-keycap-edge shadow-keycap transition-shadow duration-[100ms] ease-in-out group-active:shadow-keycap-active motion-reduce:transition-none" // enter-guard-allow: 3D keycap edge layer behind keycap face
+        aria-hidden="true"
+      />
+      <span className="relative inline-flex -translate-y-[4px] items-center gap-[6px] rounded-[11px] bg-keycap-face px-[15px] py-[7px] text-[14px] leading-[1.3] font-semibold text-on-forest shadow-[inset_0_1px_0_rgb(255_255_255/32%),inset_0_-1px_2px_rgb(0_0_0/24%)] transition-[translate,transform,filter] duration-[100ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] [text-shadow:0_-1px_0_rgb(0_0_0/32%)] group-hover:-translate-y-[5px] group-hover:brightness-[1.06] group-active:-translate-y-[1px] motion-reduce:transition-none">
         <svg
-          className="quote-toolbar-icon"
+          className="size-[13px] shrink-0"
           viewBox="0 0 24 24"
           fill="currentColor"
           aria-hidden="true"
@@ -348,7 +353,7 @@ export function highlightQuote(
   viewport: HTMLElement,
 ): () => void {
   const nodes = quoteTextNodes(body);
-  body.classList.add('quote-target');
+  body.setAttribute('data-quote-target', '');
   const ranges: Range[] = [];
   if (
     nodes
@@ -382,7 +387,7 @@ export function highlightQuote(
     behavior: 'instant',
   });
   return () => {
-    body.classList.remove('quote-target');
+    body.removeAttribute('data-quote-target');
     if ('highlights' in CSS) CSS.highlights.delete('quote-source');
   };
 }

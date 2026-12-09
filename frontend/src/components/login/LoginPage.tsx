@@ -177,18 +177,26 @@ export function LoginPage() {
   };
 
   return (
-    <main className="login-page">
-      <div className="login-center">
+    <main className="flex-1 min-h-0 overflow-y-auto w-full h-full bg-forest bg-forest-glow">
+      <div className="min-h-full flex items-center justify-center p-[24px] max-[699px]:p-[18px]">
         <form
-          className="login-card"
+          className="w-[420px] max-w-full px-[32px] py-[34px] max-[699px]:px-[24px] max-[699px]:py-[26px] border border-bubble-border rounded-xl bg-surface shadow-dialog flex flex-col"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
           }}
         >
-          <img className="mark" src={iconURL} alt="aether" width="56" height="56" />
-          <h1 className="login-title">和 aether 聊聊</h1>
-          <p className="login-subtitle">
+          <img
+            className="size-[52px] rounded-[14px] overflow-hidden shadow-[0_4px_12px_rgb(12_36_23/22%)]"
+            src={iconURL}
+            alt="aether"
+            width="56"
+            height="56"
+          />
+          <h1 className="mt-[22px] text-[28px] leading-[38px] font-[650] tracking-[-0.02em]">
+            和 aether 聊聊
+          </h1>
+          <p className="mt-[8px] mb-[24px] text-[16px] leading-[25px] text-ink-muted">
             {devLogin
               ? '本地开发环境，一键进入测试对话。'
               : mode === 'register'
@@ -206,10 +214,10 @@ export function LoginPage() {
                 type="button"
                 role="tab"
                 aria-selected={mode === 'login'}
-                className={`min-h-9 rounded-lg text-[14.5px] font-semibold transition-colors duration-150 ${
+                className={`min-h-9 rounded-lg text-[14.5px] font-semibold transition-colors duration-150 motion-reduce:transition-none ${
                   mode === 'login'
                     ? 'bg-surface text-ink shadow-row'
-                    : 'text-ink-muted hover:text-ink'
+                    : 'bg-transparent text-ink-muted hover:text-ink'
                 }`}
                 disabled={busy}
                 onClick={() => switchMode('login')}
@@ -220,10 +228,10 @@ export function LoginPage() {
                 type="button"
                 role="tab"
                 aria-selected={mode === 'register'}
-                className={`min-h-9 rounded-lg text-[14.5px] font-semibold transition-colors duration-150 ${
+                className={`min-h-9 rounded-lg text-[14.5px] font-semibold transition-colors duration-150 motion-reduce:transition-none ${
                   mode === 'register'
                     ? 'bg-surface text-ink shadow-row'
-                    : 'text-ink-muted hover:text-ink'
+                    : 'bg-transparent text-ink-muted hover:text-ink'
                 }`}
                 disabled={busy}
                 onClick={() => switchMode('register')}
@@ -237,7 +245,7 @@ export function LoginPage() {
             <>
               <input
                 id="username"
-                className="login-input"
+                className="w-full h-[50px] mb-[14px] px-[16px] rounded-md border border-line-strong bg-canvas text-[16px] placeholder:text-ink-muted transition-[border-color,box-shadow] duration-140 ease-in-out focus:border-forest-border focus:shadow-focus-ring focus-visible:outline-none motion-reduce:transition-none"
                 type="text"
                 placeholder={mode === 'register' ? '用户名（手机号或昵称）' : '用户名'}
                 aria-label="用户名"
@@ -279,7 +287,7 @@ export function LoginPage() {
                   <span>安全验证加载失败</span>
                   <button
                     type="button"
-                    className="link shrink-0 font-semibold"
+                    className="bg-transparent text-accent-text underline shrink-0 font-semibold"
                     disabled={busy}
                     onClick={() => setChallengeVersion((version) => version + 1)}
                   >
@@ -291,19 +299,19 @@ export function LoginPage() {
           )}
 
           {!devLogin && !siteKey && (
-            <p className="error login-error" role="alert">
+            <p className="mb-[14px] text-[15px] text-error" role="alert">
               登录服务暂不可用，请稍后再试
             </p>
           )}
 
           {(error || sessionError) && (
-            <p className="error login-error" role="alert">
+            <p className="mb-[14px] text-[15px] text-error" role="alert">
               {error || sessionError}
             </p>
           )}
 
           <button
-            className="login-button"
+            className="mt-[6px] flex h-[48px] w-full items-center justify-center rounded-md bg-primary-action text-[16px] font-semibold text-primary-action-fg transition-[background-color,transform] duration-140 ease-in-out hover:enabled:bg-primary-action-hover active:enabled:scale-[0.98] motion-reduce:transition-none"
             type="submit"
             disabled={busy || (!devLogin && !challengeToken)}
           >

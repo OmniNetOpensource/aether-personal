@@ -1,0 +1,746 @@
+/* 本文件是聊天前端唯一的手写样式表：集中定义 Forest Study 深浅色设计令牌、Tailwind v4 语义映射、关键帧动画、文档外壳基座与 Custom Highlight 伪元素。 */
+@import 'tailwindcss';
+
+:root {
+  color-scheme: light;
+
+  /* 品牌与核心色板 */
+  --forest: #204b32;
+  --forest-deep: #173b29;
+  --forest-hover: #2f5b3d;
+  --forest-border: #527457;
+  --forest-glow: radial-gradient(
+    90% 55% at 50% 0%,
+    rgb(246 207 131 / 8%) 0%,
+    rgb(246 207 131 / 0%) 70%
+  );
+  --on-forest: #fff4d6;
+  --on-forest-muted: #c4d1b7;
+  --gold: #f6cf83;
+  --gold-soft: #fff0c9;
+  --on-gold: #173b29;
+  --canvas: #f4f1e5;
+  --surface: #fffcf4;
+  --surface-muted: #ebe9d9;
+  --text: #263d2d;
+  --text-secondary: #4d624c;
+  --text-muted: #606b53;
+  --line: #d6dac5;
+  --line-strong: #b6c1a5;
+  --error: #a34332;
+  --on-forest-error: #ffd0ad;
+  --error-soft: #fae8df;
+  --error-chart: #c8775e;
+  --warning: #806020;
+  --shadow: #173b2920;
+  --accent-text: #204b32;
+  --primary-action-bg: #204b32;
+  --primary-action-hover: #2f5b3d;
+  --primary-action-fg: #fff4d6;
+
+  /* 磨砂工具坞、遮罩与上下边缘渐隐 */
+  --dock-bg: rgb(23 59 41 / 74%);
+  --dock-hover: rgb(47 91 61 / 86%);
+  --dock-border: rgb(255 244 214 / 18%);
+  --dock-highlight: inset 0 1px 0 rgb(255 244 214 / 16%);
+  --dock-shadow: 0 4px 16px rgb(10 28 18 / 26%), 0 1px 3px rgb(10 28 18 / 18%);
+  --dialog-backdrop: rgb(16 36 24 / 38%);
+  --dialog-shadow: 0 18px 48px rgb(10 28 18 / 28%), 0 2px 6px rgb(10 28 18 / 12%);
+  --input-focus-ring: rgb(32 75 50 / 15%);
+  --fade-top: linear-gradient(180deg, #204b32 0%, rgb(32 75 50 / 82%) 48%, rgb(32 75 50 / 0%) 100%);
+  --fade-bottom: linear-gradient(
+    0deg,
+    #204b32 0%,
+    rgb(32 75 50 / 86%) 54%,
+    rgb(32 75 50 / 0%) 100%
+  );
+
+  /* 气泡、输入框与浮层阴影层次 */
+  --bubble-border: rgb(23 59 41 / 12%);
+  --bubble-shadow: 0 1px 2px rgb(12 36 23 / 8%), 0 4px 14px rgb(12 36 23 / 8%);
+  --bubble-highlight: inset 0 1px 0 rgb(255 255 255 / 78%);
+  --composer-shadow: 0 2px 10px rgb(12 36 23 / 10%), 0 12px 28px rgb(12 36 23 / 14%);
+  --composer-shadow-focus: 0 4px 14px rgb(12 36 23 / 13%), 0 16px 34px rgb(12 36 23 / 18%);
+  --drawer-surface: #f5f1e3;
+  --drawer-shadow: 0 -2px 14px rgb(10 28 18 / 14%), inset 0 1px 0 rgb(255 255 255 / 68%);
+  --drawer-handle: rgb(38 61 45 / 22%);
+  --drawer-handle-hover: rgb(38 61 45 / 38%);
+  --popover-shadow: 0 6px 18px rgb(10 28 18 / 16%), 0 18px 42px rgb(10 28 18 / 22%);
+  --popover-shadow-focus: 0 8px 22px rgb(10 28 18 / 20%), 0 22px 46px rgb(10 28 18 / 26%);
+
+  /* 引用键帽与对话元素材质 */
+  --quote-keycap-edge: linear-gradient(90deg, #132c1e 0%, #1d442e 15%, #1d442e 85%, #132c1e 100%);
+  --quote-keycap-face: linear-gradient(180deg, #336d4b 0%, #245237 100%);
+  --quote-keycap-shadow: 0 5px 12px rgb(12 36 23 / 28%), 0 2px 4px rgb(12 36 23 / 22%);
+  --quote-keycap-shadow-active: 0 2px 4px rgb(12 36 23 / 24%);
+  --user-bubble: #f6cf83;
+  --user-bubble-border: rgb(122 86 24 / 16%);
+  --user-bubble-highlight: inset 0 1px 0 rgb(255 250 234 / 65%);
+  --user-text: #1f3325;
+  --user-selection-bg: #204b32;
+  --user-selection-fg: #fff4d6;
+  --quote-surface: #0001;
+  --user-quote-surface: rgb(31 51 37 / 7.5%);
+  --user-quote-surface-hover: rgb(31 51 37 / 12%);
+  --user-quote-bar: rgb(31 51 37 / 34%);
+  --code-surface: #f7f4e8;
+  --code-header: #efecdd;
+  --file-surface: #f6f3e7;
+  --user-file-surface: rgb(255 252 244 / 64%);
+  --user-file-surface-hover: rgb(255 252 244 / 86%);
+  --user-file-border: rgb(31 51 37 / 14%);
+  --user-file-muted: rgb(31 51 37 / 66%);
+  --tray-scrim: rgb(23 59 41 / 46%);
+  --tray-failed-scrim: rgb(138 42 26 / 84%);
+  --tray-failed-scrim-hover: rgb(138 42 26 / 94%);
+  --tray-close-bg: rgb(23 37 27 / 72%);
+  --tray-close-bg-hover: rgb(23 37 27 / 92%);
+  --desktop-canvas: #101913;
+  --lightbox-scrim: rgb(9 20 14 / 82%);
+
+  /* 文件类型色标 */
+  --ft-pdf-bg: #fae6e2;
+  --ft-pdf-fg: #b83a28;
+  --ft-sheet-bg: #e1f2e6;
+  --ft-sheet-fg: #1f7a45;
+  --ft-doc-bg: #e2ecf8;
+  --ft-doc-fg: #265ea8;
+  --ft-code-bg: #ebe6f8;
+  --ft-code-fg: #5c3da6;
+  --ft-zip-bg: #f8eed8;
+  --ft-zip-fg: #9c6214;
+  --ft-media-bg: #f6e4f0;
+  --ft-media-fg: #9e2d74;
+  --ft-default-bg: #ebe9d9;
+  --ft-default-fg: #204b32;
+
+  /* 行内信息来源轻雾短签 */
+  --source-chip-bg: rgb(32 75 50 / 7%);
+  --source-chip-fg: #4b614e;
+  --source-chip-hover-bg: rgb(32 75 50 / 15%);
+  --source-chip-hover-fg: #1b3f2a;
+
+  /* 语音朗读波形播放器 */
+  --speech-surface: #f4f1e4;
+  --speech-surface-hover: #eae6d5;
+  --speech-border: rgb(32 75 50 / 12%);
+  --speech-wave-idle: rgb(32 75 50 / 20%);
+  --speech-wave-played: #204b32;
+  --speech-play-bg: #204b32;
+  --speech-play-fg: #fffcf4;
+
+  /* 代码块语法高亮 */
+  --syntax-comment: #57606a;
+  --syntax-string: #0a3069;
+  --syntax-number: #0550ae;
+  --syntax-keyword: #cf222e;
+  --syntax-type: #953800;
+  --syntax-function: #8250df;
+  --syntax-constant: #0550ae;
+  --syntax-operator: #cf222e;
+
+  /* 字体、圆角阶梯与动效时序（与 DESIGN.md 对齐） */
+  --font-sans: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-serif: 'Newsreader', 'Noto Serif SC', Georgia, 'Songti SC', serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-xl: 24px;
+  --radius-full: 9999px;
+  --motion-press: 100ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --motion-state: 140ms ease;
+  --motion-enter: 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 系统为深色外观时切换颜色变量，首屏和已打开的页面共用同一套深色规则。 */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --forest: #11251c;
+    --forest-deep: #0b1912;
+    --forest-hover: #213d2e;
+    --forest-border: #6d8e76;
+    --forest-glow: radial-gradient(
+      90% 55% at 50% 0%,
+      rgb(246 207 131 / 5.5%) 0%,
+      rgb(246 207 131 / 0%) 70%
+    );
+    --on-forest: #f1efdf;
+    --on-forest-muted: #b4c7b6;
+    --gold-soft: #393323;
+    --canvas: #101913;
+    --surface: #202e24;
+    --surface-muted: #2b3b2e;
+    --text: #ececde;
+    --text-secondary: #c5d0bf;
+    --text-muted: #a7b79e;
+    --line: #3c4d3e;
+    --line-strong: #5c715c;
+    --error: #ffb49d;
+    --on-forest-error: #ffb49d;
+    --error-soft: #452a23;
+    --error-chart: #e49a82;
+    --warning: #edce8b;
+    --shadow: #0006;
+    --accent-text: #acd5ac;
+    --primary-action-bg: #f6cf83;
+    --primary-action-hover: #ecc16e;
+    --primary-action-fg: #173b29;
+
+    --dock-bg: rgb(11 25 18 / 78%);
+    --dock-hover: rgb(33 61 46 / 90%);
+    --dock-border: rgb(172 213 172 / 16%);
+    --dock-highlight: inset 0 1px 0 rgb(241 239 223 / 10%);
+    --dock-shadow: 0 6px 20px rgb(0 0 0 / 42%), 0 1px 3px rgb(0 0 0 / 32%);
+    --dialog-backdrop: rgb(7 16 11 / 58%);
+    --dialog-shadow: 0 20px 56px rgb(0 0 0 / 56%), 0 2px 6px rgb(0 0 0 / 32%);
+    --input-focus-ring: rgb(246 207 131 / 16%);
+    --fade-top: linear-gradient(
+      180deg,
+      #11251c 0%,
+      rgb(17 37 28 / 86%) 48%,
+      rgb(17 37 28 / 0%) 100%
+    );
+    --fade-bottom: linear-gradient(
+      0deg,
+      #11251c 0%,
+      rgb(17 37 28 / 90%) 54%,
+      rgb(17 37 28 / 0%) 100%
+    );
+
+    --bubble-border: rgb(236 236 222 / 10%);
+    --bubble-shadow: 0 2px 4px rgb(0 0 0 / 32%), 0 8px 18px rgb(0 0 0 / 20%);
+    --bubble-highlight: inset 0 1px 0 rgb(255 255 255 / 6%);
+    --composer-shadow:
+      0 4px 12px rgb(0 0 0 / 34%), 0 14px 32px rgb(0 0 0 / 42%), inset 0 1px 0 rgb(255 255 255 / 7%);
+    --composer-shadow-focus:
+      0 6px 16px rgb(0 0 0 / 40%), 0 18px 36px rgb(0 0 0 / 48%),
+      inset 0 1px 0 rgb(255 255 255 / 10%);
+    --drawer-surface: #18251c;
+    --drawer-shadow: 0 -4px 18px rgb(0 0 0 / 32%), inset 0 1px 0 rgb(255 255 255 / 8%);
+    --drawer-handle: rgb(236 236 222 / 20%);
+    --drawer-handle-hover: rgb(236 236 222 / 36%);
+    --popover-shadow:
+      0 8px 22px rgb(0 0 0 / 46%), 0 20px 44px rgb(0 0 0 / 54%), inset 0 1px 0 rgb(255 255 255 / 7%);
+    --popover-shadow-focus:
+      0 10px 26px rgb(0 0 0 / 52%), 0 24px 48px rgb(0 0 0 / 60%),
+      inset 0 1px 0 rgb(255 255 255 / 10%);
+
+    --quote-keycap-edge: linear-gradient(90deg, #09130d 0%, #152b1e 15%, #152b1e 85%, #09130d 100%);
+    --quote-keycap-face: linear-gradient(180deg, #336d4b 0%, #245237 100%);
+    --quote-keycap-shadow: 0 8px 18px rgb(0 0 0 / 58%), 0 2px 5px rgb(0 0 0 / 48%);
+    --quote-keycap-shadow-active: 0 2px 5px rgb(0 0 0 / 44%);
+    --user-bubble: #514329;
+    --user-bubble-border: rgb(246 207 131 / 20%);
+    --user-bubble-highlight: inset 0 1px 0 rgb(246 207 131 / 12%);
+    --user-text: #f5efe0;
+    --user-selection-bg: #acd5ac;
+    --user-selection-fg: #173b29;
+    --quote-surface: #ffffff0d;
+    --user-quote-surface: rgb(255 244 214 / 8%);
+    --user-quote-surface-hover: rgb(255 244 214 / 13%);
+    --user-quote-bar: rgb(246 207 131 / 48%);
+    --code-surface: #17231b;
+    --code-header: #131e17;
+    --file-surface: #18251c;
+    --user-file-surface: rgb(0 0 0 / 24%);
+    --user-file-surface-hover: rgb(0 0 0 / 34%);
+    --user-file-border: rgb(246 207 131 / 18%);
+    --user-file-muted: rgb(245 239 224 / 68%);
+    --tray-scrim: rgb(11 25 18 / 54%);
+    --tray-failed-scrim: rgb(126 35 22 / 86%);
+    --tray-failed-scrim-hover: rgb(148 42 26 / 94%);
+    --tray-close-bg: rgb(11 25 18 / 82%);
+    --tray-close-bg-hover: rgb(11 25 18 / 98%);
+    --lightbox-scrim: rgb(5 12 8 / 88%);
+
+    --ft-pdf-bg: #452420;
+    --ft-pdf-fg: #ff9c8a;
+    --ft-sheet-bg: #1c3b29;
+    --ft-sheet-fg: #7ad99f;
+    --ft-doc-bg: #1d314a;
+    --ft-doc-fg: #8ec0ff;
+    --ft-code-bg: #2e2647;
+    --ft-code-fg: #bfa6ff;
+    --ft-zip-bg: #42331a;
+    --ft-zip-fg: #f5c66b;
+    --ft-media-bg: #422238;
+    --ft-media-fg: #f59bd2;
+    --ft-default-bg: #2b3b2e;
+    --ft-default-fg: #acd5ac;
+
+    --source-chip-bg: rgb(236 236 222 / 9%);
+    --source-chip-fg: #bac9b6;
+    --source-chip-hover-bg: rgb(246 207 131 / 22%);
+    --source-chip-hover-fg: #f6cf83;
+
+    --speech-surface: #19261d;
+    --speech-surface-hover: #26362b;
+    --speech-border: rgb(236 236 222 / 9%);
+    --speech-wave-idle: rgb(172 213 172 / 24%);
+    --speech-wave-played: #f6cf83;
+    --speech-play-bg: #f6cf83;
+    --speech-play-fg: #173b29;
+
+    --syntax-comment: #8b949e;
+    --syntax-string: #a5d6ff;
+    --syntax-number: #79c0ff;
+    --syntax-keyword: #ff7b72;
+    --syntax-type: #ffa657;
+    --syntax-function: #d2a8ff;
+    --syntax-constant: #79c0ff;
+    --syntax-operator: #ff7b72;
+  }
+}
+
+/* 同步 Tailwind v4 字体、圆角阶梯与关键帧动画名称到 DESIGN.md 规范。 */
+@theme {
+  --font-sans: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-serif: 'Newsreader', 'Noto Serif SC', Georgia, 'Songti SC', serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-xl: 24px;
+
+  --animate-loading-ripple: loading-ripple 2.8s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+  --animate-loading-bounce: loading-bounce 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  --animate-loading-shadow: loading-shadow 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  --animate-loading-blink: loading-blink 5.2s ease-in-out infinite;
+  --animate-loading-dot: loading-dot 1.5s ease-in-out infinite;
+  --animate-thinking-dot: thinking-dot 1.2s ease-in-out infinite;
+  --animate-status-pulse: status-pulse 1.5s ease-in-out infinite;
+  --animate-surface-pop: surface-pop 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-speech-loading: speech-loading-slide 1.15s ease-in-out infinite;
+  --animate-speech-bar: speech-bar-pulse 900ms ease-in-out infinite;
+  --animate-speech-eq: speech-eq-bounce 840ms ease-in-out infinite;
+  --animate-status-tab: status-tab-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-status-text: status-text-enter 160ms ease;
+
+  @keyframes loading-ripple {
+    0% {
+      transform: translateY(4px) scale(0.72);
+      opacity: 0;
+    }
+    22% {
+      opacity: 0.55;
+    }
+    100% {
+      transform: translateY(4px) scale(1.68);
+      opacity: 0;
+    }
+  }
+  @keyframes loading-bounce {
+    0%,
+    100% {
+      transform: translateY(0) scale(1.035, 0.965);
+    }
+    50% {
+      transform: translateY(-8px) scale(0.975, 1.03);
+    }
+  }
+  @keyframes loading-shadow {
+    0%,
+    100% {
+      transform: scaleX(1.05);
+      opacity: 0.36;
+    }
+    50% {
+      transform: scaleX(0.8);
+      opacity: 0.18;
+    }
+  }
+  @keyframes loading-blink {
+    0%,
+    38%,
+    42%,
+    84%,
+    88%,
+    92%,
+    100% {
+      transform: scaleY(1);
+    }
+    40%,
+    86%,
+    90% {
+      transform: scaleY(0.08);
+    }
+  }
+  @keyframes loading-dot {
+    0%,
+    60%,
+    100% {
+      opacity: 0.28;
+      transform: translateY(0);
+    }
+    30% {
+      opacity: 1;
+      transform: translateY(-2px);
+    }
+  }
+  @keyframes thinking-dot {
+    0%,
+    55%,
+    100% {
+      opacity: 0.38;
+      transform: translateY(0);
+    }
+    25% {
+      opacity: 1;
+      transform: translateY(-2px);
+    }
+  }
+  @keyframes status-pulse {
+    0%,
+    100% {
+      opacity: 0.4;
+      transform: scale(0.9);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.1);
+    }
+  }
+  @keyframes surface-pop {
+    from {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+  @keyframes speech-loading-slide {
+    0% {
+      transform: translateX(-90%);
+    }
+    100% {
+      transform: translateX(290%);
+    }
+  }
+  @keyframes speech-bar-pulse {
+    0%,
+    100% {
+      transform: scaleY(0.84);
+    }
+    50% {
+      transform: scaleY(1.18);
+    }
+  }
+  @keyframes speech-eq-bounce {
+    0%,
+    100% {
+      transform: scaleY(0.45);
+    }
+    50% {
+      transform: scaleY(1);
+    }
+  }
+  @keyframes status-tab-enter {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  @keyframes status-text-enter {
+    from {
+      opacity: 0;
+      transform: translateY(2px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
+/* 将森林书房动态深浅色板与阴影令牌映射给 Tailwind v4，保持深浅色随 prefers-color-scheme 自动切换。 */
+@theme inline {
+  --color-forest: var(--forest);
+  --color-forest-deep: var(--forest-deep);
+  --color-forest-hover: var(--forest-hover);
+  --color-forest-border: var(--forest-border);
+  --color-on-forest: var(--on-forest);
+  --color-on-forest-muted: var(--on-forest-muted);
+  --color-on-forest-error: var(--on-forest-error);
+  --color-gold: var(--gold);
+  --color-gold-soft: var(--gold-soft);
+  --color-on-gold: var(--on-gold);
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-ink: var(--text);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-error: var(--error);
+  --color-error-soft: var(--error-soft);
+  --color-error-chart: var(--error-chart);
+  --color-warning: var(--warning);
+  --color-accent-text: var(--accent-text);
+  --color-primary-action: var(--primary-action-bg);
+  --color-primary-action-hover: var(--primary-action-hover);
+  --color-primary-action-fg: var(--primary-action-fg);
+
+  --color-dock-bg: var(--dock-bg);
+  --color-dock-hover: var(--dock-hover);
+  --color-dock-border: var(--dock-border);
+  --color-dialog-backdrop: var(--dialog-backdrop);
+  --color-input-focus-ring: var(--input-focus-ring);
+  --color-bubble-border: var(--bubble-border);
+  --color-drawer-surface: var(--drawer-surface);
+  --color-drawer-handle: var(--drawer-handle);
+  --color-drawer-handle-hover: var(--drawer-handle-hover);
+
+  --color-user-bubble: var(--user-bubble);
+  --color-user-bubble-border: var(--user-bubble-border);
+  --color-user-text: var(--user-text);
+  --color-user-selection-bg: var(--user-selection-bg);
+  --color-user-selection-fg: var(--user-selection-fg);
+  --color-quote-surface: var(--quote-surface);
+  --color-user-quote-surface: var(--user-quote-surface);
+  --color-user-quote-surface-hover: var(--user-quote-surface-hover);
+  --color-user-quote-bar: var(--user-quote-bar);
+  --color-code-surface: var(--code-surface);
+  --color-code-header: var(--code-header);
+  --color-file-surface: var(--file-surface);
+  --color-user-file-surface: var(--user-file-surface);
+  --color-user-file-surface-hover: var(--user-file-surface-hover);
+  --color-user-file-border: var(--user-file-border);
+  --color-user-file-muted: var(--user-file-muted);
+  --color-tray-scrim: var(--tray-scrim);
+  --color-tray-failed-scrim: var(--tray-failed-scrim);
+  --color-tray-failed-scrim-hover: var(--tray-failed-scrim-hover);
+  --color-tray-close-bg: var(--tray-close-bg);
+  --color-tray-close-bg-hover: var(--tray-close-bg-hover);
+  --color-desktop-canvas: var(--desktop-canvas);
+  --color-lightbox-scrim: var(--lightbox-scrim);
+
+  --color-ft-pdf-bg: var(--ft-pdf-bg);
+  --color-ft-pdf-fg: var(--ft-pdf-fg);
+  --color-ft-sheet-bg: var(--ft-sheet-bg);
+  --color-ft-sheet-fg: var(--ft-sheet-fg);
+  --color-ft-doc-bg: var(--ft-doc-bg);
+  --color-ft-doc-fg: var(--ft-doc-fg);
+  --color-ft-code-bg: var(--ft-code-bg);
+  --color-ft-code-fg: var(--ft-code-fg);
+  --color-ft-zip-bg: var(--ft-zip-bg);
+  --color-ft-zip-fg: var(--ft-zip-fg);
+  --color-ft-media-bg: var(--ft-media-bg);
+  --color-ft-media-fg: var(--ft-media-fg);
+  --color-ft-default-bg: var(--ft-default-bg);
+  --color-ft-default-fg: var(--ft-default-fg);
+
+  --color-source-chip-bg: var(--source-chip-bg);
+  --color-source-chip-fg: var(--source-chip-fg);
+  --color-source-chip-hover-bg: var(--source-chip-hover-bg);
+  --color-source-chip-hover-fg: var(--source-chip-hover-fg);
+
+  --color-speech-surface: var(--speech-surface);
+  --color-speech-surface-hover: var(--speech-surface-hover);
+  --color-speech-border: var(--speech-border);
+  --color-speech-wave-idle: var(--speech-wave-idle);
+  --color-speech-wave-played: var(--speech-wave-played);
+  --color-speech-play-bg: var(--speech-play-bg);
+  --color-speech-play-fg: var(--speech-play-fg);
+
+  --color-syntax-comment: var(--syntax-comment);
+  --color-syntax-string: var(--syntax-string);
+  --color-syntax-number: var(--syntax-number);
+  --color-syntax-keyword: var(--syntax-keyword);
+  --color-syntax-type: var(--syntax-type);
+  --color-syntax-function: var(--syntax-function);
+  --color-syntax-constant: var(--syntax-constant);
+  --color-syntax-operator: var(--syntax-operator);
+
+  --shadow-card: var(--bubble-shadow), var(--bubble-highlight);
+  --shadow-user-bubble: var(--bubble-shadow), var(--user-bubble-highlight);
+  --shadow-dock: var(--dock-shadow), var(--dock-highlight);
+  --shadow-dialog: var(--dialog-shadow), var(--bubble-highlight);
+  --shadow-composer: var(--composer-shadow), var(--bubble-highlight);
+  --shadow-composer-focus: var(--composer-shadow-focus), var(--bubble-highlight);
+  --shadow-drawer: var(--drawer-shadow);
+  --shadow-popover: var(--popover-shadow);
+  --shadow-popover-focus: var(--popover-shadow-focus);
+  --shadow-keycap: var(--quote-keycap-shadow);
+  --shadow-keycap-active: var(--quote-keycap-shadow-active);
+  --shadow-row: 0 1px 3px var(--shadow);
+  --shadow-focus-ring: 0 0 0 3px var(--input-focus-ring);
+}
+
+/* 可视视口、移动安全区、品牌渐变与细滚动条语义工具类。 */
+@utility h-app-screen {
+  height: var(--app-height, 100dvh);
+}
+@utility h-app-dialog {
+  height: min(820px, calc(var(--app-height, 100dvh) - 48px));
+}
+@utility max-h-app-dialog {
+  max-height: min(680px, calc(var(--app-height, 100dvh) - 32px));
+}
+@utility pt-safe {
+  padding-top: max(12px, env(safe-area-inset-top));
+}
+@utility pb-safe {
+  padding-bottom: calc(28px + env(safe-area-inset-bottom));
+}
+@utility pb-composer-safe {
+  padding-bottom: max(20px, env(safe-area-inset-bottom));
+}
+@utility pb-composer-safe-sm {
+  padding-bottom: max(14px, env(safe-area-inset-bottom));
+}
+@utility h-edge-top {
+  height: calc(76px + env(safe-area-inset-top));
+}
+@utility h-edge-bottom {
+  height: calc(var(--composer-height, 96px) + 56px);
+}
+@utility bottom-scroll-btn {
+  bottom: calc(var(--composer-height, 90px) + 12px);
+}
+@utility pb-chat-footer {
+  padding-bottom: calc(24px + var(--composer-height, 90px));
+}
+@utility bg-collapse-fade-surface {
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--surface) 72%, transparent) 58%,
+    var(--surface) 100%
+  );
+}
+@utility bg-collapse-fade-user {
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--user-bubble) 72%, transparent) 58%,
+    var(--user-bubble) 100%
+  );
+}
+@utility bg-forest-glow {
+  background-image: var(--forest-glow);
+}
+@utility bg-fade-top {
+  background: var(--fade-top);
+}
+@utility bg-fade-bottom {
+  background: var(--fade-bottom);
+}
+@utility bg-keycap-edge {
+  background: var(--quote-keycap-edge);
+}
+@utility bg-keycap-face {
+  background: var(--quote-keycap-face);
+}
+@utility scrollbar-forest {
+  scrollbar-color: var(--forest-border) transparent;
+}
+@utility scrollbar-thin-line {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+@utility scrollbar-thin-user {
+  scrollbar-width: thin;
+  scrollbar-color: var(--user-quote-bar) transparent;
+}
+
+/* 文档外壳跟随可视视口与安全区，并统一基础交互、焦点环与浏览器 Custom Highlight 伪元素。 */
+@layer base {
+  :root {
+    font-family: var(--font-sans);
+    color: var(--text);
+    font-size: 17px;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  ::selection {
+    background: var(--gold);
+    color: var(--on-gold);
+  }
+  [data-user-bubble]::selection,
+  [data-user-bubble] ::selection {
+    background: var(--user-selection-bg);
+    color: var(--user-selection-fg);
+  }
+  ::highlight(quote-source),
+  ::highlight(quote-draft),
+  ::highlight(chat-search-match) {
+    background: var(--gold);
+    color: var(--on-gold);
+  }
+  [data-user-bubble]::highlight(quote-source),
+  [data-user-bubble] ::highlight(quote-source),
+  [data-user-bubble]::highlight(quote-draft),
+  [data-user-bubble] ::highlight(quote-draft),
+  [data-user-bubble]::highlight(chat-search-match),
+  [data-user-bubble] ::highlight(chat-search-match) {
+    background: var(--user-selection-bg);
+    color: var(--user-selection-fg);
+  }
+  html,
+  body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--forest);
+  }
+  body {
+    font-family: var(--font-sans);
+    font-size: 18px;
+    line-height: 28px;
+    color: var(--text);
+  }
+  #root {
+    position: fixed;
+    top: var(--app-top, 0);
+    left: 0;
+    width: 100%;
+    height: var(--app-height, 100dvh);
+    display: flex;
+    flex-direction: column;
+    padding-top: env(safe-area-inset-top);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+  p,
+  h1,
+  h2,
+  pre,
+  blockquote {
+    margin: 0;
+  }
+  button,
+  input,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+  button {
+    border: 0;
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 3px;
+  }
+}

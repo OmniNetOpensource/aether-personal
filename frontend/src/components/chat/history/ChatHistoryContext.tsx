@@ -109,7 +109,7 @@ export function ChatHistoryContext({
     if (!ready) return;
     const element = viewport.current;
     const targetRow = element?.querySelector<HTMLElement>(`[data-history-message="${anchor.id}"]`);
-    const bubble = targetRow?.querySelector<HTMLElement>('.bubble');
+    const bubble = targetRow?.querySelector<HTMLElement>('[data-chat-bubble]');
     if (!element || !targetRow) return;
 
     const highlighted = bubble ? highlightSearchKeyword(bubble, keyword) : null;
@@ -197,33 +197,63 @@ export function ChatHistoryContext({
     }
   };
 
+  const contextRowClass =
+    'flow-root w-full max-w-[800px] mx-auto px-8 max-[600px]:px-[18px] text-ink';
+  const contextPageBtnClass =
+    'block mx-auto my-2 min-h-[44px] px-4 py-2.5 border-0 rounded-md bg-transparent text-on-forest-muted text-sm hover:bg-forest-hover';
+
   return (
-    <section className="history-context">
-      <header className="history-context-header">
-        <button ref={back} type="button" className="history-context-back" onClick={onBack}>
-          <span aria-hidden="true">‹</span> {backLabel}
+    <section className="relative flex h-full flex-col bg-forest text-on-forest">
+      <header className="flex flex-none items-center justify-between gap-4 border-b border-line bg-surface px-6 pt-[max(10px,env(safe-area-inset-top))] pb-2.5 text-ink max-[600px]:grid max-[600px]:grid-cols-[1fr_44px] max-[600px]:gap-x-2 max-[600px]:gap-y-0 max-[600px]:border-forest-border max-[600px]:bg-forest max-[600px]:px-[18px] max-[600px]:pt-[max(8px,env(safe-area-inset-top))] max-[600px]:pb-3 max-[600px]:text-on-forest">
+        <button
+          ref={back}
+          type="button"
+          className="inline-flex flex-none items-center gap-2 min-h-[44px] py-2 border-0 bg-transparent text-accent-text max-[600px]:col-start-1 max-[600px]:row-start-1 max-[600px]:text-on-forest max-[600px]:text-[16px]"
+          onClick={onBack}
+        >
+          <span aria-hidden="true" className="text-[28px] font-normal">
+            ‹
+          </span>{' '}
+          {backLabel}
         </button>
-        <p>{title ?? `历史消息 · 搜索“${keyword}”`}</p>
-        <button type="button" className="history-close" onClick={onClose} aria-label="关闭历史浏览">
+        <p className="m-0 text-sm leading-6 text-ink-muted [overflow-wrap:anywhere] max-[600px]:col-start-1 max-[600px]:row-start-2 max-[600px]:pl-[22px] max-[600px]:text-xs max-[600px]:text-on-forest-muted">
+          {title ?? `历史消息 · 搜索“${keyword}”`}
+        </p>
+        <button
+          type="button"
+          className="grid flex-none size-9 place-items-center p-0 border-0 rounded-[10px] bg-transparent text-[22px] text-ink-muted transition-[background-color,color] duration-140 ease-in-out hover:bg-surface-muted hover:text-ink motion-reduce:transition-none max-[600px]:col-start-2 max-[600px]:row-span-2 max-[600px]:row-start-1 max-[600px]:text-[27px] max-[600px]:text-on-forest-muted"
+          onClick={onClose}
+          aria-label="关闭历史浏览"
+        >
           ×
         </button>
       </header>
       {state.status === 'loading' ? (
         <div
-          className="history-context-viewport"
+          data-history-context-viewport=""
+          className="flex-1 w-full min-h-0 overflow-auto overscroll-contain [overflow-anchor:none] -outline-offset-[3px]"
           tabIndex={0}
           aria-label="历史消息上下文"
           aria-busy="true"
         >
-          <p className="history-context-status" role="status">
+          <p className="m-0 px-6 py-14 text-center text-on-forest-muted" role="status">
             正在加载上下文…
           </p>
         </div>
       ) : state.status === 'error' ? (
-        <div className="history-context-viewport" tabIndex={0} aria-label="历史消息上下文">
-          <div className="history-context-status" role="alert">
+        <div
+          data-history-context-viewport=""
+          className="flex-1 w-full min-h-0 overflow-auto overscroll-contain [overflow-anchor:none] -outline-offset-[3px]"
+          tabIndex={0}
+          aria-label="历史消息上下文"
+        >
+          <div className="m-0 px-6 py-14 text-center text-on-forest-muted" role="alert">
             <p>{state.error}</p>
-            <button type="button" onClick={() => setRetry((value) => value + 1)}>
+            <button
+              type="button"
+              className="mt-3.5 min-h-[44px] rounded-md border border-line-strong bg-surface px-5 py-[7px] text-accent-text"
+              onClick={() => setRetry((value) => value + 1)}
+            >
               重试
             </button>
           </div>
@@ -231,16 +261,17 @@ export function ChatHistoryContext({
       ) : (
         <div
           ref={viewport}
-          className="history-context-viewport"
+          data-history-context-viewport=""
+          className="flex-1 w-full min-h-0 overflow-auto overscroll-contain [overflow-anchor:none] -outline-offset-[3px]"
           tabIndex={0}
           aria-label="历史消息上下文"
           aria-busy={state.loading !== null}
         >
-          <div className="history-context-list-header">
+          <div className={`${contextRowClass} pt-4 max-[600px]:pt-3`}>
             {state.hasMoreBefore && (
               <button
                 type="button"
-                className="history-context-page"
+                className={contextPageBtnClass}
                 disabled={state.loading !== null}
                 onClick={() => void loadPage('older')}
               >
@@ -259,11 +290,13 @@ export function ChatHistoryContext({
                 key={message.id}
                 data-history-message={message.id}
                 className={
-                  isAnchor ? 'history-context-row history-context-target' : 'history-context-row'
+                  isAnchor
+                    ? `${contextRowClass} pt-6 pb-[22px] [&_[data-chat-bubble]]:outline-2 [&_[data-chat-bubble]]:outline-gold [&_[data-chat-bubble]]:outline-offset-[5px]`
+                    : contextRowClass
                 }
               >
                 {isAnchor && (
-                  <p className="history-context-match-label">
+                  <p className="m-0 mb-[9px] text-xs leading-[22px] text-on-forest">
                     {anchor.quote ? '引用原文' : '找到的消息'} ·{' '}
                     {message.createdAt.toLocaleTimeString('zh-CN', {
                       hour: '2-digit',
@@ -284,16 +317,16 @@ export function ChatHistoryContext({
               </div>
             );
           })}
-          <div className="history-context-list-footer">
+          <div className={`${contextRowClass} pb-[calc(100px+env(safe-area-inset-bottom))]`}>
             {state.error && (
-              <p className="history-context-error" role="alert">
+              <p className="text-center text-on-forest-error" role="alert">
                 {state.error}
               </p>
             )}
             {state.hasMoreAfter && (
               <button
                 type="button"
-                className="history-context-page"
+                className={contextPageBtnClass}
                 disabled={state.loading !== null}
                 onClick={() => void loadPage('newer')}
               >
@@ -303,8 +336,15 @@ export function ChatHistoryContext({
           </div>
         </div>
       )}
-      <button type="button" className="history-context-latest" onClick={onLatest}>
-        回到最新聊天 <span aria-hidden="true">↓</span>
+      <button
+        type="button"
+        className="absolute left-1/2 bottom-[calc(20px+env(safe-area-inset-bottom))] -translate-x-1/2 flex items-center gap-3 min-h-[48px] px-5 py-2.5 border border-line-strong rounded-[30px] bg-surface text-accent-text shadow-popover whitespace-nowrap" // enter-guard-allow: 回到最新聊天悬浮胶囊叠加在历史滚动列表底部
+        onClick={onLatest}
+      >
+        回到最新聊天{' '}
+        <span aria-hidden="true" className="text-[23px]">
+          ↓
+        </span>
       </button>
     </section>
   );
@@ -322,8 +362,8 @@ function highlightSearchKeyword(root: HTMLElement, keyword: string) {
       const button = parent?.closest('button');
       // 引用卡片虽然是按钮，其快照仍属于聊天正文；代码复制等工具按钮不参与搜索高亮。
       if (
-        !parent?.closest('header, .katex-mathml, [hidden]') &&
-        (!button || button.classList.contains('sent-quote'))
+        !parent?.closest('header, .katex-mathml, [hidden], [aria-hidden="true"]') &&
+        (!button || button.hasAttribute('data-sent-quote'))
       )
         nodes.push(node);
     }

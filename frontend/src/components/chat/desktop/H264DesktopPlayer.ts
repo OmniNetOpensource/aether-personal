@@ -77,12 +77,7 @@ function extractAvcCodec(data: Uint8Array): string | null {
     let startLen = 0;
     if (data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 1) {
       startLen = 3;
-    } else if (
-      data[i] === 0 &&
-      data[i + 1] === 0 &&
-      data[i + 2] === 0 &&
-      data[i + 3] === 1
-    ) {
+    } else if (data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 0 && data[i + 3] === 1) {
       startLen = 4;
     }
     if (startLen === 0) continue;
@@ -182,7 +177,6 @@ export class H264DesktopPlayer {
     this.canvas = document.createElement('canvas');
     this.canvas.width = this.width;
     this.canvas.height = this.height;
-    this.canvas.className = 'desktop-canvas';
     const ctx = this.canvas.getContext('2d');
     if (!ctx) {
       throw new Error('unable to initialize 2D canvas context');
@@ -200,7 +194,6 @@ export class H264DesktopPlayer {
     if (this.controlling) {
       const input = document.createElement('input');
       input.type = 'text';
-      input.className = 'desktop-ime-input';
       input.autocomplete = 'off';
       input.autocapitalize = 'off';
       input.spellcheck = false;
@@ -460,7 +453,9 @@ export class H264DesktopPlayer {
       wheel.preventDefault();
       const { x, y } = this.toCanvasPoint(wheel.clientX, wheel.clientY);
       const step = (delta: number) =>
-        delta === 0 ? 0 : Math.sign(delta) * Math.min(5, Math.max(1, Math.round(Math.abs(delta) / 40)));
+        delta === 0
+          ? 0
+          : Math.sign(delta) * Math.min(5, Math.max(1, Math.round(Math.abs(delta) / 40)));
       const dx = step(wheel.deltaX);
       const dy = step(wheel.deltaY);
       if (dx !== 0 || dy !== 0) {

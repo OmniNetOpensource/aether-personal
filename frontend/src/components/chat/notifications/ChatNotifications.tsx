@@ -11,7 +11,13 @@ import {
   inspectDevicePushAtom,
   testDevicePushAtom,
 } from '../../../lib/runtime.js';
-import { ModalDialog } from '../../ModalDialog.js';
+import {
+  BTN_PRIMARY_CLASS,
+  BTN_SECONDARY_CLASS,
+  DIALOG_CLOSE_CLASS,
+  DIALOG_SURFACE_CLASS,
+  ModalDialog,
+} from '../../ModalDialog.js';
 
 type BusyAction = 'idle' | 'loading' | 'enabling' | 'disabling' | 'testing';
 
@@ -143,7 +149,7 @@ export function ChatNotifications({ token, onClose }: { token: string; onClose: 
     <ModalDialog
       canClose={!busy}
       closeOnBackdrop={!busy}
-      className="aether-dialog w-[min(460px,calc(100vw-32px))] max-h-app-dialog overflow-auto"
+      className={`${DIALOG_SURFACE_CLASS} w-[min(460px,calc(100vw-32px))] max-h-app-dialog overflow-auto!`}
       ariaLabelledBy="chat-notifications-title"
       onClose={onClose}
     >
@@ -161,7 +167,7 @@ export function ChatNotifications({ token, onClose }: { token: string; onClose: 
         </div>
         <button
           type="button"
-          className="aether-dialog-close"
+          className={DIALOG_CLOSE_CLASS}
           aria-label="关闭"
           disabled={busy}
           onClick={onClose}
@@ -209,7 +215,7 @@ export function ChatNotifications({ token, onClose }: { token: string; onClose: 
             <div className="flex justify-end">
               <button
                 type="button"
-                className="aether-btn-secondary"
+                className={BTN_SECONDARY_CLASS}
                 disabled={busy}
                 onClick={() => void refreshStatus()}
               >
@@ -230,7 +236,7 @@ export function ChatNotifications({ token, onClose }: { token: string; onClose: 
             <div className="flex justify-end">
               <button
                 type="button"
-                className="aether-btn-primary"
+                className={BTN_PRIMARY_CLASS}
                 disabled={busy}
                 onClick={() => void handleEnable()}
               >
@@ -251,7 +257,7 @@ export function ChatNotifications({ token, onClose }: { token: string; onClose: 
             <div className="flex flex-wrap items-center justify-end gap-2.5">
               <button
                 type="button"
-                className="aether-btn-secondary"
+                className={BTN_SECONDARY_CLASS}
                 disabled={busy}
                 onClick={() => void handleDisable()}
               >
@@ -259,7 +265,7 @@ export function ChatNotifications({ token, onClose }: { token: string; onClose: 
               </button>
               <button
                 type="button"
-                className="aether-btn-primary"
+                className={BTN_PRIMARY_CLASS}
                 disabled={busy}
                 onClick={() => void handleTest()}
               >
@@ -281,7 +287,7 @@ export function ChatNotifications({ token, onClose }: { token: string; onClose: 
               <div className="flex justify-end">
                 <button
                   type="button"
-                  className="aether-btn-secondary"
+                  className={BTN_SECONDARY_CLASS}
                   disabled={busy}
                   onClick={() => void refreshStatus()}
                 >

@@ -98,45 +98,75 @@ function AttachmentTrayCard({
   onRemove: (id: string) => void;
 }) {
   const isImage = item.kind === 'image';
+  const isFailed = item.status === 'failed';
+  const isUploading = item.status === 'uploading';
 
   return (
-    <div className={`tray-card tray-card--${item.kind} is-${item.status}`}>
+    <div
+      className={`grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] h-12 border rounded-[10px] overflow-hidden shrink-0 select-none [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-forest-border [&_button:focus-visible]:-outline-offset-2 ${
+        isImage ? 'w-12 bg-surface' : 'min-w-[132px] max-w-[196px] bg-file-surface'
+      } ${isFailed ? 'border-error' : 'border-line'}`}
+    >
       {isImage ? (
-        item.status === 'ready' ? (
-          <ImagePreview
-            image={item.previewUrl ? { ...item.part.image, url: item.previewUrl } : item.part.image}
-          />
-        ) : (
-          <img className="tray-image-thumb" src={item.previewUrl} alt={item.name} />
-        )
+        <div className="col-start-1 row-start-1 size-full [&_button]:size-full [&_button]:rounded-none [&_img]:size-full [&_img]:object-cover">
+          {item.status === 'ready' ? (
+            <ImagePreview
+              image={
+                item.previewUrl ? { ...item.part.image, url: item.previewUrl } : item.part.image
+              }
+            />
+          ) : (
+            <img className="block size-full object-cover" src={item.previewUrl} alt={item.name} />
+          )}
+        </div>
       ) : (
-        <>
+        <div
+          className={`col-start-1 row-start-1 flex items-center gap-[7px] pl-1.5 pr-[26px] min-w-0${
+            isFailed ? ' opacity-16' : ''
+          }`}
+        >
           <FileTypeBadge
             name={item.name}
             mimeType={item.status === 'ready' ? item.part.file.mime_type : item.file.type}
-            uploading={item.status === 'uploading'}
+            uploading={isUploading}
           />
-          <span className="tray-file-meta" title={`${item.name} (${formatFileSize(item.size)})`}>
-            <span className="tray-file-name">{item.name}</span>
-            <span className="tray-file-size">{formatFileSize(item.size)}</span>
+          <span
+            className={`flex flex-col flex-1 min-w-0 overflow-hidden gap-[1px]${
+              isUploading ? ' opacity-72' : ''
+            }`}
+            title={`${item.name} (${formatFileSize(item.size)})`}
+          >
+            <span className="text-[13px] font-medium leading-[1.25] text-ink truncate">
+              {item.name}
+            </span>
+            <span className="text-[11px] leading-[1.2] text-ink-muted truncate">
+              {formatFileSize(item.size)}
+            </span>
           </span>
-        </>
-      )}
-
-      {isImage && item.status === 'uploading' && (
-        <div
-          className="tray-overlay tray-overlay--uploading"
-          role="status"
-          aria-label={`${item.name} 上传中`}
-        >
-          <span className="attachment-spinner" aria-hidden="true" />
         </div>
       )}
 
-      {item.status === 'failed' && (
+      {isImage && isUploading && (
+        <div
+          className="col-start-1 row-start-1 z-[1] grid place-items-center bg-tray-scrim"
+          role="status"
+          aria-label={`${item.name} 上传中`}
+        >
+          <span
+            className="size-4 rounded-full border-2 border-on-forest/32 border-t-on-forest animate-spin [animation-duration:750ms] motion-reduce:animate-none"
+            aria-hidden="true"
+          />
+        </div>
+      )}
+
+      {isFailed && (
         <button
           type="button"
-          className="tray-overlay tray-overlay--failed"
+          className={`col-start-1 row-start-1 z-[1] flex flex-col justify-center gap-[1px] size-full rounded-none bg-tray-failed-scrim backdrop-blur-[2.5px] text-on-forest transition-colors duration-120 ease-in-out hover:enabled:bg-tray-failed-scrim-hover motion-reduce:transition-none ${
+            isImage
+              ? 'items-center text-center pt-2.5 px-[3px] pb-[3px]'
+              : 'items-start text-left py-[3px] pl-2 pr-[26px]'
+          }`}
           disabled={disabled}
           title={`${item.name}：${item.error}（点击重试）`}
           aria-label={`${item.name} 上传失败：${item.error}，点击重试`}
@@ -144,8 +174,9 @@ function AttachmentTrayCard({
         >
           {isImage ? (
             <>
-              <span className="tray-failed-row">
+              <span className="inline-flex items-center gap-[3px] text-[11.5px] font-semibold leading-[1.2]">
                 <svg
+                  className="size-3 shrink-0"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -159,12 +190,13 @@ function AttachmentTrayCard({
                   />
                 </svg>
               </span>
-              <span className="tray-failed-hint">失败</span>
+              <span className="max-w-full text-[10px] leading-[1.2] opacity-92 truncate">失败</span>
             </>
           ) : (
             <>
-              <span className="tray-failed-row">
+              <span className="inline-flex items-center gap-[3px] text-[11.5px] font-semibold leading-[1.2]">
                 <svg
+                  className="size-3 shrink-0"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -179,7 +211,9 @@ function AttachmentTrayCard({
                 </svg>
                 <span>失败 · 重试</span>
               </span>
-              <span className="tray-failed-hint">{item.error}</span>
+              <span className="max-w-full text-[10px] leading-[1.2] opacity-92 truncate">
+                {item.error}
+              </span>
             </>
           )}
         </button>
@@ -187,13 +221,24 @@ function AttachmentTrayCard({
 
       <button
         type="button"
-        className="tray-remove"
+        className={`col-start-1 row-start-1 z-[2] grid place-items-center p-0 transition-[background-color,color] duration-120 ease-in-out motion-reduce:transition-none ${
+          isImage
+            ? 'self-start justify-self-end mt-0.5 mr-0.5 size-[18px] rounded-full bg-tray-close-bg text-on-forest hover:enabled:bg-tray-close-bg-hover'
+            : isFailed
+              ? 'self-center justify-self-end mr-[3px] size-[22px] rounded-[6px] bg-transparent text-on-forest/88 hover:enabled:bg-on-forest/18 hover:enabled:text-on-forest'
+              : 'self-center justify-self-end mr-[3px] size-[22px] rounded-[6px] bg-transparent text-ink-muted hover:enabled:bg-line hover:enabled:text-ink'
+        }`}
         disabled={disabled}
         aria-label={`移除 ${item.name}`}
-        title={item.status === 'uploading' ? `取消并移除 ${item.name}` : `移除 ${item.name}`}
+        title={isUploading ? `取消并移除 ${item.name}` : `移除 ${item.name}`}
         onClick={() => onRemove(item.id)}
       >
-        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <svg
+          className={isImage ? 'size-2.5' : 'size-3'}
+          viewBox="0 0 16 16"
+          fill="none"
+          aria-hidden="true"
+        >
           <path
             d="m4 4 8 8M12 4l-8 8"
             stroke="currentColor"
@@ -228,34 +273,43 @@ function QuoteTrayCard({
     : `引用原文：${draft.quote.text}（点击补充批注）`;
 
   return (
-    <div className={`tray-card tray-card--quote${editing ? ' is-editing' : ''}`}>
+    <div
+      className={`grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] h-12 min-w-[156px] max-w-[244px] border rounded-[10px] bg-file-surface overflow-hidden shrink-0 select-none hover:border-forest-border [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-forest-border [&_button:focus-visible]:-outline-offset-2 ${
+        editing ? 'border-forest-border shadow-focus-ring' : 'border-line-strong'
+      }`}
+    >
       <button
         type="button"
-        className="tray-quote-body"
+        className="col-start-1 row-start-1 flex items-center gap-[7px] min-w-0 size-full pl-1.5 pr-[26px] rounded-none bg-transparent text-inherit text-left"
         disabled={disabled}
         title={tooltip}
         aria-label={comment ? `编辑引用批注：${comment}` : `为引用补充批注：${draft.quote.text}`}
         onClick={(event) => onEdit(draft, event.currentTarget.parentElement ?? event.currentTarget)}
       >
-        <span className="tray-quote-badge" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="currentColor">
+        <span
+          className="grid place-items-center size-[34px] rounded-sm shrink-0 bg-ft-default-bg text-ft-default-fg"
+          aria-hidden="true"
+        >
+          <svg className="size-[15px]" viewBox="0 0 24 24" fill="currentColor">
             <path d="M10 5H3v7h4c0 2-1 3-3 4v3c4-1 6-4 6-8V5Zm11 0h-7v7h4c0 2-1 3-3 4v3c4-1 6-4 6-8V5Z" />
           </svg>
         </span>
-        <span className="tray-file-meta">
-          <span className="tray-file-name">{primary}</span>
-          <span className="tray-file-size">{secondary}</span>
+        <span className="flex flex-col flex-1 min-w-0 overflow-hidden gap-[1px]">
+          <span className="text-[13px] font-medium leading-[1.25] text-ink truncate">
+            {primary}
+          </span>
+          <span className="text-[11px] leading-[1.2] text-ink-muted truncate">{secondary}</span>
         </span>
       </button>
       <button
         type="button"
-        className="tray-remove"
+        className="col-start-1 row-start-1 z-[2] self-center justify-self-end mr-[3px] grid place-items-center size-[22px] p-0 rounded-[6px] bg-transparent text-ink-muted transition-[background-color,color] duration-120 ease-in-out hover:enabled:bg-line hover:enabled:text-ink motion-reduce:transition-none"
         disabled={disabled}
         aria-label="移除引用"
         title="移除引用"
         onClick={() => onRemove(draft.id)}
       >
-        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <svg className="size-3" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path
             d="m4 4 8 8M12 4l-8 8"
             stroke="currentColor"
@@ -339,6 +393,7 @@ export function MessageComposer({
           ...current,
           { id: crypto.randomUUID(), order: nextTrayOrder(), quote },
         ]);
+        textareaRef.current?.focus({ preventScroll: true });
       },
     };
     return () => {
@@ -438,6 +493,7 @@ export function MessageComposer({
       }),
     );
     setEditingQuote(null);
+    textareaRef.current?.focus({ preventScroll: true });
   };
 
   const handleRemoveQuote = (id: string) => {
@@ -521,17 +577,33 @@ export function MessageComposer({
   const topDrawerCount = (showDesktopDrawer ? 1 : 0) + (showCredentialDrawer ? 1 : 0);
   const hasTopDrawer = showDesktopDrawer || showCredentialDrawer || showStatusTab;
 
+  const statusTabStackClass =
+    topDrawerCount === 1
+      ? 'z-0 max-w-[calc(100%-60px)] ml-[30px] -mb-3 pt-[5px] px-[13px] pb-[17px] rounded-t-md bg-surface-muted max-[699px]:max-w-[calc(100%-48px)] max-[699px]:ml-6'
+      : topDrawerCount === 2
+        ? 'z-0 max-w-[calc(100%-84px)] ml-[42px] -mb-3 pt-[5px] px-3 pb-[17px] rounded-t-md bg-surface-muted max-[699px]:max-w-[calc(100%-68px)] max-[699px]:ml-[34px]'
+        : 'z-[1] max-w-[calc(100%-36px)] ml-[18px] pt-[7px] px-3.5 pb-5 rounded-t-[14px] bg-drawer-surface max-[699px]:max-w-[calc(100%-28px)] max-[699px]:ml-3.5 max-[699px]:pt-1.5 max-[699px]:px-3 max-[699px]:pb-[19px]';
+
   return (
-    <div className="composer-padding" ref={composerPadding}>
+    <div
+      className="absolute inset-x-0 bottom-0 z-[3] mx-auto w-full max-w-[1040px] bg-transparent pointer-events-none pt-2.5 px-[26px] pb-composer-safe max-[699px]:px-3.5 max-[699px]:pb-composer-safe-sm" // enter-guard-allow: 输入框底部悬浮于消息列表上方
+      ref={composerPadding}
+    >
       {!connected && (
-        <p className="composer-connection-hint" role="status">
+        <p
+          className="flex items-center gap-2 mb-2 px-3 py-2 rounded-md border border-forest-border bg-forest-hover text-on-forest text-sm leading-5 before:content-[''] before:size-[7px] before:shrink-0 before:rounded-full before:bg-gold before:animate-status-pulse motion-reduce:before:animate-none"
+          role="status"
+        >
           {typeof navigator !== 'undefined' && !navigator.onLine
             ? '当前处于离线状态，可先编辑草稿，恢复网络后自动连接'
             : '连接已中断，正在重新连接…'}
         </p>
       )}
       {error && (
-        <p className="error composer-error" role="alert">
+        <p
+          className="mb-2 px-3 py-2.5 rounded-md bg-error-soft text-error text-sm leading-5 pointer-events-auto"
+          role="alert"
+        >
           {error}
         </p>
       )}
@@ -547,19 +619,22 @@ export function MessageComposer({
           onClose={() => setEditingQuote(null)}
         />
       )}
-      <div className="composer-drawer-unit">
+      <div className="flex flex-col items-stretch pointer-events-none">
         {showStatusTab && (
           <div
-            className={`composer-status-tab${topDrawerCount === 1 ? ' is-stacked-1' : topDrawerCount === 2 ? ' is-stacked-2' : ''}`}
+            className={`relative self-start inline-flex items-center gap-2 border border-b-0 border-bubble-border shadow-drawer pointer-events-auto animate-status-tab motion-reduce:animate-none ${statusTabStackClass}`}
             role="status"
             aria-live="polite"
           >
-            <span className="thinking-dots" aria-hidden="true">
-              <span className="dot" />
-              <span className="dot" />
-              <span className="dot" />
+            <span className="inline-flex flex-row items-center gap-1 shrink-0" aria-hidden="true">
+              <span className="size-[5px] rounded-full bg-ink-muted animate-thinking-dot motion-reduce:animate-none" />
+              <span className="size-[5px] rounded-full bg-ink-muted animate-thinking-dot [animation-delay:180ms] motion-reduce:animate-none" />
+              <span className="size-[5px] rounded-full bg-ink-muted animate-thinking-dot [animation-delay:360ms] motion-reduce:animate-none" />
             </span>
-            <span key={currentStatus} className="composer-status-text">
+            <span
+              key={currentStatus}
+              className="min-w-0 truncate font-sans text-[13px] font-medium leading-[18px] tracking-[0.01em] text-ink-secondary animate-status-text motion-reduce:animate-none"
+            >
               {currentStatus}
             </span>
           </div>
@@ -579,7 +654,9 @@ export function MessageComposer({
           />
         )}
         <form
-          className={`composer${sending ? ' is-sending' : ''}${hasTopDrawer ? ' has-top-drawer' : ''}`}
+          className={`flex flex-col items-stretch gap-2 p-3 bg-surface border border-bubble-border rounded-xl shadow-composer pointer-events-auto transition-[box-shadow,border-color] duration-140 ease-in-out focus-within:border-line-strong focus-within:shadow-composer-focus motion-reduce:transition-none${
+            hasTopDrawer ? ' relative z-[2] -mt-3.5' : ''
+          }`}
           onSubmit={(event) => {
             event.preventDefault();
             void send();
@@ -610,7 +687,11 @@ export function MessageComposer({
             }}
           />
           {trayItems.length > 0 && (
-            <div className="composer-attachments" ref={trayRef} aria-label="待发送附件与引用">
+            <div
+              className="flex flex-nowrap items-center gap-2 pt-0.5 px-0.5 pb-2 border-b border-line overflow-x-auto overflow-y-hidden overscroll-x-contain scrollbar-thin-line"
+              ref={trayRef}
+              aria-label="待发送附件与引用"
+            >
               {trayItems.map((entry) =>
                 entry.kind === 'attachment' ? (
                   <AttachmentTrayCard
@@ -636,7 +717,9 @@ export function MessageComposer({
           <textarea
             ref={textareaRef}
             id="message-input"
-            className="rich-message-input"
+            className={`relative block w-full min-w-0 min-h-10 max-h-[240px] border-0 outline-none focus-visible:outline-0 resize-none overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] font-serif text-[20px] leading-[34px] tracking-[0.005em] text-ink pt-0.5 px-1 pb-1 bg-transparent scrollbar-thin-line transition-opacity duration-140 ease-in-out motion-reduce:transition-none${
+              sending ? ' opacity-45' : ''
+            }`}
             rows={1}
             value={text}
             aria-label="消息"
@@ -676,10 +759,10 @@ export function MessageComposer({
               }
             }}
           />
-          <div className="composer-tools">
+          <div className="flex items-center gap-2 px-0.5">
             <button
               type="button"
-              className="attach-button"
+              className="grid place-items-center shrink-0 size-10 pointer-coarse:size-11 rounded-full bg-transparent text-ink-muted hover:bg-surface-muted hover:text-accent-text focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:outline-offset-2"
               aria-label={desktopAvailable ? '添加图片或文件' : '添加图片'}
               title={
                 desktopAvailable
@@ -690,6 +773,7 @@ export function MessageComposer({
               onClick={() => fileInput.current?.click()}
             >
               <svg
+                className="size-[22px]"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -700,23 +784,33 @@ export function MessageComposer({
                 <path d="M12 5v14M5 12h14" />
               </svg>
             </button>
-            <span className="composer-shortcut" aria-hidden="true">
-              <kbd>Ctrl</kbd>
+            <span
+              className="inline-flex items-center gap-1 ms-auto me-1 text-ink-muted text-xs leading-5 select-none pointer-coarse:invisible"
+              aria-hidden="true"
+            >
+              <kbd className="px-1 border border-line rounded-xs font-[inherit]">Ctrl</kbd>
               <span>↵</span>
               <span>发送</span>
             </span>
             <button
               type="submit"
-              className={`send-button${sending ? ' is-sending' : ''}`}
+              className={`group/send flex items-center justify-center shrink-0 size-10 pointer-coarse:size-11 rounded-full shadow-row transition-[background-color,transform] duration-140 ease-in-out focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:outline-offset-2 motion-reduce:transition-none ${
+                sending
+                  ? 'bg-primary-action disabled:opacity-100 disabled:cursor-progress'
+                  : 'bg-primary-action hover:enabled:bg-primary-action-hover active:enabled:scale-[0.94] disabled:bg-surface-muted disabled:shadow-none disabled:opacity-100'
+              }`}
               aria-label={sending ? '发送中' : '发送消息'}
               aria-busy={sending}
               disabled={sending || hasPendingOrFailedAttachments || !hasContent}
             >
               {sending ? (
-                <span className="send-spinner" aria-hidden="true" />
+                <span
+                  className="size-[22px] shrink-0 rounded-full border-[2.5px] border-primary-action-fg/28 border-t-primary-action-fg animate-spin [animation-duration:700ms] motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
               ) : (
                 <svg
-                  className="send-arrow"
+                  className="block size-[22px] text-primary-action-fg group-disabled/send:text-ink-muted"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"

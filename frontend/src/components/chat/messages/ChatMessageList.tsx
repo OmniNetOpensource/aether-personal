@@ -21,6 +21,7 @@ const defaultMessageRowHeight = 120;
 const virtualOverscanCount = 6;
 const atBottomThreshold = 160;
 const pinnedBottomThreshold = 4;
+const listTrackClass = 'flow-root mx-auto w-full max-w-[1040px] px-[32px] max-[699px]:px-[16px]';
 
 // ChatMessageList 由 TanStack Virtual 计算可见行与偏移，并按展开、收起与贴底场景显式控制尺寸变化的滚动补偿。
 export function ChatMessageList({
@@ -165,8 +166,8 @@ export function ChatMessageList({
     viewportObserver.current = null;
     viewport.current = scroller;
     if (!scroller) return;
-    const header = scroller.querySelector<HTMLElement>('.chat-list-header');
-    const footer = scroller.querySelector<HTMLElement>('.chat-list-footer');
+    const header = scroller.querySelector<HTMLElement>('[data-chat-list-header]');
+    const footer = scroller.querySelector<HTMLElement>('[data-chat-list-footer]');
     let lastClientHeight = scroller.clientHeight;
     let lastHeaderHeight = header?.offsetHeight ?? 0;
     let lastFooterHeight = footer?.offsetHeight ?? 0;
@@ -272,7 +273,7 @@ export function ChatMessageList({
     setQuoteTarget(null);
     clearHighlight.current();
     scrollToEnd();
-    if (document.activeElement?.classList.contains('scroll-to-bottom')) {
+    if (document.activeElement?.hasAttribute('data-scroll-to-bottom')) {
       viewport.current?.focus({ preventScroll: true });
     }
   }, [scrollToEnd]);
@@ -460,23 +461,23 @@ export function ChatMessageList({
       <div
         ref={bindViewport}
         id="messages"
-        className="messages"
+        className="min-h-0 w-full flex-1 overflow-y-auto overscroll-y-contain [overflow-anchor:none] scrollbar-forest"
         aria-label="聊天消息"
         tabIndex={0}
         onWheel={handleUserScrollStart}
         onTouchStart={handleUserScrollStart}
         onKeyDown={handleUserScrollStart}
       >
-        <div className="chat-list-header">
+        <div data-chat-list-header className={`${listTrackClass} pt-[64px]`}>
           {quoteError && (
-            <p className="error" role="status">
+            <p className="text-[15px] text-on-forest-error" role="status">
               {quoteError}
             </p>
           )}
           {chatError && (
             <button
               type="button"
-              className="history-error error"
+              className="bg-transparent p-[8px] text-left text-[15px] text-on-forest-error"
               onClick={() => void loadHistory(false)}
             >
               {chatError}
@@ -485,7 +486,7 @@ export function ChatMessageList({
           {hasMoreHistory && hasMessages && (
             <button
               type="button"
-              className="load-older"
+              className="mx-auto mb-[18px] block bg-transparent px-[12px] py-[8px] text-[14px] text-on-forest-muted"
               disabled={loadingHistory}
               onClick={loadOlderHistory}
             >
@@ -493,11 +494,7 @@ export function ChatMessageList({
             </button>
           )}
         </div>
-        <div
-          ref={virtualizer.containerRef}
-          className="chat-list-items"
-          style={{ position: 'relative', width: '100%' }}
-        >
+        <div ref={virtualizer.containerRef} style={{ position: 'relative', width: '100%' }}>
           {virtualItems.map((virtualItem) => {
             const message = messages[virtualItem.index];
             const { showTime, joinedWithPrevious, endsGroup } = getMessageGroupState(
@@ -510,12 +507,12 @@ export function ChatMessageList({
                 data-index={virtualItem.index}
                 ref={virtualizer.measureElement}
                 style={{
-                  position: 'absolute',
+                  position: 'absolute', // enter-guard-allow: TanStack Virtual row positioning
                   left: 0,
                   width: '100%',
                 }}
               >
-                <div className="chat-list-row" data-chat-row={message.id}>
+                <div className={listTrackClass} data-chat-row={message.id}>
                   <ChatMessageEntry
                     message={message}
                     showTime={showTime}
@@ -531,9 +528,9 @@ export function ChatMessageList({
             );
           })}
         </div>
-        <div className="chat-list-footer">
+        <div data-chat-list-footer className={`${listTrackClass} pb-chat-footer`}>
           {mainFailed ? (
-            <p className="error" role="alert">
+            <p className="text-[15px] text-on-forest-error" role="alert">
               回复失败，请再发一条消息重试。
             </p>
           ) : null}
@@ -543,7 +540,8 @@ export function ChatMessageList({
       {!atBottom && (
         <button
           type="button"
-          className="scroll-to-bottom"
+          data-scroll-to-bottom
+          className="absolute bottom-scroll-btn left-1/2 z-[3] grid size-[42px] -translate-x-1/2 place-items-center rounded-full border border-bubble-border bg-surface p-0 text-accent-text shadow-card transition-[background-color,scale] duration-[140ms] ease-in-out hover:bg-surface-muted active:scale-[0.95] motion-reduce:transition-none [&_svg]:size-[24px]" // enter-guard-allow: floating scroll-to-bottom button over message feed
           aria-label="滚动到底部"
           title="滚动到底部"
           onPointerDown={(event) => {

@@ -11,7 +11,7 @@ import {
   savedCredentialsAtom,
   updateCredentialPasswordAtom,
 } from '../../../lib/runtime.js';
-import { ModalDialog } from '../../ModalDialog.js';
+import { DIALOG_CLOSE_CLASS, DIALOG_SURFACE_CLASS, ModalDialog } from '../../ModalDialog.js';
 
 // formatUpdatedAt 将后端 ISO 时间格式化为本机简短时间。
 function formatUpdatedAt(iso: string): string {
@@ -101,22 +101,32 @@ export function ChatSavedCredentials({ token, onClose }: { token: string; onClos
   const loadError = AsyncResult.isFailure(result) ? '暂时无法读取已保存账号列表，请稍后重试。' : '';
   const error = actionError || loadError;
 
+  const pillBtnBase =
+    'appearance-none border font-[inherit] text-[12.5px] font-[550] px-[11px] py-[5px] rounded-full cursor-pointer transition-[background-color,color] duration-140 ease-in-out disabled:opacity-55 disabled:cursor-default motion-reduce:transition-none';
+  const defaultPillBtn = `${pillBtnBase} border-line-strong bg-surface text-ink-secondary hover:enabled:bg-surface-muted hover:enabled:text-ink`;
+  const dangerPillBtn = `${pillBtnBase} border-transparent bg-error-soft text-error hover:enabled:bg-surface-muted hover:enabled:text-ink`;
+  const primaryPillBtn = `${pillBtnBase} border-transparent bg-primary-action text-primary-action-fg hover:enabled:bg-primary-action-hover hover:enabled:text-primary-action-fg`;
+
   return (
     <ModalDialog
       canClose={!busy}
       closeOnBackdrop={!busy}
-      className="aether-dialog chat-creds-dialog"
+      className={`${DIALOG_SURFACE_CLASS} open:flex flex-col w-[min(520px,calc(100vw-32px))] max-h-app-dialog`}
       ariaLabelledBy="chat-creds-title"
       onClose={onClose}
     >
-      <header className="chat-creds-header">
+      <header className="shrink-0 flex items-center justify-between gap-3 px-5 pt-[18px] pb-[15px] border-b border-line">
         <div>
-          <h2 id="chat-creds-title">已保存账号</h2>
-          <p className="chat-creds-subtitle">仅用于电脑端自动代填登录，加密存储且不回显密码</p>
+          <h2 id="chat-creds-title" className="m-0 text-lg leading-6 font-[650] tracking-[-0.01em]">
+            已保存账号
+          </h2>
+          <p className="mt-0.5 text-[12.5px] leading-[18px] text-ink-muted">
+            仅用于电脑端自动代填登录，加密存储且不回显密码
+          </p>
         </div>
         <button
           type="button"
-          className="aether-dialog-close"
+          className={DIALOG_CLOSE_CLASS}
           aria-label="关闭"
           disabled={busy}
           onClick={onClose}
@@ -127,42 +137,52 @@ export function ChatSavedCredentials({ token, onClose }: { token: string; onClos
         </button>
       </header>
 
-      <div className="chat-creds-body">
+      <div className="flex-1 min-h-0 overflow-y-auto px-5 pt-4 pb-5">
         {error && (
-          <p className="chat-creds-error" role="alert">
+          <p
+            className="mb-3 px-3 py-2.5 rounded-sm bg-error-soft text-error text-[13.5px]"
+            role="alert"
+          >
             {error}
           </p>
         )}
 
         {AsyncResult.isInitial(result) ? (
-          <p className="chat-creds-empty">正在读取已保存账号…</p>
+          <p className="m-0 px-2 py-5 text-center text-ink-muted text-[13.5px] leading-[1.6]">
+            正在读取已保存账号…
+          </p>
         ) : payload && payload.credentials.length > 0 ? (
-          <ul className="chat-creds-list">
+          <ul className="grid gap-2.5 m-0 p-0 list-none">
             {payload.credentials.map((item) => {
               const isEditing = editingID === item.id;
               const isSaving = savingID === item.id;
               const isDeleting = deletingID === item.id;
               return (
-                <li key={item.id} className="chat-creds-item">
-                  <div className="chat-creds-item-top">
-                    <div className="chat-creds-info">
-                      <div className="chat-creds-title-row">
-                        <span className="chat-creds-site-name">{item.site_name}</span>
+                <li
+                  key={item.id}
+                  className="flex flex-col gap-2.5 px-3.5 py-3 border border-line rounded-md bg-canvas"
+                >
+                  <div className="flex items-center justify-between gap-2.5">
+                    <div className="min-w-0 flex flex-col gap-[3px]">
+                      <div className="flex flex-wrap items-center gap-[7px]">
+                        <span className="text-[14.5px] font-[650] text-ink [overflow-wrap:anywhere]">
+                          {item.site_name}
+                        </span>
                         {item.site !== item.site_name && (
-                          <span className="chat-creds-domain">{item.site}</span>
+                          <span className="font-mono text-xs text-ink-muted">{item.site}</span>
                         )}
                       </div>
-                      <div className="chat-creds-meta">
+                      <div className="flex flex-wrap gap-2 text-[12.5px] text-ink-secondary">
                         <span>{item.username}</span>
-                        <span className="chat-creds-time">
+                        <span className="text-ink-muted">
                           {`更新于 ${formatUpdatedAt(item.updated_at)}`}
                         </span>
                       </div>
                     </div>
-                    <div className="chat-creds-actions">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        className="chat-creds-btn"
+                        className={defaultPillBtn}
                         disabled={busy}
                         onClick={() => (isEditing ? cancelEditing() : startEditing(item.id))}
                       >
@@ -170,7 +190,7 @@ export function ChatSavedCredentials({ token, onClose }: { token: string; onClos
                       </button>
                       <button
                         type="button"
-                        className="chat-creds-btn chat-creds-btn-danger"
+                        className={dangerPillBtn}
                         disabled={busy}
                         onClick={() => void handleDelete(item.id)}
                       >
@@ -181,11 +201,12 @@ export function ChatSavedCredentials({ token, onClose }: { token: string; onClos
 
                   {isEditing && (
                     <form
-                      className="chat-creds-edit-row"
+                      className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-dashed border-line"
                       onSubmit={(event) => void handleSavePassword(event, item.id)}
                     >
-                      <div className="chat-creds-pass-box">
+                      <div className="flex-1 min-w-[180px] flex items-center gap-1.5 min-h-9 pl-[11px] pr-2 border border-line-strong rounded-md bg-surface transition-[border-color,box-shadow] duration-140 ease-in-out focus-within:border-forest-border focus-within:shadow-focus-ring motion-reduce:transition-none">
                         <input
+                          className="flex-1 min-w-0 border-0 outline-0 focus-visible:outline-0 bg-transparent text-ink font-[inherit] text-[13.5px] py-1.5"
                           type={showNewPassword ? 'text' : 'password'}
                           autoComplete="new-password"
                           value={newPassword}
@@ -200,13 +221,17 @@ export function ChatSavedCredentials({ token, onClose }: { token: string; onClos
                         />
                         <button
                           type="button"
-                          className="chat-creds-eye-btn"
+                          className="appearance-none border-0 bg-transparent text-ink-muted size-[26px] rounded-[7px] grid place-items-center cursor-pointer shrink-0 hover:enabled:bg-surface-muted hover:enabled:text-ink"
                           disabled={busy}
                           aria-label={showNewPassword ? '隐藏密码' : '显示密码'}
                           title={showNewPassword ? '隐藏密码' : '显示密码'}
                           onClick={() => setShowNewPassword((prev) => !prev)}
                         >
-                          <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <svg
+                            className="size-[15px] fill-none stroke-current stroke-[1.8] [stroke-linecap:round] [stroke-linejoin:round]"
+                            viewBox="0 0 24 24"
+                            aria-hidden="true"
+                          >
                             <path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z" />
                             <circle cx="12" cy="12" r="2.8" />
                             {showNewPassword && <path d="M4 4l16 16" />}
@@ -215,14 +240,14 @@ export function ChatSavedCredentials({ token, onClose }: { token: string; onClos
                       </div>
                       <button
                         type="submit"
-                        className="chat-creds-btn chat-creds-btn-primary"
+                        className={primaryPillBtn}
                         disabled={busy || !newPassword}
                       >
                         {isSaving ? '保存中…' : '保存'}
                       </button>
                       <button
                         type="button"
-                        className="chat-creds-btn"
+                        className={defaultPillBtn}
                         disabled={busy}
                         onClick={cancelEditing}
                       >
@@ -235,8 +260,10 @@ export function ChatSavedCredentials({ token, onClose }: { token: string; onClos
             })}
           </ul>
         ) : (
-          <div className="chat-creds-empty">
-            <strong>还没有已保存的账号</strong>
+          <div className="m-0 px-2 py-5 text-center text-ink-muted text-[13.5px] leading-[1.6]">
+            <strong className="block mb-1 text-[14.5px] text-ink-secondary">
+              还没有已保存的账号
+            </strong>
             当 aether 在电脑上需要登录网站时，会从输入框上方滑出填写抽屉并自动加密保存。
           </div>
         )}

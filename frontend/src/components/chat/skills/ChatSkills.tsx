@@ -6,7 +6,13 @@ import { AsyncResult } from 'effect/reactivity';
 import { formatCauseError, isAuthFailure } from '../../../lib/errors.js';
 import type { SkillSummary } from '../../../lib/skills.js';
 import { skillDetailAtom, skillsAtom } from '../../../lib/runtime.js';
-import { ModalDialog } from '../../ModalDialog.js';
+import {
+  BTN_PRIMARY_CLASS,
+  BTN_SECONDARY_CLASS,
+  DIALOG_CLOSE_CLASS,
+  DIALOG_SURFACE_CLASS,
+  ModalDialog,
+} from '../../ModalDialog.js';
 import { Markdown } from '../../markdown/Markdown.js';
 
 type FilterKind = 'all' | 'personal' | 'builtin' | 'disabled';
@@ -85,7 +91,7 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
   return (
     <ModalDialog
       open
-      className="aether-dialog open:flex flex-col w-[min(1040px,calc(100vw-48px))] h-app-dialog max-w-none max-h-none text-sm leading-5 max-md:w-full max-md:h-app-screen max-md:m-0 max-md:border-0 max-md:rounded-none"
+      className={`${DIALOG_SURFACE_CLASS} open:flex flex-col w-[min(1040px,calc(100vw-48px))] h-app-dialog max-w-none max-h-none text-sm leading-5 max-md:w-full max-md:h-app-screen max-md:m-0 max-md:border-0 max-md:rounded-none`}
       ariaLabelledBy="chat-skills-title"
       onClose={onClose}
     >
@@ -94,7 +100,7 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
           {!authExpired && hasList && (
             <button
               type="button"
-              className="aether-btn-secondary hidden max-md:inline-flex min-h-[34px] px-3 py-1 text-[13px]"
+              className={`${BTN_SECONDARY_CLASS} md:hidden min-h-[34px]! px-3! py-1! text-[13px]!`}
               aria-label={mobileListOpen ? '返回正文' : '展开 Skill 列表'}
               aria-expanded={mobileListOpen}
               onClick={() => setMobileListOpen((open) => !open)}
@@ -118,14 +124,14 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
           {!authExpired && hasList && (
             <button
               type="button"
-              className="aether-btn-secondary min-h-[34px] px-3 py-1 text-[13px]"
+              className={`${BTN_SECONDARY_CLASS} min-h-[34px]! px-3! py-1! text-[13px]!`}
               disabled={listResult.waiting}
               onClick={handleRefresh}
             >
               刷新
             </button>
           )}
-          <button type="button" className="aether-dialog-close" aria-label="关闭" onClick={onClose}>
+          <button type="button" className={DIALOG_CLOSE_CLASS} aria-label="关闭" onClick={onClose}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 6l12 12M18 6 6 18" />
             </svg>
@@ -143,7 +149,7 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
             <p className="m-0 text-sm leading-[22px] text-ink-muted">
               当前会话已过期，请刷新页面或重新登录后查看 Skills。
             </p>
-            <button type="button" className="aether-btn-primary" onClick={onClose}>
+            <button type="button" className={BTN_PRIMARY_CLASS} onClick={onClose}>
               关闭
             </button>
           </section>
@@ -165,7 +171,7 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
             <p className="m-0 text-sm leading-[22px] text-ink-muted">
               {formatCauseError(listResult.cause, 'Skills 列表加载失败，请稍后重试')}
             </p>
-            <button type="button" className="aether-btn-primary" onClick={handleRefresh}>
+            <button type="button" className={BTN_PRIMARY_CLASS} onClick={handleRefresh}>
               重新加载
             </button>
           </section>
@@ -387,7 +393,7 @@ function SkillDetailView({
         </div>
         <button
           type="button"
-          className="aether-btn-secondary flex-none min-h-[32px] px-3 py-1 text-[13px]"
+          className={`${BTN_SECONDARY_CLASS} flex-none min-h-[32px]! px-3! py-1! text-[13px]!`}
           disabled={!detail}
           onClick={() => void copyContent()}
         >
@@ -419,7 +425,7 @@ function SkillDetailView({
                 <p className="m-0 text-sm leading-[22px] text-ink-muted">
                   {formatCauseError(detailResult.cause, '无法读取该 Skill 正文')}
                 </p>
-                <button type="button" className="aether-btn-primary" onClick={refreshDetail}>
+                <button type="button" className={BTN_PRIMARY_CLASS} onClick={refreshDetail}>
                   重试
                 </button>
               </section>

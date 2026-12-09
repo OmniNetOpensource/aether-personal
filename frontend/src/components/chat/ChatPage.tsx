@@ -60,10 +60,23 @@ export function ChatPage() {
     };
   }, [accountOpen]);
 
+  // 右上角磨砂工具坞按钮与分层账号菜单项复用基元类，确保悬停、按压与焦点环一致。
+  const actionButtonBaseClass =
+    'grid size-[38px] place-items-center rounded-full border-0 p-0 transition-[background-color,color,scale] duration-[140ms] ease-in-out hover:bg-dock-hover hover:text-gold active:scale-[0.93] motion-reduce:transition-none [&_svg]:size-[19px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.8] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
+  const accountItemBaseClass =
+    'flex min-h-[40px] w-full items-center gap-[10px] rounded-[10px] border-0 bg-transparent px-[10px] py-[8px] text-left text-[14.5px] leading-[20px] font-medium no-underline transition-colors duration-[140ms] ease-in-out focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:-outline-offset-2 motion-reduce:transition-none [&_svg]:size-[17px] [&_svg]:flex-none [&_svg]:fill-none [&_svg]:stroke-[1.8] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
+  const accountItemClass = `${accountItemBaseClass} text-ink hover:bg-surface-muted [&_svg]:stroke-ink-secondary`;
+
   return (
-    <main className="chat-page">
-      <div className="chat-edge-top" aria-hidden="true" />
-      <div className="chat-edge-bottom" aria-hidden="true" />
+    <main className="relative flex min-h-0 w-full flex-1 flex-col bg-forest bg-forest-glow">
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 z-[2] h-edge-top bg-fade-top" // enter-guard-allow: floating top scroll edge fade over message feed
+        aria-hidden="true"
+      />
+      <div
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-edge-bottom bg-fade-bottom" // enter-guard-allow: floating bottom scroll edge fade over message feed
+        aria-hidden="true"
+      />
       <ChatMessageList
         latestRequest={latestRequest}
         focusSpeechRequest={focusSpeechRequest}
@@ -73,14 +86,16 @@ export function ChatPage() {
         }}
       />
       <MessageComposer composerRef={composer} />
-      <div className="chat-floating-actions">
+      <div
+        className="absolute top-[max(14px,env(safe-area-inset-top))] right-[max(18px,env(safe-area-inset-right))] z-[4] flex items-center gap-[8px]" // enter-guard-allow: floating top-right utility dock over message feed
+      >
         {speechOffscreen &&
           (speechStatus === 'loading' ||
             speechStatus === 'playing' ||
             speechStatus === 'paused') && (
             <button
               type="button"
-              className={`chat-speech-jump-btn ${speechStatus === 'playing' ? 'is-playing' : ''}`}
+              className="inline-flex h-[46px] items-center gap-[7px] rounded-full border border-dock-border bg-dock-bg pr-[14px] pl-[13px] text-[13px] font-[550] text-on-forest shadow-dock backdrop-blur-[12px] transition-[background-color,scale] duration-[140ms] ease-in-out hover:bg-dock-hover active:scale-[0.96] motion-reduce:transition-none"
               aria-label="回到正在朗读的消息"
               title="回到正在朗读的消息"
               onClick={() => {
@@ -88,10 +103,31 @@ export function ChatPage() {
                 setFocusSpeechRequest((value) => value + 1);
               }}
             >
-              <span className="speech-eq-mini" aria-hidden="true">
-                <span />
-                <span />
-                <span />
+              <span
+                className="inline-flex h-[12px] items-end gap-[2px] text-gold"
+                aria-hidden="true"
+              >
+                <span
+                  className={`h-[5px] w-[2px] rounded-[2px] bg-current${
+                    speechStatus === 'playing'
+                      ? ' animate-speech-eq motion-reduce:animate-none'
+                      : ''
+                  }`}
+                />
+                <span
+                  className={`h-[11px] w-[2px] rounded-[2px] bg-current${
+                    speechStatus === 'playing'
+                      ? ' animate-speech-eq [animation-delay:0.2s] motion-reduce:animate-none'
+                      : ''
+                  }`}
+                />
+                <span
+                  className={`h-[7px] w-[2px] rounded-[2px] bg-current${
+                    speechStatus === 'playing'
+                      ? ' animate-speech-eq [animation-delay:0.4s] motion-reduce:animate-none'
+                      : ''
+                  }`}
+                />
               </span>
               <span>
                 {speechStatus === 'loading'
@@ -102,11 +138,15 @@ export function ChatPage() {
               </span>
             </button>
           )}
-        <div className="chat-account-wrap" ref={accountWrap}>
-          <div className="chat-action-dock" role="toolbar" aria-label="快捷工具">
+        <div className="relative" ref={accountWrap}>
+          <div
+            className="inline-flex items-center gap-[2px] rounded-full border border-dock-border bg-dock-bg p-[4px] shadow-dock backdrop-blur-[12px]"
+            role="toolbar"
+            aria-label="快捷工具"
+          >
             <button
               type="button"
-              className="chat-action-btn"
+              className={`${actionButtonBaseClass} bg-transparent text-on-forest`}
               aria-label="共享文件"
               title="共享文件"
               onClick={() => {
@@ -120,7 +160,7 @@ export function ChatPage() {
             </button>
             <button
               type="button"
-              className="chat-action-btn"
+              className={`${actionButtonBaseClass} bg-transparent text-on-forest`}
               aria-label="搜索历史聊天"
               title="搜索历史聊天"
               onClick={() => {
@@ -135,7 +175,7 @@ export function ChatPage() {
             </button>
             <button
               type="button"
-              className="chat-action-btn"
+              className={`${actionButtonBaseClass} bg-transparent text-on-forest`}
               aria-label="定时安排"
               title="定时安排"
               onClick={() => {
@@ -149,10 +189,12 @@ export function ChatPage() {
                 <path d="M12 13v2.5l1.8 1.2" />
               </svg>
             </button>
-            <span className="chat-dock-sep" aria-hidden="true" />
+            <span className="mx-[2px] h-[18px] w-px bg-dock-border" aria-hidden="true" />
             <button
               type="button"
-              className={`chat-action-btn${accountOpen ? ' is-active' : ''}`}
+              className={`${actionButtonBaseClass} ${
+                accountOpen ? 'bg-dock-hover text-gold' : 'bg-transparent text-on-forest'
+              }`}
               ref={accountButton}
               aria-label="账号"
               aria-expanded={accountOpen}
@@ -166,16 +208,23 @@ export function ChatPage() {
             </button>
           </div>
           {accountOpen && (
-            <div className="chat-account-popover" role="dialog" aria-label="当前账号">
-              <div className="chat-account-head">
-                <p className="chat-account-label">当前账号</p>
-                <p className="chat-account-username" title={username}>
+            <div
+              className="absolute top-[calc(100%+10px)] right-0 flex w-[min(244px,calc(100vw-32px))] flex-col gap-[2px] rounded-[16px] border border-line bg-surface p-[6px] text-ink shadow-dialog animate-surface-pop motion-reduce:animate-none" // enter-guard-allow: floating account dropdown popover anchored to top dock
+              role="dialog"
+              aria-label="当前账号"
+            >
+              <div className="mb-[4px] border-b border-line px-[10px] pt-[8px] pb-[10px]">
+                <p className="mb-[2px] text-[11.5px] leading-[16px] text-ink-muted">当前账号</p>
+                <p
+                  className="truncate text-[14px] leading-[20px] font-semibold text-ink"
+                  title={username}
+                >
                   {username || '已登录账号'}
                 </p>
               </div>
               <button
                 type="button"
-                className="chat-account-item"
+                className={accountItemClass}
                 onClick={() => {
                   setAccountOpen(false);
                   setAccountSettingsOpen(true);
@@ -189,7 +238,7 @@ export function ChatPage() {
               </button>
               <button
                 type="button"
-                className="chat-account-item"
+                className={accountItemClass}
                 onClick={() => {
                   setAccountOpen(false);
                   setMemoriesOpen(true);
@@ -203,7 +252,7 @@ export function ChatPage() {
               </button>
               <button
                 type="button"
-                className="chat-account-item"
+                className={accountItemClass}
                 onClick={() => {
                   setAccountOpen(false);
                   setSkillsOpen(true);
@@ -218,7 +267,7 @@ export function ChatPage() {
               </button>
               <button
                 type="button"
-                className="chat-account-item"
+                className={accountItemClass}
                 onClick={() => {
                   setAccountOpen(false);
                   setCollectorOpen(true);
@@ -232,7 +281,7 @@ export function ChatPage() {
               </button>
               <button
                 type="button"
-                className="chat-account-item"
+                className={accountItemClass}
                 onClick={() => {
                   setAccountOpen(false);
                   setCredentialsOpen(true);
@@ -246,7 +295,7 @@ export function ChatPage() {
               </button>
               <button
                 type="button"
-                className="chat-account-item"
+                className={accountItemClass}
                 onClick={() => {
                   setAccountOpen(false);
                   setNotificationsOpen(true);
@@ -258,10 +307,10 @@ export function ChatPage() {
                 </svg>
                 <span>消息通知</span>
               </button>
-              <div className="chat-account-divider" aria-hidden="true" />
+              <div className="mx-[6px] my-[4px] h-px bg-line" aria-hidden="true" />
               <button
                 type="button"
-                className="chat-account-item chat-account-logout"
+                className={`${accountItemBaseClass} text-error hover:bg-error-soft [&_svg]:stroke-error`}
                 disabled={signingOut}
                 onClick={async () => {
                   setSigningOut(true);

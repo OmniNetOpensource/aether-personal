@@ -11,8 +11,13 @@ import {
   createCollectorTokenAtom,
   deleteCollectorTokenAtom,
 } from '../../../lib/runtime.js';
-import { ModalDialog } from '../../ModalDialog.js';
-import './chatCollector.css';
+import {
+  BTN_PRIMARY_CLASS,
+  BTN_SECONDARY_CLASS,
+  DIALOG_CLOSE_CLASS,
+  DIALOG_SURFACE_CLASS,
+  ModalDialog,
+} from '../../ModalDialog.js';
 
 // resolveIngestURL 在后端未配置 PUBLIC_ORIGIN（如本地 dev）时补齐当前站点源，便于直接复制给采集器。
 function resolveIngestURL(raw: string): string {
@@ -102,24 +107,31 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
   const loadError = AsyncResult.isFailure(result) ? '暂时无法读取采集令牌列表，请稍后重试。' : '';
   const error = actionError || loadError;
 
+  const smallSecondaryBtnClass = `${BTN_SECONDARY_CLASS} min-h-[34px]! py-[5px]! px-3! text-[13px]!`;
+
   return (
     <ModalDialog
       canClose={!busy}
       closeOnBackdrop={!busy}
-      className="aether-dialog chat-collector-dialog"
+      className={`${DIALOG_SURFACE_CLASS} w-[min(520px,calc(100vw-32px))] max-h-[min(720px,calc(100dvh-32px))] overflow-auto!`}
       ariaLabelledBy="chat-collector-title"
       onClose={onClose}
     >
-      <header className="chat-collector-header">
+      <header className="flex items-center justify-between gap-3 pt-[18px] px-5 pb-[15px] border-b border-line">
         <div>
-          <h2 id="chat-collector-title">消息采集</h2>
-          <p className="chat-collector-subtitle">
+          <h2
+            id="chat-collector-title"
+            className="m-0 text-lg leading-6 font-[650] tracking-[-0.01em]"
+          >
+            消息采集
+          </h2>
+          <p className="mt-0.5 mb-0 text-[12.5px] leading-[18px] text-ink-muted">
             外部通知静默上报，紧急即时唤醒、日常累积汇总
           </p>
         </div>
         <button
           type="button"
-          className="aether-dialog-close"
+          className={DIALOG_CLOSE_CLASS}
           aria-label="关闭"
           disabled={busy}
           onClick={onClose}
@@ -129,19 +141,23 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
           </svg>
         </button>
       </header>
-      <div className="chat-collector-body">
-        <p className="chat-collector-hint">
+      <div className="pt-4 px-5 pb-5">
+        <p className="m-0 mb-3.5 text-ink-secondary text-[13.5px] leading-[1.55]">
           外部采集器将通知/消息静默上报到数据库，重要或紧急消息会即时唤醒
           aether，普通消息累积到一定时间或长度后自动汇总一次；平时也可随时在对话里查询历史采集记录。
         </p>
 
-        <div className="chat-collector-box">
-          <p className="chat-collector-label">事件上报地址（POST）</p>
-          <div className="chat-collector-copy-row">
-            <code className="chat-collector-code">{ingestURL}</code>
+        <div className="mb-3.5 py-3 px-3.5 border border-line rounded-md bg-canvas">
+          <p className="m-0 mb-1.5 text-[12.5px] font-semibold text-ink-muted">
+            事件上报地址（POST）
+          </p>
+          <div className="flex items-center gap-2">
+            <code className="flex-1 min-w-0 wrap-anywhere font-mono text-[12.5px] leading-[1.5] text-ink">
+              {ingestURL}
+            </code>
             <button
               type="button"
-              className="aether-btn-secondary chat-collector-btn-sm"
+              className={smallSecondaryBtnClass}
               onClick={() => void copyText('url', ingestURL)}
             >
               {copiedField === 'url' ? '已复制' : '复制'}
@@ -150,55 +166,67 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
         </div>
 
         {createdToken && (
-          <div className="chat-collector-box chat-collector-box-secret">
-            <p className="chat-collector-label">新采集令牌（仅显示这一次）</p>
-            <div className="chat-collector-copy-row">
-              <code className="chat-collector-code">{createdToken}</code>
+          <div className="mb-3.5 py-3 px-3.5 border border-forest-border rounded-md bg-gold-soft">
+            <p className="m-0 mb-1.5 text-[12.5px] font-semibold text-ink-muted">
+              新采集令牌（仅显示这一次）
+            </p>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 min-w-0 wrap-anywhere font-mono text-[12.5px] leading-[1.5] text-ink">
+                {createdToken}
+              </code>
               <button
                 type="button"
-                className="aether-btn-secondary chat-collector-btn-sm"
+                className={smallSecondaryBtnClass}
                 onClick={() => void copyText('token', createdToken)}
               >
                 {copiedField === 'token' ? '已复制' : '复制'}
               </button>
             </div>
-            <p className="chat-collector-secret-warn">
+            <p className="mt-2 mb-0 text-[12.5px] text-warning">
               关闭弹层后无法再次查看明文，请立刻填入本地采集器的 config.json。
             </p>
           </div>
         )}
 
-        <form className="chat-collector-form" onSubmit={handleCreate}>
+        <form className="flex gap-2 mb-4" onSubmit={handleCreate}>
           <input
             type="text"
+            className="flex-1 min-w-0 min-h-[42px] py-2 px-3 border border-line-strong rounded-md bg-canvas text-ink text-[14.5px] transition-[border-color,box-shadow] duration-140 ease-in-out focus:border-forest-border focus:shadow-focus-ring focus-visible:outline-none motion-reduce:transition-none"
             value={name}
             maxLength={80}
             placeholder="输入采集器名称，如 MacBook 通知中心"
             disabled={busy}
             onChange={(event) => setName(event.target.value)}
           />
-          <button type="submit" className="aether-btn-primary" disabled={busy || !name.trim()}>
+          <button type="submit" className={BTN_PRIMARY_CLASS} disabled={busy || !name.trim()}>
             {creating ? '生成中…' : '生成令牌'}
           </button>
         </form>
 
-        {error && <p className="chat-collector-error">{error}</p>}
+        {error && (
+          <p className="m-0 mb-3 py-2.5 px-3 rounded-sm bg-error-soft text-error text-[13.5px]">
+            {error}
+          </p>
+        )}
 
         {payload ? (
           payload.tokens.length > 0 ? (
-            <ul className="chat-collector-list">
+            <ul className="grid gap-2 m-0 p-0 list-none">
               {payload.tokens.map((item) => (
-                <li key={item.id} className="chat-collector-item">
-                  <div className="chat-collector-item-info">
-                    <p className="chat-collector-item-name">{item.name}</p>
-                    <p className="chat-collector-item-meta">
+                <li
+                  key={item.id}
+                  className="flex items-center justify-between gap-2.5 py-[11px] px-3.5 border border-line rounded-md bg-canvas"
+                >
+                  <div className="min-w-0">
+                    <p className="m-0 text-[14.5px] font-semibold wrap-anywhere">{item.name}</p>
+                    <p className="mt-0.5 mb-0 text-[12.5px] text-ink-muted">
                       创建于 {formatTime(item.created_at)} · 最后上报{' '}
                       {formatTime(item.last_used_at)}
                     </p>
                   </div>
                   <button
                     type="button"
-                    className="aether-btn-secondary chat-collector-btn-sm"
+                    className={smallSecondaryBtnClass}
                     disabled={busy}
                     onClick={() => void handleRevoke(item.id)}
                   >
@@ -208,10 +236,10 @@ export function ChatCollectorTokens({ token, onClose }: { token: string; onClose
               ))}
             </ul>
           ) : (
-            <p className="chat-collector-empty">还没有创建采集令牌。</p>
+            <p className="m-0 text-ink-muted text-[13.5px]">还没有创建采集令牌。</p>
           )
         ) : (
-          !loadError && <p className="chat-collector-empty">正在读取…</p>
+          !loadError && <p className="m-0 text-ink-muted text-[13.5px]">正在读取…</p>
         )}
       </div>
     </ModalDialog>

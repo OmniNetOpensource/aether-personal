@@ -13,7 +13,13 @@ import {
   oauthConnectionsAtom,
   revokeOAuthConnectionAtom,
 } from '../../../lib/runtime.js';
-import { ModalDialog } from '../../ModalDialog.js';
+import {
+  BTN_PRIMARY_CLASS,
+  BTN_SECONDARY_CLASS,
+  DIALOG_CLOSE_CLASS,
+  DIALOG_SURFACE_CLASS,
+  ModalDialog,
+} from '../../ModalDialog.js';
 import { Markdown } from '../../markdown/Markdown.js';
 
 const emptyMemoryFiles: readonly MemoryFileSummary[] = [];
@@ -60,7 +66,7 @@ export function ChatMemories({ token, onClose }: { token: string; onClose: () =>
   return (
     <ModalDialog
       open
-      className="aether-dialog open:flex flex-col w-[min(1040px,calc(100vw-48px))] h-app-dialog max-w-none max-h-none text-sm leading-5 max-md:w-full max-md:h-app-screen max-md:m-0 max-md:border-0 max-md:rounded-none"
+      className={`${DIALOG_SURFACE_CLASS} open:flex flex-col w-[min(1040px,calc(100vw-48px))] h-app-dialog max-w-none max-h-none text-sm leading-5 max-md:w-full max-md:h-app-screen max-md:m-0 max-md:border-0 max-md:rounded-none`}
       ariaLabelledBy="chat-memories-title"
       onClose={onClose}
     >
@@ -69,7 +75,7 @@ export function ChatMemories({ token, onClose }: { token: string; onClose: () =>
           {!authExpired && hasFiles && (
             <button
               type="button"
-              className="aether-btn-secondary hidden max-md:inline-flex min-h-[34px] px-3 py-1 text-[13px]"
+              className={`${BTN_SECONDARY_CLASS} md:hidden min-h-[34px]! px-3! py-1! text-[13px]!`}
               aria-label={mobileListOpen ? '返回正文' : '展开文件列表'}
               aria-expanded={mobileListOpen}
               onClick={() => setMobileListOpen((open) => !open)}
@@ -94,14 +100,14 @@ export function ChatMemories({ token, onClose }: { token: string; onClose: () =>
             <>
               <button
                 type="button"
-                className="aether-btn-secondary min-h-[34px] px-3 py-1 text-[13px]"
+                className={`${BTN_SECONDARY_CLASS} min-h-[34px]! px-3! py-1! text-[13px]!`}
                 onClick={() => setMcpDialogOpen(true)}
               >
                 MCP 接入
               </button>
               <button
                 type="button"
-                className="aether-btn-secondary min-h-[34px] px-3 py-1 text-[13px]"
+                className={`${BTN_SECONDARY_CLASS} min-h-[34px]! px-3! py-1! text-[13px]!`}
                 disabled={filesResult.waiting}
                 onClick={handleRefresh}
               >
@@ -109,7 +115,7 @@ export function ChatMemories({ token, onClose }: { token: string; onClose: () =>
               </button>
             </>
           )}
-          <button type="button" className="aether-dialog-close" aria-label="关闭" onClick={onClose}>
+          <button type="button" className={DIALOG_CLOSE_CLASS} aria-label="关闭" onClick={onClose}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 6l12 12M18 6 6 18" />
             </svg>
@@ -127,7 +133,7 @@ export function ChatMemories({ token, onClose }: { token: string; onClose: () =>
             <p className="m-0 text-sm leading-[22px] text-ink-muted">
               当前会话已过期，请刷新页面或重新登录后查看记忆。
             </p>
-            <button type="button" className="aether-btn-primary" onClick={onClose}>
+            <button type="button" className={BTN_PRIMARY_CLASS} onClick={onClose}>
               关闭
             </button>
           </section>
@@ -149,7 +155,7 @@ export function ChatMemories({ token, onClose }: { token: string; onClose: () =>
             <p className="m-0 text-sm leading-[22px] text-ink-muted">
               {formatCauseError(filesResult.cause, '记忆加载失败，请稍后重试')}
             </p>
-            <button type="button" className="aether-btn-primary" onClick={handleRefresh}>
+            <button type="button" className={BTN_PRIMARY_CLASS} onClick={handleRefresh}>
               重新加载
             </button>
           </section>
@@ -327,7 +333,7 @@ function MemoryFilePreview({
         </div>
         <button
           type="button"
-          className="aether-btn-secondary flex-none min-h-[34px] px-3 py-1 text-[13px]"
+          className={`${BTN_SECONDARY_CLASS} flex-none min-h-[34px]! px-3! py-1! text-[13px]!`}
           disabled={!activeDetail}
           onClick={() => void copyActiveContent()}
         >
@@ -353,7 +359,7 @@ function MemoryFilePreview({
               <p className="m-0 text-sm leading-[22px] text-ink-muted">
                 {formatCauseError(detailResult.cause, '无法读取该记忆文件')}
               </p>
-              <button type="button" className="aether-btn-primary" onClick={refreshDetail}>
+              <button type="button" className={BTN_PRIMARY_CLASS} onClick={refreshDetail}>
                 重试
               </button>
             </section>
@@ -442,7 +448,7 @@ function MemoryMCPDialog({
     <ModalDialog
       open
       canClose={revokingID === null}
-      className="aether-dialog w-[min(520px,calc(100vw-32px))] max-h-app-dialog overflow-auto text-sm leading-[22px]"
+      className={`${DIALOG_SURFACE_CLASS} w-[min(520px,calc(100vw-32px))] max-h-app-dialog overflow-auto! text-sm leading-[22px]`}
       ariaLabelledBy="chat-memories-mcp-title"
       onClose={onClose}
     >
@@ -455,7 +461,7 @@ function MemoryMCPDialog({
         </h2>
         <button
           type="button"
-          className="aether-dialog-close"
+          className={DIALOG_CLOSE_CLASS}
           aria-label="关闭"
           disabled={revokingID !== null}
           onClick={onClose}
@@ -483,7 +489,7 @@ function MemoryMCPDialog({
                 </code>
                 <button
                   type="button"
-                  className="aether-btn-secondary min-h-[34px] px-3 py-1 text-[13px]"
+                  className={`${BTN_SECONDARY_CLASS} min-h-[34px]! px-3! py-1! text-[13px]!`}
                   onClick={() => void copyURL()}
                 >
                   {urlCopied ? '已复制' : '复制地址'}

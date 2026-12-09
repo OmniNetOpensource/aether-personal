@@ -36,10 +36,17 @@ function CopyMessageButton({ text }: { text: string }) {
     timerRef.current = setTimeout(() => setFeedback(null), 2000);
   }
 
+  const copyToneClass =
+    copyState === 'copied'
+      ? 'text-accent-text hover:bg-speech-surface hover:text-accent-text'
+      : copyState === 'failed'
+        ? 'text-error hover:bg-speech-surface hover:text-error'
+        : 'text-ink-muted hover:bg-speech-surface hover:text-accent-text';
+
   return (
     <button
       type="button"
-      className={`bubble-action-btn${copyState === 'copied' ? ' is-copied' : copyState === 'failed' ? ' is-error' : ''}`}
+      className={`inline-flex h-[28px] shrink-0 items-center gap-[5px] rounded-full border-0 bg-transparent pr-[10px] pl-[7px] text-[13px] font-medium whitespace-nowrap transition-[background-color,color] duration-[140ms] ease-in-out first:-ml-[7px] [[data-speech-dock]+&]:-ml-[7px] pointer-coarse:min-h-[36px] motion-reduce:transition-none [&_svg]:size-[15px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.9] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round] ${copyToneClass}`}
       aria-label="复制这条消息"
       onClick={() => void copyText()}
     >
@@ -79,40 +86,69 @@ export function AssistantMessageBubble({
   const attachments = message.parts.filter((part) => part.type === 'image' || part.type === 'file');
   const hasText = message.text.trim() !== '';
   // 纯图片或纯文件气泡收紧外层留白，避免媒体与文件卡片再被厚气泡框包一层。
-  const bubbleModifier =
-    !message.text && attachments.length > 0
-      ? attachments.every((part) => part.type === 'image')
-        ? 'bubble--media'
-        : attachments.every((part) => part.type === 'file')
-          ? 'bubble--file'
-          : ''
-      : '';
+  const isPureMedia =
+    !message.text && attachments.length > 0 && attachments.every((part) => part.type === 'image');
+  const isPureFile =
+    !message.text && attachments.length > 0 && attachments.every((part) => part.type === 'file');
+  const bubblePaddingClass =
+    isPureMedia || isPureFile
+      ? 'p-[6px] max-[699px]:p-[5px]'
+      : 'px-[18px] py-[11px] max-[699px]:px-[15px] max-[699px]:py-[10px]';
+  const bubbleCornerClass = `${joinedWithPrevious ? 'rounded-tl-[7px]' : ''} ${
+    endsGroup ? 'rounded-bl-[6px]' : 'rounded-bl-[7px]'
+  }`;
+
   return (
-    <div className={`message-row ${joinedWithPrevious ? 'joined' : ''}`}>
-      <article className="message-column assistant-column" aria-label="aether">
+    <div className={`flex flex-row ${joinedWithPrevious ? 'mt-[4px]' : 'mt-[14px]'}`}>
+      <article
+        className="flex w-fit min-w-0 max-w-[min(100%,780px)] flex-col items-stretch max-[699px]:max-w-full"
+        aria-label="aether"
+      >
         <div
-          className={`bubble ${bubbleModifier} ${joinedWithPrevious ? 'join-top' : ''} ${endsGroup ? 'group-end' : ''}`}
+          data-chat-bubble
+          className={`min-w-0 max-w-full rounded-lg border border-bubble-border bg-surface shadow-card data-[quote-target]:outline-2 data-[quote-target]:outline-gold data-[quote-target]:outline-offset-4 ${bubblePaddingClass} ${bubbleCornerClass}`}
         >
-          <CollapsibleMessage expanded={expanded} onExpandedChange={onExpandedChange}>
+          <CollapsibleMessage
+            variant="assistant"
+            expanded={expanded}
+            onExpandedChange={onExpandedChange}
+          >
             {message.text ? (
-              <div data-quote-body data-quote-text data-message-id={message.id}>
+              <div
+                data-quote-body
+                data-quote-text
+                data-message-id={message.id}
+                className="font-serif text-[20px] tracking-[0.005em] [overflow-wrap:anywhere] data-[quote-target]:rounded-sm data-[quote-target]:outline-2 data-[quote-target]:outline-gold data-[quote-target]:outline-offset-4"
+              >
                 <Markdown text={message.text} />
               </div>
             ) : null}
             {attachments.map((part, index) =>
               part.type === 'image' ? (
-                <div className="message-images" key={index}>
+                <div
+                  className={`flex flex-wrap gap-[8px] ${
+                    isPureMedia ? (index > 0 ? 'mt-[6px]' : 'my-0') : 'my-[6px]'
+                  } [&>button]:max-w-full [&>button]:rounded-[14px] [&>button]:border [&>button]:border-bubble-border [&>button]:bg-surface-muted [&>button>img]:h-auto [&>button>img]:w-auto [&>button>img]:max-w-[min(280px,100%)] [&>button>img]:max-h-[260px] [&>button>img]:object-cover`}
+                  key={index}
+                >
                   <ImagePreview image={part.image} />
                 </div>
               ) : (
-                <div className="message-files" key={index}>
+                <div
+                  className={
+                    isPureFile
+                      ? `${index > 0 ? 'mt-[4px]' : 'my-0'} [&>:is(a,div)]:border-transparent [&>:is(a,div)]:bg-transparent [&>:is(a,div)]:px-[10px] [&>:is(a,div)]:py-[6px] [&>:is(a,div):hover]:border-transparent [&>:is(a,div):hover]:bg-file-surface`
+                      : 'my-[6px]'
+                  }
+                  key={index}
+                >
                   <FileAttachmentCard file={part.file} />
                 </div>
               ),
             )}
           </CollapsibleMessage>
           {hasText ? (
-            <div className="bubble-action-bar">
+            <div className="mt-[10px] flex flex-wrap items-center justify-start gap-x-[4px] gap-y-[6px] border-t border-dashed border-line pt-[8px]">
               {enableSpeech ? <InlineSpeechPlayer messageID={message.id} /> : null}
               <CopyMessageButton text={message.text} />
             </div>

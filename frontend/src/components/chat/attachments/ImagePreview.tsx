@@ -7,20 +7,29 @@ import { ModalDialog } from '../../ModalDialog.js';
 // ImagePreview 使用受控模态对话框管理焦点，使键盘与触摸用户都能查看附件。
 export function ImagePreview({ image }: { image: MessageImage }) {
   const [open, setOpen] = useState(false);
-  if (!image.url) return <span className="image-unavailable">图片暂时不可用，请重新加载历史</span>;
+  if (!image.url) {
+    return (
+      <span className="inline-block text-xs text-ink-muted">图片暂时不可用，请重新加载历史</span>
+    );
+  }
   return (
     <>
       <button
         type="button"
-        className="image-thumbnail"
+        className="block p-0 rounded-[10px] overflow-hidden bg-transparent"
         aria-label={`查看图片：${image.name}`}
         onClick={() => setOpen(true)}
       >
-        <img src={image.url} alt={image.name} loading="lazy" />
+        <img
+          className="block w-[180px] h-[140px] object-contain"
+          src={image.url}
+          alt={image.name}
+          loading="lazy"
+        />
       </button>
       <ModalDialog
         open={open}
-        className="image-preview"
+        className="m-auto open:flex flex-col max-w-[96vw] max-h-[94dvh] px-2 pt-1 pb-2 border-0 rounded-md bg-surface text-ink shadow-dialog backdrop:bg-lightbox-scrim"
         ariaLabel={image.name}
         onClose={() => setOpen(false)}
       >
@@ -28,13 +37,17 @@ export function ImagePreview({ image }: { image: MessageImage }) {
           <>
             <button
               type="button"
-              className="image-preview-close"
+              className="self-end -mr-0.5 mb-0.5 grid place-items-center size-[30px] p-0 rounded-sm bg-transparent text-inherit text-2xl leading-none transition-colors duration-140 ease-in-out hover:bg-surface-muted motion-reduce:transition-none"
               aria-label="关闭图片"
               onClick={() => setOpen(false)}
             >
               ×
             </button>
-            <img src={image.url} alt={image.name} />
+            <img
+              className="block max-w-[90vw] max-h-[82dvh] object-contain"
+              src={image.url}
+              alt={image.name}
+            />
           </>
         )}
       </ModalDialog>

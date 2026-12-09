@@ -17,7 +17,19 @@ import {
 } from '../../lib/runtime.js';
 import { LoadingScreen } from '../LoadingScreen.js';
 import { LoginPage } from '../login/LoginPage.js';
-import './oauth.css';
+
+// 授权确认页与错误卡片共用的森林书房纸面布局与按钮样式常量。
+const OAUTH_PAGE_CLASS =
+  'flex flex-1 min-h-0 overflow-auto items-center justify-center px-[16px] py-[24px] bg-forest bg-forest-glow text-ink text-[14.5px] leading-[22px]';
+const OAUTH_CARD_CLASS =
+  'w-[min(460px,100%)] px-[28px] py-[30px] border border-bubble-border rounded-xl bg-surface shadow-dialog flex flex-col gap-[16px]';
+const OAUTH_BADGE_CLASS =
+  'self-start px-[11px] py-[3px] rounded-full bg-gold-soft text-warning text-[12px] font-semibold';
+const OAUTH_TITLE_CLASS = 'text-[21px] leading-[29px] font-[650] tracking-[-0.015em]';
+const OAUTH_BTN_BASE_CLASS =
+  'inline-flex items-center justify-center min-h-[42px] px-[18px] py-[8px] rounded-md text-[14px] font-semibold no-underline transition-[background-color,transform] duration-140 ease-in-out active:not-disabled:scale-[0.98] motion-reduce:transition-none';
+const OAUTH_BTN_PRIMARY_CLASS = `${OAUTH_BTN_BASE_CLASS} border-0 bg-primary-action text-primary-action-fg hover:not-disabled:bg-primary-action-hover`;
+const OAUTH_BTN_SECONDARY_CLASS = `${OAUTH_BTN_BASE_CLASS} border border-line-strong bg-surface-muted text-ink hover:not-disabled:bg-canvas`;
 
 // OAuthAuthorizePage 负责远程记忆 MCP 的 OAuth 2.1 授权交互，不依赖 Cookie 而是复用本地会话令牌。
 export function OAuthAuthorizePage() {
@@ -58,15 +70,15 @@ export function OAuthAuthorizePage() {
       ? formatCauseError(contextResult.cause, '无法加载授权信息')
       : contextResult.value.error || '授权请求无效';
     return (
-      <main className="oauth-page">
-        <section className="oauth-card" role="alert">
-          <div className="oauth-header">
-            <span className="oauth-badge">aether Memory MCP</span>
-            <h1>无法完成授权</h1>
-            <p>{contextError}</p>
+      <main className={OAUTH_PAGE_CLASS}>
+        <section className={OAUTH_CARD_CLASS} role="alert">
+          <div className="flex flex-col gap-[6px]">
+            <span className={OAUTH_BADGE_CLASS}>aether Memory MCP</span>
+            <h1 className={OAUTH_TITLE_CLASS}>无法完成授权</h1>
+            <p className="text-ink-muted">{contextError}</p>
           </div>
-          <div className="oauth-actions">
-            <Link to="/" className="oauth-btn-primary">
+          <div className="mt-[4px] flex justify-end gap-[10px]">
+            <Link to="/" className={OAUTH_BTN_PRIMARY_CLASS}>
               返回 aether
             </Link>
           </div>
@@ -118,43 +130,52 @@ export function OAuthAuthorizePage() {
   };
 
   return (
-    <main className="oauth-page">
-      <section className="oauth-card" aria-labelledby="oauth-authorize-title">
-        <div className="oauth-header">
-          <span className="oauth-badge">aether Memory MCP</span>
-          <h1 id="oauth-authorize-title">授权访问你的个人记忆</h1>
-          <p>确认后，该外部应用将与 aether 实时共享你的长期记忆文件。</p>
+    <main className={OAUTH_PAGE_CLASS}>
+      <section className={OAUTH_CARD_CLASS} aria-labelledby="oauth-authorize-title">
+        <div className="flex flex-col gap-[6px]">
+          <span className={OAUTH_BADGE_CLASS}>aether Memory MCP</span>
+          <h1 id="oauth-authorize-title" className={OAUTH_TITLE_CLASS}>
+            授权访问你的个人记忆
+          </h1>
+          <p className="text-ink-muted">确认后，该外部应用将与 aether 实时共享你的长期记忆文件。</p>
         </div>
 
-        <div className="oauth-client-box">
-          <span className="oauth-client-name">{authContext.client_name || '外部应用'}</span>
+        <div className="px-[14px] py-[12px] border border-line rounded-md bg-canvas flex flex-col gap-[4px]">
+          <span className="text-[15px] font-semibold text-ink [overflow-wrap:anywhere]">
+            {authContext.client_name || '外部应用'}
+          </span>
           {authContext.redirect_host && (
-            <span className="oauth-client-host">回调域名：{authContext.redirect_host}</span>
+            <span className="font-mono text-[12px] text-ink-muted [overflow-wrap:anywhere]">
+              回调域名：{authContext.redirect_host}
+            </span>
           )}
         </div>
 
-        <ul className="oauth-scope-list">
+        <ul className="m-0 pl-[18px] list-disc flex flex-col gap-[6px] text-ink-secondary">
           <li>允许查看、创建、编辑、重命名和删除 /memories 下的记忆文件。</li>
           <li>无法访问你的聊天历史或沙箱电脑。</li>
           <li>你随时可以在账号菜单的「查看记忆 → MCP 接入」中撤销此授权。</li>
         </ul>
 
         {sessionUsername && (
-          <p className="oauth-account-row">
-            当前登录账号：<strong>{sessionUsername}</strong>
+          <p className="text-[13px] text-ink-muted">
+            当前登录账号：<strong className="font-semibold text-ink">{sessionUsername}</strong>
           </p>
         )}
 
         {submitError && (
-          <p className="oauth-error" role="alert">
+          <p
+            className="px-[12px] py-[10px] rounded-sm bg-error-soft text-error text-[13.5px]"
+            role="alert"
+          >
             {submitError}
           </p>
         )}
 
-        <div className="oauth-actions">
+        <div className="mt-[4px] flex justify-end gap-[10px]">
           <button
             type="button"
-            className="oauth-btn-secondary"
+            className={OAUTH_BTN_SECONDARY_CLASS}
             disabled={submitting}
             onClick={() => void handleDecision(false)}
           >
@@ -162,7 +183,7 @@ export function OAuthAuthorizePage() {
           </button>
           <button
             type="button"
-            className="oauth-btn-primary"
+            className={OAUTH_BTN_PRIMARY_CLASS}
             disabled={submitting}
             onClick={() => void handleDecision(true)}
           >

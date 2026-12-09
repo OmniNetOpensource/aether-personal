@@ -128,58 +128,88 @@ export function CredentialRequestDrawer({
     setCollapsed((prev) => !prev);
   };
 
+  const ghostBtnClass =
+    'appearance-none border border-transparent bg-transparent text-ink-secondary font-[inherit] text-xs font-[550] h-7 px-[9px] rounded-full inline-flex items-center gap-1 cursor-pointer transition-[background-color,color] duration-140 ease-in-out hover:enabled:bg-surface-muted hover:enabled:text-ink disabled:opacity-48 disabled:cursor-default motion-reduce:transition-none';
+  const inputBoxClass =
+    'flex items-center gap-1.5 min-h-[38px] pl-[11px] pr-2 rounded-[11px] bg-surface border border-line-strong transition-[border-color,box-shadow] duration-140 ease-in-out focus-within:border-forest-border focus-within:shadow-focus-ring motion-reduce:transition-none';
+  const inputFieldClass =
+    'flex-1 min-w-0 border-0 outline-0 focus-visible:outline-0 bg-transparent text-ink font-[inherit] text-[13.5px] py-[7px] placeholder:text-ink-muted/72';
+
   return (
     <section
-      className={`cred-drawer${collapsed ? ' is-collapsed' : ''}`}
+      className={`relative z-[1] pointer-events-auto mx-3.5 max-[600px]:mx-2 bg-drawer-surface border border-b-0 border-bubble-border rounded-t-[18px] shadow-drawer flex flex-col text-ink transition-[padding,background-color] duration-180 ease-out motion-reduce:transition-none ${
+        collapsed
+          ? 'pt-1.5 px-3.5 pb-[22px]'
+          : 'pt-2 px-4 pb-[26px] max-[600px]:px-3 max-[600px]:pb-6'
+      }`}
       aria-label={`登录 ${request.site_name}`}
     >
       <button
         type="button"
-        className="cred-drawer-handle-row"
+        className="group/handle appearance-none border-0 bg-transparent w-full flex justify-center pb-1.5 cursor-pointer disabled:cursor-default"
         disabled={submitting}
         aria-label={collapsed ? '展开登录抽屉' : '收起登录抽屉'}
         title={collapsed ? '展开登录抽屉' : '收起登录抽屉'}
         onClick={toggleCollapsed}
       >
-        <span className="cred-drawer-handle-bar" aria-hidden="true" />
+        <span
+          className={`w-[34px] h-[3.5px] rounded-full bg-drawer-handle transition-[background-color,width] duration-140 ease-in-out motion-reduce:transition-none${
+            !submitting ? ' group-hover/handle:bg-drawer-handle-hover group-hover/handle:w-11' : ''
+          }`}
+          aria-hidden="true"
+        />
       </button>
 
-      <div className="cred-drawer-head">
+      <div className="flex items-center justify-between gap-2.5">
         <button
           type="button"
-          className="cred-drawer-title-trigger"
+          className="appearance-none border-0 bg-transparent p-0 m-0 flex items-center gap-[9px] min-w-0 flex-1 text-left cursor-pointer text-inherit font-[inherit] disabled:cursor-default"
           disabled={submitting}
           aria-expanded={!collapsed}
           onClick={toggleCollapsed}
         >
-          <span className="cred-drawer-lock" aria-hidden="true">
-            <svg viewBox="0 0 24 24">
+          <span
+            className="size-7 shrink-0 rounded-sm bg-ft-default-bg text-ft-default-fg grid place-items-center"
+            aria-hidden="true"
+          >
+            <svg
+              className="size-[15px] fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]"
+              viewBox="0 0 24 24"
+            >
               <rect x="4" y="11" width="16" height="10" rx="2.5" />
               <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
             </svg>
           </span>
-          <span className="cred-drawer-head-text">
-            <span className="cred-drawer-title">{`登录 ${request.site_name}`}</span>
-            <span className="cred-drawer-site-pill">{request.site}</span>
-            {collapsed && <span className="cred-drawer-peek-hint">· 点击展开填写</span>}
+          <span className="min-w-0 flex flex-wrap items-center gap-[7px]">
+            <span className="m-0 text-[14.5px] leading-5 font-[650] text-ink">{`登录 ${request.site_name}`}</span>
+            <span className="font-mono text-[11.5px] leading-4 px-2 py-[1px] rounded-full bg-surface border border-line text-ink-secondary">
+              {request.site}
+            </span>
+            {collapsed && <span className="text-xs text-ink-muted">· 点击展开填写</span>}
           </span>
         </button>
 
-        <div className="cred-drawer-head-actions">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            className="cred-drawer-ghost-btn"
+            className={ghostBtnClass}
             disabled={submitting}
             onClick={toggleCollapsed}
           >
             <span>{collapsed ? '展开' : '收起'}</span>
-            <svg className="cred-drawer-chevron" viewBox="0 0 24 24" aria-hidden="true">
+            <svg
+              className={`size-3.5 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round] transition-transform duration-180 ease-out motion-reduce:transition-none${
+                collapsed ? ' rotate-180' : ''
+              }`}
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
               <path d="m6 9 6 6 6-6" />
             </svg>
           </button>
           <button
             type="button"
-            className="cred-drawer-ghost-btn"
+            className={ghostBtnClass}
             disabled={submitting}
             onClick={() => void handleCancel()}
           >
@@ -188,26 +218,40 @@ export function CredentialRequestDrawer({
         </div>
       </div>
 
-      <div className="cred-drawer-body-clip" aria-hidden={collapsed}>
-        <div className="cred-drawer-body-inner">
-          <div className="cred-drawer-body">
-            <p className="cred-drawer-reason">{request.reason}</p>
+      <div
+        className={`grid transition-[grid-template-rows,opacity] duration-180 ease-out motion-reduce:transition-none ${
+          collapsed ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'
+        }`}
+        aria-hidden={collapsed}
+      >
+        <div className="overflow-hidden">
+          <div className="pt-2.5 flex flex-col gap-[11px]">
+            <p className="m-0 text-[13px] leading-[18px] text-ink-muted">{request.reason}</p>
 
             {hasSavedAccounts && (
-              <div className="cred-drawer-saved-list">
+              <div className="flex flex-col gap-1.5">
                 {savedAccounts.map((account) => (
-                  <div key={account.id} className="cred-drawer-saved-row">
-                    <div className="cred-drawer-saved-user">
-                      <span className="cred-drawer-avatar" aria-hidden="true">
+                  <div
+                    key={account.id}
+                    className="flex items-center justify-between gap-2.5 px-[11px] py-2 rounded-md bg-surface border border-line"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="size-6 rounded-full bg-ft-default-bg text-ft-default-fg text-xs font-[650] grid place-items-center shrink-0"
+                        aria-hidden="true"
+                      >
                         {account.username.trim().slice(0, 1).toUpperCase() || '?'}
                       </span>
-                      <span className="cred-drawer-saved-name" title={account.username}>
+                      <span
+                        className="text-[13.5px] font-[550] text-ink truncate"
+                        title={account.username}
+                      >
                         {account.username}
                       </span>
                     </div>
                     <button
                       type="button"
-                      className="cred-drawer-use-btn"
+                      className="appearance-none border-0 bg-primary-action text-primary-action-fg font-[inherit] text-[12.5px] font-semibold px-3 py-[5px] rounded-full cursor-pointer shrink-0 transition-[background-color,opacity] duration-140 ease-in-out hover:enabled:bg-primary-action-hover disabled:opacity-60 disabled:cursor-default motion-reduce:transition-none"
                       disabled={submitting}
                       onClick={() => void handleUseSaved(account.id)}
                     >
@@ -217,7 +261,7 @@ export function CredentialRequestDrawer({
                 ))}
                 <button
                   type="button"
-                  className="cred-drawer-toggle-new"
+                  className="appearance-none border-0 bg-transparent text-ink-secondary font-[inherit] text-[12.5px] font-[550] py-0.5 cursor-pointer self-start hover:enabled:text-ink"
                   disabled={submitting}
                   onClick={() => setShowNewForm((prev) => !prev)}
                 >
@@ -227,13 +271,22 @@ export function CredentialRequestDrawer({
             )}
 
             {showNewForm && (
-              <form className="cred-drawer-form" onSubmit={(event) => void handleSubmitNew(event)}>
-                <div className="cred-drawer-fields">
-                  <div className="cred-drawer-field">
-                    <label htmlFor={`cred-user-${request.id}`}>账号 / 邮箱</label>
-                    <div className="cred-drawer-input-box">
+              <form
+                className="flex flex-col gap-2.5"
+                onSubmit={(event) => void handleSubmitNew(event)}
+              >
+                <div className="grid grid-cols-2 max-[600px]:grid-cols-1 gap-2.5">
+                  <div className="flex flex-col gap-1 min-w-0">
+                    <label
+                      className="text-xs font-semibold text-ink-secondary"
+                      htmlFor={`cred-user-${request.id}`}
+                    >
+                      账号 / 邮箱
+                    </label>
+                    <div className={inputBoxClass}>
                       <input
                         id={`cred-user-${request.id}`}
+                        className={inputFieldClass}
                         type="text"
                         autoComplete="username"
                         value={username}
@@ -248,11 +301,17 @@ export function CredentialRequestDrawer({
                     </div>
                   </div>
 
-                  <div className="cred-drawer-field">
-                    <label htmlFor={`cred-pass-${request.id}`}>密码</label>
-                    <div className="cred-drawer-input-box">
+                  <div className="flex flex-col gap-1 min-w-0">
+                    <label
+                      className="text-xs font-semibold text-ink-secondary"
+                      htmlFor={`cred-pass-${request.id}`}
+                    >
+                      密码
+                    </label>
+                    <div className={inputBoxClass}>
                       <input
                         id={`cred-pass-${request.id}`}
+                        className={inputFieldClass}
                         type={showPassword ? 'text' : 'password'}
                         autoComplete="current-password"
                         value={password}
@@ -266,13 +325,17 @@ export function CredentialRequestDrawer({
                       />
                       <button
                         type="button"
-                        className="cred-drawer-eye-btn"
+                        className="appearance-none border-0 bg-transparent text-ink-muted size-[26px] rounded-[7px] grid place-items-center cursor-pointer shrink-0 hover:enabled:bg-surface-muted hover:enabled:text-ink"
                         disabled={submitting}
                         aria-label={showPassword ? '隐藏密码' : '显示密码'}
                         title={showPassword ? '隐藏密码' : '显示密码'}
                         onClick={() => setShowPassword((prev) => !prev)}
                       >
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <svg
+                          className="size-[15px] fill-none stroke-current stroke-[1.8] [stroke-linecap:round] [stroke-linejoin:round]"
+                          viewBox="0 0 24 24"
+                          aria-hidden="true"
+                        >
                           <path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z" />
                           <circle cx="12" cy="12" r="2.8" />
                           {showPassword && <path d="M4 4l16 16" />}
@@ -283,24 +346,36 @@ export function CredentialRequestDrawer({
                 </div>
 
                 {error && (
-                  <p className="cred-drawer-error" role="alert">
+                  <p
+                    className="m-0 px-[11px] py-2 rounded-[10px] bg-error-soft text-error text-[12.5px] leading-[18px]"
+                    role="alert"
+                  >
                     {error}
                   </p>
                 )}
 
-                <div className="cred-drawer-footer">
-                  <span className="cred-drawer-privacy">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
+                    <svg
+                      className="size-3.5 fill-none stroke-current stroke-[1.8] shrink-0"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                    >
                       <path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Z" />
                     </svg>
                     <span>加密自动保存，密码不会进入聊天记录</span>
                   </span>
                   <button
                     type="submit"
-                    className="cred-drawer-submit-btn"
+                    className="appearance-none border-0 bg-primary-action text-primary-action-fg font-[inherit] text-[13px] font-semibold px-[15px] py-[7px] rounded-full cursor-pointer inline-flex items-center gap-[7px] transition-[background-color,opacity] duration-140 ease-in-out hover:enabled:bg-primary-action-hover disabled:opacity-60 disabled:cursor-default motion-reduce:transition-none"
                     disabled={submitting || !username.trim() || !password}
                   >
-                    {submitting && <span className="cred-drawer-spinner" aria-hidden="true" />}
+                    {submitting && (
+                      <span
+                        className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin [animation-duration:700ms] motion-reduce:animate-none"
+                        aria-hidden="true"
+                      />
+                    )}
                     <span>{submitting ? '正在保存…' : '保存并继续'}</span>
                   </button>
                 </div>
@@ -308,7 +383,10 @@ export function CredentialRequestDrawer({
             )}
 
             {!showNewForm && error && (
-              <p className="cred-drawer-error" role="alert">
+              <p
+                className="m-0 px-[11px] py-2 rounded-[10px] bg-error-soft text-error text-[12.5px] leading-[18px]"
+                role="alert"
+              >
                 {error}
               </p>
             )}

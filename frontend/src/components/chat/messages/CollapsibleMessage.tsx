@@ -10,10 +10,12 @@ const collapsedMessageHeight = 360;
 export function CollapsibleMessage({
   expanded,
   onExpandedChange,
+  variant = 'assistant',
   children,
 }: {
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
+  variant?: 'assistant' | 'user';
   children: ReactNode;
 }) {
   const clip = useRef<HTMLDivElement>(null);
@@ -43,7 +45,9 @@ export function CollapsibleMessage({
     collapseButtonTop.current = null;
     if (expanded || previousButtonTop === null) return;
     const button = toggleButton.current;
-    const viewport = clip.current?.closest<HTMLElement>('.history-context-viewport');
+    const viewport = clip.current?.closest<HTMLElement>(
+      '[data-history-context-viewport], .history-context-viewport',
+    );
     if (!button || !viewport) return;
     const currentButtonTop =
       button.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
@@ -53,12 +57,22 @@ export function CollapsibleMessage({
 
   // 首次挂载就限制未展开的高度，避免虚拟列表先量全文、再因折叠反复移动与重挂载。
   const collapsed = overflows && !expanded;
+  const collapsedFadeClass =
+    "overflow-clip after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-[64px] after:content-['']"; // enter-guard-allow: bottom gradient fade overlay inside clipped collapsible message body
   return (
     <>
       <div
         id={bodyId}
         ref={clip}
-        className={collapsed ? 'message-body-clip is-collapsed' : 'message-body-clip'}
+        className={`relative${
+          collapsed
+            ? ` ${collapsedFadeClass} ${
+                variant === 'user'
+                  ? 'after:bg-collapse-fade-user'
+                  : 'after:bg-collapse-fade-surface'
+              }`
+            : ''
+        }`}
         style={!expanded ? { maxHeight: collapsedMessageHeight, overflow: 'clip' } : undefined}
         onFocusCapture={(event) => {
           // 键盘移到被裁切的链接或附件时展开正文，让获得焦点的内容始终可见。
@@ -69,21 +83,27 @@ export function CollapsibleMessage({
           }
         }}
       >
-        <div className="message-body" ref={body}>
+        <div className="flow-root" ref={body}>
           {children}
         </div>
       </div>
       {overflows && (
-        <div className="message-collapse-footer">
+        <div className="mt-[8px] flex justify-center">
           <button
             ref={toggleButton}
             type="button"
-            className="message-collapse-toggle"
+            className={`inline-flex min-h-[36px] items-center gap-[6px] rounded-full px-[16px] py-[6px] font-sans text-[14px] leading-[22px] font-medium transition-colors duration-[140ms] ease-in-out pointer-coarse:min-h-[44px] motion-reduce:transition-none ${
+              variant === 'user'
+                ? 'bg-user-quote-surface text-user-text hover:bg-user-quote-surface-hover'
+                : 'bg-accent-text/8 text-accent-text hover:bg-accent-text/14'
+            }`}
             aria-expanded={expanded}
             aria-controls={bodyId}
             onClick={() => {
               if (expanded) {
-                const viewport = clip.current?.closest<HTMLElement>('.history-context-viewport');
+                const viewport = clip.current?.closest<HTMLElement>(
+                  '[data-history-context-viewport], .history-context-viewport',
+                );
                 const button = toggleButton.current;
                 if (viewport && button) {
                   collapseButtonTop.current =
@@ -94,7 +114,12 @@ export function CollapsibleMessage({
             }}
           >
             {expanded ? '收起' : '展开全文'}
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <svg
+              className={`size-[15px]${expanded ? ' rotate-180' : ''}`}
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+            >
               <path d="m6 9 6 6 6-6" stroke="currentColor" strokeWidth="1.8" />
             </svg>
           </button>

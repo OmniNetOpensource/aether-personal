@@ -116,6 +116,128 @@ function classifyFile(
   return { category: 'default', label: shortExt || 'FILE' };
 }
 
+const categoryClasses: Record<FileCategory, string> = {
+  pdf: 'bg-ft-pdf-bg text-ft-pdf-fg',
+  sheet: 'bg-ft-sheet-bg text-ft-sheet-fg',
+  doc: 'bg-ft-doc-bg text-ft-doc-fg',
+  code: 'bg-ft-code-bg text-ft-code-fg',
+  zip: 'bg-ft-zip-bg text-ft-zip-fg',
+  media: 'bg-ft-media-bg text-ft-media-fg',
+  default: 'bg-ft-default-bg text-ft-default-fg',
+};
+
+// FileTypeBadgeView 渲染带类别图形与扩展名短标的文件类型图标，支持标准 34px 与用户气泡大号 44px 两种尺寸。
+function FileTypeBadgeView({
+  name,
+  mimeType,
+  uploading = false,
+  large = false,
+}: {
+  name: string;
+  mimeType?: string;
+  uploading?: boolean;
+  large?: boolean;
+}) {
+  const { category, label } = classifyFile(name, mimeType);
+  const iconClass = large ? 'size-[18px] shrink-0' : 'size-3.5 shrink-0';
+  return (
+    <span
+      className={`grid shrink-0 overflow-hidden ${large ? 'size-11 rounded-[10px]' : 'size-[34px] rounded-sm'} ${categoryClasses[category]}`}
+      aria-hidden="true"
+    >
+      <span
+        className={`col-start-1 row-start-1 flex flex-col items-center justify-center ${large ? 'gap-0.5' : 'gap-[1px]'}`}
+      >
+        {category === 'sheet' ? (
+          <svg
+            className={iconClass}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+          >
+            <rect x="3" y="4" width="18" height="16" rx="2" strokeLinejoin="round" />
+            <path d="M3 10h18M9 10v10" strokeLinejoin="round" />
+          </svg>
+        ) : category === 'doc' ? (
+          <svg
+            className={iconClass}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+          >
+            <path d="M6 6h12M6 11h12M6 16h8" strokeLinecap="round" />
+          </svg>
+        ) : category === 'code' ? (
+          <svg
+            className={iconClass}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+          >
+            <path
+              d="m8 9-4 3 4 3m8-6 4 3-4 3m-5 2 2-10"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        ) : category === 'zip' ? (
+          <svg
+            className={iconClass}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+          >
+            <path
+              d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7Z"
+              strokeLinejoin="round"
+            />
+            <path d="M10 5v3h4V5m-2 6v4" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ) : category === 'media' ? (
+          <svg
+            className={iconClass}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+          >
+            <rect x="3" y="5" width="18" height="14" rx="2" strokeLinejoin="round" />
+            <path d="m10 9 5 3-5 3V9Z" fill="currentColor" stroke="none" />
+          </svg>
+        ) : (
+          <svg
+            className={iconClass}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+          >
+            <path
+              d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"
+              strokeLinejoin="round"
+            />
+            <path d="M14 3v5h5" strokeLinejoin="round" />
+          </svg>
+        )}
+        <span
+          className={`font-mono font-bold leading-none tracking-[0.03em] uppercase ${large ? 'text-[9px]' : 'text-[8px]'}`}
+        >
+          {label}
+        </span>
+      </span>
+      {uploading && (
+        <span className="col-start-1 row-start-1 grid place-items-center bg-tray-scrim">
+          <span className="size-4 rounded-full border-2 border-on-forest/32 border-t-on-forest animate-spin [animation-duration:750ms] motion-reduce:animate-none" />
+        </span>
+      )}
+    </span>
+  );
+}
+
 // FileTypeBadge 渲染带类别图形与扩展名短标的文件类型图标；上传中时在图标位叠加轻量转圈。
 export function FileTypeBadge({
   name,
@@ -126,56 +248,7 @@ export function FileTypeBadge({
   mimeType?: string;
   uploading?: boolean;
 }) {
-  const { category, label } = classifyFile(name, mimeType);
-  return (
-    <span className={`file-type-badge file-type-badge--${category}`} aria-hidden="true">
-      {category === 'sheet' ? (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-          <rect x="3" y="4" width="18" height="16" rx="2" strokeLinejoin="round" />
-          <path d="M3 10h18M9 10v10" strokeLinejoin="round" />
-        </svg>
-      ) : category === 'doc' ? (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-          <path d="M6 6h12M6 11h12M6 16h8" strokeLinecap="round" />
-        </svg>
-      ) : category === 'code' ? (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <path
-            d="m8 9-4 3 4 3m8-6 4 3-4 3m-5 2 2-10"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      ) : category === 'zip' ? (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-          <path
-            d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7Z"
-            strokeLinejoin="round"
-          />
-          <path d="M10 5v3h4V5m-2 6v4" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      ) : category === 'media' ? (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-          <rect x="3" y="5" width="18" height="14" rx="2" strokeLinejoin="round" />
-          <path d="m10 9 5 3-5 3V9Z" fill="currentColor" stroke="none" />
-        </svg>
-      ) : (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-          <path
-            d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"
-            strokeLinejoin="round"
-          />
-          <path d="M14 3v5h5" strokeLinejoin="round" />
-        </svg>
-      )}
-      <span className="file-type-ext">{label}</span>
-      {uploading && (
-        <span className="file-type-badge-uploading">
-          <span className="attachment-spinner" />
-        </span>
-      )}
-    </span>
-  );
+  return <FileTypeBadgeView name={name} mimeType={mimeType} uploading={uploading} />;
 }
 
 // FileAttachmentCard 渲染消息气泡中的文件下载卡片，支持助手默认样式与用户气泡大号托盘样式。
@@ -186,18 +259,29 @@ export function FileAttachmentCard({
   file: MessageFile;
   variant?: 'default' | 'tray';
 }) {
-  const badge = <FileTypeBadge name={file.name} mimeType={file.mime_type} />;
-  const baseClass =
-    variant === 'tray' ? 'user-attachment-card user-attachment-card--file' : 'file-card';
+  const isTray = variant === 'tray';
+  const badge = <FileTypeBadgeView name={file.name} mimeType={file.mime_type} large={isTray} />;
+  const baseClass = isTray
+    ? 'inline-flex items-center gap-2.5 h-16 pl-[9px] pr-3.5 min-w-[172px] max-w-[248px] border border-user-file-border rounded-md bg-user-file-surface text-user-text no-underline overflow-hidden shrink-0 transition-[background-color,border-color] duration-120 ease-in-out hover:bg-user-file-surface-hover motion-reduce:transition-none'
+    : 'inline-flex items-center gap-2.5 min-w-[210px] max-w-[min(360px,100%)] px-3 py-2.5 border border-line rounded-[13px] bg-file-surface text-ink no-underline transition-[border-color,background-color] duration-140 ease-in-out hover:border-line-strong motion-reduce:transition-none';
+  const metaClass = isTray
+    ? 'flex flex-col min-w-0 flex-1 gap-0.5 overflow-hidden'
+    : 'flex flex-col min-w-0 flex-1';
+  const nameClass = isTray
+    ? 'text-sm leading-[1.3] font-medium truncate'
+    : 'text-[15px] leading-[22px] font-medium truncate';
+  const sizeClass = isTray
+    ? 'text-xs leading-[1.25] text-user-file-muted truncate'
+    : 'text-[13px] leading-[18px] text-ink-muted';
   const title = `${file.name} (${formatFileSize(file.size)})`;
 
   if (!file.url) {
     return (
-      <div className={`${baseClass} is-unavailable`} title={title} aria-label={`文件 ${file.name}`}>
+      <div className={`${baseClass} opacity-72`} title={title} aria-label={`文件 ${file.name}`}>
         {badge}
-        <div className="file-card-meta">
-          <span className="file-card-name">{file.name}</span>
-          <span className="file-card-size">{formatFileSize(file.size)} · 链接暂不可用</span>
+        <div className={metaClass}>
+          <span className={nameClass}>{file.name}</span>
+          <span className={sizeClass}>{formatFileSize(file.size)} · 链接暂不可用</span>
         </div>
       </div>
     );
@@ -214,12 +298,17 @@ export function FileAttachmentCard({
       aria-label={`下载 ${file.name}（${formatFileSize(file.size)}）`}
     >
       {badge}
-      <div className="file-card-meta">
-        <span className="file-card-name">{file.name}</span>
-        <span className="file-card-size">{formatFileSize(file.size)}</span>
+      <div className={metaClass}>
+        <span className={nameClass}>{file.name}</span>
+        <span className={sizeClass}>{formatFileSize(file.size)}</span>
       </div>
-      {variant === 'default' && (
-        <svg className="file-card-download" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      {!isTray && (
+        <svg
+          className="size-5 shrink-0 text-accent-text"
+          viewBox="0 0 24 24"
+          fill="none"
+          aria-hidden="true"
+        >
           <path
             d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"
             stroke="currentColor"

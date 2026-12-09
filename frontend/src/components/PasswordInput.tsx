@@ -33,11 +33,11 @@ export function PasswordInput({
 
   return (
     <div
-      className={`flex w-full items-center rounded-xl border border-line-strong bg-canvas transition-[border-color,box-shadow] duration-150 focus-within:border-forest-border focus-within:shadow-focus-ring ${className}`.trim()}
+      className={`flex w-full items-center rounded-xl border border-line-strong bg-canvas transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus-within:border-forest-border focus-within:shadow-focus-ring ${className}`.trim()}
     >
       <input
         id={id}
-        className="h-full min-w-0 flex-1 border-0 bg-transparent px-4 text-ink placeholder:text-ink-muted focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+        className="h-full min-w-0 flex-1 border-0 bg-transparent px-4 text-ink placeholder:text-ink-muted focus:outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
         type={visible ? 'text' : 'password'}
         placeholder={placeholder}
         aria-label={ariaLabel}
@@ -53,7 +53,7 @@ export function PasswordInput({
       />
       <button
         type="button"
-        className="mr-1.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-ink-muted transition-colors duration-150 hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-gold disabled:opacity-50"
+        className="mr-1.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-transparent text-ink-muted transition-colors duration-150 motion-reduce:transition-none hover:enabled:bg-surface-muted hover:enabled:text-ink focus-visible:outline-2 focus-visible:outline-gold disabled:opacity-50"
         aria-label={visible ? '隐藏密码' : '显示密码'}
         aria-pressed={visible}
         disabled={disabled}

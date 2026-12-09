@@ -7,7 +7,7 @@ import { RegistryProvider } from '@effect/atom-react';
 import { RouterProvider, createRouter } from '@tanstack/react-router';
 import { LoadingScreen } from './components/LoadingScreen.js';
 import { routeTree } from './routeTree.gen';
-import './styles/style.css';
+import './styles/token.css';
 
 // 全局路由实例复用 LoadingScreen 作为路由分包切换期间的占位界面。
 const router = createRouter({

@@ -398,35 +398,52 @@ export function DesktopViewer({
     return '连接中…';
   })();
 
+  // 复用的视频画布槽与图标按钮样式，同时约束 H264DesktopPlayer 挂载进容器的 canvas 与零占位中文输入法输入框。
+  const screenSlotClass =
+    'flex items-center justify-center size-full min-h-0 overflow-hidden [&_canvas]:block [&_canvas]:size-full [&_canvas]:max-w-full [&_canvas]:max-h-full [&_canvas]:aspect-[4/3] [&_canvas]:object-contain [&_canvas]:select-none [&_canvas]:touch-none [&_input]:flex-none [&_input]:basis-0 [&_input]:size-0 [&_input]:m-0 [&_input]:p-0 [&_input]:border-0 [&_input]:opacity-0 [&_input]:overflow-hidden [&_input]:pointer-events-none';
+  const drawerIconBtnClass =
+    'appearance-none border-0 bg-transparent text-ink-muted size-[30px] rounded-full grid place-items-center cursor-pointer shrink-0 transition-[background-color,color] duration-140 ease-in-out hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none [&_svg]:size-4 [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-2 [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
+  const drawerShellClass = hasCredentialDrawer
+    ? 'z-0 mx-[28px] -mb-3 max-[600px]:mx-[18px] pt-1.5 px-3 pb-[18px] rounded-t-[14px] bg-surface-muted'
+    : effectiveCollapsed
+      ? 'z-[1] mx-3.5 max-[600px]:mx-2 px-3 pb-[18px] max-[600px]:px-2.5 rounded-t-[18px] bg-drawer-surface'
+      : 'z-[1] mx-3.5 max-[600px]:mx-2 px-3 pb-5 max-[600px]:px-2.5 max-[600px]:pb-[18px] rounded-t-[18px] bg-drawer-surface';
+
   return (
     <>
       <section
-        className={`desktop-drawer${effectiveCollapsed ? ' is-collapsed' : ''}${hasCredentialDrawer ? ' is-under-cred' : ''}`}
+        className={`relative pointer-events-auto border border-bubble-border border-b-0 shadow-drawer flex flex-col text-ink transition-[padding,margin,background-color] duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${drawerShellClass}`}
         aria-label="运行中的云电脑"
       >
         {!hasCredentialDrawer && (
           <button
             type="button"
-            className="desktop-drawer-handle-row"
+            className="group appearance-none border-0 bg-transparent w-full flex justify-center pt-[7px] pb-[3px] cursor-pointer focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2"
             aria-label={effectiveCollapsed ? '展开电脑预览' : '收起电脑预览'}
             title={effectiveCollapsed ? '展开电脑预览' : '收起电脑预览'}
             onClick={() => setCollapsed((prev) => !prev)}
           >
-            <span className="desktop-drawer-handle-bar" aria-hidden="true" />
+            <span
+              className="w-[34px] h-[3.5px] rounded-full bg-drawer-handle transition-[background-color,width] duration-140 ease-in-out group-hover:bg-drawer-handle-hover group-hover:w-[44px] motion-reduce:transition-none"
+              aria-hidden="true"
+            />
           </button>
         )}
 
         {effectiveCollapsed ? (
-          <div className="desktop-drawer-compact">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              className="desktop-drawer-compact-trigger"
+              className="appearance-none border-0 bg-transparent text-inherit flex-1 min-w-0 flex items-center gap-2 py-1 px-1.5 rounded-[10px] cursor-pointer text-left transition-colors duration-140 ease-in-out hover:bg-canvas focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none"
               onClick={openExpanded}
               title="点击展开查看并接管电脑"
             >
-              <span className="desktop-live-dot" aria-hidden="true" />
-              <span className="desktop-drawer-title">电脑运行中</span>
-              <span className="desktop-drawer-compact-hint">
+              <span
+                className="size-[7px] rounded-full bg-ft-sheet-fg ring-[3px] ring-ft-sheet-bg shrink-0"
+                aria-hidden="true"
+              />
+              <span className="text-[13.5px] font-[650] text-ink leading-[1.3]">电脑运行中</span>
+              <span className="text-xs text-ink-muted truncate">
                 {hasCredentialDrawer
                   ? '· 已自动折叠，点击展开'
                   : `· ${drawerStatusLabel} · 点击展开`}
@@ -435,7 +452,7 @@ export function DesktopViewer({
             {!hasCredentialDrawer && (
               <button
                 type="button"
-                className="desktop-drawer-icon-btn"
+                className={drawerIconBtnClass}
                 aria-label="展开电脑预览"
                 title="展开电脑预览"
                 onClick={() => setCollapsed(false)}
@@ -447,46 +464,53 @@ export function DesktopViewer({
             )}
           </div>
         ) : (
-          <div className="desktop-drawer-row">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              className="desktop-drawer-trigger"
+              className="appearance-none border-0 bg-transparent text-inherit text-left flex-1 min-w-0 flex items-center gap-3 py-1 px-1.5 rounded-md cursor-pointer transition-colors duration-140 ease-in-out hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none"
               onClick={openExpanded}
               title="点击展开查看并接管电脑"
             >
-              <span className="desktop-drawer-thumb">
-                <div
-                  ref={previewScreen}
-                  className="desktop-screen desktop-drawer-screen"
-                  aria-hidden="true"
-                />
+              {/* 缩略画中画采用单格 grid 叠层呈现视频画布、加载占位与右下角全屏角标。 */}
+              <span className="grid w-[96px] h-[72px] max-[600px]:w-[80px] max-[600px]:h-[60px] rounded-[9px] overflow-hidden bg-desktop-canvas border border-line shrink-0 [&>*]:col-start-1 [&>*]:row-start-1">
+                <div ref={previewScreen} className={screenSlotClass} aria-hidden="true" />
                 {!expanded && effectiveState.kind !== 'live' && (
-                  <span className="desktop-drawer-thumb-placeholder" aria-hidden="true">
+                  <span className="grid place-items-center bg-desktop-canvas" aria-hidden="true">
                     {effectiveState.kind === 'connecting' && (
-                      <span className="desktop-spinner-sm" />
+                      <span className="size-4 rounded-full border-2 border-dock-border border-t-gold animate-spin motion-reduce:animate-none" />
                     )}
                   </span>
                 )}
-                <span className="desktop-drawer-expand-glyph" aria-hidden="true">
+                <span
+                  className="self-end justify-self-end mr-[5px] mb-[5px] size-5 rounded-[6px] bg-dock-bg text-on-forest border border-dock-border grid place-items-center pointer-events-none [&_svg]:size-[11px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[2.2] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]"
+                  aria-hidden="true"
+                >
                   <svg viewBox="0 0 24 24">
                     <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
                   </svg>
                 </span>
               </span>
 
-              <span className="desktop-drawer-meta">
-                <span className="desktop-drawer-meta-top">
-                  <span className="desktop-live-dot" aria-hidden="true" />
-                  <span className="desktop-drawer-title">电脑运行中</span>
-                  <span className="desktop-drawer-pill">{drawerStatusLabel}</span>
+              <span className="flex-1 min-w-0 flex flex-col gap-1">
+                <span className="flex items-center gap-[7px] flex-wrap">
+                  <span
+                    className="size-[7px] rounded-full bg-ft-sheet-fg ring-[3px] ring-ft-sheet-bg shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="text-[13.5px] font-[650] text-ink leading-[1.3]">
+                    电脑运行中
+                  </span>
+                  <span className="text-[11px] font-[550] py-px px-2 rounded-full bg-surface-muted text-ink-secondary leading-[1.5]">
+                    {drawerStatusLabel}
+                  </span>
                 </span>
-                <span className="desktop-drawer-hint">{drawerHint}</span>
+                <span className="text-xs text-ink-muted leading-[1.45] truncate">{drawerHint}</span>
               </span>
             </button>
 
             <button
               type="button"
-              className="desktop-drawer-icon-btn"
+              className={drawerIconBtnClass}
               aria-label="收起电脑预览"
               title="收起电脑预览"
               onClick={() => setCollapsed(true)}
@@ -503,31 +527,44 @@ export function DesktopViewer({
         <ModalDialog
           closeOnBackdrop={false}
           closeOnEscape={!isControlling}
-          className={`desktop-dialog${isControlling ? ' is-controlling' : ''}`}
+          className="fixed top-0 inset-x-0 bottom-auto w-full h-app-screen max-w-none max-h-none m-0 p-0 overflow-hidden border-0 rounded-none bg-transparent text-on-forest backdrop:bg-forest-deep/60 dark:backdrop:bg-canvas/75 backdrop:backdrop-blur-[8px]"
           ariaLabel="aether 云电脑"
           onClose={closeExpanded}
         >
           {/* 透明铺满舞台承接暗幕点击：只读态点画面与胶囊外任意暗幕即可收起，控制态禁用防误触。 */}
           <div
-            className="desktop-modal-stage"
+            className="size-full pt-[max(20px,env(safe-area-inset-top))] px-6 pb-[max(20px,env(safe-area-inset-bottom))] max-[600px]:pt-[max(12px,env(safe-area-inset-top))] max-[600px]:px-2.5 max-[600px]:pb-[max(14px,env(safe-area-inset-bottom))] flex flex-col items-center justify-center gap-3.5 max-[600px]:gap-3"
             onClick={(event) => {
               if (!isControlling && event.target === event.currentTarget) {
                 closeExpanded();
               }
             }}
           >
-            <div className="desktop-screen-frame">
+            {/* 4:3 无框画布容器，接管控制时亮起暖金微光描边；单格 grid 叠层承载视频、状态页与底部轻提示。 */}
+            <div
+              className={`grid w-[min(1024px,100%,calc((100dvh-104px)*4/3))] max-h-[calc(100%-54px)] max-[600px]:w-[min(1024px,100%,calc((100dvh-86px)*4/3))] max-[600px]:max-h-[calc(100%-52px)] aspect-[4/3] rounded-[18px] max-[600px]:rounded-[14px] overflow-hidden bg-desktop-canvas transition-shadow duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none [&>*]:col-start-1 [&>*]:row-start-1 ${
+                isControlling
+                  ? 'ring-2 ring-gold shadow-[0_0_32px] shadow-gold/25'
+                  : 'ring-1 ring-dock-border shadow-dialog'
+              }`}
+            >
               <div
                 ref={expandedScreen}
-                className="desktop-screen"
+                className={screenSlotClass}
                 aria-label={isControlling ? '可操作的云电脑桌面画面' : 'Agent 的只读桌面画面'}
               />
               {effectiveState.kind !== 'live' && (
-                <div className="desktop-viewer-status" role="status">
+                <div
+                  className="flex flex-col items-center justify-center gap-3.5 p-6 text-on-forest bg-desktop-canvas text-center text-sm"
+                  role="status"
+                >
                   {effectiveState.kind === 'connecting' && (
-                    <span className="desktop-spinner" aria-hidden="true" />
+                    <span
+                      className="size-[26px] rounded-full border-[2.5px] border-dock-border border-t-gold animate-spin motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
                   )}
-                  <p>
+                  <p className="max-w-[30em] m-0 leading-[1.6]">
                     {effectiveState.kind === 'error'
                       ? effectiveState.message
                       : effectiveState.kind === 'hidden'
@@ -539,16 +576,28 @@ export function DesktopViewer({
                             : '正在连接电脑画面…'}
                   </p>
                   {effectiveState.kind === 'error' && (
-                    <button type="button" onClick={() => setAttempt((value) => value + 1)}>
+                    <button
+                      type="button"
+                      className="appearance-none h-[34px] px-4 border border-dock-border rounded-full bg-on-forest/15 text-on-forest text-[13px] font-semibold cursor-pointer transition-[background-color,transform] duration-140 ease-in-out hover:bg-on-forest/22 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none"
+                      onClick={() => setAttempt((value) => value + 1)}
+                    >
                       重新连接
                     </button>
                   )}
                 </div>
               )}
               {notice && (
-                <div className="desktop-toast" role="status">
+                <div
+                  className="self-end justify-self-center mx-3.5 mb-3.5 inline-flex items-center gap-2 max-w-[calc(100%-28px)] py-1.5 pr-2 pl-3.5 rounded-full bg-forest-deep/85 border border-gold/42 shadow-dock backdrop-blur-lg text-on-forest text-[12.5px] leading-[1.4]"
+                  role="status"
+                >
                   <span>{notice}</span>
-                  <button type="button" onClick={() => setNotice(null)} aria-label="关闭提示">
+                  <button
+                    type="button"
+                    className="appearance-none border-0 size-6 rounded-full bg-transparent text-on-forest-muted grid place-items-center cursor-pointer flex-none transition-[background-color,color] duration-140 ease-in-out hover:bg-on-forest/15 hover:text-on-forest focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none [&_svg]:size-[13px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-2 [&_svg]:[stroke-linecap:round]"
+                    onClick={() => setNotice(null)}
+                    aria-label="关闭提示"
+                  >
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="M18 6 6 18M6 6l12 12" />
                     </svg>
@@ -557,20 +606,48 @@ export function DesktopViewer({
               )}
             </div>
 
-            <div className="desktop-island" role="toolbar" aria-label="云电脑控制条">
-              <span className="desktop-island-status" role="status" aria-live="polite">
-                <span className="desktop-island-dot" aria-hidden="true" />
+            {/* 底部外置磨砂胶囊岛：复用深松绿工具坞材质，容纳状态、接管切换与关闭。 */}
+            <div
+              className={`inline-flex items-center gap-1 h-10 max-w-full py-1 pr-[5px] pl-3 rounded-full bg-forest-deep/85 border shadow-dock backdrop-blur-lg text-on-forest flex-none transition-colors duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                isControlling ? 'border-gold/42' : 'border-dock-border'
+              }`}
+              role="toolbar"
+              aria-label="云电脑控制条"
+            >
+              <span
+                className={`inline-flex items-center gap-[7px] pr-1.5 text-[12.5px] font-medium leading-none whitespace-nowrap ${
+                  isControlling ? 'text-gold' : 'text-on-forest'
+                }`}
+                role="status"
+                aria-live="polite"
+              >
+                <span
+                  className={`size-[7px] rounded-full flex-none ${
+                    isControlling
+                      ? 'bg-gold ring-[3px] ring-gold/25'
+                      : 'bg-ft-sheet-fg ring-[3px] ring-ft-sheet-fg/20'
+                  }`}
+                  aria-hidden="true"
+                />
                 <span>{islandStatusLabel}</span>
               </span>
               {(effectiveState.kind === 'live' || isControlling) && (
-                <button type="button" className="desktop-island-btn" onClick={toggleControl}>
+                <button
+                  type="button"
+                  className={`appearance-none border-0 h-[30px] px-[13px] rounded-full text-xs font-semibold leading-none whitespace-nowrap cursor-pointer transition-[background-color,filter,transform] duration-140 ease-in-out active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none ${
+                    isControlling
+                      ? 'bg-gold text-on-gold hover:brightness-95'
+                      : 'bg-on-forest/15 text-on-forest hover:bg-on-forest/22'
+                  }`}
+                  onClick={toggleControl}
+                >
                   {isControlling ? '交还 Agent' : '接管控制'}
                 </button>
               )}
-              <span className="desktop-island-sep" aria-hidden="true" />
+              <span className="w-px h-4 bg-dock-border mx-0.5 flex-none" aria-hidden="true" />
               <button
                 type="button"
-                className="desktop-island-close"
+                className="appearance-none border-0 size-[30px] rounded-full bg-transparent text-on-forest-muted grid place-items-center cursor-pointer flex-none transition-[background-color,color,transform] duration-140 ease-in-out hover:bg-on-forest/15 hover:text-on-forest active:scale-95 focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none [&_svg]:size-3.5 [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-2 [&_svg]:[stroke-linecap:round]"
                 onClick={closeExpanded}
                 aria-label="收起云电脑"
                 title="收起回聊天"

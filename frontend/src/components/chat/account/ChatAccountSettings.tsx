@@ -6,7 +6,12 @@ import { useAtomSet, useAtomValue } from '@effect/atom-react';
 import { Exit } from 'effect';
 import { formatCauseError } from '../../../lib/errors.js';
 import { chatStateAtom, updateAccountAtom } from '../../../lib/runtime.js';
-import { ModalDialog } from '../../ModalDialog.js';
+import {
+  BTN_PRIMARY_CLASS,
+  DIALOG_CLOSE_CLASS,
+  DIALOG_SURFACE_CLASS,
+  ModalDialog,
+} from '../../ModalDialog.js';
 import { PasswordInput } from '../../PasswordInput.js';
 
 // ChatAccountSettings 将修改用户名与修改密码拆为两个独立表单，避免改一项时误填另一项。
@@ -95,7 +100,7 @@ export function ChatAccountSettings({ onClose }: { onClose: () => void }) {
     <ModalDialog
       canClose={!busy}
       closeOnBackdrop={!busy}
-      className="aether-dialog w-[min(460px,calc(100vw-32px))] max-h-[min(680px,calc(100dvh-32px))] overflow-auto"
+      className={`${DIALOG_SURFACE_CLASS} w-[min(460px,calc(100vw-32px))] max-h-app-dialog overflow-auto!`}
       ariaLabelledBy="chat-account-settings-title"
       onClose={onClose}
     >
@@ -113,7 +118,7 @@ export function ChatAccountSettings({ onClose }: { onClose: () => void }) {
         </div>
         <button
           type="button"
-          className="aether-dialog-close"
+          className={DIALOG_CLOSE_CLASS}
           aria-label="关闭"
           disabled={busy}
           onClick={onClose}
@@ -152,7 +157,7 @@ export function ChatAccountSettings({ onClose }: { onClose: () => void }) {
             />
             <button
               type="submit"
-              className="aether-btn-primary shrink-0 whitespace-nowrap"
+              className={`${BTN_PRIMARY_CLASS} shrink-0`}
               disabled={busy || !username.trim()}
             >
               {savingUsername ? '保存中…' : '保存用户名'}
@@ -214,7 +219,7 @@ export function ChatAccountSettings({ onClose }: { onClose: () => void }) {
           <div className="mt-0.5 flex justify-end">
             <button
               type="submit"
-              className="aether-btn-primary"
+              className={BTN_PRIMARY_CLASS}
               disabled={busy || !currentPassword || !newPassword}
             >
               {savingPassword ? '更新中…' : '更新密码'}

@@ -2,8 +2,11 @@
 
 export function MessageTimeSeparator({ createdAt }: { createdAt: Date }) {
   return (
-    <p className="date">
-      <time dateTime={createdAt.toISOString()}>
+    <p className="mt-[14px] mb-[20px] text-center text-[12.5px] leading-[20px] text-on-forest-muted">
+      <time
+        className="inline-block rounded-full border border-dock-border bg-dock-bg px-[12px] py-[2px] tracking-[0.01em]"
+        dateTime={createdAt.toISOString()}
+      >
         {dateLabel(createdAt)} {timeLabel(createdAt)}
       </time>
     </p>

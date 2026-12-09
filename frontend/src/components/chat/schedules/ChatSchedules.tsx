@@ -6,7 +6,13 @@ import { AsyncResult } from 'effect/reactivity';
 import { formatCauseError, isAuthFailure } from '../../../lib/errors.js';
 import type { ScheduleItem } from '../../../lib/schedules.js';
 import { schedulesAtom } from '../../../lib/runtime.js';
-import { ModalDialog } from '../../ModalDialog.js';
+import {
+  BTN_PRIMARY_CLASS,
+  BTN_SECONDARY_CLASS,
+  DIALOG_CLOSE_CLASS,
+  DIALOG_SURFACE_CLASS,
+  ModalDialog,
+} from '../../ModalDialog.js';
 
 type FilterKind = 'all' | 'recurring' | 'once' | 'paused';
 
@@ -96,10 +102,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
     ? schedulesResult.value.schedules
     : emptySchedules;
 
-  const pausedCount = useMemo(
-    () => schedules.filter((item) => item.paused).length,
-    [schedules],
-  );
+  const pausedCount = useMemo(() => schedules.filter((item) => item.paused).length, [schedules]);
   const activeCount = schedules.length - pausedCount;
   const recurringCount = useMemo(
     () => schedules.filter((item) => item.cron !== null).length,
@@ -150,7 +153,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
   return (
     <ModalDialog
       open
-      className="aether-dialog open:flex flex-col w-[min(1040px,calc(100vw-48px))] h-app-dialog max-w-none max-h-none text-sm leading-5 max-md:w-full max-md:h-app-screen max-md:m-0 max-md:border-0 max-md:rounded-none"
+      className={`${DIALOG_SURFACE_CLASS} open:flex flex-col w-[min(1040px,calc(100vw-48px))] h-app-dialog max-w-none max-h-none text-sm leading-5 max-md:w-full max-md:h-app-screen max-md:m-0 max-md:border-0 max-md:rounded-none`}
       ariaLabelledBy="chat-schedules-title"
       onClose={onClose}
     >
@@ -159,7 +162,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
           {!authExpired && hasSchedules && (
             <button
               type="button"
-              className="aether-btn-secondary hidden max-md:inline-flex min-h-[34px] px-3 py-1 text-[13px]"
+              className={`${BTN_SECONDARY_CLASS} md:hidden min-h-[34px]! px-3! py-1! text-[13px]!`}
               aria-label={mobileListOpen ? '返回详情' : '展开安排列表'}
               aria-expanded={mobileListOpen}
               onClick={() => setMobileListOpen((open) => !open)}
@@ -188,14 +191,14 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
           {!authExpired && hasLoaded && (
             <button
               type="button"
-              className="aether-btn-secondary min-h-[34px] px-3 py-1 text-[13px]"
+              className={`${BTN_SECONDARY_CLASS} min-h-[34px]! px-3! py-1! text-[13px]!`}
               disabled={schedulesResult.waiting}
               onClick={handleRefresh}
             >
               刷新
             </button>
           )}
-          <button type="button" className="aether-dialog-close" aria-label="关闭" onClick={onClose}>
+          <button type="button" className={DIALOG_CLOSE_CLASS} aria-label="关闭" onClick={onClose}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 6l12 12M18 6 6 18" />
             </svg>
@@ -213,7 +216,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
             <p className="m-0 text-sm leading-[22px] text-ink-muted">
               当前会话已过期，请刷新页面或重新登录后查看定时安排。
             </p>
-            <button type="button" className="aether-btn-primary" onClick={onClose}>
+            <button type="button" className={BTN_PRIMARY_CLASS} onClick={onClose}>
               关闭
             </button>
           </section>
@@ -235,7 +238,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
             <p className="m-0 text-sm leading-[22px] text-ink-muted">
               {formatCauseError(schedulesResult.cause, '定时安排加载失败，请稍后重试')}
             </p>
-            <button type="button" className="aether-btn-primary" onClick={handleRefresh}>
+            <button type="button" className={BTN_PRIMARY_CLASS} onClick={handleRefresh}>
               重新加载
             </button>
           </section>
@@ -481,7 +484,7 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                         </h4>
                         <button
                           type="button"
-                          className="aether-btn-secondary min-h-[30px] px-2.5 py-0.5 text-xs"
+                          className={`${BTN_SECONDARY_CLASS} min-h-[30px]! px-2.5! py-0.5! text-xs!`}
                           onClick={() => void handleCopyContext(activeSchedule)}
                         >
                           {copiedContextID === activeSchedule.id ? '已复制' : '复制内容'}

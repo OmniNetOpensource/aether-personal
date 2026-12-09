@@ -13,6 +13,22 @@ type CodeLine = { content: string; type: SyntaxSpan['type'] }[];
 const tokenCache = createLruCache<CodeLine[]>(100);
 const rootRoute = getRouteApi('__root__');
 
+// 将 GPU Lexer 语法类别映射到深浅色语义令牌，普通文本继承代码块前景色。
+const SYNTAX_TOKEN_CLASS: Record<SyntaxSpan['type'], string | undefined> = {
+  plain: undefined,
+  comment: 'text-syntax-comment',
+  string: 'text-syntax-string',
+  number: 'text-syntax-number',
+  keyword: 'text-syntax-keyword',
+  type: 'text-syntax-type',
+  function: 'text-syntax-function',
+  constant: 'text-syntax-constant',
+  operator: 'text-syntax-operator',
+};
+const CODE_LINE_CLASS = 'block min-h-[1.6em]';
+const CODE_LINE_NUMBER_CLASS =
+  'inline-block w-[2em] mr-[1.25em] text-ink-muted text-[13px] text-right select-none';
+
 // 代码块先展示可复制的原文，WebGPU 完成推理后再着色。
 export function MarkdownCodeBlock({ code, language }: { code: string; language: string }) {
   const { parseCode } = rootRoute.useRouteContext();
@@ -77,22 +93,40 @@ export function MarkdownCodeBlock({ code, language }: { code: string; language: 
 
   const fallbackLines = result ? undefined : code.split('\n');
   return (
-    <section className="markdown-code" data-language={language}>
-      <header>
+    <section
+      className="max-w-full min-w-0 my-4 overflow-hidden border border-line rounded-[0.75rem] bg-code-surface"
+      data-language={language}
+    >
+      <header className="flex min-h-10 items-center justify-between gap-4 px-3 border-b border-line bg-code-header text-ink-muted font-mono text-[0.75rem]">
         <span>{language || 'text'}</span>
-        <button type="button" onClick={() => void copyCode()} aria-label="复制代码">
+        <button
+          type="button"
+          className="bg-transparent rounded-[0.375rem] px-[8px] py-[4px] hover:text-ink hover:bg-surface-muted"
+          onClick={() => void copyCode()}
+          aria-label="复制代码"
+        >
           <span aria-live="polite">
             {copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败，重试' : '复制'}
           </span>
         </button>
       </header>
-      <pre tabIndex={0}>
-        <code>
+      <pre
+        className="max-w-full m-0 overflow-x-auto p-4 font-mono text-[0.875rem] leading-[1.6] [tab-size:2]"
+        tabIndex={0}
+      >
+        <code className="block w-max min-w-full">
           {result
             ? result.map((line, lineIndex) => (
-                <span className="markdown-code-line" key={lineIndex}>
+                <span className={CODE_LINE_CLASS} key={lineIndex}>
+                  <span aria-hidden="true" className={CODE_LINE_NUMBER_CLASS}>
+                    {lineIndex + 1}
+                  </span>
                   {line.map((token, tokenIndex) => (
-                    <span key={tokenIndex} data-syntax={token.type}>
+                    <span
+                      key={tokenIndex}
+                      className={SYNTAX_TOKEN_CLASS[token.type]}
+                      data-syntax={token.type}
+                    >
                       {token.content}
                     </span>
                   ))}
@@ -100,7 +134,10 @@ export function MarkdownCodeBlock({ code, language }: { code: string; language: 
                 </span>
               ))
             : fallbackLines?.map((line, lineIndex) => (
-                <span className="markdown-code-line" key={lineIndex}>
+                <span className={CODE_LINE_CLASS} key={lineIndex}>
+                  <span aria-hidden="true" className={CODE_LINE_NUMBER_CLASS}>
+                    {lineIndex + 1}
+                  </span>
                   {line || '\n'}
                 </span>
               ))}
