@@ -50,8 +50,8 @@ export function DesktopViewer({
   agentThinking?: boolean;
   hasStackedDrawer?: boolean;
 }) {
-  const previewScreen = useRef<HTMLDivElement>(null);
-  const expandedScreen = useRef<HTMLDivElement>(null);
+  const [previewNode, setPreviewNode] = useState<HTMLDivElement | null>(null);
+  const [expandedNode, setExpandedNode] = useState<HTMLDivElement | null>(null);
   const activeScreen = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<H264DesktopPlayer | null>(null);
 
@@ -63,22 +63,24 @@ export function DesktopViewer({
   // 凭据或通用表单抽屉出现时电脑抽屉自动折叠让位，处理完毕后自动恢复；展开模态不受影响。
   const effectiveCollapsed = collapsed || hasStackedDrawer;
   const shouldStream = expanded || !effectiveCollapsed;
+  // 展开态在 Portal 完成挂载前暂留已有预览槽，避免切换瞬间触发断流重连；Portal 就绪后再无缝迁移画布。
+  const activeNode = expanded
+    ? (expandedNode ?? previewNode)
+    : effectiveCollapsed
+      ? null
+      : previewNode;
+  const hasActiveScreen = activeNode !== null;
 
   // 在渲染提交前同步当前画布挂载槽：抽屉展开态与全屏只读模态切换时直接迁移同一块 canvas，避免断流黑屏。
   useLayoutEffect(() => {
-    const target = expanded
-      ? expandedScreen.current
-      : effectiveCollapsed
-        ? null
-        : previewScreen.current;
-    activeScreen.current = target;
-    if (target && playerRef.current) {
-      playerRef.current.attach(target);
+    activeScreen.current = activeNode;
+    if (activeNode && playerRef.current) {
+      playerRef.current.attach(activeNode);
     }
-  }, [expanded, effectiveCollapsed]);
+  }, [activeNode]);
 
   useEffect(() => {
-    if (!shouldStream) return;
+    if (!shouldStream || !hasActiveScreen) return;
     const program = Effect.scoped(
       Effect.gen(function* () {
         const connectionHandle = yield* FiberHandle.make<void, never>();
@@ -316,7 +318,7 @@ export function DesktopViewer({
     return () => {
       Effect.runFork(Fiber.interrupt(fiber));
     };
-  }, [token, attempt, shouldStream]);
+  }, [token, attempt, shouldStream, hasActiveScreen]);
 
   const openExpanded = () => {
     setExpanded(true);
@@ -414,7 +416,7 @@ export function DesktopViewer({
             >
               {/* 缩略画中画采用单格 grid 叠层呈现视频画布、加载占位与右下角全屏角标。 */}
               <span className="grid w-[96px] h-[72px] max-[600px]:w-[80px] max-[600px]:h-[60px] rounded-[9px] overflow-hidden bg-desktop-canvas border border-line shrink-0 [&>*]:col-start-1 [&>*]:row-start-1">
-                <div ref={previewScreen} className={screenSlotClass} aria-hidden="true" />
+                <div ref={setPreviewNode} className={screenSlotClass} aria-hidden="true" />
                 {!expanded && effectiveState.kind !== 'live' && (
                   <span className="grid place-items-center bg-desktop-canvas" aria-hidden="true">
                     {effectiveState.kind === 'connecting' && (
@@ -467,7 +469,8 @@ export function DesktopViewer({
       {expanded && (
         <ModalDialog
           closeOnBackdrop={false}
-          className="fixed top-0 inset-x-0 bottom-auto w-full h-app-screen max-w-none max-h-none m-0 p-0 overflow-hidden border-0 rounded-none bg-transparent text-on-forest backdrop:bg-forest-deep/60 dark:backdrop:bg-canvas/75 backdrop:backdrop-blur-[8px]"
+          className="fixed top-0 inset-x-0 bottom-auto w-full h-app-screen max-w-none max-h-none m-0 p-0 overflow-hidden border-0 rounded-none bg-transparent text-on-forest"
+          backdropClassName="bg-forest-deep/60 dark:bg-canvas/75 backdrop-blur-[8px]"
           ariaLabel="aether 云电脑"
           onClose={closeExpanded}
         >
@@ -483,7 +486,7 @@ export function DesktopViewer({
             {/* 4:3 无框只读画布容器；单格 grid 叠层承载视频与状态页。 */}
             <div className="grid w-[min(1024px,100%,calc((100dvh-104px)*4/3))] max-h-[calc(100%-54px)] max-[600px]:w-[min(1024px,100%,calc((100dvh-86px)*4/3))] max-[600px]:max-h-[calc(100%-52px)] aspect-[4/3] rounded-[18px] max-[600px]:rounded-[14px] overflow-hidden bg-desktop-canvas ring-1 ring-dock-border shadow-dialog [&>*]:col-start-1 [&>*]:row-start-1">
               <div
-                ref={expandedScreen}
+                ref={setExpandedNode}
                 className={screenSlotClass}
                 aria-label="Agent 的只读桌面画面"
               />

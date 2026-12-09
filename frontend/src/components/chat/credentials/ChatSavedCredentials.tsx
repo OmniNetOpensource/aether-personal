@@ -111,7 +111,7 @@ export function ChatSavedCredentials({ token, onClose }: { token: string; onClos
     <ModalDialog
       canClose={!busy}
       closeOnBackdrop={!busy}
-      className={`${DIALOG_SURFACE_CLASS} open:flex flex-col w-[min(520px,calc(100vw-32px))] max-h-app-dialog`}
+      className={`${DIALOG_SURFACE_CLASS} flex flex-col w-[min(520px,calc(100vw-32px))] max-h-app-dialog`}
       ariaLabelledBy="chat-creds-title"
       onClose={onClose}
     >

@@ -45,11 +45,6 @@ export function ChatHistorySearch({
     readonly keyword: string;
   } | null>(null);
 
-  // 模态框通过 useLayoutEffect 打开后聚焦搜索框；IME 组词期间不发起中间关键词请求。
-  useEffect(() => {
-    input.current?.focus();
-  }, []);
-
   // 关键词变更时中断上一次防抖与搜索 Fiber，迟到的回执无法覆盖新关键词结果。
   useEffect(() => {
     const trimmed = keyword.trim();
@@ -130,11 +125,12 @@ export function ChatHistorySearch({
 
   return (
     <ModalDialog
-      className={`fixed m-0 p-0 overflow-hidden bg-surface text-ink shadow-dialog text-base backdrop:bg-dialog-backdrop backdrop:backdrop-blur-[2px] [&_button:disabled]:cursor-wait [&_button:disabled]:opacity-65 [&_button:focus-visible]:outline-[3px] [&_button:focus-visible]:outline-gold [&_button:focus-visible]:outline-offset-2 ${
+      className={`fixed m-0 p-0 overflow-hidden bg-surface text-ink shadow-dialog text-base [&_button:disabled]:cursor-wait [&_button:disabled]:opacity-65 [&_button:focus-visible]:outline-[3px] [&_button:focus-visible]:outline-gold [&_button:focus-visible]:outline-offset-2 ${
         selected
           ? 'top-0 inset-x-0 bottom-auto w-full max-w-full h-app-screen max-h-none border-0 rounded-none'
           : 'top-[18px] right-[22px] bottom-auto left-auto w-[470px] h-[640px] max-w-[calc(100vw-44px)] max-h-[calc(100dvh-36px)] border border-line rounded-lg max-[600px]:top-0 max-[600px]:inset-x-0 max-[600px]:w-full max-[600px]:max-w-full max-[600px]:h-app-screen max-[600px]:max-h-none max-[600px]:border-0 max-[600px]:rounded-none'
       }`}
+      initialFocus={input}
       ariaLabel={selected ? '查看历史消息上下文' : '搜索历史聊天'}
       onClose={onClose}
     >

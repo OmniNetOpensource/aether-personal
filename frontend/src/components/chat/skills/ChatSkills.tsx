@@ -91,7 +91,7 @@ export function ChatSkills({ token, onClose }: { token: string; onClose: () => v
   return (
     <ModalDialog
       open
-      className={`${DIALOG_SURFACE_CLASS} open:flex flex-col w-[min(1040px,calc(100vw-48px))] h-app-dialog max-w-none max-h-none text-sm leading-5 max-md:w-full max-md:h-app-screen max-md:m-0 max-md:border-0 max-md:rounded-none`}
+      className={`${DIALOG_SURFACE_CLASS} flex flex-col w-[min(1040px,calc(100vw-48px))] h-app-dialog max-w-none max-h-none text-sm leading-5 max-md:w-full max-md:h-app-screen max-md:m-0 max-md:border-0 max-md:rounded-none`}
       ariaLabelledBy="chat-skills-title"
       onClose={onClose}
     >

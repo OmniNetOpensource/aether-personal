@@ -10,6 +10,7 @@
     "format": "vp fmt"
   },
   "dependencies": {
+    "@base-ui/react": "^1.9.0",
     "@effect/atom-react": "^4.1.6",
     "@tanstack/react-router": "^1.170.46",
     "@tanstack/react-virtual": "3.14.28",

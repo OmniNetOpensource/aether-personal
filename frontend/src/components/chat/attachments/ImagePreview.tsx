@@ -29,7 +29,8 @@ export function ImagePreview({ image }: { image: MessageImage }) {
       </button>
       <ModalDialog
         open={open}
-        className="m-auto open:flex flex-col max-w-[96vw] max-h-[94dvh] px-2 pt-1 pb-2 border-0 rounded-md bg-surface text-ink shadow-dialog backdrop:bg-lightbox-scrim"
+        className="flex flex-col max-w-[96vw] max-h-[94dvh] px-2 pt-1 pb-2 border-0 rounded-md bg-surface text-ink shadow-dialog"
+        backdropClassName="bg-lightbox-scrim"
         ariaLabel={image.name}
         onClose={() => setOpen(false)}
       >

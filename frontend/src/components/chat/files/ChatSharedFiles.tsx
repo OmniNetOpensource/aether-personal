@@ -232,7 +232,7 @@ export function ChatSharedFiles({
 
   return (
     <ModalDialog
-      className={`fixed m-0 p-0 overflow-hidden bg-surface text-ink shadow-dialog text-base backdrop:bg-dialog-backdrop backdrop:backdrop-blur-[2px] [&_button:disabled]:cursor-wait [&_button:disabled]:opacity-65 [&_button:focus-visible]:outline-[3px] [&_button:focus-visible]:outline-gold [&_button:focus-visible]:outline-offset-2 ${
+      className={`fixed m-0 p-0 overflow-hidden bg-surface text-ink shadow-dialog text-base [&_button:disabled]:cursor-wait [&_button:disabled]:opacity-65 [&_button:focus-visible]:outline-[3px] [&_button:focus-visible]:outline-gold [&_button:focus-visible]:outline-offset-2 ${
         selected
           ? 'top-0 inset-x-0 bottom-auto w-full max-w-full h-app-screen max-h-none border-0 rounded-none'
           : 'top-[18px] right-[22px] bottom-auto left-auto w-[470px] h-[640px] max-w-[calc(100vw-44px)] max-h-[calc(100dvh-36px)] border border-line rounded-lg max-[600px]:top-0 max-[600px]:inset-x-0 max-[600px]:w-full max-[600px]:max-w-full max-[600px]:h-app-screen max-[600px]:max-h-none max-[600px]:border-0 max-[600px]:rounded-none'
@@ -459,7 +459,8 @@ export function ChatSharedFiles({
 
       <ModalDialog
         open={previewImage !== null}
-        className="m-auto max-w-[96vw] max-h-[94dvh] p-2 pt-1 border-0 rounded-md bg-surface text-ink backdrop:bg-lightbox-scrim"
+        className="max-w-[96vw] max-h-[94dvh] p-2 pt-1 border-0 rounded-md bg-surface text-ink"
+        backdropClassName="bg-lightbox-scrim"
         ariaLabel={previewImage?.name ?? '图片预览'}
         onClose={() => setPreviewImage(null)}
       >
