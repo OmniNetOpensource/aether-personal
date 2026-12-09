@@ -1,4 +1,4 @@
-// 本文件实现产品使用埋点的接收与管理看板统计查询接口：前端批量上报经白名单校验后异步落库，管理看板在同一只读事务内聚合概览、功能排行、时段分布与账号活跃度。
+// 本文件实现产品使用埋点的接收与管理看板统计查询接口：前端批量上报经白名单校验后异步落库，管理看板在同一只读事务内聚合活跃概览、模型消耗、功能排行、时段/按天趋势与账号维度统计。
 
 package httpapi
 
@@ -13,6 +13,7 @@ import (
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/analytics"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
 
 const (
@@ -71,14 +72,45 @@ type adminAnalyticsDay struct {
 	UsersCount  int64  `json:"users_count"`
 }
 
-// adminAnalyticsUser 表示全站视角下单账号的活跃汇总。
+// adminAnalyticsUsageModel 表示筛选窗口内单个模型的调用步数、Token 与费用拆解。
+type adminAnalyticsUsageModel struct {
+	Model                     string           `json:"model"`
+	StepsCount                int64            `json:"steps_count"`
+	FailedSteps               int64            `json:"failed_steps"`
+	InputTokens               int64            `json:"input_tokens"`
+	CachedInputTokens         int64            `json:"cached_input_tokens"`
+	CachedMeasuredInputTokens int64            `json:"cached_measured_input_tokens"`
+	CachedSteps               int64            `json:"cached_steps"`
+	OutputTokens              int64            `json:"output_tokens"`
+	Cost                      *decimal.Decimal `json:"cost"`
+	CostSteps                 int64            `json:"cost_steps"`
+}
+
+// adminAnalyticsUsageDay 表示指定时区某一本地日期的模型调用步数、Token 与费用汇总。
+type adminAnalyticsUsageDay struct {
+	Day               string           `json:"day"`
+	StepsCount        int64            `json:"steps_count"`
+	InputTokens       int64            `json:"input_tokens"`
+	CachedInputTokens int64            `json:"cached_input_tokens"`
+	OutputTokens      int64            `json:"output_tokens"`
+	Cost              *decimal.Decimal `json:"cost"`
+	CostSteps         int64            `json:"cost_steps"`
+}
+
+// adminAnalyticsUser 表示全站视角下单账号的前端活跃度与模型消耗汇总。
 type adminAnalyticsUser struct {
-	UserID         uuid.UUID `json:"user_id"`
-	Username       string    `json:"username"`
-	EventsCount    int64     `json:"events_count"`
-	ActiveDays     int64     `json:"active_days"`
-	TopEventName   string    `json:"top_event_name"`
-	LastOccurredAt time.Time `json:"last_occurred_at"`
+	UserID            uuid.UUID        `json:"user_id"`
+	Username          string           `json:"username"`
+	EventsCount       int64            `json:"events_count"`
+	ActiveDays        int64            `json:"active_days"`
+	TopEventName      string           `json:"top_event_name"`
+	LastOccurredAt    time.Time        `json:"last_occurred_at"`
+	StepsCount        int64            `json:"steps_count"`
+	InputTokens       int64            `json:"input_tokens"`
+	CachedInputTokens int64            `json:"cached_input_tokens"`
+	OutputTokens      int64            `json:"output_tokens"`
+	Cost              *decimal.Decimal `json:"cost"`
+	CostSteps         int64            `json:"cost_steps"`
 }
 
 // ingestAnalyticsEvents 校验用户提交的批量埋点事件并异步入队，立即返回 204 不阻塞客户端。
@@ -166,7 +198,7 @@ func clampAnalyticsTime(value string, now time.Time) time.Time {
 	return utc
 }
 
-// adminAnalytics 返回管理看板「使用统计」视图所需的概览、功能排行、24 小时时段、按天趋势与账号活跃度。
+// adminAnalytics 返回管理看板「使用统计」视图所需的活跃概览、模型消耗汇总/模型分布/每日趋势、功能排行、24 小时时段与账号维度统计。
 func (s *server) adminAnalytics(w http.ResponseWriter, r *http.Request) {
 	filter, err := parseAdminFilters(r)
 	if err != nil {
@@ -259,6 +291,72 @@ func (s *server) adminAnalytics(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	usageRow, err := queries.GetAdminStepUsage(ctx, database.GetAdminStepUsageParams{
+		FromAt: filter.From,
+		ToAt:   filter.To,
+		UserID: filter.UserID,
+	})
+	if err != nil {
+		internalError(w, r, "read admin analytics usage failed", err)
+		return
+	}
+
+	usageModelRows, err := queries.ListAdminAnalyticsUsageModels(ctx, database.ListAdminAnalyticsUsageModelsParams{
+		FromAt: filter.From,
+		ToAt:   filter.To,
+		UserID: filter.UserID,
+	})
+	if err != nil {
+		internalError(w, r, "read admin analytics usage models failed", err)
+		return
+	}
+	usageModels := make([]adminAnalyticsUsageModel, 0, len(usageModelRows))
+	for _, row := range usageModelRows {
+		item := adminAnalyticsUsageModel{
+			Model:                     row.Model,
+			StepsCount:                row.StepsCount,
+			FailedSteps:               row.FailedSteps,
+			InputTokens:               row.InputTokens,
+			CachedInputTokens:         row.CachedInputTokens,
+			CachedMeasuredInputTokens: row.CachedMeasuredInputTokens,
+			CachedSteps:               row.CachedSteps,
+			OutputTokens:              row.OutputTokens,
+			CostSteps:                 row.CostSteps,
+		}
+		if row.CostSteps > 0 {
+			cost := row.Cost
+			item.Cost = &cost
+		}
+		usageModels = append(usageModels, item)
+	}
+
+	usageDailyRows, err := queries.ListAdminAnalyticsUsageDaily(ctx, database.ListAdminAnalyticsUsageDailyParams{
+		Tz:     tz,
+		FromAt: filter.From,
+		ToAt:   filter.To,
+		UserID: filter.UserID,
+	})
+	if err != nil {
+		internalError(w, r, "read admin analytics usage daily failed", err)
+		return
+	}
+	usageDaily := make([]adminAnalyticsUsageDay, 0, len(usageDailyRows))
+	for _, row := range usageDailyRows {
+		item := adminAnalyticsUsageDay{
+			Day:               row.Day,
+			StepsCount:        row.StepsCount,
+			InputTokens:       row.InputTokens,
+			CachedInputTokens: row.CachedInputTokens,
+			OutputTokens:      row.OutputTokens,
+			CostSteps:         row.CostSteps,
+		}
+		if row.CostSteps > 0 {
+			cost := row.Cost
+			item.Cost = &cost
+		}
+		usageDaily = append(usageDaily, item)
+	}
+
 	users := []adminAnalyticsUser{}
 	if filter.UserID == nil {
 		userRows, err := queries.ListAdminAnalyticsUsers(ctx, database.ListAdminAnalyticsUsersParams{
@@ -272,14 +370,24 @@ func (s *server) adminAnalytics(w http.ResponseWriter, r *http.Request) {
 		}
 		users = make([]adminAnalyticsUser, 0, len(userRows))
 		for _, row := range userRows {
-			users = append(users, adminAnalyticsUser{
-				UserID:         row.UserID,
-				Username:       row.Username,
-				EventsCount:    row.EventsCount,
-				ActiveDays:     row.ActiveDays,
-				TopEventName:   row.TopEventName,
-				LastOccurredAt: row.LastOccurredAt,
-			})
+			item := adminAnalyticsUser{
+				UserID:            row.UserID,
+				Username:          row.Username,
+				EventsCount:       row.EventsCount,
+				ActiveDays:        row.ActiveDays,
+				TopEventName:      row.TopEventName,
+				LastOccurredAt:    row.LastOccurredAt,
+				StepsCount:        row.StepsCount,
+				InputTokens:       row.InputTokens,
+				CachedInputTokens: row.CachedInputTokens,
+				OutputTokens:      row.OutputTokens,
+				CostSteps:         row.CostSteps,
+			}
+			if row.CostSteps > 0 {
+				cost := row.Cost
+				item.Cost = &cost
+			}
+			users = append(users, item)
 		}
 	}
 
@@ -301,9 +409,12 @@ func (s *server) adminAnalytics(w http.ResponseWriter, r *http.Request) {
 			PwaEvents:      summaryRow.PwaEvents,
 			MobileEvents:   summaryRow.MobileEvents,
 		},
-		"features": features,
-		"hourly":   hourly,
-		"daily":    daily,
-		"users":    users,
+		"usage":        buildAdminStepUsage(usageRow),
+		"usage_models": usageModels,
+		"usage_daily":  usageDaily,
+		"features":     features,
+		"hourly":       hourly,
+		"daily":        daily,
+		"users":        users,
 	})
 }

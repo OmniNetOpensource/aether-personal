@@ -50,6 +50,26 @@ type adminStepUsage struct {
 	CostSteps                 int64            `json:"cost_steps"`
 }
 
+// buildAdminStepUsage 将数据库聚合行转换为响应结构，仅在存在计费步骤时填充费用指针。
+func buildAdminStepUsage(row database.GetAdminStepUsageRow) adminStepUsage {
+	usage := adminStepUsage{
+		StepsCount:                row.StepsCount,
+		CompactSteps:              row.CompactSteps,
+		FailedSteps:               row.FailedSteps,
+		InputTokens:               row.InputTokens,
+		CachedInputTokens:         row.CachedInputTokens,
+		CachedMeasuredInputTokens: row.CachedMeasuredInputTokens,
+		CachedSteps:               row.CachedSteps,
+		OutputTokens:              row.OutputTokens,
+		CostSteps:                 row.CostSteps,
+	}
+	if row.CostSteps > 0 {
+		cost := row.Cost
+		usage.Cost = &cost
+	}
+	return usage
+}
+
 // parseAdminFilters 校验看板提交的时间窗口与用户筛选参数。
 func parseAdminFilters(r *http.Request) (adminFilters, error) {
 	values := r.URL.Query()
@@ -147,20 +167,7 @@ func (s *server) adminSnapshot(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, "read admin step usage failed", err)
 		return
 	}
-	usage := adminStepUsage{
-		StepsCount:                usageRow.StepsCount,
-		CompactSteps:              usageRow.CompactSteps,
-		FailedSteps:               usageRow.FailedSteps,
-		InputTokens:               usageRow.InputTokens,
-		CachedInputTokens:         usageRow.CachedInputTokens,
-		CachedMeasuredInputTokens: usageRow.CachedMeasuredInputTokens,
-		CachedSteps:               usageRow.CachedSteps,
-		OutputTokens:              usageRow.OutputTokens,
-		CostSteps:                 usageRow.CostSteps,
-	}
-	if usageRow.CostSteps > 0 {
-		usage.Cost = &usageRow.Cost
-	}
+	usage := buildAdminStepUsage(usageRow)
 	if err := tx.Commit(ctx); err != nil {
 		internalError(w, r, "commit admin snapshot failed", err)
 		return

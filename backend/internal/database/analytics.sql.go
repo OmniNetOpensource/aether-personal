@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
 
 const getAdminAnalyticsSummary = `-- name: GetAdminAnalyticsSummary :one
@@ -42,7 +43,7 @@ type GetAdminAnalyticsSummaryRow struct {
 	MobileEvents   int64
 }
 
-// 本文件是产品使用埋点的管理看板只读聚合查询集合（sqlc 据此生成代码）。
+// 本文件是产品使用埋点与模型消耗的管理看板只读聚合查询集合（sqlc 据此生成代码）。
 // 汇总筛选窗口内的总操作次数、活跃账号数、全站账号总数、活跃会话数，以及 PWA 与移动端事件占比基数。
 func (q *Queries) GetAdminAnalyticsSummary(ctx context.Context, arg GetAdminAnalyticsSummaryParams) (GetAdminAnalyticsSummaryRow, error) {
 	row := q.db.QueryRow(ctx, getAdminAnalyticsSummary, arg.FromAt, arg.ToAt, arg.UserID)
@@ -215,8 +216,147 @@ func (q *Queries) ListAdminAnalyticsHourly(ctx context.Context, arg ListAdminAna
 	return items, nil
 }
 
+const listAdminAnalyticsUsageDaily = `-- name: ListAdminAnalyticsUsageDaily :many
+SELECT
+	to_char(s.started_at AT TIME ZONE $1::text, 'YYYY-MM-DD')::text AS day,
+	count(*)::bigint AS steps_count,
+	coalesce(sum(s.input_tokens), 0)::bigint AS input_tokens,
+	coalesce(sum(s.cached_input_tokens), 0)::bigint AS cached_input_tokens,
+	coalesce(sum(s.output_tokens), 0)::bigint AS output_tokens,
+	coalesce(sum(s.cost), 0)::numeric AS cost,
+	count(*) FILTER (WHERE s.cost IS NOT NULL)::bigint AS cost_steps
+FROM steps s
+WHERE s.started_at >= $2::timestamptz
+	AND s.started_at < $3::timestamptz
+	AND ($4::uuid IS NULL OR s.user_id = $4::uuid)
+GROUP BY 1
+ORDER BY 1 ASC
+`
+
+type ListAdminAnalyticsUsageDailyParams struct {
+	Tz     string
+	FromAt time.Time
+	ToAt   time.Time
+	UserID *uuid.UUID
+}
+
+type ListAdminAnalyticsUsageDailyRow struct {
+	Day               string
+	StepsCount        int64
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+	Cost              decimal.Decimal
+	CostSteps         int64
+}
+
+// 按指定 IANA 时区的本地日期（YYYY-MM-DD）汇总每日模型调用步数、Token 与费用。
+func (q *Queries) ListAdminAnalyticsUsageDaily(ctx context.Context, arg ListAdminAnalyticsUsageDailyParams) ([]ListAdminAnalyticsUsageDailyRow, error) {
+	rows, err := q.db.Query(ctx, listAdminAnalyticsUsageDaily,
+		arg.Tz,
+		arg.FromAt,
+		arg.ToAt,
+		arg.UserID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAdminAnalyticsUsageDailyRow
+	for rows.Next() {
+		var i ListAdminAnalyticsUsageDailyRow
+		if err := rows.Scan(
+			&i.Day,
+			&i.StepsCount,
+			&i.InputTokens,
+			&i.CachedInputTokens,
+			&i.OutputTokens,
+			&i.Cost,
+			&i.CostSteps,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAdminAnalyticsUsageModels = `-- name: ListAdminAnalyticsUsageModels :many
+SELECT
+	s.model,
+	count(*)::bigint AS steps_count,
+	count(*) FILTER (WHERE s.error IS NOT NULL)::bigint AS failed_steps,
+	coalesce(sum(s.input_tokens), 0)::bigint AS input_tokens,
+	coalesce(sum(s.cached_input_tokens), 0)::bigint AS cached_input_tokens,
+	coalesce(sum(s.input_tokens) FILTER (WHERE s.cached_input_tokens IS NOT NULL), 0)::bigint AS cached_measured_input_tokens,
+	count(*) FILTER (WHERE s.cached_input_tokens IS NOT NULL)::bigint AS cached_steps,
+	coalesce(sum(s.output_tokens), 0)::bigint AS output_tokens,
+	coalesce(sum(s.cost), 0)::numeric AS cost,
+	count(*) FILTER (WHERE s.cost IS NOT NULL)::bigint AS cost_steps
+FROM steps s
+WHERE s.started_at >= $1::timestamptz
+	AND s.started_at < $2::timestamptz
+	AND ($3::uuid IS NULL OR s.user_id = $3::uuid)
+GROUP BY s.model
+ORDER BY coalesce(sum(s.cost), 0) DESC, (coalesce(sum(s.input_tokens), 0) + coalesce(sum(s.output_tokens), 0)) DESC, steps_count DESC, s.model ASC
+`
+
+type ListAdminAnalyticsUsageModelsParams struct {
+	FromAt time.Time
+	ToAt   time.Time
+	UserID *uuid.UUID
+}
+
+type ListAdminAnalyticsUsageModelsRow struct {
+	Model                     string
+	StepsCount                int64
+	FailedSteps               int64
+	InputTokens               int64
+	CachedInputTokens         int64
+	CachedMeasuredInputTokens int64
+	CachedSteps               int64
+	OutputTokens              int64
+	Cost                      decimal.Decimal
+	CostSteps                 int64
+}
+
+// 按模型汇总筛选窗口内的调用步数、失败步数、输入/缓存/输出 Token 与费用，按费用与总 Token 降序排列。
+func (q *Queries) ListAdminAnalyticsUsageModels(ctx context.Context, arg ListAdminAnalyticsUsageModelsParams) ([]ListAdminAnalyticsUsageModelsRow, error) {
+	rows, err := q.db.Query(ctx, listAdminAnalyticsUsageModels, arg.FromAt, arg.ToAt, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAdminAnalyticsUsageModelsRow
+	for rows.Next() {
+		var i ListAdminAnalyticsUsageModelsRow
+		if err := rows.Scan(
+			&i.Model,
+			&i.StepsCount,
+			&i.FailedSteps,
+			&i.InputTokens,
+			&i.CachedInputTokens,
+			&i.CachedMeasuredInputTokens,
+			&i.CachedSteps,
+			&i.OutputTokens,
+			&i.Cost,
+			&i.CostSteps,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAdminAnalyticsUsers = `-- name: ListAdminAnalyticsUsers :many
-WITH scoped AS (
+WITH scoped_events AS (
 	SELECT
 		e.user_id,
 		e.event_name,
@@ -226,13 +366,13 @@ WITH scoped AS (
 	WHERE e.occurred_at >= $2::timestamptz
 		AND e.occurred_at < $3::timestamptz
 ),
-user_totals AS (
+event_totals AS (
 	SELECT
 		s.user_id,
 		count(*)::bigint AS events_count,
 		count(DISTINCT s.local_day)::bigint AS active_days,
 		max(s.occurred_at)::timestamptz AS last_occurred_at
-	FROM scoped s
+	FROM scoped_events s
 	GROUP BY s.user_id
 ),
 user_top_event AS (
@@ -241,22 +381,58 @@ user_top_event AS (
 		s.event_name AS top_event_name
 	FROM (
 		SELECT user_id, event_name, count(*) AS cnt
-		FROM scoped
+		FROM scoped_events
 		GROUP BY user_id, event_name
 	) s
 	ORDER BY s.user_id, s.cnt DESC, s.event_name ASC
+),
+step_totals AS (
+	SELECT
+		s.user_id,
+		count(*)::bigint AS steps_count,
+		coalesce(sum(s.input_tokens), 0)::bigint AS input_tokens,
+		coalesce(sum(s.cached_input_tokens), 0)::bigint AS cached_input_tokens,
+		coalesce(sum(s.output_tokens), 0)::bigint AS output_tokens,
+		coalesce(sum(s.cost), 0)::numeric AS cost,
+		count(*) FILTER (WHERE s.cost IS NOT NULL)::bigint AS cost_steps,
+		max(s.started_at)::timestamptz AS last_step_at
+	FROM steps s
+	WHERE s.started_at >= $2::timestamptz
+		AND s.started_at < $3::timestamptz
+	GROUP BY s.user_id
+),
+combined AS (
+	SELECT
+		coalesce(et.user_id, st.user_id) AS user_id,
+		coalesce(et.events_count, 0)::bigint AS events_count,
+		coalesce(et.active_days, 0)::bigint AS active_days,
+		coalesce(greatest(et.last_occurred_at, st.last_step_at), et.last_occurred_at, st.last_step_at)::timestamptz AS last_occurred_at,
+		coalesce(st.steps_count, 0)::bigint AS steps_count,
+		coalesce(st.input_tokens, 0)::bigint AS input_tokens,
+		coalesce(st.cached_input_tokens, 0)::bigint AS cached_input_tokens,
+		coalesce(st.output_tokens, 0)::bigint AS output_tokens,
+		coalesce(st.cost, 0)::numeric AS cost,
+		coalesce(st.cost_steps, 0)::bigint AS cost_steps
+	FROM event_totals et
+	FULL OUTER JOIN step_totals st ON st.user_id = et.user_id
 )
 SELECT
 	u.id AS user_id,
 	u.username,
-	t.events_count,
-	t.active_days,
+	c.events_count,
+	c.active_days,
 	coalesce(te.top_event_name, '')::text AS top_event_name,
-	t.last_occurred_at
-FROM user_totals t
-JOIN users u ON u.id = t.user_id
-LEFT JOIN user_top_event te ON te.user_id = t.user_id
-ORDER BY t.events_count DESC, t.last_occurred_at DESC
+	c.last_occurred_at,
+	c.steps_count,
+	c.input_tokens,
+	c.cached_input_tokens,
+	c.output_tokens,
+	c.cost,
+	c.cost_steps
+FROM combined c
+JOIN users u ON u.id = c.user_id
+LEFT JOIN user_top_event te ON te.user_id = c.user_id
+ORDER BY c.events_count DESC, c.steps_count DESC, c.last_occurred_at DESC
 LIMIT 100
 `
 
@@ -267,15 +443,21 @@ type ListAdminAnalyticsUsersParams struct {
 }
 
 type ListAdminAnalyticsUsersRow struct {
-	UserID         uuid.UUID
-	Username       string
-	EventsCount    int64
-	ActiveDays     int64
-	TopEventName   string
-	LastOccurredAt time.Time
+	UserID            uuid.UUID
+	Username          string
+	EventsCount       int64
+	ActiveDays        int64
+	TopEventName      string
+	LastOccurredAt    time.Time
+	StepsCount        int64
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+	Cost              decimal.Decimal
+	CostSteps         int64
 }
 
-// 全站视角按账号汇总操作次数、活跃天数、最常用功能与最近活跃时间，单次扫描窗口内事件避免 N+1 查询。
+// 全站视角按账号汇总前端活跃度与模型消耗（两张表各自先按 user_id 聚合再 FULL OUTER JOIN，避免多对多放大与 N+1 查询）。
 func (q *Queries) ListAdminAnalyticsUsers(ctx context.Context, arg ListAdminAnalyticsUsersParams) ([]ListAdminAnalyticsUsersRow, error) {
 	rows, err := q.db.Query(ctx, listAdminAnalyticsUsers, arg.Tz, arg.FromAt, arg.ToAt)
 	if err != nil {
@@ -292,6 +474,12 @@ func (q *Queries) ListAdminAnalyticsUsers(ctx context.Context, arg ListAdminAnal
 			&i.ActiveDays,
 			&i.TopEventName,
 			&i.LastOccurredAt,
+			&i.StepsCount,
+			&i.InputTokens,
+			&i.CachedInputTokens,
+			&i.OutputTokens,
+			&i.Cost,
+			&i.CostSteps,
 		); err != nil {
 			return nil, err
 		}
