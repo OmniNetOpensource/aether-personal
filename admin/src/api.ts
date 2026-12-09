@@ -142,6 +142,63 @@ export const TimelineSchema = Schema.Struct({
 });
 export type Timeline = typeof TimelineSchema.Type;
 
+// AnalyticsSummarySchema 汇总使用统计筛选窗口内的核心活跃指标。
+export const AnalyticsSummarySchema = Schema.Struct({
+  total_events: Schema.Number,
+  active_users: Schema.Number,
+  total_users: Schema.Number,
+  active_sessions: Schema.Number,
+  pwa_events: Schema.Number,
+  mobile_events: Schema.Number,
+});
+export type AnalyticsSummary = typeof AnalyticsSummarySchema.Type;
+
+export const AnalyticsFeatureSchema = Schema.Struct({
+  event_name: Schema.String,
+  events_count: Schema.Number,
+  users_count: Schema.Number,
+  last_occurred_at: Schema.String,
+});
+export type AnalyticsFeature = typeof AnalyticsFeatureSchema.Type;
+
+export const AnalyticsHourSchema = Schema.Struct({
+  hour: Schema.Number,
+  events_count: Schema.Number,
+  users_count: Schema.Number,
+});
+export type AnalyticsHour = typeof AnalyticsHourSchema.Type;
+
+export const AnalyticsDaySchema = Schema.Struct({
+  day: Schema.String,
+  events_count: Schema.Number,
+  users_count: Schema.Number,
+});
+export type AnalyticsDay = typeof AnalyticsDaySchema.Type;
+
+export const AnalyticsUserSchema = Schema.Struct({
+  user_id: Schema.String,
+  username: Schema.String,
+  events_count: Schema.Number,
+  active_days: Schema.Number,
+  top_event_name: Schema.String,
+  last_occurred_at: Schema.String,
+});
+export type AnalyticsUser = typeof AnalyticsUserSchema.Type;
+
+// AnalyticsSchema 是管理看板「使用统计」接口的完整聚合响应。
+export const AnalyticsSchema = Schema.Struct({
+  generated_at: Schema.String,
+  from: Schema.String,
+  to: Schema.String,
+  tz: Schema.String,
+  summary: AnalyticsSummarySchema,
+  features: Schema.Array(AnalyticsFeatureSchema),
+  hourly: Schema.Array(AnalyticsHourSchema),
+  daily: Schema.Array(AnalyticsDaySchema),
+  users: Schema.Array(AnalyticsUserSchema),
+});
+export type AnalyticsReport = typeof AnalyticsSchema.Type;
+
 // ---- 同源 /api 请求服务（由 Cloudflare Access 统一鉴权，浏览器自动携带会话 Cookie） ----
 
 export type AdminJsonDecoder<A = unknown> = Schema.Decoder<A, never>;
@@ -268,4 +325,21 @@ export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// formatRelativeTime 将时间戳格式化为易扫视的中文相对时间（如「3 分钟前」「昨天」），超过 7 天展示月日。
+export function formatRelativeTime(value: string | null | undefined): string {
+  if (!value) return '—';
+  const target = new Date(value);
+  const diffMs = Date.now() - target.getTime();
+  if (Number.isNaN(diffMs)) return '—';
+  const diffMin = Math.floor(diffMs / 60_000);
+  if (diffMin < 1) return '刚刚';
+  if (diffMin < 60) return `${diffMin} 分钟前`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} 小时前`;
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay === 1) return '昨天';
+  if (diffDay < 7) return `${diffDay} 天前`;
+  return target.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' });
 }

@@ -37,6 +37,12 @@
   --source-chip-fg: #4b614e; /* enter-guard-allow: DESIGN.md token definition */
   --source-chip-hover-bg: rgb(32 75 50 / 15%);
   --source-chip-hover-fg: #1b3f2a; /* enter-guard-allow: DESIGN.md token definition */
+  --chart-track: rgb(32 75 50 / 8%);
+  --chart-bar: #204b32; /* enter-guard-allow: DESIGN.md token definition */
+  --chart-bar-soft: rgb(32 75 50 / 32%);
+  --chart-peak: #d49b35; /* enter-guard-allow: DESIGN.md token definition */
+  --tab-active-bg: #204b32; /* enter-guard-allow: DESIGN.md token definition */
+  --tab-active-fg: #fff4d6; /* enter-guard-allow: DESIGN.md token definition */
 }
 
 /* 系统外观改变时直接切换颜色变量，与主应用保持一致的深浅色响应。 */
@@ -75,6 +81,12 @@
     --source-chip-fg: #bac9b6; /* enter-guard-allow: DESIGN.md token definition */
     --source-chip-hover-bg: rgb(246 207 131 / 22%);
     --source-chip-hover-fg: #f6cf83; /* enter-guard-allow: DESIGN.md token definition */
+    --chart-track: rgb(236 236 222 / 8%);
+    --chart-bar: #78a882; /* enter-guard-allow: DESIGN.md token definition */
+    --chart-bar-soft: rgb(120 168 130 / 34%);
+    --chart-peak: #f6cf83; /* enter-guard-allow: DESIGN.md token definition */
+    --tab-active-bg: #f6cf83; /* enter-guard-allow: DESIGN.md token definition */
+    --tab-active-fg: #173b29; /* enter-guard-allow: DESIGN.md token definition */
   }
 }
 
@@ -146,6 +158,12 @@
   --color-source-chip-fg: var(--source-chip-fg);
   --color-source-chip-hover-bg: var(--source-chip-hover-bg);
   --color-source-chip-hover-fg: var(--source-chip-hover-fg);
+  --color-chart-track: var(--chart-track);
+  --color-chart-bar: var(--chart-bar);
+  --color-chart-bar-soft: var(--chart-bar-soft);
+  --color-chart-peak: var(--chart-peak);
+  --color-tab-active-bg: var(--tab-active-bg);
+  --color-tab-active-fg: var(--tab-active-fg);
 
   --shadow-card: var(--card-shadow), var(--card-highlight);
 }

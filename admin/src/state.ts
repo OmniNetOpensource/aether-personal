@@ -5,11 +5,22 @@ import { Atom } from 'effect/reactivity';
 import {
   AdminApi,
   AdminApiLive,
+  AnalyticsSchema,
   SnapshotSchema,
   TimelineItemSchema,
   TimelineSchema,
 } from './api.js';
-import type { Snapshot, Timeline, TimelineItem } from './api.js';
+import type { AnalyticsReport, Snapshot, Timeline, TimelineItem } from './api.js';
+
+// AdminTab 与 AnalyticsRange 分别表示管理看板的顶层视图与使用统计的时间窗口。
+export type AdminTab = 'trace' | 'analytics';
+export type AnalyticsRange = '24h' | '7d' | '30d';
+
+const analyticsRangeHours: Readonly<Record<AnalyticsRange, number>> = {
+  '24h': 24,
+  '7d': 7 * 24,
+  '30d': 30 * 24,
+};
 
 // 默认按最近 30 天拉取（贴合后端 31 天单次窗口上限），更早记录通过游标向前翻页。
 const defaultWindowHours = 30 * 24;
@@ -19,9 +30,13 @@ export const adminRuntime = Atom.runtime(AdminApiLive);
 
 // ---- 全局状态 Atom ----
 
+export const activeTabAtom = Atom.make<AdminTab>('trace');
+export const analyticsRangeAtom = Atom.make<AnalyticsRange>('7d');
 export const selectedUserAtom = Atom.make('');
 export const knownUsersAtom = Atom.make<ReadonlyMap<string, string>>(new Map());
 export const snapshotDataAtom = Atom.make<Snapshot | null>(null);
+export const analyticsDataAtom = Atom.make<AnalyticsReport | null>(null);
+export const analyticsLoadErrorAtom = Atom.make('');
 export const timelineDataAtom = Atom.make<(Timeline & { readonly key: string }) | null>(null);
 export const timelineFullItemsAtom = Atom.make<ReadonlyMap<string, TimelineItem>>(new Map());
 export const timelineWindowAtom = Atom.make<{ readonly from: string; readonly to: string } | null>(
@@ -105,6 +120,58 @@ export const refreshTimelineAtom = adminRuntime.fn((_arg: void, get) =>
   }),
 );
 
+// refreshAnalyticsAtom 并发拉取使用统计聚合数据与账号列表（若尚未加载），按浏览器本地 IANA 时区分桶。
+export const refreshAnalyticsAtom = adminRuntime.fn((_arg: void, get) =>
+  Effect.gen(function* () {
+    const api = yield* AdminApi;
+    const userID = get(selectedUserAtom);
+    const range = get(analyticsRangeAtom);
+
+    const now = new Date();
+    const hours = analyticsRangeHours[range];
+    const windowRange = {
+      from: new Date(now.getTime() - hours * 3600000).toISOString(),
+      to: now.toISOString(),
+    };
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const analyticsParams = new URLSearchParams({ ...windowRange, tz });
+    if (userID) analyticsParams.set('user_id', userID);
+
+    const snapshotParams = new URLSearchParams(windowRange);
+    const needUsers = get(knownUsersAtom).size === 0;
+
+    const [loadedAnalytics, loadedSnapshot] = yield* Effect.all(
+      [
+        api.getJson(`/admin/analytics?${analyticsParams}`, AnalyticsSchema),
+        needUsers
+          ? api.getJson(`/admin/snapshot?${snapshotParams}`, SnapshotSchema)
+          : Effect.succeed(null),
+      ],
+      { concurrency: 'unbounded' },
+    ).pipe(
+      Effect.tapError((error) => {
+        if (error._tag === 'AdminAuthError') {
+          get.set(authExpiredAtom, true);
+        }
+        get.set(analyticsLoadErrorAtom, error.message);
+        return Effect.void;
+      }),
+    );
+
+    get.set(authExpiredAtom, false);
+    if (loadedSnapshot) {
+      get.set(snapshotDataAtom, loadedSnapshot);
+      const nextUsers = new Map(get(knownUsersAtom));
+      for (const item of loadedSnapshot.users.items) {
+        nextUsers.set(item.id, item.username);
+      }
+      get.set(knownUsersAtom, nextUsers);
+    }
+    get.set(analyticsDataAtom, loadedAnalytics);
+    get.set(analyticsLoadErrorAtom, '');
+  }),
+);
+
 // loadEarlierTimelineAtom 按 next_cursor 向前翻一页时间线并暂停自动刷新，避免覆盖已加载历史。
 export const loadEarlierTimelineAtom = adminRuntime.fn((_arg: void, get) =>
   Effect.gen(function* () {
@@ -163,6 +230,7 @@ export const timelineAutoRefreshAtom = adminRuntime.atom((get) =>
     const triggerIfActive = () => {
       if (
         document.hidden ||
+        registry.get(activeTabAtom) !== 'trace' ||
         registry.get(browsingPagesAtom) ||
         registry.get(authExpiredAtom) ||
         document.querySelector('input:focus')
@@ -177,6 +245,7 @@ export const timelineAutoRefreshAtom = adminRuntime.atom((get) =>
         const onVisibility = () => {
           if (
             !document.hidden &&
+            registry.get(activeTabAtom) === 'trace' &&
             !registry.get(browsingPagesAtom) &&
             !registry.get(authExpiredAtom)
           ) {
