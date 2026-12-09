@@ -93,6 +93,19 @@
   --tray-close-bg: rgb(23 37 27 / 72%);
   --tray-close-bg-hover: rgb(23 37 27 / 92%);
   --desktop-canvas: #101913;
+  --desktop-backdrop: rgb(11 26 18 / 58%);
+  --desktop-island-bg: rgb(18 44 30 / 84%);
+  --desktop-island-btn-bg: rgb(255 244 214 / 13%);
+  --desktop-island-btn-hover: rgb(255 244 214 / 22%);
+  --desktop-island-sep: rgb(255 244 214 / 16%);
+  --desktop-island-control-border: rgb(246 207 131 / 42%);
+  --desktop-screen-ring: 0 0 0 1px rgb(255 244 214 / 16%);
+  --desktop-screen-shadow: 0 28px 72px rgb(6 18 11 / 52%), 0 4px 14px rgb(6 18 11 / 28%);
+  --desktop-control-ring:
+    0 0 0 2px #f6cf83, 0 0 32px rgb(246 207 131 / 24%), 0 28px 72px rgb(6 18 11 / 56%);
+  --desktop-live-dot: #6ee7a8;
+  --desktop-live-dot-glow: rgb(110 231 168 / 20%);
+  --desktop-control-dot-glow: rgb(246 207 131 / 24%);
   --lightbox-scrim: rgb(9 20 14 / 82%);
 
   /* 文件类型色标 */
@@ -275,6 +288,15 @@
     --tray-failed-scrim-hover: rgb(148 42 26 / 94%);
     --tray-close-bg: rgb(11 25 18 / 82%);
     --tray-close-bg-hover: rgb(11 25 18 / 98%);
+    --desktop-backdrop: rgb(5 12 8 / 72%);
+    --desktop-island-bg: rgb(11 25 18 / 86%);
+    --desktop-island-btn-bg: rgb(241 239 223 / 12%);
+    --desktop-island-btn-hover: rgb(241 239 223 / 20%);
+    --desktop-island-sep: rgb(172 213 172 / 16%);
+    --desktop-screen-ring: 0 0 0 1px rgb(172 213 172 / 16%);
+    --desktop-screen-shadow: 0 32px 80px rgb(0 0 0 / 68%), 0 4px 16px rgb(0 0 0 / 42%);
+    --desktop-control-ring:
+      0 0 0 2px #f6cf83, 0 0 36px rgb(246 207 131 / 22%), 0 32px 80px rgb(0 0 0 / 70%);
     --lightbox-scrim: rgb(5 12 8 / 88%);
 
     --ft-pdf-bg: #452420;

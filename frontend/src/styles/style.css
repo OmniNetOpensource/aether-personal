@@ -2373,7 +2373,7 @@
   }
 }
 
-/* 输入框上方迷你实时画中画电脑抽屉（方案 A）与全屏接管视图：纯流式 flex/grid 布局，全部色值沿用 palette.css 深浅色令牌。 */
+/* 输入框上方迷你实时画中画电脑抽屉与无框悬浮岛展开模态：纯流式 flex/grid 布局，全部色值沿用 palette.css 深浅色令牌。 */
 .desktop-drawer {
   position: relative;
   z-index: 1;
@@ -2527,10 +2527,6 @@
   box-shadow: 0 0 0 3px var(--ft-sheet-bg);
   flex-shrink: 0;
 }
-.desktop-live-dot.is-controlling {
-  background: var(--gold);
-  box-shadow: 0 0 0 3px var(--gold-soft);
-}
 .desktop-drawer-title {
   font-size: 13.5px;
   font-weight: 650;
@@ -2623,11 +2619,10 @@
   border-top-color: var(--gold);
   animation: desktop-spin 0.8s linear infinite;
 }
+/* 云电脑展开态采用无框 4:3 纯画面 + 底部外置磨砂胶囊岛：零顶底栏套娃、零画面遮挡，接管控制时亮起暖金微光描边。 */
 .desktop-dialog {
   position: fixed;
   inset: var(--app-top, 0px) 0 auto;
-  display: flex;
-  flex-direction: column;
   width: 100%;
   height: var(--app-height, 100dvh);
   max-width: none;
@@ -2637,116 +2632,43 @@
   overflow: hidden;
   border: 0;
   border-radius: 0;
-  color: var(--text);
-  background: var(--surface);
-  box-shadow: var(--dialog-shadow);
-}
-.desktop-dialog-controlling {
-  box-shadow: inset 0 0 0 2px var(--gold);
+  background: transparent;
+  color: var(--on-forest);
 }
 .desktop-dialog:not([open]) {
   display: none;
 }
 .desktop-dialog::backdrop {
-  background: var(--dialog-backdrop);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+  background: var(--desktop-backdrop);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
-.desktop-viewer-header {
+.desktop-modal-stage {
+  width: 100%;
+  height: 100%;
+  padding: max(20px, env(safe-area-inset-top)) 24px max(20px, env(safe-area-inset-bottom));
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: max(12px, env(safe-area-inset-top)) 20px 12px;
-  border-bottom: 1px solid var(--line);
+  justify-content: center;
+  gap: 14px;
 }
-.desktop-viewer-heading {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.desktop-viewer-heading > div {
-  min-width: 0;
-}
-.desktop-viewer-header h2 {
-  margin: 0 0 2px;
-  font-size: 16px;
-  font-weight: 650;
-}
-.desktop-viewer-header span {
-  display: block;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-.desktop-viewer-header .desktop-status-controlling {
-  color: var(--warning);
-  font-weight: 600;
-}
-.desktop-dialog button {
-  min-height: 36px;
-  padding: 6px 14px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-full);
-  color: var(--text);
-  background: var(--surface-muted);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color var(--motion-state),
-    border-color var(--motion-state),
-    transform var(--motion-press);
-}
-.desktop-dialog button:hover {
-  background: var(--canvas);
-}
-.desktop-dialog button:active {
-  transform: scale(0.98);
-}
-.desktop-dialog .desktop-control-btn-takeover {
-  border-color: var(--gold);
-  color: var(--on-gold);
-  background: var(--gold);
-}
-.desktop-dialog .desktop-control-btn-takeover:hover {
-  background: var(--gold);
-  filter: brightness(0.95);
-}
-.desktop-dialog .desktop-control-btn-release {
-  border-color: var(--gold);
-  color: var(--warning);
-  background: var(--gold-soft);
-}
-.desktop-dialog .desktop-control-btn-release:hover {
-  background: var(--gold-soft);
-  filter: brightness(0.96);
-}
-.desktop-viewer-notice {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 20px;
-  border-bottom: 1px solid var(--line);
-  background: var(--gold-soft);
-  color: var(--text);
-  font-size: 13px;
-}
-.desktop-viewer-notice button {
-  min-height: 28px;
-  padding: 3px 10px;
-  font-size: 12px;
-}
-.desktop-viewer-content {
+/* 扣除四周留白与底部悬浮胶囊高度后按 4:3 精确收敛宽高，任何视口比例下均不溢出且零两侧黑边。 */
+.desktop-screen-frame {
   display: grid;
-  flex: 1;
-  min-height: 0;
+  width: min(1024px, 100%, calc((var(--app-height, 100dvh) - 104px) * 4 / 3));
+  max-height: calc(var(--app-height, 100dvh) - 104px);
+  aspect-ratio: 4 / 3;
+  border-radius: 18px;
+  overflow: hidden;
   background: var(--desktop-canvas);
+  box-shadow: var(--desktop-screen-ring), var(--desktop-screen-shadow);
+  transition: box-shadow var(--motion-enter);
 }
-.desktop-viewer-content > * {
+.desktop-dialog.is-controlling .desktop-screen-frame {
+  box-shadow: var(--desktop-control-ring);
+}
+.desktop-screen-frame > * {
   grid-column: 1;
   grid-row: 1;
 }
@@ -2763,8 +2685,8 @@
   display: block;
   max-width: 100%;
   max-height: 100%;
-  width: auto;
-  height: auto;
+  width: 100%;
+  height: 100%;
   aspect-ratio: 4 / 3;
   object-fit: contain;
   user-select: none;
@@ -2787,20 +2709,43 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 16px;
+  gap: 14px;
   padding: 24px;
   color: var(--on-forest);
   background: var(--desktop-canvas);
   text-align: center;
+  font-size: 14px;
 }
 .desktop-viewer-status p {
-  max-width: 32em;
+  max-width: 30em;
   margin: 0;
-  line-height: 1.7;
+  line-height: 1.6;
+}
+.desktop-viewer-status button {
+  appearance: none;
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid var(--dock-border);
+  border-radius: var(--radius-full);
+  background: var(--desktop-island-btn-bg);
+  color: var(--on-forest);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-state),
+    transform var(--motion-press);
+}
+.desktop-viewer-status button:hover {
+  background: var(--desktop-island-btn-hover);
+}
+.desktop-viewer-status button:active {
+  transform: scale(0.97);
 }
 .desktop-spinner {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: var(--radius-full);
   border: 2.5px solid var(--dock-border);
   border-top-color: var(--gold);
@@ -2811,12 +2756,179 @@
     transform: rotate(360deg);
   }
 }
-.desktop-viewer-footer {
-  padding: 10px 20px calc(10px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--line);
-  color: var(--text-muted);
+/* 临时退回/断连提示以轻浮胶囊叠在画面底部居中，不挤占布局高度。 */
+.desktop-toast {
+  align-self: end;
+  justify-self: center;
+  margin: 0 14px 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 28px);
+  padding: 6px 8px 6px 14px;
+  border-radius: var(--radius-full);
+  background: var(--desktop-island-bg);
+  border: 1px solid var(--desktop-island-control-border);
+  box-shadow: var(--dock-highlight), var(--dock-shadow);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: var(--on-forest);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.desktop-toast button {
+  appearance: none;
+  border: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--on-forest-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  transition:
+    background-color var(--motion-state),
+    color var(--motion-state);
+}
+.desktop-toast button:hover {
+  background: var(--desktop-island-btn-bg);
+  color: var(--on-forest);
+}
+.desktop-toast button svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+/* 底部外置磨砂胶囊岛：复用深松绿工具坞材质，只容纳状态、接管切换与关闭。 */
+.desktop-island {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  max-width: 100%;
+  padding: 4px 5px 4px 12px;
+  border-radius: var(--radius-full);
+  background: var(--desktop-island-bg);
+  border: 1px solid var(--dock-border);
+  box-shadow: var(--dock-highlight), var(--dock-shadow);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: var(--on-forest);
+  flex: none;
+  transition: border-color var(--motion-enter);
+}
+.desktop-dialog.is-controlling .desktop-island {
+  border-color: var(--desktop-island-control-border);
+}
+.desktop-island-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding-right: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--on-forest);
+  white-space: nowrap;
+}
+.desktop-dialog.is-controlling .desktop-island-status {
+  color: var(--gold);
+}
+.desktop-island-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--desktop-live-dot);
+  box-shadow: 0 0 0 3px var(--desktop-live-dot-glow);
+  flex: none;
+}
+.desktop-dialog.is-controlling .desktop-island-dot {
+  background: var(--gold);
+  box-shadow: 0 0 0 3px var(--desktop-control-dot-glow);
+}
+.desktop-island-btn {
+  appearance: none;
+  border: 0;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: var(--radius-full);
+  background: var(--desktop-island-btn-bg);
+  color: var(--on-forest);
+  font: inherit;
   font-size: 12px;
-  line-height: 1.6;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-state),
+    filter var(--motion-state),
+    transform var(--motion-press);
+}
+.desktop-island-btn:hover {
+  background: var(--desktop-island-btn-hover);
+}
+.desktop-island-btn:active {
+  transform: scale(0.97);
+}
+.desktop-dialog.is-controlling .desktop-island-btn {
+  background: var(--gold);
+  color: var(--on-gold);
+}
+.desktop-dialog.is-controlling .desktop-island-btn:hover {
+  background: var(--gold);
+  filter: brightness(0.95);
+}
+.desktop-island-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--desktop-island-sep);
+  margin: 0 2px;
+  flex: none;
+}
+.desktop-island-close {
+  appearance: none;
+  border: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--on-forest-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  transition:
+    background-color var(--motion-state),
+    color var(--motion-state),
+    transform var(--motion-press);
+}
+.desktop-island-close:hover {
+  background: var(--desktop-island-btn-bg);
+  color: var(--on-forest);
+}
+.desktop-island-close:active {
+  transform: scale(0.95);
+}
+.desktop-island-close svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.desktop-island-btn:focus-visible,
+.desktop-island-close:focus-visible,
+.desktop-toast button:focus-visible,
+.desktop-viewer-status button:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
 }
 .cred-drawer {
   position: relative;
@@ -3464,11 +3576,14 @@
     width: 80px;
     height: 60px;
   }
-  .desktop-viewer-header {
-    padding: max(12px, env(safe-area-inset-top)) 14px 12px;
+  .desktop-modal-stage {
+    padding: max(12px, env(safe-area-inset-top)) 10px max(14px, env(safe-area-inset-bottom));
+    gap: 12px;
   }
-  .desktop-viewer-footer {
-    padding: 10px 14px calc(12px + env(safe-area-inset-bottom));
+  .desktop-screen-frame {
+    width: min(1024px, 100%, calc((var(--app-height, 100dvh) - 86px) * 4 / 3));
+    max-height: calc(var(--app-height, 100dvh) - 86px);
+    border-radius: 14px;
   }
   .cred-drawer {
     margin: 0 8px;
@@ -3514,7 +3629,12 @@
   .desktop-drawer-trigger,
   .desktop-drawer-compact-trigger,
   .desktop-drawer-icon-btn,
-  .desktop-dialog button,
+  .desktop-screen-frame,
+  .desktop-island,
+  .desktop-island-btn,
+  .desktop-island-close,
+  .desktop-toast button,
+  .desktop-viewer-status button,
   .cred-drawer,
   .cred-drawer-handle-bar,
   .cred-drawer-ghost-btn svg,
