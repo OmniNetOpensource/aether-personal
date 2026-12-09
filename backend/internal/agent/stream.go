@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
@@ -25,6 +26,9 @@ const (
 	streamDraftTTL      = 120 * time.Second
 	streamFlushInterval = 50 * time.Millisecond
 	streamFlushMinBytes = 128
+
+	minThoughtHeadingRunes = 2
+	maxThoughtHeadingRunes = 90
 )
 
 // StreamEvent 是通过 Redis Pub/Sub 在多实例之间传递的流式广播帧，仅承载对用户可见的正文增量或重置信号。
@@ -176,4 +180,70 @@ func (r *Runner) resetStream(replyID uuid.UUID) {
 	if _, err := pipe.Exec(resetCtx); err != nil {
 		slog.Warn("reset chat stream failed", "user_id", r.userID, "reply_id", replyID, "error", err)
 	}
+}
+
+// thoughtHeadingExtractor 逐行扫描流式思考文本，仅提取独占一行的 Markdown 加粗短标题（**...**）并回调更新前端状态条。
+type thoughtHeadingExtractor struct {
+	line      strings.Builder
+	lastTitle string
+	onTitle   func(string)
+}
+
+// newThoughtHeadingExtractor 创建单次请求期使用的思考标题提取器。
+func newThoughtHeadingExtractor(onTitle func(string)) *thoughtHeadingExtractor {
+	return &thoughtHeadingExtractor{onTitle: onTitle}
+}
+
+// push 接收单个思考分片，每遇到换行即检查刚结束的一行是否为合法阶段标题。
+func (e *thoughtHeadingExtractor) push(delta string) {
+	if e == nil || e.onTitle == nil || delta == "" {
+		return
+	}
+	for len(delta) > 0 {
+		newline := strings.IndexByte(delta, '\n')
+		if newline < 0 {
+			e.line.WriteString(delta)
+			return
+		}
+		e.line.WriteString(delta[:newline])
+		e.inspectLine()
+		e.line.Reset()
+		delta = delta[newline+1:]
+	}
+}
+
+// flush 在思考流结束时检查尾部未带换行的残余行，避免单行标题被漏掉。
+func (e *thoughtHeadingExtractor) flush() {
+	if e == nil || e.onTitle == nil || e.line.Len() == 0 {
+		return
+	}
+	e.inspectLine()
+	e.line.Reset()
+}
+
+// inspectLine 判断缓冲行是否严格形如独占一行的 **短标题**，命中新标题时去重回调。
+func (e *thoughtHeadingExtractor) inspectLine() {
+	title, ok := parseThoughtHeading(e.line.String())
+	if !ok || title == e.lastTitle {
+		return
+	}
+	e.lastTitle = title
+	e.onTitle(title)
+}
+
+// parseThoughtHeading 严格匹配整行被单组 ** 包裹的短标题，拒绝行内多处加粗的普通散文与过长段落。
+func parseThoughtHeading(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) <= 4 || !strings.HasPrefix(trimmed, "**") || !strings.HasSuffix(trimmed, "**") {
+		return "", false
+	}
+	inner := strings.TrimSpace(trimmed[2 : len(trimmed)-2])
+	if inner == "" || strings.Contains(inner, "**") {
+		return "", false
+	}
+	runes := utf8.RuneCountInString(inner)
+	if runes < minThoughtHeadingRunes || runes > maxThoughtHeadingRunes {
+		return "", false
+	}
+	return inner, true
 }

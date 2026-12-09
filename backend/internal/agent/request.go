@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/llm"
@@ -59,22 +60,44 @@ func (r *Runner) sendRequest(ctx, budget context.Context, stepID uuid.UUID, requ
 		return uuid.Nil, chatResponse{}, false, err
 	}
 	broadcaster := newStreamBroadcaster(r.redisClient, r.userID, replyID)
-	response, retryable, err := r.sendModelRequestWithStream(budget, request, broadcaster.push)
+	statusUpdated := false
+	replyingAnnounced := false
+	thoughts := newThoughtHeadingExtractor(func(title string) {
+		if replyingAnnounced {
+			return
+		}
+		statusUpdated = true
+		r.setStatus(title)
+	})
+	onTextDelta := func(delta string) {
+		if !replyingAnnounced && strings.TrimSpace(delta) != "" {
+			thoughts.flush()
+			replyingAnnounced = true
+			statusUpdated = true
+			r.setStatus(ReplyingStatus)
+		}
+		broadcaster.push(delta)
+	}
+	response, retryable, err := r.sendModelRequestWithStream(budget, request, onTextDelta, thoughts.push)
 	if err != nil {
 		r.resetStream(replyID)
+		if statusUpdated {
+			r.setStatus(DefaultThinkingStatus)
+		}
 		return uuid.Nil, response, retryable, err
 	}
+	thoughts.flush()
 	broadcaster.flush()
 	return replyID, response, false, nil
 }
 
 // sendModelRequest 发送一次不需要向前端流式推送正文的模型请求（如上下文压缩）。
 func (r *Runner) sendModelRequest(ctx context.Context, prepared modelRequest) (response chatResponse, retryable bool, err error) {
-	return r.sendModelRequestWithStream(ctx, prepared, nil)
+	return r.sendModelRequestWithStream(ctx, prepared, nil, nil)
 }
 
-// sendModelRequestWithStream 发送一次已组装好的模型请求：先展开图片引用并解析供应商配置，边读 SSE 边回调可见正文增量，流结束后统一解码。
-func (r *Runner) sendModelRequestWithStream(ctx context.Context, prepared modelRequest, onTextDelta func(string)) (response chatResponse, retryable bool, err error) {
+// sendModelRequestWithStream 发送一次已组装好的模型请求：先展开图片引用并解析供应商配置，边读 SSE 边回调可见正文与思考摘要增量，流结束后统一解码。
+func (r *Runner) sendModelRequestWithStream(ctx context.Context, prepared modelRequest, onTextDelta, onThoughtDelta func(string)) (response chatResponse, retryable bool, err error) {
 	resolved, err := r.toolDeps.Storage.ResolveMessages(ctx, prepared.Messages)
 	if err != nil {
 		return response, false, err
@@ -116,11 +139,18 @@ func (r *Runner) sendModelRequestWithStream(ctx context.Context, prepared modelR
 		return response, retryable, errors.New(message)
 	}
 	var onPayload func([]byte)
-	if onTextDelta != nil {
+	if onTextDelta != nil || onThoughtDelta != nil {
 		protocol := llmConfig.Protocol
 		onPayload = func(payload []byte) {
-			if delta := llm.ExtractStreamTextDelta(protocol, payload); delta != "" {
-				onTextDelta(delta)
+			if onThoughtDelta != nil {
+				if thoughtDelta := llm.ExtractStreamThoughtDelta(protocol, payload); thoughtDelta != "" {
+					onThoughtDelta(thoughtDelta)
+				}
+			}
+			if onTextDelta != nil {
+				if delta := llm.ExtractStreamTextDelta(protocol, payload); delta != "" {
+					onTextDelta(delta)
+				}
 			}
 		}
 	}

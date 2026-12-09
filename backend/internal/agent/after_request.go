@@ -132,6 +132,7 @@ func (r *Runner) abandonAttempt(ctx context.Context, stepID uuid.UUID, reason st
 		return err
 	}
 	r.resetStream(uuid.Nil)
+	r.setStatus(DefaultThinkingStatus)
 	return nil
 }
 
@@ -401,13 +402,13 @@ type turnStatusTracker struct {
 	lastPublished string
 }
 
-// newTurnStatusTracker 创建单轮工具执行的状态追踪器，初始默认本轮从思考状态切入。
+// newTurnStatusTracker 创建单轮工具执行的状态追踪器；lastPublished 置空以确保即使上一阶段停留在思考短标题或正在回复，进入与退出工具时仍能准确同步状态。
 func newTurnStatusTracker(ctx context.Context, runner *Runner) *turnStatusTracker {
 	return &turnStatusTracker{
 		runner:        runner,
 		ctx:           ctx,
 		active:        map[string]int{},
-		lastPublished: DefaultThinkingStatus,
+		lastPublished: "",
 	}
 }
 
@@ -578,6 +579,9 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 	waitGroup.Wait()
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
+	}
+	if tracker.lastPublished != DefaultThinkingStatus {
+		r.setStatus(DefaultThinkingStatus)
 	}
 	for _, err := range toolErrors {
 		if err != nil {

@@ -234,6 +234,37 @@ func extractOpenAIStreamTextDelta(payload []byte) string {
 	return text.String()
 }
 
+// extractOpenAIStreamThoughtDelta 从单条 OpenAI 兼容 SSE 载荷中提取推理文本增量（优先 delta.reasoning，缺失时回退 reasoning_details）。
+func extractOpenAIStreamThoughtDelta(payload []byte) string {
+	if string(payload) == "[DONE]" {
+		return ""
+	}
+	var chunk struct {
+		Choices []struct {
+			Delta struct {
+				Reasoning        string            `json:"reasoning"`
+				ReasoningDetails []json.RawMessage `json:"reasoning_details"`
+			} `json:"delta"`
+		} `json:"choices"`
+	}
+	if json.Unmarshal(payload, &chunk) != nil || len(chunk.Choices) == 0 {
+		return ""
+	}
+	var text strings.Builder
+	for _, choice := range chunk.Choices {
+		if choice.Delta.Reasoning != "" {
+			text.WriteString(choice.Delta.Reasoning)
+			continue
+		}
+		for _, detail := range choice.Delta.ReasoningDetails {
+			if _, detailText, _, _, ok := parseReasoningTextDetail(detail); ok && detailText != "" {
+				text.WriteString(detailText)
+			}
+		}
+	}
+	return text.String()
+}
+
 // streamContentText 提取一个分片的正文增量：通常是字符串，少数兼容端用分段数组时拼接其中的文本段。
 func streamContentText(raw json.RawMessage) string {
 	if len(raw) == 0 {

@@ -273,6 +273,21 @@ func extractOpenAIResponsesStreamTextDelta(payload []byte) string {
 	return event.Delta
 }
 
+// extractOpenAIResponsesStreamThoughtDelta 从单条 Responses API SSE 事件中提取推理摘要文本增量。
+func extractOpenAIResponsesStreamThoughtDelta(payload []byte) string {
+	if string(payload) == "[DONE]" {
+		return ""
+	}
+	var event struct {
+		Type  string `json:"type"`
+		Delta string `json:"delta"`
+	}
+	if json.Unmarshal(payload, &event) != nil || event.Type != "response.reasoning_summary_text.delta" {
+		return ""
+	}
+	return event.Delta
+}
+
 // decodeOpenAIResponsesStream 解析 Responses API SSE 事件，拼回统一 llm.Response 并保留原生 output 项供同模型续接。
 func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response, bool, error) {
 	var response Response

@@ -116,6 +116,20 @@ func ExtractStreamTextDelta(protocol Protocol, payload []byte) string {
 	}
 }
 
+// ExtractStreamThoughtDelta 从单条 SSE 载荷中提取模型思考摘要增量，供上层抓取阶段标题更新前端状态条。
+func ExtractStreamThoughtDelta(protocol Protocol, payload []byte) string {
+	switch protocol {
+	case ProtocolOpenAI:
+		return extractOpenAIStreamThoughtDelta(payload)
+	case ProtocolOpenAIResponses:
+		return extractOpenAIResponsesStreamThoughtDelta(payload)
+	case ProtocolGemini:
+		return extractGeminiStreamThoughtDelta(payload)
+	default:
+		return ""
+	}
+}
+
 // DecodeStream 按协议将完整接收的 SSE 分片拼回统一响应；incomplete 为真表示流在完成前断开，可重试。
 func DecodeStream(protocol Protocol, payloads [][]byte, request Request) (Response, bool, error) {
 	switch protocol {
