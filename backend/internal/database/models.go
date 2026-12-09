@@ -11,6 +11,18 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+type AnalyticsEvent struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	SessionID  string
+	EventName  string
+	Surface    string
+	Device     string
+	Properties []byte
+	OccurredAt time.Time
+	ReceivedAt time.Time
+}
+
 type ChatgptOauth struct {
 	ID                     int32
 	HostID                 string

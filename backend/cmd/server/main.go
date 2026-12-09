@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/analytics"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/config"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/errorcollector"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/httpapi"
@@ -61,6 +62,9 @@ func main() {
 	}
 
 	defer databasePool.Close()
+	// 埋点批写器在 databasePool.Close() 之后注册 defer，利用后进先出顺序确保停机排空期间连接池仍可用。
+	analyticsSink := analytics.NewSink(databasePool)
+	defer analyticsSink.Close()
 	if appConfig.ErrorCollectorUserID != nil {
 		// 在 databasePool.Close() 之后注册 defer，利用 Go 后进先出顺序保证停机排空期间连接池仍可用。
 		handler, errorSink := errorcollector.New(baseLogHandler, databasePool, *appConfig.ErrorCollectorUserID, appConfig.AppEnv)
@@ -108,7 +112,7 @@ func main() {
 
 	address := ":" + appConfig.Port
 	slog.Info("server listening", "address", address, "app_env", appConfig.AppEnv)
-	server := &http.Server{Addr: address, Handler: httpapi.NewHandler(wsCtx, stopCtx, databasePool, redisClient, appConfig, serviceSettings, manager, objectStore, pushService), ReadHeaderTimeout: 10 * time.Second}
+	server := &http.Server{Addr: address, Handler: httpapi.NewHandler(wsCtx, stopCtx, databasePool, redisClient, appConfig, serviceSettings, manager, objectStore, pushService, analyticsSink), ReadHeaderTimeout: 10 * time.Second}
 	httpDone := make(chan struct{})
 	go func() {
 		defer close(httpDone)
