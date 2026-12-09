@@ -87,7 +87,7 @@ SQL
 
 在[生产管理看板](https://admin-aether.forkicks.fun)按用户和时间查看运行过程时间线（输入、推理与工具轨迹）。到容器日志里找同一次故障时，用该记录的 `user_id` 和调用时间附近的窗口匹配。
 
-需要使用浏览器工具打开控制台（如阿里云、Cloudflare 等）时，默认统一使用 `convergeai` profile，不额外打开或切换到 `Default` 等其他 profile，避免登录态分散隔离。需要操作 Cloudflare 控制台配置（如 Zone Settings 等超出 `wrangler` CLI 权限的开关）时，直接通过浏览器工具打开 Cloudflare Dashboard 并点击已保存的维护者账号登录操作（本机账号与直达链接备忘见 `.local/cloudflare.md`）。
+需要使用浏览器工具打开控制台（如阿里云、Cloudflare 等）时，默认统一使用 `convergeai` profile，不额外打开或切换到 `Default` 等其他 profile，避免登录态分散隔离。维护者已统一授权云控制台（阿里云 RAM/FC、Cloudflare 等）与生产运维配置操作：凡代理可在浏览器或命令行直接完成的点击、创建、授权、凭证落盘（存入 `.local/` 且权限 `0600`）与模板/部署更新一律自主执行，不再反复询问权限或请维护者代点，仅在遇短信验证码/扫码登录等纯人工风控校验时请维护者配合。需要操作 Cloudflare 控制台配置（如 Zone Settings 等超出 `wrangler` CLI 权限的开关）时，直接通过浏览器工具打开 Cloudflare Dashboard 并点击已保存的维护者账号登录操作（本机账号与直达链接备忘见 `.local/cloudflare.md`）。
 
 ## 约定
 
