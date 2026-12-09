@@ -41,6 +41,7 @@ import type {
   ChatMessageRow,
   ChatPage,
   PendingCredentialRequest,
+  PendingFormRequest,
   ServerEvent,
 } from './serverEvents.js';
 
@@ -78,6 +79,7 @@ export interface ChatState {
   readonly mainFailed: boolean;
   readonly desktopRunning: boolean;
   readonly pendingCredentialRequest: PendingCredentialRequest | null;
+  readonly pendingFormRequest: PendingFormRequest | null;
   readonly loadingHistory: boolean;
   readonly hasMoreHistory: boolean;
   readonly filesVersion: number;
@@ -100,6 +102,7 @@ export const initialChatState: ChatState = {
   mainFailed: false,
   desktopRunning: false,
   pendingCredentialRequest: null,
+  pendingFormRequest: null,
   loadingHistory: false,
   hasMoreHistory: true,
   filesVersion: 0,
@@ -160,6 +163,16 @@ function samePendingCredentialRequest(
   return true;
 }
 
+// samePendingFormRequest 按唯一请求 ID 比较待填通用表单是否一致，避免心跳推送触发多余重渲染。
+function samePendingFormRequest(
+  a: PendingFormRequest | null,
+  b: PendingFormRequest | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.id === b.id;
+}
+
 // chatMessageFromRow 在服务器消息进入界面时统一转换时间和多段内容，正常聊天与历史窗口共用。
 export function chatMessageFromRow(row: ChatMessageRow): ChatMessage {
   return {
@@ -197,6 +210,10 @@ export interface ChatSession {
   readonly devSignIn: Effect.Effect<void, ChatCommandError>;
   readonly signOut: Effect.Effect<void>;
   readonly dismissPendingCredentialRequest: (requestID: string) => Effect.Effect<void>;
+  readonly dismissPendingFormRequest: (
+    requestID: string,
+    submittedMessage?: ChatMessageRow,
+  ) => Effect.Effect<void>;
   readonly loadHistory: (older?: boolean) => Effect.Effect<void>;
   readonly searchMessages: (
     keyword: string,
@@ -337,6 +354,7 @@ export const makeChatSession: Effect.Effect<
       mainFailed: false,
       desktopRunning: false,
       pendingCredentialRequest: null,
+      pendingFormRequest: null,
       loadingHistory: false,
       hasMoreHistory: true,
       filesVersion: 0,
@@ -404,15 +422,23 @@ export const makeChatSession: Effect.Effect<
           const nextDesktopRunning = event.desktop_running === true;
           const hasPendingField = event.pending_credential_request !== undefined;
           const nextPending = event.pending_credential_request ?? null;
+          const hasPendingFormField = event.pending_form_request !== undefined;
+          const nextPendingForm = event.pending_form_request ?? null;
           yield* updateState((state) => {
             const merged = mergeRows(state.messages, event);
             const resolvedDesktopRunning = hasDesktopRunning
               ? nextDesktopRunning
               : state.desktopRunning;
             const resolvedPending = hasPendingField ? nextPending : state.pendingCredentialRequest;
+            const resolvedPendingForm = hasPendingFormField
+              ? nextPendingForm
+              : state.pendingFormRequest;
             const pendingChanged =
               hasPendingField &&
               !samePendingCredentialRequest(state.pendingCredentialRequest, resolvedPending);
+            const pendingFormChanged =
+              hasPendingFormField &&
+              !samePendingFormRequest(state.pendingFormRequest, resolvedPendingForm);
             const statusChanged =
               !state.connected ||
               state.mainThinking !== nextThinking ||
@@ -420,7 +446,8 @@ export const makeChatSession: Effect.Effect<
               state.mainFailed !== nextFailed ||
               state.desktopRunning !== resolvedDesktopRunning ||
               state.error !== null ||
-              pendingChanged;
+              pendingChanged ||
+              pendingFormChanged;
             if (!statusChanged && !merged.changed) return state;
             return {
               ...state,
@@ -430,6 +457,7 @@ export const makeChatSession: Effect.Effect<
               mainFailed: nextFailed,
               desktopRunning: resolvedDesktopRunning,
               pendingCredentialRequest: resolvedPending,
+              pendingFormRequest: resolvedPendingForm,
               error: null,
               messages: merged.messages,
               filesVersion: merged.hasNewAttachment ? state.filesVersion + 1 : state.filesVersion,
@@ -622,6 +650,7 @@ export const makeChatSession: Effect.Effect<
                 mainFailed: initial.main_failed,
                 desktopRunning: initial.desktop_running,
                 pendingCredentialRequest: initial.pending_credential_request ?? null,
+                pendingFormRequest: initial.pending_form_request ?? null,
                 error: null,
               },
               initial,
@@ -843,6 +872,21 @@ export const makeChatSession: Effect.Effect<
           : state,
       ),
 
+    dismissPendingFormRequest: (requestID: string, submittedMessage?: ChatMessageRow) =>
+      updateState((state) => {
+        const nextPending =
+          state.pendingFormRequest?.id === requestID ? null : state.pendingFormRequest;
+        const merged = submittedMessage
+          ? mergeRows(state.messages, { messages: [submittedMessage] })
+          : { messages: state.messages, changed: false, hasNewAttachment: false };
+        if (nextPending === state.pendingFormRequest && !merged.changed) return state;
+        return {
+          ...state,
+          pendingFormRequest: nextPending,
+          messages: merged.messages,
+        };
+      }),
+
     loadHistory: (older = false) =>
       Effect.gen(function* () {
         const current = yield* getState;
@@ -873,6 +917,7 @@ export const makeChatSession: Effect.Effect<
                     mainFailed: initial.main_failed,
                     desktopRunning: initial.desktop_running,
                     pendingCredentialRequest: initial.pending_credential_request ?? null,
+                    pendingFormRequest: initial.pending_form_request ?? null,
                     error: null,
                   },
                   initial,

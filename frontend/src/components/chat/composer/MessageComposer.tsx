@@ -27,6 +27,7 @@ import { ImagePreview } from '../attachments/ImagePreview.js';
 import { QuoteCommentPopover } from '../messages/QuoteSelection.js';
 import { DesktopViewer } from '../desktop/DesktopViewer.js';
 import { CredentialRequestDrawer } from './CredentialRequestDrawer.js';
+import { FormRequestDrawer } from './FormRequestDrawer.js';
 
 const maxQuotesPerMessage = 20;
 const maxMessageCharacters = 64000;
@@ -339,6 +340,7 @@ export function MessageComposer({
     chatStateAtom,
     (state) => state.pendingCredentialRequest,
   );
+  const pendingFormRequest = useAtomValue(chatStateAtom, (state) => state.pendingFormRequest);
   const attachments = useAtomValue(composerAttachmentsAtom);
 
   const addAttachments = useAtomSet(addAttachmentsAtom);
@@ -573,14 +575,17 @@ export function MessageComposer({
 
   const showDesktopDrawer = Boolean(desktopRunning && token);
   const showCredentialDrawer = Boolean(pendingCredentialRequest && token);
+  const showFormDrawer = Boolean(pendingFormRequest && token);
+  const hasInteractiveDrawer = showCredentialDrawer || showFormDrawer;
   const showStatusTab = connected && currentStatus !== '';
-  const topDrawerCount = (showDesktopDrawer ? 1 : 0) + (showCredentialDrawer ? 1 : 0);
-  const hasTopDrawer = showDesktopDrawer || showCredentialDrawer || showStatusTab;
+  const topDrawerCount =
+    (showDesktopDrawer ? 1 : 0) + (showCredentialDrawer ? 1 : 0) + (showFormDrawer ? 1 : 0);
+  const hasTopDrawer = showDesktopDrawer || hasInteractiveDrawer || showStatusTab;
 
   const statusTabStackClass =
     topDrawerCount === 1
       ? 'z-0 max-w-[calc(100%-60px)] ml-[30px] -mb-3 pt-[5px] px-[13px] pb-[17px] rounded-t-md bg-surface-muted max-[699px]:max-w-[calc(100%-48px)] max-[699px]:ml-6'
-      : topDrawerCount === 2
+      : topDrawerCount >= 2
         ? 'z-0 max-w-[calc(100%-84px)] ml-[42px] -mb-3 pt-[5px] px-3 pb-[17px] rounded-t-md bg-surface-muted max-[699px]:max-w-[calc(100%-68px)] max-[699px]:ml-[34px]'
         : 'z-[1] max-w-[calc(100%-36px)] ml-[18px] pt-[7px] px-3.5 pb-5 rounded-t-[14px] bg-drawer-surface max-[699px]:max-w-[calc(100%-28px)] max-[699px]:ml-3.5 max-[699px]:pt-1.5 max-[699px]:px-3 max-[699px]:pb-[19px]';
 
@@ -643,7 +648,7 @@ export function MessageComposer({
           <DesktopViewer
             token={token}
             agentThinking={mainThinking}
-            hasCredentialDrawer={showCredentialDrawer}
+            hasStackedDrawer={hasInteractiveDrawer}
           />
         )}
         {showCredentialDrawer && pendingCredentialRequest && token && (
@@ -652,6 +657,15 @@ export function MessageComposer({
             token={token}
             request={pendingCredentialRequest}
           />
+        )}
+        {showFormDrawer && pendingFormRequest && token && (
+          <div className={showCredentialDrawer ? 'relative z-[1] -mt-3.5' : undefined}>
+            <FormRequestDrawer
+              key={pendingFormRequest.id}
+              token={token}
+              request={pendingFormRequest}
+            />
+          </div>
         )}
         <form
           className={`flex flex-col items-stretch gap-2 p-3 bg-surface border border-bubble-border rounded-xl shadow-composer pointer-events-auto transition-[box-shadow,border-color] duration-140 ease-in-out focus-within:border-line-strong focus-within:shadow-composer-focus motion-reduce:transition-none${

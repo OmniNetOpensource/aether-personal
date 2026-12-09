@@ -48,6 +48,45 @@ export const PendingCredentialRequestSchema = Schema.Struct({
 });
 export type PendingCredentialRequest = typeof PendingCredentialRequestSchema.Type;
 
+// PendingFormFieldTypeSchema 枚举通用表单抽屉支持的全部控件类型。
+export const PendingFormFieldTypeSchema = Schema.Literals([
+  'text',
+  'otp',
+  'password',
+  'textarea',
+  'number',
+  'select',
+  'multiselect',
+  'checkbox',
+  'date',
+]);
+export type PendingFormFieldType = typeof PendingFormFieldTypeSchema.Type;
+
+// PendingFormFieldSchema 描述通用表单中的单个字段定义，与后端 forms.Field 一一对应。
+export const PendingFormFieldSchema = Schema.Struct({
+  name: Schema.String,
+  label: Schema.String,
+  type: PendingFormFieldTypeSchema,
+  required: Schema.optional(Schema.Boolean),
+  secret: Schema.optional(Schema.Boolean),
+  placeholder: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  options: Schema.optional(Schema.Array(Schema.String)),
+  default_value: Schema.optional(Schema.Unknown),
+});
+export type PendingFormField = typeof PendingFormFieldSchema.Type;
+
+// PendingFormRequestSchema 描述当前账号唯一的待填通用表单请求，驱动输入框上方通用表单抽屉显隐。
+export const PendingFormRequestSchema = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  description: Schema.optional(Schema.String),
+  submit_label: Schema.optional(Schema.String),
+  fields: Schema.Array(PendingFormFieldSchema),
+  created_at: Schema.String,
+});
+export type PendingFormRequest = typeof PendingFormRequestSchema.Type;
+
 // ServerEventSchema 联合后端聊天 WebSocket 下发的全部实时推送事件，用于运行时强校验解码。
 export const ServerEventSchema = Schema.Union([
   Schema.Struct({
@@ -63,6 +102,7 @@ export const ServerEventSchema = Schema.Union([
     main_failed: Schema.optional(Schema.Boolean),
     desktop_running: Schema.optional(Schema.Boolean),
     pending_credential_request: Schema.optional(Schema.NullOr(PendingCredentialRequestSchema)),
+    pending_form_request: Schema.optional(Schema.NullOr(PendingFormRequestSchema)),
   }),
 ]);
 export type ServerEvent = typeof ServerEventSchema.Type;

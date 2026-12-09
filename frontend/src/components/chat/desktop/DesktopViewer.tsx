@@ -1,4 +1,4 @@
-// 本文件实现由 Agent 启动时悬浮在输入框上方的迷你实时画中画抽屉及无框悬浮岛展开模态：点击整卡展开 4:3 纯画面，无缝复用 H.264 视频流，支持接管控制与凭据抽屉自动让位。
+// 本文件实现由 Agent 启动时悬浮在输入框上方的迷你实时画中画抽屉及无框悬浮岛展开模态：点击整卡展开 4:3 纯画面，无缝复用 H.264 视频流，支持接管控制与凭据/表单抽屉自动让位。
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Deferred, Effect, Fiber, FiberHandle, Result, Schema } from 'effect';
@@ -46,11 +46,11 @@ type ViewerState =
 export function DesktopViewer({
   token,
   agentThinking = false,
-  hasCredentialDrawer = false,
+  hasStackedDrawer = false,
 }: {
   token: string;
   agentThinking?: boolean;
-  hasCredentialDrawer?: boolean;
+  hasStackedDrawer?: boolean;
 }) {
   const previewScreen = useRef<HTMLDivElement>(null);
   const expandedScreen = useRef<HTMLDivElement>(null);
@@ -64,8 +64,8 @@ export function DesktopViewer({
   const [notice, setNotice] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
-  // 凭据抽屉出现时电脑抽屉自动折叠让位，凭据处理完毕后自动恢复；展开模态不受影响。
-  const effectiveCollapsed = collapsed || hasCredentialDrawer;
+  // 凭据或通用表单抽屉出现时电脑抽屉自动折叠让位，处理完毕后自动恢复；展开模态不受影响。
+  const effectiveCollapsed = collapsed || hasStackedDrawer;
   const shouldStream = expanded || !effectiveCollapsed;
   const isControlling = expanded && mode === 'control';
 
@@ -403,7 +403,7 @@ export function DesktopViewer({
     'flex items-center justify-center size-full min-h-0 overflow-hidden [&_canvas]:block [&_canvas]:size-full [&_canvas]:max-w-full [&_canvas]:max-h-full [&_canvas]:aspect-[4/3] [&_canvas]:object-contain [&_canvas]:select-none [&_canvas]:touch-none [&_input]:flex-none [&_input]:basis-0 [&_input]:size-0 [&_input]:m-0 [&_input]:p-0 [&_input]:border-0 [&_input]:opacity-0 [&_input]:overflow-hidden [&_input]:pointer-events-none';
   const drawerIconBtnClass =
     'appearance-none border-0 bg-transparent text-ink-muted size-[30px] rounded-full grid place-items-center cursor-pointer shrink-0 transition-[background-color,color] duration-140 ease-in-out hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 motion-reduce:transition-none [&_svg]:size-4 [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-2 [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
-  const drawerShellClass = hasCredentialDrawer
+  const drawerShellClass = hasStackedDrawer
     ? 'z-0 mx-[28px] -mb-3 max-[600px]:mx-[18px] pt-1.5 px-3 pb-[18px] rounded-t-[14px] bg-surface-muted'
     : effectiveCollapsed
       ? 'z-[1] mx-3.5 max-[600px]:mx-2 px-3 pb-[18px] max-[600px]:px-2.5 rounded-t-[18px] bg-drawer-surface'
@@ -415,7 +415,7 @@ export function DesktopViewer({
         className={`relative pointer-events-auto border border-bubble-border border-b-0 shadow-drawer flex flex-col text-ink transition-[padding,margin,background-color] duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${drawerShellClass}`}
         aria-label="运行中的云电脑"
       >
-        {!hasCredentialDrawer && (
+        {!hasStackedDrawer && (
           <button
             type="button"
             className="group appearance-none border-0 bg-transparent w-full flex justify-center pt-[7px] pb-[3px] cursor-pointer focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2"
@@ -444,12 +444,10 @@ export function DesktopViewer({
               />
               <span className="text-[13.5px] font-[650] text-ink leading-[1.3]">电脑运行中</span>
               <span className="text-xs text-ink-muted truncate">
-                {hasCredentialDrawer
-                  ? '· 已自动折叠，点击展开'
-                  : `· ${drawerStatusLabel} · 点击展开`}
+                {hasStackedDrawer ? '· 已自动折叠，点击展开' : `· ${drawerStatusLabel} · 点击展开`}
               </span>
             </button>
-            {!hasCredentialDrawer && (
+            {!hasStackedDrawer && (
               <button
                 type="button"
                 className={drawerIconBtnClass}

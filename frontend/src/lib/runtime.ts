@@ -26,6 +26,8 @@ import {
   updateCredentialPasswordEffect,
 } from './credentials.js';
 import type { SubmitCredentialInput } from './credentials.js';
+import { cancelFormRequestEffect, submitFormRequestEffect } from './forms.js';
+import type { FormFieldValue } from './forms.js';
 import { fetchSchedulesEffect } from './schedules.js';
 import { fetchSkillDetailEffect, fetchSkillsEffect } from './skills.js';
 import {
@@ -431,6 +433,35 @@ export const cancelCredentialRequestAtom = appRuntime.fn<{
 
 export const dismissPendingCredentialRequestAtom = appRuntime.fn<string>()((requestID, get) =>
   withChatSession(get, (session) => session.dismissPendingCredentialRequest(requestID)),
+);
+
+// ---- 通用表单抽屉 Atom ----
+
+export const submitFormRequestAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly requestID: string;
+  readonly values: Readonly<Record<string, FormFieldValue>>;
+}>()((args, get) =>
+  Effect.gen(function* () {
+    const created = yield* submitFormRequestEffect(args.token, args.requestID, args.values);
+    yield* withChatSession(get, (session) =>
+      session.dismissPendingFormRequest(args.requestID, created.message),
+    );
+  }),
+);
+
+export const cancelFormRequestAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly requestID: string;
+}>()((args, get) =>
+  Effect.gen(function* () {
+    yield* cancelFormRequestEffect(args.token, args.requestID);
+    yield* withChatSession(get, (session) => session.dismissPendingFormRequest(args.requestID));
+  }),
+);
+
+export const dismissPendingFormRequestAtom = appRuntime.fn<string>()((requestID, get) =>
+  withChatSession(get, (session) => session.dismissPendingFormRequest(requestID)),
 );
 
 // ---- 定时安排（schedule）只读看板 Atom ----
