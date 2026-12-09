@@ -29,6 +29,7 @@
 - 根目录 `DESIGN.md` 是本项目前端（`frontend/`）与管理看板（`admin/`）的统一视觉设计单一真相源，遵循 Google Labs `DESIGN.md` 规范。
 - 凡涉及页面视觉设计、布局调整、新增或重构组件、配色、排版、圆角、阴影、动效或界面文案改动，动手前必须先读 `DESIGN.md`，严格遵守其中的设计理念、深浅色 token、对比度要求与 Do's and Don'ts；不要在组件中硬编码脱离配色变量的色值或引入违背设计语言的装饰样式。
 - 调整全局视觉 token、新增跨页面共享视觉模式或重设界面视觉方向时，同步更新 `DESIGN.md` 使其与 `frontend/src/styles/palette.css`、`frontend/src/styles/style.css` 及 `admin/src/style.css` 保持一致；修改 `DESIGN.md` 后运行 `npx -y @google/design.md lint DESIGN.md` 确认校验通过。
+- 视觉样式所见即所写：做静态预览或局部样式自检时，必须先核对并原样带入目标元素在生产页面继承的真实父级样式（如字体、字号、行高与边距），不手写近似值；落盘 CSS 须保留预览已确认的关键布局属性（`display`、`overflow`、`vertical-align`、`line-height`、`font-size` 等），若落地时修改了其中任一项，必须用最终落盘的 CSS 重新静态渲染核验（不依赖本地服务或 E2E），禁止凭脑内推导顺手修改布局属性后直接提交。
 
 ## Agent loop 三阶段
 
