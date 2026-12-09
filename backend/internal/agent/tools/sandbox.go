@@ -6,9 +6,15 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
+	"log/slog"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/llm"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 	"github.com/google/uuid"
 )
 
@@ -25,7 +31,7 @@ const sandboxGuidelines = `Personal Linux computer (sandbox_* and computer_use) 
 - To inspect or process a chat attachment on the computer, call sandbox_import_file with its oss:// source URL and a destination path under /mnt/workspace (use distinct paths for multiple versions of the same filename).
 - Deliver final user-facing files, archives or charts from /mnt/workspace with sandbox_send_file instead of only printing local paths; keep intermediate files out of chat unless asked.
 - Use read_image(source="/mnt/workspace/...") to visually inspect an image inside /mnt/workspace yourself without sending it to chat. Note that computer_use(action="screenshot") is only visible to you, not to the user—use sandbox_send_file for any image the user needs to view or scan.
-- Preinstalled document & data toolchain on default python3 and PATH: pymupdf (fitz), pikepdf, pypdf, pdfplumber, reportlab, python-docx, openpyxl, xlsxwriter, python-pptx, markitdown, pandas, numpy, matplotlib, pillow; CLI tools: qpdf, pandoc, poppler-utils (pdftotext/pdfinfo/pdftoppm), headless soffice (LibreOffice Writer/Calc/Impress), jq, zip/unzip/7z, ffmpeg, rg, uv (use "uv pip install" if an extra package is needed). Before delivering Office or PDF outputs, convert Office files via "soffice -env:UserInstallation=file:///tmp/lo_profile_$$ --headless --convert-to pdf" (also recalculates spreadsheet formulas), run a quick deterministic PDF pre-check with pymupdf/pdfinfo (page count, blank/stub trailing pages, and "###" overflow strings), then visually verify with read_image using a two-stage flow: for <= 4 pages inspect single pages in parallel; for > 4 pages first build labeled contact sheets via "python3 /opt/aether/skills/slides/thumbnail.py <pdf> <preview_dir> --cols 2 --max-per-grid 4 --dpi 120" (default --cols 3 --max-per-grid 12 for slides), inspect thumbnails*.png in parallel, and drill into full-res slide-XX.png only for covers, dense tables/charts, or tiles showing defects. After fixing issues, re-inspect only affected pages or grid tiles instead of re-reading unchanged pages.
+- Preinstalled document, media & data toolchain on default python3 and PATH: pymupdf (fitz), pikepdf, pypdf, pdfplumber, reportlab, python-docx, openpyxl, xlsxwriter, python-pptx, markitdown, pandas, numpy, matplotlib, pillow; CLI tools: qpdf, pandoc, poppler-utils (pdftotext/pdfinfo/pdftoppm), headless soffice (LibreOffice Writer/Calc/Impress), jq, zip/unzip/7z, ffmpeg, yt-dlp, deno, rg, uv (use "uv pip install" if an extra package is needed). For video understanding (social/web video links or uploaded video files), read the "video" skill first and use "/opt/aether/skills/video/video_tool.py" together with sandbox_transcribe_audio and read_image. Before delivering Office or PDF outputs, convert Office files via "soffice -env:UserInstallation=file:///tmp/lo_profile_$$ --headless --convert-to pdf" (also recalculates spreadsheet formulas), run a quick deterministic PDF pre-check with pymupdf/pdfinfo (page count, blank/stub trailing pages, and "###" overflow strings), then visually verify with read_image using a two-stage flow: for <= 4 pages inspect single pages in parallel; for > 4 pages first build labeled contact sheets via "python3 /opt/aether/skills/slides/thumbnail.py <pdf> <preview_dir> --cols 2 --max-per-grid 4 --dpi 120" (default --cols 3 --max-per-grid 12 for slides), inspect thumbnails*.png in parallel, and drill into full-res slide-XX.png only for covers, dense tables/charts, or tiles showing defects. After fixing issues, re-inspect only affected pages or grid tiles instead of re-reading unchanged pages.
 - Never place plaintext passwords, verification codes, or API keys in tool arguments, logs, memory, or chat. When a website on the Linux computer requires login:
   1. First load the credentials tool (via tool_search("credentials")) and call credentials(action="list", site="<domain>") to check if the user already has a saved account for that site.
   2. If exactly one saved account exists, silently reuse it: click and confirm the username box is focused, call sandbox_fill_credential(credential_id=..., field="username"), then click and confirm the masked password box (••••) is focused before calling sandbox_fill_credential(credential_id=..., field="password", press_enter=true). Never call sandbox_fill_credential(field="password") into a non-password text field, address bar, or terminal where screenshots could reveal it.
@@ -116,7 +122,94 @@ var sandboxSendFileTool = Tool{
 	},
 }
 
-// sandboxTools 将精简后的 MCP 定义转换为应用已有的 function 结构，并附加通用桌面控制与双向文件传输工具。
+// sandboxTranscribeAudioTool 读取 /mnt/workspace 内的压缩音频文件并由后端调用 Gemini 原生音频接口返回带时间戳逐字稿，不向沙箱暴露 API Key。
+var sandboxTranscribeAudioTool = Tool{
+	Name:               "sandbox_transcribe_audio",
+	StatusText:         "正在转写音频",
+	Definition:         json.RawMessage(`{"type":"function","function":{"name":"sandbox_transcribe_audio","description":"Transcribe an audio file stored inside /mnt/workspace (up to 14 MiB; supports .mp3, .wav, .ogg, .opus, .flac, .aac, .m4a, .webm) into a verbatim timestamped transcript using Gemini audio understanding. Extract mono 16kHz 32kbps MP3 first via /opt/aether/skills/video/video_tool.py extract-audio so up to ~45 minutes fits in one call. For split segments, pass offset_seconds so returned timestamps match the original video timeline.","parameters":{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string","description":"Absolute path of an audio file inside /mnt/workspace, for example /mnt/workspace/video/audio_01.mp3"},"hint":{"type":"string","description":"Optional short context hint (video title, speaker names, technical terms) to improve transcription accuracy"},"offset_seconds":{"type":"integer","description":"Optional start offset in seconds within the source video for sliced audio segments; shifts returned timestamps automatically","minimum":0}},"required":["path"]}}}`),
+	OutsideTransaction: true,
+	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {
+		return executeSandboxTranscribeAudio(ctx, deps, userID, arguments)
+	},
+}
+
+// audioMIMEByExtension 把常见音频扩展名映射为 Gemini inlineData 接受的音频 MIME 类型。
+func audioMIMEByExtension(filePath string) (string, bool) {
+	switch strings.ToLower(filepath.Ext(filePath)) {
+	case ".mp3":
+		return "audio/mp3", true
+	case ".wav":
+		return "audio/wav", true
+	case ".ogg", ".opus":
+		return "audio/ogg", true
+	case ".flac":
+		return "audio/flac", true
+	case ".aac":
+		return "audio/aac", true
+	case ".m4a":
+		return "audio/mp4", true
+	case ".webm":
+		return "audio/webm", true
+	default:
+		return "", false
+	}
+}
+
+// executeSandboxTranscribeAudio 校验参数与 Gemini 凭证后，从沙箱读取音频字节并调用 Gemini ASR 返回带时间戳逐字稿。
+func executeSandboxTranscribeAudio(ctx context.Context, deps Dependencies, userID uuid.UUID, arguments string) (string, error) {
+	var parsed struct {
+		Path          string `json:"path"`
+		Hint          string `json:"hint"`
+		OffsetSeconds int    `json:"offset_seconds"`
+	}
+	if err := json.Unmarshal([]byte(arguments), &parsed); err != nil {
+		return "Error: arguments must be JSON", nil
+	}
+	rawPath := strings.TrimSpace(parsed.Path)
+	if rawPath == "" {
+		return "Error: path is required", nil
+	}
+	if parsed.OffsetSeconds < 0 {
+		return "Error: offset_seconds must be non-negative", nil
+	}
+	mimeType, ok := audioMIMEByExtension(rawPath)
+	if !ok {
+		return fmt.Sprintf("Error: unsupported audio extension %q; convert to mono 16kHz 32kbps .mp3 first", filepath.Ext(rawPath)), nil
+	}
+
+	geminiSettings, err := deps.Services.Load(services.Gemini)
+	if err != nil {
+		return "", err
+	}
+
+	cleanPath, audioBytes, toolErr, err := deps.Sandbox.ReadWorkspaceFile(ctx, userID, rawPath, llm.MaxGeminiASRBytes, "14 MiB audio")
+	if err != nil || toolErr != "" {
+		return toolErr, err
+	}
+
+	startedAt := time.Now()
+	config := llm.Config{
+		Protocol: llm.ProtocolGemini,
+		BaseURL:  geminiSettings.BaseURL,
+		APIKey:   geminiSettings.APIKey,
+	}
+	result, err := llm.TranscribeGeminiAudio(ctx, deps.HTTPClient, config, llm.GeminiASRModel, mimeType, audioBytes, parsed.Hint, parsed.OffsetSeconds)
+	if err != nil {
+		return "", err
+	}
+	slog.Info("sandbox audio transcribed",
+		"user_id", userID,
+		"path", cleanPath,
+		"bytes", len(audioBytes),
+		"model", result.Model,
+		"input_tokens", result.InputTokens,
+		"output_tokens", result.OutputTokens,
+		"duration_ms", time.Since(startedAt).Milliseconds(),
+	)
+	return fmt.Sprintf("Transcript for %s (%d bytes, offset=%ds):\n\n%s", cleanPath, len(audioBytes), parsed.OffsetSeconds, result.Text), nil
+}
+
+// sandboxTools 将精简后的 MCP 定义转换为应用已有的 function 结构，并附加通用桌面控制、音频转写与双向文件传输工具。
 func sandboxTools() []Tool {
 	var catalog []struct {
 		Name        string          `json:"name"`
@@ -128,7 +221,7 @@ func sandboxTools() []Tool {
 	if err := json.Unmarshal(sandboxCatalog, &catalog); err != nil {
 		panic(err)
 	}
-	registered := make([]Tool, 0, len(catalog)+4)
+	registered := make([]Tool, 0, len(catalog)+5)
 	for _, entry := range catalog {
 		mcpName := entry.MCPName
 		if mcpName == "" {
@@ -146,6 +239,6 @@ func sandboxTools() []Tool {
 				return deps.Sandbox.Call(ctx, userID, mcpName, arguments)
 			}})
 	}
-	registered = append(registered, computerUseTool, sandboxFillCredentialTool, sandboxImportFileTool, sandboxSendFileTool)
+	registered = append(registered, computerUseTool, sandboxFillCredentialTool, sandboxImportFileTool, sandboxSendFileTool, sandboxTranscribeAudioTool)
 	return registered
 }

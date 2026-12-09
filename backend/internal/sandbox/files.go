@@ -314,51 +314,65 @@ func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) 
 	return fmt.Sprintf("Sent file %s (%d bytes) from %s to the user in chat.", storedFile.Name, storedFile.Size, targetPath), partsJSON, nil
 }
 
-// ReadImage 从 /mnt/workspace 读取单张图片写入私有 OSS，返回文本摘要与 oss:// 多模态引用供模型自身视觉检查（不发送给用户）。
-func (s *Store) ReadImage(ctx context.Context, userID uuid.UUID, rawPath string) (output string, err error) {
-	targetPath, err := cleanWorkspacePath(rawPath)
+// readWorkspaceBytes 从 /mnt/workspace 流式读取单个受限大小的文件字节，供只读图片检查与后端音频转写共用。
+func (s *Store) readWorkspaceBytes(ctx context.Context, userID uuid.UUID, rawPath string, maxBytes int64, limitLabel string) (targetPath string, data []byte, toolErr string, err error) {
+	targetPath, err = cleanWorkspacePath(rawPath)
 	if err != nil {
-		return "Error: " + err.Error(), nil
+		return "", nil, "Error: " + err.Error(), nil
 	}
 	if err := s.requireNotControlled(ctx, userID); err != nil {
-		return "", err
+		return "", nil, "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	instance, token, err := s.ensure(ctx, userID)
 	if err != nil {
-		return "", err
+		return "", nil, "", err
 	}
 	defer func() {
 		if timeoutErr := s.resetIdleTimeout(ctx, userID, instance); timeoutErr != nil {
-			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after reading image: %w", timeoutErr))
+			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after reading workspace file: %w", timeoutErr))
 		}
 	}()
 
 	baseURL := "https://" + instance.GetHost(18091)
 	client := aioFileClient(token, instance.TrafficAccessToken())
-	stream, contentLength, toolErr, err := aioDownloadStream(ctx, client, baseURL, targetPath)
-	if err != nil || toolErr != "" {
-		return toolErr, err
+	stream, contentLength, dlToolErr, err := aioDownloadStream(ctx, client, baseURL, targetPath)
+	if err != nil || dlToolErr != "" {
+		return targetPath, nil, dlToolErr, err
 	}
 	defer stream.Close()
 
 	if contentLength == 0 {
-		return fmt.Sprintf("Error: %s is empty", targetPath), nil
+		return targetPath, nil, fmt.Sprintf("Error: %s is empty", targetPath), nil
 	}
-	if contentLength > storage.MaxImageBytes {
-		return fmt.Sprintf("Error: %s is %d bytes, exceeding the 20 MiB image limit", targetPath, contentLength), nil
+	if contentLength > maxBytes {
+		return targetPath, nil, fmt.Sprintf("Error: %s is %d bytes, exceeding the %s limit", targetPath, contentLength, limitLabel), nil
 	}
 
-	data, readErr := io.ReadAll(io.LimitReader(stream, storage.MaxImageBytes+1))
+	data, readErr := io.ReadAll(io.LimitReader(stream, maxBytes+1))
 	if readErr != nil {
-		return "", fmt.Errorf("read %s bytes: %w", targetPath, readErr)
+		return targetPath, nil, "", fmt.Errorf("read %s bytes: %w", targetPath, readErr)
 	}
 	if len(data) == 0 {
-		return fmt.Sprintf("Error: %s is empty", targetPath), nil
+		return targetPath, nil, fmt.Sprintf("Error: %s is empty", targetPath), nil
 	}
-	if int64(len(data)) > storage.MaxImageBytes {
-		return fmt.Sprintf("Error: %s exceeds the 20 MiB image limit", targetPath), nil
+	if int64(len(data)) > maxBytes {
+		return targetPath, nil, fmt.Sprintf("Error: %s exceeds the %s limit", targetPath, limitLabel), nil
+	}
+	return targetPath, data, "", nil
+}
+
+// ReadWorkspaceFile 读取 /mnt/workspace 内不超过 maxBytes 的原始文件字节，供服务端工具（如音频转写）直接消费。
+func (s *Store) ReadWorkspaceFile(ctx context.Context, userID uuid.UUID, rawPath string, maxBytes int64, limitLabel string) (string, []byte, string, error) {
+	return s.readWorkspaceBytes(ctx, userID, rawPath, maxBytes, limitLabel)
+}
+
+// ReadImage 从 /mnt/workspace 读取单张图片写入私有 OSS，返回文本摘要与 oss:// 多模态引用供模型自身视觉检查（不发送给用户）。
+func (s *Store) ReadImage(ctx context.Context, userID uuid.UUID, rawPath string) (string, error) {
+	targetPath, data, toolErr, err := s.readWorkspaceBytes(ctx, userID, rawPath, storage.MaxImageBytes, "20 MiB image")
+	if err != nil || toolErr != "" {
+		return toolErr, err
 	}
 	fileName := storage.CleanFileName(path.Base(targetPath))
 	storedImage, putErr := s.storage.Put(ctx, userID, fileName, data)
