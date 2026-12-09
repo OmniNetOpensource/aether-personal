@@ -1,4 +1,4 @@
-// 本文件定义通用的 computer_use 工具，将跨模型一致的桌面截图与键鼠动作参数校验并翻译为沙箱 aiod 的 X11 GUI MCP 调用。
+// 本文件定义统一的 computer_use 工具：在原有 X11 桌面视觉截图与键鼠动作之外，集成直连沙箱 Chrome CDP 的浏览器语义动作（快照、导航、标签页、按 ref 点击、批量填表与加密凭据域名校验直填）。
 
 package tools
 
@@ -10,15 +10,20 @@ import (
 	"strings"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/google/uuid"
 )
 
-// ComputerUseName 是通用 Linux 桌面视觉与键鼠控制工具的对外名称。
+// ComputerUseName 是通用 Linux 桌面视觉键鼠与 Chrome 语义操控工具的对外名称。
 const ComputerUseName = "computer_use"
 
-// computerUseInput 定义模型调用 computer_use 时的扁平参数结构，所有可选数值用指针区分“未传”与“0”。
+const maxBrowserFormFields = 30
+
+// computerUseInput 定义模型调用 computer_use 时的扁平参数结构，同时覆盖 X11 键鼠动作与 Chrome CDP 语义动作。
 type computerUseInput struct {
-	Action    string   `json:"action"`
+	Action string `json:"action"`
+
+	// X11 视觉键鼠动作参数（所有可选数值用指针区分“未传”与“0”）。
 	X         *float64 `json:"x"`
 	Y         *float64 `json:"y"`
 	XOffset   *float64 `json:"x_offset"`
@@ -31,17 +36,42 @@ type computerUseInput struct {
 	Key       string   `json:"key"`
 	Keys      []string `json:"keys"`
 	Duration  *float64 `json:"duration"`
+
+	// Chrome CDP 浏览器语义动作参数。
+	URL               string                     `json:"url"`
+	Ref               string                     `json:"ref"`
+	TabAction         string                     `json:"tab_action"`
+	TabIndex          *int                       `json:"tab_index"`
+	IncludeScreenshot bool                       `json:"include_screenshot"`
+	Fields            []sandbox.BrowserFormField `json:"fields"`
+	SubmitRef         string                     `json:"submit_ref"`
+	PressEnter        bool                       `json:"press_enter"`
 }
 
-// computerUseTool 把底层 X11 截图与键鼠动作收口为一个跨模型通用工具，截图自动落私有 OSS 返回多模态引用。
+// computerUseTool 将 Chrome CDP 语义操控与 X11 桌面视觉键鼠收口为单个工具：网页优先用 browser_*，视觉/非浏览器窗口用截图坐标兜底。
 var computerUseTool = Tool{
 	Name:               ComputerUseName,
 	StatusText:         "正在操作云电脑",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"computer_use","description":"Control the personal Linux desktop (X11 1440x900 display, including the browser and any GUI window). Use action='screenshot' to capture the full screen (visible only to you, not sent to chat), or perform mouse/keyboard actions. Tool calls in one turn run concurrently without guaranteed order, so run dependent actions (like click then screenshot) in separate turns.","parameters":{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["screenshot","click","double_click","right_click","move","move_rel","drag","drag_rel","mouse_down","mouse_up","scroll","type","press","key_down","key_up","hotkey","wait"],"description":"Desktop action to perform"},"x":{"type":"number","description":"Absolute horizontal pixel coordinate (0..1439) for move/drag/click/double_click/right_click"},"y":{"type":"number","description":"Absolute vertical pixel coordinate (0..899) for move/drag/click/double_click/right_click"},"x_offset":{"type":"number","description":"Relative horizontal pixel offset for move_rel/drag_rel"},"y_offset":{"type":"number","description":"Relative vertical pixel offset for move_rel/drag_rel"},"button":{"type":"string","enum":["left","right","middle"],"description":"Mouse button for click/mouse_down/mouse_up"},"num_clicks":{"type":"integer","description":"Click count for click (default 1)"},"dx":{"type":"number","description":"Horizontal scroll delta for scroll"},"dy":{"type":"number","description":"Vertical scroll delta for scroll (negative scrolls down or up per X11 wheel direction)"},"text":{"type":"string","description":"Literal text to type for type"},"key":{"type":"string","description":"Single key name (for example Enter, Tab, Escape, BackSpace) for press/key_down/key_up"},"keys":{"type":"array","items":{"type":"string"},"description":"Key combination list (for example [\"ctrl\", \"l\"]) for hotkey"},"duration":{"type":"number","description":"Seconds to pause (0 < duration <= 60) for wait"}},"required":["action"]}}}`),
+	Definition:         json.RawMessage(`{"type":"function","function":{"name":"computer_use","description":"Control the personal Linux desktop (X11 1440x900 display) and its persistent Chrome browser. For web pages, prefer the semantic browser_* actions (fast, UTF-8/Chinese safe, React/Vue compatible, and supports domain-verified credential autofill): browser_navigate (go to URL or back/forward/reload and return snapshot), browser_snapshot (get compact interactive elements with e1/e2 refs + page text, optionally with include_screenshot=true), browser_click (click by ref), browser_fill_form (fill 1-30 fields in one call, including saved credentials via credential_id + credential_field without exposing passwords, plus optional submit_ref/press_enter), and browser_tabs (list/switch/new/close tabs). Use X11 GUI actions (screenshot, click, double_click, right_click, move, drag, scroll, type, press, hotkey, wait) for visual verification, canvas/captcha widgets, or non-browser desktop apps. Tool calls in one turn run concurrently without guaranteed order, so run dependent steps via run_code or across turns.","parameters":{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["browser_snapshot","browser_navigate","browser_tabs","browser_click","browser_fill_form","screenshot","click","double_click","right_click","move","move_rel","drag","drag_rel","mouse_down","mouse_up","scroll","type","press","key_down","key_up","hotkey","wait"],"description":"Browser semantic action (browser_*) or X11 desktop action to perform"},"url":{"type":"string","description":"Target http(s) URL (or 'back', 'forward', 'reload') for browser_navigate, or optional URL for browser_tabs(tab_action='new')"},"ref":{"type":"string","description":"Element ref (e.g. 'e3') returned by browser_snapshot/browser_navigate, required for browser_click"},"tab_action":{"type":"string","enum":["list","switch","new","close"],"description":"Tab operation for browser_tabs (default 'list')"},"tab_index":{"type":"integer","minimum":0,"description":"Zero-based tab index for browser_tabs switch/close"},"include_screenshot":{"type":"boolean","description":"Also attach a viewport screenshot for visual inspection on browser_snapshot/browser_navigate/browser_tabs (default false)"},"fields":{"type":"array","minItems":1,"maxItems":30,"description":"Fields to fill in one batch for browser_fill_form.","items":{"type":"object","additionalProperties":false,"properties":{"ref":{"type":"string","description":"Element ref from browser_snapshot (e.g. 'e4')"},"value":{"type":"string","description":"Text value for textbox/textarea/contenteditable or option label/value for select (omit when using credential_id)"},"checked":{"type":"boolean","description":"Target checked state for checkbox/radio/switch"},"slowly":{"type":"boolean","description":"Type character-by-character instead of instant fill (useful for split 6-box OTP inputs or custom keystroke listeners)"},"credential_id":{"type":"string","description":"UUID of a saved website credential from credentials(action='list') or credential_event; backend decrypts and verifies page domain match automatically"},"credential_field":{"type":"string","enum":["username","password"],"description":"Required when credential_id is set: fills username or decrypted password directly into the target ref (password enforces <input type='password'>)"}},"required":["ref"]}},"submit_ref":{"type":"string","description":"Optional button ref to click immediately after filling all fields in browser_fill_form"},"press_enter":{"type":"boolean","description":"Optional: press Enter after filling fields in browser_fill_form when submit_ref is not set"},"x":{"type":"number","description":"Absolute horizontal pixel coordinate (0..1439) for X11 move/drag/click/double_click/right_click"},"y":{"type":"number","description":"Absolute vertical pixel coordinate (0..899) for X11 move/drag/click/double_click/right_click"},"x_offset":{"type":"number","description":"Relative horizontal pixel offset for X11 move_rel/drag_rel"},"y_offset":{"type":"number","description":"Relative vertical pixel offset for X11 move_rel/drag_rel"},"button":{"type":"string","enum":["left","right","middle"],"description":"Mouse button for X11 click/mouse_down/mouse_up"},"num_clicks":{"type":"integer","description":"Click count for X11 click (default 1)"},"dx":{"type":"number","description":"Horizontal scroll delta for X11 scroll"},"dy":{"type":"number","description":"Vertical scroll delta for X11 scroll"},"text":{"type":"string","description":"Literal ASCII text to type for X11 type"},"key":{"type":"string","description":"Single key name (for example Enter, Tab, Escape, BackSpace) for X11 press/key_down/key_up"},"keys":{"type":"array","items":{"type":"string"},"description":"Key combination list (for example [\"ctrl\", \"l\"]) for X11 hotkey"},"duration":{"type":"number","description":"Seconds to pause (0 < duration <= 60) for X11 wait"}},"required":["action"]}}}`),
 	OutsideTransaction: true,
 	ContentArray:       true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {
-		mcpTool, mcpArgs, err := translateComputerUseCall(arguments)
+		var input computerUseInput
+		if err := decodeArguments(json.RawMessage(arguments), &input); err != nil {
+			return "Error: " + err.Error(), nil
+		}
+		action := strings.ToLower(strings.TrimSpace(input.Action))
+		if action == "" {
+			return "Error: action is required", nil
+		}
+		if strings.HasPrefix(action, "browser_") {
+			req, err := parseBrowserRequest(action, input)
+			if err != nil {
+				return "Error: " + err.Error(), nil
+			}
+			return deps.Sandbox.BrowserAction(ctx, userID, req)
+		}
+		mcpTool, mcpArgs, err := translateDesktopAction(action, input)
 		if err != nil {
 			return "Error: " + err.Error(), nil
 		}
@@ -49,16 +79,119 @@ var computerUseTool = Tool{
 	},
 }
 
-// translateComputerUseCall 校验通用 computer_use 参数并转换为 aiod 实际接受的 MCP 工具名与 JSON 载荷，避免字段猜错触发 422。
-func translateComputerUseCall(rawArguments string) (string, string, error) {
-	var input computerUseInput
-	if err := decodeArguments(json.RawMessage(rawArguments), &input); err != nil {
-		return "", "", err
+// parseBrowserRequest 校验 Chrome CDP 浏览器语义动作的参数边界，确保模型传错字段时能得到清晰报错。
+func parseBrowserRequest(action string, input computerUseInput) (sandbox.BrowserRequest, error) {
+	req := sandbox.BrowserRequest{
+		Action:            action,
+		IncludeScreenshot: input.IncludeScreenshot,
 	}
-	action := strings.ToLower(strings.TrimSpace(input.Action))
-	if action == "" {
-		return "", "", errors.New("action is required")
+	switch action {
+	case "browser_snapshot":
+		return req, nil
+
+	case "browser_navigate":
+		target := strings.TrimSpace(input.URL)
+		if target == "" {
+			return req, errors.New("browser_navigate requires url (http://, https://, back, forward, or reload)")
+		}
+		lower := strings.ToLower(target)
+		if lower != "back" && lower != "forward" && lower != "reload" &&
+			!strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+			return req, errors.New("browser_navigate url must start with http:// or https://, or be back/forward/reload")
+		}
+		if lower == "back" || lower == "forward" || lower == "reload" {
+			target = lower
+		}
+		req.URL = target
+		return req, nil
+
+	case "browser_tabs":
+		tabAction := strings.ToLower(strings.TrimSpace(input.TabAction))
+		if tabAction == "" {
+			tabAction = "list"
+		}
+		switch tabAction {
+		case "list":
+		case "switch":
+			if input.TabIndex == nil || *input.TabIndex < 0 {
+				return req, errors.New("browser_tabs(tab_action='switch') requires a non-negative tab_index")
+			}
+			req.TabIndex = input.TabIndex
+		case "new":
+			if target := strings.TrimSpace(input.URL); target != "" {
+				lower := strings.ToLower(target)
+				if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+					return req, errors.New("browser_tabs(tab_action='new') url must start with http:// or https://")
+				}
+				req.URL = target
+			}
+		case "close":
+			if input.TabIndex != nil {
+				if *input.TabIndex < 0 {
+					return req, errors.New("tab_index must be non-negative")
+				}
+				req.TabIndex = input.TabIndex
+			}
+		default:
+			return req, fmt.Errorf("unsupported tab_action %q (must be list, switch, new, or close)", input.TabAction)
+		}
+		req.TabAction = tabAction
+		return req, nil
+
+	case "browser_click":
+		ref := strings.TrimSpace(input.Ref)
+		if ref == "" {
+			return req, errors.New("browser_click requires ref (e.g. 'e3')")
+		}
+		req.Ref = ref
+		return req, nil
+
+	case "browser_fill_form":
+		if len(input.Fields) == 0 || len(input.Fields) > maxBrowserFormFields {
+			return req, fmt.Errorf("browser_fill_form requires between 1 and %d fields", maxBrowserFormFields)
+		}
+		cleanedFields := make([]sandbox.BrowserFormField, 0, len(input.Fields))
+		for index, raw := range input.Fields {
+			ref := strings.TrimSpace(raw.Ref)
+			if ref == "" {
+				return req, fmt.Errorf("fields[%d].ref is required", index)
+			}
+			credID := strings.TrimSpace(raw.CredentialID)
+			credField := strings.TrimSpace(raw.CredentialField)
+			if credID != "" {
+				if _, err := uuid.Parse(credID); err != nil {
+					return req, fmt.Errorf("fields[%d].credential_id must be a valid UUID", index)
+				}
+				if credField != "username" && credField != "password" {
+					return req, fmt.Errorf("fields[%d].credential_field must be username or password when credential_id is set", index)
+				}
+				if raw.Value != "" || raw.Checked != nil {
+					return req, fmt.Errorf("fields[%d]: do not pass value or checked together with credential_id", index)
+				}
+			} else if credField != "" {
+				return req, fmt.Errorf("fields[%d].credential_id is required when credential_field is set", index)
+			}
+			cleanedFields = append(cleanedFields, sandbox.BrowserFormField{
+				Ref:             ref,
+				Value:           raw.Value,
+				Checked:         raw.Checked,
+				Slowly:          raw.Slowly,
+				CredentialID:    credID,
+				CredentialField: credField,
+			})
+		}
+		req.Fields = cleanedFields
+		req.SubmitRef = strings.TrimSpace(input.SubmitRef)
+		req.PressEnter = input.PressEnter
+		return req, nil
+
+	default:
+		return req, fmt.Errorf("unsupported computer_use action %q", action)
 	}
+}
+
+// translateDesktopAction 校验通用 X11 键鼠动作参数并转换为 aiod 实际接受的 MCP 工具名与 JSON 载荷，避免字段猜错触发 422。
+func translateDesktopAction(action string, input computerUseInput) (string, string, error) {
 	if action == "screenshot" {
 		return "browser_gui_screenshot", "{}", nil
 	}

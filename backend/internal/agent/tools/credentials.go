@@ -1,4 +1,4 @@
-// 本文件提供站点凭据管理延迟工具（credentials）与沙箱旁路代填工具（sandbox_fill_credential）：模型只接触站点、账号与 ID，绝不接触密码明文。
+// 本文件提供站点凭据管理延迟工具（credentials）：模型只接触站点、账号与 ID，绝不接触密码明文；实际填写由 computer_use(action="browser_fill_form") 经后端解密并校验域名后写入网页。
 
 package tools
 
@@ -45,29 +45,6 @@ var credentialsTool = Tool{
 		default:
 			return "Error: action must be list, request, or delete", nil
 		}
-	},
-}
-
-// sandboxFillCredentialTool 随 launch_sandbox 下发，让后端直接把凭据输入到沙箱当前焦点框中。
-var sandboxFillCredentialTool = Tool{
-	Name:               "sandbox_fill_credential",
-	StatusText:         "正在填写登录信息",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"sandbox_fill_credential","description":"Type a saved credential's username or decrypted password directly into the currently focused input box on the personal Linux desktop, without exposing plaintext passwords in chat or tool arguments. Click and confirm the target input box is focused before calling; for field='password', verify the focused input is a masked password field so screenshots never expose plaintext.","parameters":{"type":"object","additionalProperties":false,"properties":{"credential_id":{"type":"string","description":"UUID of the saved credential returned by credentials(action='list') or credential_event"},"field":{"type":"string","enum":["username","password"],"description":"Which field of the credential to type into the currently focused input"},"press_enter":{"type":"boolean","description":"Whether to press Enter immediately after typing (default false)"}},"required":["credential_id","field"]}}}`),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {
-		var input struct {
-			CredentialID string `json:"credential_id"`
-			Field        string `json:"field"`
-			PressEnter   bool   `json:"press_enter"`
-		}
-		if err := decodeArguments(json.RawMessage(arguments), &input); err != nil {
-			return "Error: " + err.Error(), nil
-		}
-		credentialID, err := uuid.Parse(strings.TrimSpace(input.CredentialID))
-		if err != nil {
-			return "Error: credential_id must be a valid UUID", nil
-		}
-		return deps.Sandbox.FillCredential(ctx, userID, credentialID, strings.TrimSpace(input.Field), input.PressEnter)
 	},
 }
 

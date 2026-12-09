@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
@@ -37,6 +38,7 @@ type Store struct {
 	storage         *storage.Store
 	config          Config
 	onDesktopChange func(context.Context, uuid.UUID)
+	bridgeReady     sync.Map
 }
 
 // New 组装沙箱存储依赖；onDesktopChange 在云电脑状态变更时通知聊天实时推送通道。
