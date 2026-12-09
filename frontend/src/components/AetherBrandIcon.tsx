@@ -2,17 +2,17 @@
 
 import type { ThemeMode } from '../lib/theme.js';
 
-// AetherBrandIcon 直接引用 public/app-icon.svg 单一矢量源，确保在顶栏、登录页与首屏加载保持一致轮廓与锐度。
+// AetherBrandIcon 引用 public/app-icon.png 原版品牌图标，确保在顶栏、登录页与首屏加载保持一致视觉识别。
 export function AetherBrandIcon({
   className = 'size-6 rounded-[7px]',
-  src = '/app-icon.svg',
+  src = '/app-icon.png',
 }: {
   className?: string;
   src?: string;
 }) {
   return (
     <img
-      className={`block shrink-0 select-none shadow-row ring-1 ring-line-strong ${className}`}
+      className={`block shrink-0 object-cover select-none shadow-row ring-1 ring-line-strong ${className}`}
       src={src}
       alt="aether"
     />

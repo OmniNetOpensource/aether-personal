@@ -130,10 +130,10 @@ export function AdminApp() {
           <div className="flex flex-wrap items-center gap-2.5 max-[640px]:w-full">
             <div className="mr-1 inline-flex items-center gap-2 select-none">
               <img
-                src="/app-icon.svg"
+                src="/app-icon.png"
                 alt=""
                 aria-hidden="true"
-                className="size-6 rounded-[6px] shadow-xs"
+                className="size-6 rounded-[6px] object-cover shadow-xs"
               />
               <span className="text-[14.5px] font-semibold tracking-[-0.02em] text-ink">
                 aether

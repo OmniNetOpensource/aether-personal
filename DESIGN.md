@@ -8,7 +8,7 @@ description: Calm OKLCH neutral zinc floating-island identity with restrained 5%
 
 ## Overview
 
-**aether** is a long-lived personal AI companion built for daily private use rather than public marketing spectacle. The interface pairs a **95% low-noise OKLCH neutral Zinc floating-island chassis** with a **5% luminous orbital brand accent** (amber-to-violet gradient reserved exclusively for the obsidian orbital brand icon and high-signal status cues), transitioning cleanly between crisp daylight white-on-zinc and flat obsidian dark mode (`#111114`).
+**aether** is a long-lived personal AI companion built for daily private use rather than public marketing spectacle. The interface pairs a **95% low-noise OKLCH neutral Zinc floating-island chassis** with a **5% warm amber accent** and the signature fluffy golden zongzi brand icon (`/app-icon.png`), transitioning cleanly between crisp daylight white-on-zinc and flat obsidian dark mode (`#111114`).
 
 Two surfaces share this single visual world while adapting their density to the job at hand:
 
@@ -61,7 +61,7 @@ colors:
 ```
 
 - **Obsidian Primary & Zinc Floating Island (`{colors.primary}`, `{colors.light.canvas}`, `{colors.light.surface}`)**: In light mode, a soft `#F5F5F5` frame wraps a pure `#FFFFFF` `20px` island, with high-contrast `#171717` primary actions. In dark mode, the chat stream flattens onto `#111114` (`{colors.dark.canvas}`) to avoid muddy stacked gray washes, while elevated cards and popovers step cleanly to `#18181D` / `#222227` and primary actions invert to `#F4F4F5` with `#18181B` ink.
-- **5% Brand Energy Accent (`{colors.secondary}`)**: Warm amber-orange (`#FF8400` light / `#FFA13D` dark) anchors the orbital core brand icon, active audio waveform, quote indicator bars, and `20%` text selection tints without overwhelming reading surfaces.
+- **5% Brand Energy Accent (`{colors.secondary}`)**: Warm amber-orange (`#FF8400` light / `#FFA13D` dark) anchors active audio waveforms, quote indicator bars, analytics peak bars, and `20%` text selection tints without overwhelming reading surfaces.
 - **Neutral Zinc Ink**: Primary body copy uses crisp neutral ink (`{colors.light.text}` / `{colors.dark.text}`), stepping down through secondary (`{colors.light.text-secondary}` / `{colors.dark.text-secondary}`) and muted metadata (`{colors.light.text-muted}` / `{colors.dark.text-muted}`).
 - **Semantic Status & Categorical File Badges**: Light-mode file badges pair Tailwind `200`-level tinted surfaces with `600`-level ink; dark-mode badges pair `400`-level tints at `20%` opacity with `300`-level ink. Errors use `{colors.light.error}` / `{colors.dark.error}` on soft surfaces.
 - **Extended Tokens**: Transparent borders (`--line`, `--line-strong`), 6-stop eased scroll-fade scrims (`--fade-top`, `--fade-bottom`), OKLCH ambient composer glows, and syntax highlighting tokens live in `@frontend/src/styles/token.css` and `@admin/src/styles/token.css`.
@@ -189,7 +189,7 @@ Motion is **crisp, physical, and unified** around `cubic-bezier(0.22, 1, 0.36, 1
 
 ## Voice & Content Strategy
 
-- **Brand Name & Mark**: Always lowercase `aether` paired with its obsidian-zinc orbital core mark (`/app-icon.svg`). Never reuse external reference product shapes.
+- **Brand Name & Mark**: Always lowercase `aether` paired with the project's original fluffy zongzi icon (`/app-icon.png`). Never reuse external reference product shapes.
 - **Tone of Voice**: Direct, calm, and companionable — concise Simplified Chinese UI copy (`发送`、`重试`、`保存`、`复制`).
 - **Iconography**: Single-silhouette `16px` line icons (`stroke-width: 1.6` in content/menus, `1.8` in primary dock) centered within a `24×24` safe box — never stacking two dense icons inside `16px`.
 
@@ -327,7 +327,7 @@ components:
     padding: 24px
 ```
 
-- **Top-Left Brand Lockup & Top-Right Frosted Utility Dock**: Top-left floats the `24px` obsidian orbital `aether` mark + lowercase wordmark. Top-right houses Shared Files, History Search, Schedules (clean clock icon), **In-App Light/Dark Theme Toggle**, divider, and Account popover (`p-1`, `32px` items, synced appearance toggle).
+- **Top-Left Brand Lockup & Top-Right Frosted Utility Dock**: Top-left floats the `24px` `aether` brand icon (`/app-icon.png`) + lowercase wordmark. Top-right houses Shared Files, History Search, Schedules (clean clock icon), **In-App Light/Dark Theme Toggle**, divider, and Account popover (`p-1`, `32px` items, synced appearance toggle).
 - **Messages & Quote Keycap**: Assistant prose renders borderless on the island canvas (`14px / 22px`) with loose-top/tight-bottom headings. Bottom actions use uniform `28×28px` (`rounded-[6px]`) icon-only ghost buttons for Read Aloud and Copy (`14px` line icons, `stroke-width: 1.6`, in-place `Copy → Check` feedback), separated by a `1px × 12px` hairline divider from borderless `12px` `500`-weight `展开全文 / 收起` text; Read Aloud expands into a `10px`-rounded inline waveform bar. User messages use soft neutral `18px` bubbles (`#F4F4F5` light / `#202026` dark) with flush-left borderless `12px` `展开全文 / 收起`. The floating quote keycap uses dedicated paired contrast tokens (`--quote-keycap-fg`: `#FAFAFA` on dark obsidian in light mode, `#18181B` on pearl white in dark mode), and dark media/desktop scrims always use fixed `--on-scrim` (`#FAFAFA`).
 - **Floating Composer & Docked Drawers**: `26px`-rounded container (`p-2.5`) aligned to `800px` max width with OKLCH ambient focus glow, `32px` circular attach/send controls, `Ctrl ↵` keycap hint, and docked status/desktop/credential/form drawers above.
 - **Auth Card**: Centered `380px` `20px`-rounded card (`p-6`), `56px` `AetherBrandIcon`, `36px` inputs & primary button, and an in-app top-right `34px` theme toggle button.
