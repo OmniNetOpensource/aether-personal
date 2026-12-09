@@ -555,6 +555,32 @@ func stripGeminiThoughtParts(parts []json.RawMessage) []json.RawMessage {
 	return cleaned
 }
 
+// extractGeminiStreamTextDelta 从单条 Gemini SSE 载荷中提取非思考正文文本增量，自动跳过 thought 与 functionCall 分片。
+func extractGeminiStreamTextDelta(payload []byte) string {
+	var chunk struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text    string `json:"text"`
+					Thought bool   `json:"thought"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	if json.Unmarshal(payload, &chunk) != nil {
+		return ""
+	}
+	var text strings.Builder
+	for _, candidate := range chunk.Candidates {
+		for _, part := range candidate.Content.Parts {
+			if !part.Thought && part.Text != "" {
+				text.WriteString(part.Text)
+			}
+		}
+	}
+	return text.String()
+}
+
 // decodeGeminiStream 把 Gemini 的流式分片合并成一条完整的原生响应，再交给完整响应解析。
 // 整条流没有给出结束原因说明流被截断，按可重试失败处理。
 func decodeGeminiStream(payloads [][]byte, prepared Request) (Response, bool, error) {

@@ -102,6 +102,20 @@ func PrepareRequest(ctx context.Context, config Config, request Request) (Outgoi
 	}
 }
 
+// ExtractStreamTextDelta 从单条 SSE 载荷中提取对用户可见的正文文本增量；思考内容与工具调用参数一律忽略。
+func ExtractStreamTextDelta(protocol Protocol, payload []byte) string {
+	switch protocol {
+	case ProtocolOpenAI:
+		return extractOpenAIStreamTextDelta(payload)
+	case ProtocolOpenAIResponses:
+		return extractOpenAIResponsesStreamTextDelta(payload)
+	case ProtocolGemini:
+		return extractGeminiStreamTextDelta(payload)
+	default:
+		return ""
+	}
+}
+
 // DecodeStream 按协议将完整接收的 SSE 分片拼回统一响应；incomplete 为真表示流在完成前断开，可重试。
 func DecodeStream(protocol Protocol, payloads [][]byte, request Request) (Response, bool, error) {
 	switch protocol {

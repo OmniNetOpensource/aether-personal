@@ -258,6 +258,21 @@ func isRetryableResponsesError(code, errType string) bool {
 	return false
 }
 
+// extractOpenAIResponsesStreamTextDelta 从单条 Responses API SSE 事件中提取输出正文增量，忽略推理摘要与工具调用。
+func extractOpenAIResponsesStreamTextDelta(payload []byte) string {
+	if string(payload) == "[DONE]" {
+		return ""
+	}
+	var event struct {
+		Type  string `json:"type"`
+		Delta string `json:"delta"`
+	}
+	if json.Unmarshal(payload, &event) != nil || event.Type != "response.output_text.delta" {
+		return ""
+	}
+	return event.Delta
+}
+
 // decodeOpenAIResponsesStream 解析 Responses API SSE 事件，拼回统一 llm.Response 并保留原生 output 项供同模型续接。
 func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response, bool, error) {
 	var response Response

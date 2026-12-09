@@ -212,6 +212,28 @@ func decodeOpenAIStream(payloads [][]byte) (Response, bool, error) {
 	return response, false, nil
 }
 
+// extractOpenAIStreamTextDelta 从单条 OpenAI 兼容 SSE 载荷中提取用户可见正文增量，忽略推理与工具参数分片。
+func extractOpenAIStreamTextDelta(payload []byte) string {
+	if string(payload) == "[DONE]" {
+		return ""
+	}
+	var chunk struct {
+		Choices []struct {
+			Delta struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"delta"`
+		} `json:"choices"`
+	}
+	if json.Unmarshal(payload, &chunk) != nil || len(chunk.Choices) == 0 {
+		return ""
+	}
+	var text strings.Builder
+	for _, choice := range chunk.Choices {
+		text.WriteString(streamContentText(choice.Delta.Content))
+	}
+	return text.String()
+}
+
 // streamContentText 提取一个分片的正文增量：通常是字符串，少数兼容端用分段数组时拼接其中的文本段。
 func streamContentText(raw json.RawMessage) string {
 	if len(raw) == 0 {

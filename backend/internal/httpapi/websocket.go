@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -26,36 +27,47 @@ type helloFrame struct {
 	LastChangeCursor *int64 `json:"last_change_cursor,string"`
 }
 
-// chatConnections 记录本实例每个用户的 WebSocket 连接；收到该用户的 Redis 推送广播时唤醒这些连接去查表推送。
+// chatConnection 保存单条 WebSocket 连接的唤醒与流式推送通道；通道均带缓冲并采用非阻塞投递，防止慢连接阻塞全局订阅协程。
+type chatConnection struct {
+	wake   chan struct{}
+	stream chan agent.StreamEvent
+	resync chan struct{}
+}
+
+// chatConnections 记录本实例每个用户的 WebSocket 连接；收到该用户的 Redis 推送广播时唤醒这些连接去查表或直接转发流式增量。
 type chatConnections struct {
-	mutex       sync.Mutex
-	wakeSignals map[uuid.UUID]map[chan struct{}]struct{}
+	mutex sync.Mutex
+	conns map[uuid.UUID]map[*chatConnection]struct{}
 }
 
-// newChatConnections 创建空的连接注册表，供每条新连接登记自己的唤醒通道。
+// newChatConnections 创建空的连接注册表，供每条新连接登记自己的唤醒与流式通道。
 func newChatConnections() *chatConnections {
-	return &chatConnections{wakeSignals: map[uuid.UUID]map[chan struct{}]struct{}{}}
+	return &chatConnections{conns: map[uuid.UUID]map[*chatConnection]struct{}{}}
 }
 
-// add 为一条连接登记唤醒通道并返回它；通道带 1 的缓冲，短时间内的多次唤醒会合并成一次。
-func (c *chatConnections) add(userID uuid.UUID) chan struct{} {
+// add 为一条连接登记唤醒与流式通道并返回句柄。
+func (c *chatConnections) add(userID uuid.UUID) *chatConnection {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
-	wakeSignal := make(chan struct{}, 1)
-	if c.wakeSignals[userID] == nil {
-		c.wakeSignals[userID] = map[chan struct{}]struct{}{}
+	conn := &chatConnection{
+		wake:   make(chan struct{}, 1),
+		stream: make(chan agent.StreamEvent, 64),
+		resync: make(chan struct{}, 1),
 	}
-	c.wakeSignals[userID][wakeSignal] = struct{}{}
-	return wakeSignal
+	if c.conns[userID] == nil {
+		c.conns[userID] = map[*chatConnection]struct{}{}
+	}
+	c.conns[userID][conn] = struct{}{}
+	return conn
 }
 
-// remove 注销一条连接的唤醒通道；该用户再无连接时连带删掉其条目，避免注册表只增不减。
-func (c *chatConnections) remove(userID uuid.UUID, wakeSignal chan struct{}) {
+// remove 注销一条连接的通道句柄；该用户再无连接时连带删掉其条目，避免注册表只增不减。
+func (c *chatConnections) remove(userID uuid.UUID, conn *chatConnection) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
-	delete(c.wakeSignals[userID], wakeSignal)
-	if len(c.wakeSignals[userID]) == 0 {
-		delete(c.wakeSignals, userID)
+	delete(c.conns[userID], conn)
+	if len(c.conns[userID]) == 0 {
+		delete(c.conns, userID)
 	}
 }
 
@@ -63,31 +75,51 @@ func (c *chatConnections) remove(userID uuid.UUID, wakeSignal chan struct{}) {
 func (c *chatConnections) wake(userID uuid.UUID) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
-	for wakeSignal := range c.wakeSignals[userID] {
+	for conn := range c.conns[userID] {
 		select {
-		case wakeSignal <- struct{}{}:
+		case conn.wake <- struct{}{}:
 		default:
 		}
 	}
 }
 
-// wakeAll 唤醒全部连接；监听（重）连成功后调用，让各连接补查未监听期间错过的消息。
-func (c *chatConnections) wakeAll() {
+// pushStream 将一条流式事件非阻塞投递给该用户的全部连接；若某慢连接缓冲已满则触发 resync 改发快照，避免漏字或阻塞全局订阅。
+func (c *chatConnections) pushStream(event agent.StreamEvent) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
-	for _, userWakeSignals := range c.wakeSignals {
-		for wakeSignal := range userWakeSignals {
+	for conn := range c.conns[event.UserID] {
+		select {
+		case conn.stream <- event:
+		default:
 			select {
-			case wakeSignal <- struct{}{}:
+			case conn.resync <- struct{}{}:
 			default:
 			}
 		}
 	}
 }
 
-// listenForUserMessages 订阅 Redis 聊天推送频道；首次连接与断线重连后唤醒全部连接补查数据库，不占用 PostgreSQL 长连接。
+// wakeAll 唤醒全部连接；监听（重）连成功后调用，让各连接补查未监听期间错过的消息与活跃草稿。
+func (c *chatConnections) wakeAll() {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	for _, userConns := range c.conns {
+		for conn := range userConns {
+			select {
+			case conn.wake <- struct{}{}:
+			default:
+			}
+			select {
+			case conn.resync <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+// listenForUserMessages 在单条 Redis Pub/Sub 连接上同时订阅聊天落库唤醒与流式文本增量频道，不占用 PostgreSQL 长连接。
 func (s *server) listenForUserMessages(ctx context.Context) {
-	pubsub := s.redisClient.Subscribe(ctx, agent.ChatNotifyChannel)
+	pubsub := s.redisClient.Subscribe(ctx, agent.ChatNotifyChannel, agent.ChatStreamChannel)
 	defer pubsub.Close()
 	events := pubsub.ChannelWithSubscriptions()
 	for {
@@ -100,12 +132,20 @@ func (s *server) listenForUserMessages(ctx context.Context) {
 			}
 			switch item := event.(type) {
 			case *redis.Subscription:
-				if item.Kind == "subscribe" {
+				if item.Kind == "subscribe" && item.Channel == agent.ChatNotifyChannel {
 					s.connections.wakeAll()
 				}
 			case *redis.Message:
-				if userID, err := uuid.Parse(item.Payload); err == nil {
-					s.connections.wake(userID)
+				switch item.Channel {
+				case agent.ChatNotifyChannel:
+					if userID, err := uuid.Parse(item.Payload); err == nil {
+						s.connections.wake(userID)
+					}
+				case agent.ChatStreamChannel:
+					var streamEvent agent.StreamEvent
+					if json.Unmarshal([]byte(item.Payload), &streamEvent) == nil && streamEvent.UserID != uuid.Nil {
+						s.connections.pushStream(streamEvent)
+					}
 				}
 			}
 		}
@@ -161,8 +201,8 @@ func (s *server) chatWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	wakeSignal := s.connections.add(session.UserID)
-	defer s.connections.remove(session.UserID, wakeSignal)
+	conn := s.connections.add(session.UserID)
+	defer s.connections.remove(session.UserID, conn)
 	connID := uuid.NewString()
 	s.push.MarkActive(ctx, session.UserID, connID)
 	defer s.push.MarkInactive(session.UserID, connID)
@@ -171,6 +211,9 @@ func (s *server) chatWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.pushChatMessages(ctx, relay, session.UserID, &changeCursor); err != nil {
+		return
+	}
+	if err := s.pushStreamSnapshot(ctx, relay, session.UserID); err != nil {
 		return
 	}
 
@@ -186,8 +229,16 @@ func (s *server) chatWebSocket(w http.ResponseWriter, r *http.Request) {
 		case <-s.wsCtx.Done():
 			connection.Close(websocket.StatusGoingAway, "server shutting down")
 			return
-		case <-wakeSignal:
+		case <-conn.wake:
 			if err := s.pushChatMessages(ctx, relay, session.UserID, &changeCursor); err != nil {
+				return
+			}
+		case streamEvent := <-conn.stream:
+			if err := s.pushStreamEvent(ctx, relay, streamEvent); err != nil {
+				return
+			}
+		case <-conn.resync:
+			if err := s.pushStreamSnapshot(ctx, relay, session.UserID); err != nil {
 				return
 			}
 		case <-heartbeat.C:
@@ -203,6 +254,48 @@ func (s *server) chatWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// pushStreamEvent 将 Redis 广播来的单条流式事件转为对应的 WebSocket 协议帧写出。
+func (s *server) pushStreamEvent(ctx context.Context, relay *eventRelay, event agent.StreamEvent) error {
+	switch event.Type {
+	case agent.StreamEventDelta:
+		return relay.send(ctx, streamDeltaEvent{
+			Type:    agent.StreamEventDelta,
+			ReplyID: event.ReplyID.String(),
+			Seq:     event.Seq,
+			Delta:   event.Delta,
+		})
+	case agent.StreamEventReset:
+		replyID := ""
+		if event.ReplyID != uuid.Nil {
+			replyID = event.ReplyID.String()
+		}
+		return relay.send(ctx, streamResetEvent{
+			Type:    agent.StreamEventReset,
+			ReplyID: replyID,
+		})
+	default:
+		return nil
+	}
+}
+
+// pushStreamSnapshot 读取 Redis 中可能正在进行的流式草稿并下发整份快照，供首连、断线重连或慢连接补齐。
+func (s *server) pushStreamSnapshot(ctx context.Context, relay *eventRelay, userID uuid.UUID) error {
+	draft, err := agent.LoadStreamDraft(ctx, s.redisClient, userID)
+	if err != nil {
+		slog.Warn("load chat stream draft failed", "user_id", userID, "error", err)
+		return nil
+	}
+	if draft == nil {
+		return nil
+	}
+	return relay.send(ctx, streamSnapshotEvent{
+		Type:    "stream_snapshot",
+		ReplyID: draft.ReplyID.String(),
+		Seq:     draft.Seq,
+		Text:    draft.Text,
+	})
 }
 
 // pushChatMessages 按变更序号补发消息，并把本次读到的游标交给连接用于重连；同一事件还附带 Main 状态，供前端一次更新列表与运行指示。

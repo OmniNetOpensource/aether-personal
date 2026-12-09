@@ -58,15 +58,23 @@ func (r *Runner) sendRequest(ctx, budget context.Context, stepID uuid.UUID, requ
 	if err != nil {
 		return uuid.Nil, chatResponse{}, false, err
 	}
-	response, retryable, err := r.sendModelRequest(budget, request)
+	broadcaster := newStreamBroadcaster(r.redisClient, r.userID, replyID)
+	response, retryable, err := r.sendModelRequestWithStream(budget, request, broadcaster.push)
 	if err != nil {
+		r.resetStream(replyID)
 		return uuid.Nil, response, retryable, err
 	}
+	broadcaster.flush()
 	return replyID, response, false, nil
 }
 
-// sendModelRequest 发送一次已组装好的模型请求并返回结果：先展开图片引用并解析供应商配置，再交由协议无关的 llm 包发包和解码。
+// sendModelRequest 发送一次不需要向前端流式推送正文的模型请求（如上下文压缩）。
 func (r *Runner) sendModelRequest(ctx context.Context, prepared modelRequest) (response chatResponse, retryable bool, err error) {
+	return r.sendModelRequestWithStream(ctx, prepared, nil)
+}
+
+// sendModelRequestWithStream 发送一次已组装好的模型请求：先展开图片引用并解析供应商配置，边读 SSE 边回调可见正文增量，流结束后统一解码。
+func (r *Runner) sendModelRequestWithStream(ctx context.Context, prepared modelRequest, onTextDelta func(string)) (response chatResponse, retryable bool, err error) {
 	resolved, err := r.toolDeps.Storage.ResolveMessages(ctx, prepared.Messages)
 	if err != nil {
 		return response, false, err
@@ -107,7 +115,16 @@ func (r *Runner) sendModelRequest(ctx context.Context, prepared modelRequest) (r
 		retryable := httpResponse.StatusCode == http.StatusTooManyRequests || httpResponse.StatusCode >= 500
 		return response, retryable, errors.New(message)
 	}
-	payloads, _, truncated, readErr := llm.ReadSSEPayloads(httpResponse.Body)
+	var onPayload func([]byte)
+	if onTextDelta != nil {
+		protocol := llmConfig.Protocol
+		onPayload = func(payload []byte) {
+			if delta := llm.ExtractStreamTextDelta(protocol, payload); delta != "" {
+				onTextDelta(delta)
+			}
+		}
+	}
+	payloads, _, truncated, readErr := llm.ReadSSEStream(httpResponse.Body, onPayload)
 	if truncated {
 		return response, false, fmt.Errorf("model response exceeds 8 MiB")
 	}

@@ -119,7 +119,7 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 
 // abandonAttempt 在租约校验下放弃这一次尝试：撤销未发布的占位，以原因结束这一步；下一轮的尝试会重新开一步。
 func (r *Runner) abandonAttempt(ctx context.Context, stepID uuid.UUID, reason string) error {
-	return pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
+	if err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
 		if err := r.lockAndVerifyLease(ctx, queries); err != nil {
 			return err
@@ -128,7 +128,11 @@ func (r *Runner) abandonAttempt(ctx context.Context, stepID uuid.UUID, reason st
 			return err
 		}
 		return queries.FinishStep(ctx, database.FinishStepParams{ID: stepID, Error: &reason})
-	})
+	}); err != nil {
+		return err
+	}
+	r.resetStream(uuid.Nil)
+	return nil
 }
 
 // saveReply 在一个校验租约的事务里完成助手记录与步骤；非空回复对用户聊天可见并触发实时推送。
@@ -153,6 +157,7 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 	if err != nil {
 		return err
 	}
+	r.clearStreamDraft()
 	r.notifyChat()
 	return nil
 }
@@ -656,6 +661,7 @@ func (r *Runner) saveToolResult(ctx context.Context, stepID uuid.UUID, call tool
 	if err != nil {
 		return err
 	}
+	r.clearStreamDraft()
 	r.notifyChat()
 	return nil
 }
@@ -697,6 +703,7 @@ func (r *Runner) executeDatabaseToolAndSaveResult(ctx context.Context, stepID uu
 	if err != nil {
 		return err
 	}
+	r.clearStreamDraft()
 	r.notifyChat()
 	return nil
 }
@@ -752,6 +759,7 @@ func (r *Runner) failRun(ctx context.Context, through int64, cause error) (round
 	if err != nil {
 		return roundStop, fmt.Errorf("save agent failure: %w", err)
 	}
+	r.resetStream(uuid.Nil)
 	r.notifyChat()
 	return roundStop, nil
 }
