@@ -512,16 +512,17 @@ func (q *Queries) ReserveMainReply(ctx context.Context, arg ReserveMainReplyPara
 
 const startCompactStep = `-- name: StartCompactStep :one
 INSERT INTO steps (user_id, model, started_at, purpose)
-VALUES ($1, $2, now(), 'hot_compact') RETURNING id
+VALUES ($1, $2, now(), $3) RETURNING id
 `
 
 type StartCompactStepParams struct {
-	UserID uuid.UUID
-	Model  string
+	UserID  uuid.UUID
+	Model   string
+	Purpose string
 }
 
 func (q *Queries) StartCompactStep(ctx context.Context, arg StartCompactStepParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, startCompactStep, arg.UserID, arg.Model)
+	row := q.db.QueryRow(ctx, startCompactStep, arg.UserID, arg.Model, arg.Purpose)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err

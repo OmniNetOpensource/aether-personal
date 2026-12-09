@@ -1,5 +1,5 @@
-// 本文件是 agent loop 的请求后阶段：处理本轮的结局。成功就保存回复、必要时在当前租约内立刻执行热压缩并执行工具；
-// 被新输入取代或遇到临时故障就安排下一轮；其余失败在这里统一收尾。
+// 本文件是 agent loop 的请求后阶段：处理本轮的结局。成功就保存回复、必要时在当前租约内执行回复后热压缩
+// 或工具回执后的运行中自动压缩；被新输入取代或遇到临时故障就安排下一轮；其余失败在这里统一收尾。
 
 package agent
 
@@ -51,13 +51,18 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 		if len(message.ToolCalls) == 0 {
 			if replyText := AssistantTextToUser(response.Choices[0].Message); replyText != "" {
 				r.notifyPushFinalReply(replyText)
-				if response.Usage.PromptTokens != nil {
-					r.maybeHotCompact(ctx, stepID, replyID, *response.Usage.PromptTokens)
+				if response.Usage.PromptTokens != nil && r.maybeHotCompact(ctx, stepID, replyID, *response.Usage.PromptTokens) {
+					return roundStop, nil
 				}
 			}
+			return roundDone, nil
 		}
 		if err := r.executeToolCalls(ctx, stepID, message.ToolCalls); err != nil {
 			return r.failRun(ctx, through, err)
+		}
+		// 本轮工具回执全部落库后，若上下文已达运行中压缩线则立刻复用热前缀压缩，避免长工具链持续膨胀。
+		if response.Usage.PromptTokens != nil && r.maybeRuntimeCompact(ctx, stepID, *response.Usage.PromptTokens) {
+			return roundStop, nil
 		}
 		return roundDone, nil
 	}
@@ -166,14 +171,21 @@ func (r *Runner) notifyPushFinalReply(replyText string) {
 	})
 }
 
-// hotCompactAtTokens 是回复后触发热压缩的输入 Token 阈值；属于 Agent 运行时策略常量，不经环境变量配置。
-const hotCompactAtTokens int32 = 60000
+const (
+	// hotCompactAtTokens 是最终回复后触发热压缩的输入 Token 阈值；属于 Agent 运行时策略常量，不经环境变量配置。
+	hotCompactAtTokens int32 = 120000
+	// runtimeCompactAtTokens 是多轮工具执行期间触发自动运行中压缩的输入 Token 阈值，防止长工具链无限膨胀。
+	runtimeCompactAtTokens int32 = 200000
+)
 
 // maybeHotCompact 在 Main 交付最终回答后检查是否达到热压缩阈值；未收到取消信号时直接在当前租约内复用热前缀生成摘要。
-// 失败只记日志，不影响已交付的回复与后续新消息。
-func (r *Runner) maybeHotCompact(ctx context.Context, stepID, replyID uuid.UUID, inputTokens int32) {
-	if ctx.Err() != nil || inputTokens < hotCompactAtTokens {
-		return
+// 失败只记日志，不影响已交付的回复与后续新消息；返回 true 表示租约已失效或上下文已取消，调用方应立刻停止运行。
+func (r *Runner) maybeHotCompact(ctx context.Context, stepID, replyID uuid.UUID, inputTokens int32) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	if inputTokens < hotCompactAtTokens {
+		return false
 	}
 	compactCtx, cancel := context.WithTimeout(ctx, modelRequestTimeout)
 	defer cancel()
@@ -183,28 +195,91 @@ func (r *Runner) maybeHotCompact(ctx context.Context, stepID, replyID uuid.UUID,
 		if ctx.Err() == nil {
 			slog.Error("load step model for hot compaction failed", "user_id", r.userID, "step_id", stepID, "error", err)
 		}
-		return
+		return ctx.Err() != nil
 	}
 	rows, err := q.ListAgentContextRows(compactCtx, r.userID)
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Error("load context for hot compaction failed", "user_id", r.userID, "reply_id", replyID, "error", err)
 		}
-		return
+		return ctx.Err() != nil
 	}
 	// 摘要边界固定在刚交付的这条回答；压缩前或压缩期间到达的新用户消息序号更大，会自动留在新摘要之后。
 	replyIndex := slices.IndexFunc(rows, func(row database.ListAgentContextRowsRow) bool { return row.ID == replyID })
 	if replyIndex < 0 {
-		return
+		return false
 	}
 	rows = rows[:replyIndex+1]
-	if err := r.compactContext(compactCtx, rows, rows[replyIndex].Sequence, model); err != nil && ctx.Err() == nil && !errors.Is(err, errLostLease) {
+	if err := r.compactContext(compactCtx, rows, rows[replyIndex].Sequence, model, "hot_compact"); err != nil {
+		if ctx.Err() != nil || errors.Is(err, errLostLease) {
+			return true
+		}
 		slog.Error("hot compaction failed", "user_id", r.userID, "reply_id", replyID, "error", err)
 	}
+	return false
 }
 
-// compactContext 在当前 Main 租约保护下复用旧世代前缀生成热压缩摘要，并与步骤用量原子提交。
-func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentContextRowsRow, through int64, model string) error {
+// maybeRuntimeCompact 在本轮工具回执全部落库后检查是否达到运行中压缩阈值；
+// 若工具并发执行期间没有夹入新用户输入，则在当前租约内复用热前缀生成 purpose="compact" 摘要，
+// 由 main_work 自动驱动下一轮从摘要续跑。返回 true 表示租约已失效或上下文已取消，调用方应立刻停止运行。
+func (r *Runner) maybeRuntimeCompact(ctx context.Context, stepID uuid.UUID, inputTokens int32) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	if inputTokens < runtimeCompactAtTokens {
+		return false
+	}
+	compactCtx, cancel := context.WithTimeout(ctx, modelRequestTimeout)
+	defer cancel()
+	q := database.New(r.databasePool)
+	model, err := q.GetStepModel(compactCtx, stepID)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Error("load step model for runtime compaction failed", "user_id", r.userID, "step_id", stepID, "error", err)
+		}
+		return ctx.Err() != nil
+	}
+	rows, err := q.ListAgentContextRows(compactCtx, r.userID)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Error("load context for runtime compaction failed", "user_id", r.userID, "step_id", stepID, "error", err)
+		}
+		return ctx.Err() != nil
+	}
+	// 定位本步 assistant 与最后一条工具回执的区间；若并发写回执期间夹进了其他消息（如用户新输入），
+	// 本轮跳过压缩以免将未读原文或图片吞进摘要，留待下一轮先完整处理新输入。
+	assistantIndex := slices.IndexFunc(rows, func(row database.ListAgentContextRowsRow) bool {
+		return row.StepID != nil && *row.StepID == stepID
+	})
+	if assistantIndex < 0 {
+		return false
+	}
+	lastToolIndex := assistantIndex
+	for i := assistantIndex + 1; i < len(rows); i++ {
+		if rows[i].StepID != nil && *rows[i].StepID == stepID {
+			lastToolIndex = i
+		}
+	}
+	if lastToolIndex == assistantIndex {
+		return false
+	}
+	for i := assistantIndex + 1; i < lastToolIndex; i++ {
+		if rows[i].StepID == nil || *rows[i].StepID != stepID {
+			return false
+		}
+	}
+	rows = rows[:lastToolIndex+1]
+	if err := r.compactContext(compactCtx, rows, rows[lastToolIndex].Sequence, model, "compact"); err != nil {
+		if ctx.Err() != nil || errors.Is(err, errLostLease) {
+			return true
+		}
+		slog.Error("runtime compaction failed", "user_id", r.userID, "step_id", stepID, "error", err)
+	}
+	return false
+}
+
+// compactContext 在当前 Main 租约保护下复用旧世代前缀生成压缩摘要，并按 purpose（hot_compact/compact）与步骤用量原子提交。
+func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentContextRowsRow, through int64, model, purpose string) error {
 	queries := database.New(r.databasePool)
 	hasCollector, err := queries.HasCollectorAccess(ctx, r.userID)
 	if err != nil {
@@ -224,8 +299,9 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 		}
 		var err error
 		compactStepID, err = txQueries.StartCompactStep(ctx, database.StartCompactStepParams{
-			UserID: r.userID,
-			Model:  model,
+			UserID:  r.userID,
+			Model:   model,
+			Purpose: purpose,
 		})
 		return err
 	})

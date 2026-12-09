@@ -133,7 +133,7 @@ SELECT coalesce(max(coalesce(chat_updated_sequence, sequence)), 0)::bigint FROM 
 
 -- name: StartCompactStep :one
 INSERT INTO steps (user_id, model, started_at, purpose)
-VALUES ($1, $2, now(), 'hot_compact') RETURNING id;
+VALUES ($1, $2, now(), $3) RETURNING id;
 
 -- name: GetStepModel :one
 SELECT model FROM steps WHERE id = $1;
