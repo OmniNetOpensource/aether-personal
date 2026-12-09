@@ -11,12 +11,14 @@ export function CollapsibleMessage({
   expanded,
   onExpandedChange,
   variant = 'assistant',
+  disableCollapse = false,
   footerActions,
   children,
 }: {
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   variant?: 'assistant' | 'user';
+  disableCollapse?: boolean;
   footerActions?: ReactNode;
   children: ReactNode;
 }) {
@@ -57,36 +59,38 @@ export function CollapsibleMessage({
     if (Math.abs(delta) >= 0.5) viewport.scrollTop += delta;
   }, [expanded]);
 
-  // 首次挂载就限制未展开的高度，避免虚拟列表先量全文、再因折叠反复移动与重挂载。
-  const collapsed = overflows && !expanded;
+  // 首次挂载就限制未展开的高度，避免虚拟列表先量全文、再因折叠反复移动与重挂载；流式输出中禁用折叠。
+  const effectiveExpanded = disableCollapse || expanded;
+  const collapsed = !disableCollapse && overflows && !expanded;
   const collapsedFadeClass =
     "overflow-clip after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-[64px] after:content-['']"; // enter-guard-allow: bottom gradient fade overlay inside clipped collapsible message body
-  const toggleControl = overflows ? (
-    <button
-      ref={toggleButton}
-      type="button"
-      className={`inline-flex items-center border-0 bg-transparent p-0 font-sans text-[12px] leading-4 font-medium whitespace-nowrap text-ink-muted transition-colors duration-[140ms] ease-out hover:text-ink pointer-coarse:min-h-[32px] motion-reduce:transition-none ${
-        variant === 'user' ? 'self-start' : ''
-      }`}
-      aria-expanded={expanded}
-      aria-controls={bodyId}
-      onClick={() => {
-        if (expanded) {
-          const viewport = clip.current?.closest<HTMLElement>(
-            '[data-history-context-viewport], .history-context-viewport',
-          );
-          const button = toggleButton.current;
-          if (viewport && button) {
-            collapseButtonTop.current =
-              button.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+  const toggleControl =
+    !disableCollapse && overflows ? (
+      <button
+        ref={toggleButton}
+        type="button"
+        className={`inline-flex items-center border-0 bg-transparent p-0 font-sans text-[12px] leading-4 font-medium whitespace-nowrap text-ink-muted transition-colors duration-[140ms] ease-out hover:text-ink pointer-coarse:min-h-[32px] motion-reduce:transition-none ${
+          variant === 'user' ? 'self-start' : ''
+        }`}
+        aria-expanded={expanded}
+        aria-controls={bodyId}
+        onClick={() => {
+          if (expanded) {
+            const viewport = clip.current?.closest<HTMLElement>(
+              '[data-history-context-viewport], .history-context-viewport',
+            );
+            const button = toggleButton.current;
+            if (viewport && button) {
+              collapseButtonTop.current =
+                button.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+            }
           }
-        }
-        onExpandedChange(!expanded);
-      }}
-    >
-      {expanded ? '收起' : '展开全文'}
-    </button>
-  ) : null;
+          onExpandedChange(!expanded);
+        }}
+      >
+        {expanded ? '收起' : '展开全文'}
+      </button>
+    ) : null;
 
   return (
     <>
@@ -102,7 +106,9 @@ export function CollapsibleMessage({
               }`
             : ''
         }`}
-        style={!expanded ? { maxHeight: collapsedMessageHeight, overflow: 'clip' } : undefined}
+        style={
+          !effectiveExpanded ? { maxHeight: collapsedMessageHeight, overflow: 'clip' } : undefined
+        }
         onFocusCapture={(event) => {
           // 键盘移到被裁切的链接或附件时展开正文，让获得焦点的内容始终可见。
           const focused = event.target.getBoundingClientRect();

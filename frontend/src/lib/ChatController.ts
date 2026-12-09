@@ -45,7 +45,7 @@ import type {
   ServerEvent,
 } from './serverEvents.js';
 
-// ChatMessage 是服务器已保存的聊天消息，发送中的内容留在输入框里。
+// ChatMessage 是服务器已保存的聊天消息（或流式生成中的临时草稿），发送中的用户输入留在输入框里。
 export interface ChatMessage {
   readonly id: string;
   readonly text: string;
@@ -53,6 +53,15 @@ export interface ChatMessage {
   readonly isUser: boolean;
   readonly createdAt: Date;
   readonly position: string;
+  readonly isStreaming?: boolean;
+}
+
+// StreamingDraft 记录当前正在通过 WebSocket 流式接收中的助手正文草稿；正式消息落库后按 replyId 原地替换。
+export interface StreamingDraft {
+  readonly replyId: string;
+  readonly seq: number;
+  readonly text: string;
+  readonly startedAt: Date;
 }
 
 // ChatSharedFilesCacheEntry 保存单个筛选条件已拉取的共享附件页、翻页游标、拉取时间与对应附件版本号。
@@ -72,6 +81,7 @@ export type ChatSharedFilesCacheLookup =
 // ChatState 是对外发布的不可变界面状态快照，供 SubscriptionRef 与细粒度 Atom 订阅。
 export interface ChatState {
   readonly messages: readonly ChatMessage[];
+  readonly streamingDraft: StreamingDraft | null;
   readonly initializing: boolean;
   readonly connected: boolean;
   readonly mainThinking: boolean;
@@ -95,6 +105,7 @@ export interface ChatState {
 // initialChatState 作为首帧加载前的默认状态，保持各字段不可变引用稳定。
 export const initialChatState: ChatState = {
   messages: [],
+  streamingDraft: null,
   initializing: true,
   connected: false,
   mainThinking: false,
@@ -355,6 +366,7 @@ export const makeChatSession: Effect.Effect<
       desktopRunning: false,
       pendingCredentialRequest: null,
       pendingFormRequest: null,
+      streamingDraft: null,
       loadingHistory: false,
       hasMoreHistory: true,
       filesVersion: 0,
@@ -439,6 +451,12 @@ export const makeChatSession: Effect.Effect<
             const pendingFormChanged =
               hasPendingFormField &&
               !samePendingFormRequest(state.pendingFormRequest, resolvedPendingForm);
+            const currentDraft = state.streamingDraft;
+            const draftCommitted =
+              currentDraft !== null &&
+              merged.messages.some((message) => message.id === currentDraft.replyId);
+            const nextDraft = draftCommitted || !nextThinking ? null : currentDraft;
+            const draftChanged = nextDraft !== currentDraft;
             const statusChanged =
               !state.connected ||
               state.mainThinking !== nextThinking ||
@@ -447,7 +465,8 @@ export const makeChatSession: Effect.Effect<
               state.desktopRunning !== resolvedDesktopRunning ||
               state.error !== null ||
               pendingChanged ||
-              pendingFormChanged;
+              pendingFormChanged ||
+              draftChanged;
             if (!statusChanged && !merged.changed) return state;
             return {
               ...state,
@@ -460,8 +479,72 @@ export const makeChatSession: Effect.Effect<
               pendingFormRequest: resolvedPendingForm,
               error: null,
               messages: merged.messages,
+              streamingDraft: nextDraft,
               filesVersion: merged.hasNewAttachment ? state.filesVersion + 1 : state.filesVersion,
             };
+          });
+          return;
+        }
+        case 'stream_delta': {
+          yield* updateState((state) => {
+            if (state.messages.some((message) => message.id === event.reply_id)) {
+              return state.streamingDraft?.replyId === event.reply_id
+                ? { ...state, streamingDraft: null }
+                : state;
+            }
+            const current = state.streamingDraft;
+            if (current && current.replyId === event.reply_id) {
+              if (event.seq <= current.seq) return state;
+              return {
+                ...state,
+                streamingDraft: {
+                  ...current,
+                  seq: event.seq,
+                  text: current.text + event.delta,
+                },
+              };
+            }
+            return {
+              ...state,
+              streamingDraft: {
+                replyId: event.reply_id,
+                seq: event.seq,
+                text: event.delta,
+                startedAt: new Date(),
+              },
+            };
+          });
+          return;
+        }
+        case 'stream_snapshot': {
+          yield* updateState((state) => {
+            if (state.messages.some((message) => message.id === event.reply_id)) {
+              return state.streamingDraft?.replyId === event.reply_id
+                ? { ...state, streamingDraft: null }
+                : state;
+            }
+            const current = state.streamingDraft;
+            if (current && current.replyId === event.reply_id && event.seq < current.seq) {
+              return state;
+            }
+            return {
+              ...state,
+              streamingDraft: {
+                replyId: event.reply_id,
+                seq: event.seq,
+                text: event.text,
+                startedAt:
+                  current && current.replyId === event.reply_id ? current.startedAt : new Date(),
+              },
+            };
+          });
+          return;
+        }
+        case 'stream_reset': {
+          yield* updateState((state) => {
+            if (!state.streamingDraft) return state;
+            if (event.reply_id && state.streamingDraft.replyId !== event.reply_id) return state;
+            return { ...state, streamingDraft: null };
           });
           return;
         }
@@ -564,8 +647,17 @@ export const makeChatSession: Effect.Effect<
                 activeConnection = null;
                 yield* FiberHandle.clear(readyTimeoutHandle);
                 yield* updateState((state) =>
-                  state.connected || state.mainThinking || state.currentStatus !== ''
-                    ? { ...state, connected: false, mainThinking: false, currentStatus: '' }
+                  state.connected ||
+                  state.mainThinking ||
+                  state.currentStatus !== '' ||
+                  state.streamingDraft !== null
+                    ? {
+                        ...state,
+                        connected: false,
+                        mainThinking: false,
+                        currentStatus: '',
+                        streamingDraft: null,
+                      }
                     : state,
                 );
               }),

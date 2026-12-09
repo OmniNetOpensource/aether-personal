@@ -1,11 +1,12 @@
 // 本文件用 TanStack Virtual 展示聊天历史，通过 Effect Atom 订阅消息与连接态，负责翻页、回收旧历史、展开锚定和引用回看。
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Effect, Exit } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { latestMessageWindow } from '../../../lib/ChatController.js';
+import type { ChatMessage } from '../../../lib/ChatController.js';
 import type { MessageQuote } from '../../../lib/messageAttachments.js';
 import {
   chatSessionAtom,
@@ -36,7 +37,26 @@ export function ChatMessageList({
   onSpeechOffscreenChange?: (offscreen: boolean) => void;
 }) {
   const sessionResult = useAtomValue(chatSessionAtom);
-  const messages = useAtomValue(chatStateAtom, (state) => state.messages);
+  const committedMessages = useAtomValue(chatStateAtom, (state) => state.messages);
+  const streamingDraft = useAtomValue(chatStateAtom, (state) => state.streamingDraft);
+  const messages = useMemo<readonly ChatMessage[]>(() => {
+    if (!streamingDraft) return committedMessages;
+    if (committedMessages.some((message) => message.id === streamingDraft.replyId)) {
+      return committedMessages;
+    }
+    return [
+      ...committedMessages,
+      {
+        id: streamingDraft.replyId,
+        text: streamingDraft.text,
+        parts: [{ type: 'text', text: streamingDraft.text }],
+        isUser: false,
+        createdAt: streamingDraft.startedAt,
+        position: `stream:${streamingDraft.replyId}`,
+        isStreaming: true,
+      },
+    ];
+  }, [committedMessages, streamingDraft]);
   const mainFailed = useAtomValue(chatStateAtom, (state) => state.mainFailed);
   const loadingHistory = useAtomValue(chatStateAtom, (state) => state.loadingHistory);
   const hasMoreHistory = useAtomValue(chatStateAtom, (state) => state.hasMoreHistory);
@@ -278,8 +298,9 @@ export function ChatMessageList({
     }
   }, [scrollToEnd]);
 
-  // 人已经贴在底部时，新消息插入或失败提示出现立即跟到底部；正在看更早消息时保持原地不动。
+  // 人已经贴在底部时，新消息插入、流式内容增长或失败提示出现立即跟到底部；正在看更早消息时保持原地不动。
   const tailMessageID = messages.at(-1)?.id;
+  const streamingSeq = streamingDraft?.seq ?? 0;
   const footerActive = mainFailed;
   const previousTailMessageID = useRef<string | undefined>(tailMessageID);
   const previousFooterActive = useRef(footerActive);
@@ -296,6 +317,14 @@ export function ChatMessageList({
       scrollToEnd();
     }
   }, [tailMessageID, footerActive, scrollToEnd]);
+
+  // 流式输出期间若用户仍停在底部，随每个增量帧平滑跟底，避免新渲染出的正文或 OpenUI 卡片滚出视口。
+  useEffect(() => {
+    if (streamingSeq === 0) return;
+    if (atBottomRef.current && !browsingHistory.current && !navigation.current) {
+      scrollToEnd();
+    }
+  }, [streamingSeq, scrollToEnd]);
 
   // 从搜索返回最新聊天时，复用回底按钮的行为。
   useEffect(() => {

@@ -104,6 +104,22 @@ export const ServerEventSchema = Schema.Union([
     pending_credential_request: Schema.optional(Schema.NullOr(PendingCredentialRequestSchema)),
     pending_form_request: Schema.optional(Schema.NullOr(PendingFormRequestSchema)),
   }),
+  Schema.Struct({
+    type: Schema.Literal('stream_delta'),
+    reply_id: Schema.String,
+    seq: Schema.Number,
+    delta: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal('stream_snapshot'),
+    reply_id: Schema.String,
+    seq: Schema.Number,
+    text: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal('stream_reset'),
+    reply_id: Schema.optional(Schema.String),
+  }),
 ]);
 export type ServerEvent = typeof ServerEventSchema.Type;
 

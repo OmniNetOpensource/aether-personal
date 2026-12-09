@@ -1,6 +1,6 @@
 // 本文件使用 Aether Start 同款 remark 管线渲染助手 Markdown，支持中文、公式、表格和可复制的高亮代码块。
 
-import { memo, type ComponentProps } from 'react';
+import { createContext, memo, useContext, type ComponentProps } from 'react';
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
 import { toJsxRuntime, type Components } from 'hast-util-to-jsx-runtime';
 import type { Element, Root } from 'hast';
@@ -15,8 +15,12 @@ import remarkRehype from 'remark-rehype';
 import { unified } from 'unified';
 import { createLruCache } from './cache.js';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock.js';
+import { OpenUIBlock } from '../openui/OpenUIBlock.js';
 import { safeLink } from '../../lib/platform.js';
 import 'katex/dist/katex.min.css';
+
+// MarkdownStreamingContext 向围栏代码块透传当前消息是否仍在流式生成，避免重建组件映射表。
+const MarkdownStreamingContext = createContext(false);
 
 // 整条消息一次解析，保留跨段落的列表、引用和引用式链接；清洗先于 KaTeX 生成可信公式节点。
 const markdownProcessor = unified()
@@ -121,8 +125,9 @@ function MarkdownTable({
   );
 }
 
-// HAST 来自上方的解析管线，直接按其已确定的节点类型读取围栏语言和原始代码。
+// HAST 来自上方的解析管线，直接按其已确定的节点类型读取围栏语言和原始代码；openui 围栏交给 OpenUI 流式渲染器。
 function MarkdownPre({ node, children }: ComponentProps<'pre'> & { node?: Element }) {
+  const isStreaming = useContext(MarkdownStreamingContext);
   const codeNode = node?.children[0];
   if (codeNode?.type !== 'element' || codeNode.tagName !== 'code') return <pre>{children}</pre>;
   const classes = codeNode.properties.className;
@@ -134,6 +139,10 @@ function MarkdownPre({ node, children }: ComponentProps<'pre'> & { node?: Elemen
     .map((child) => (child.type === 'text' ? child.value : ''))
     .join('')
     .replace(/\n$/, '');
+  const normalizedLang = language.trim().toLowerCase();
+  if (normalizedLang === 'openui' || normalizedLang === 'openui-lang') {
+    return <OpenUIBlock code={code} isStreaming={isStreaming} />;
+  }
   return <MarkdownCodeBlock code={code} language={language} />;
 }
 
@@ -275,26 +284,40 @@ const markdownComponents = {
 // 缓存最近解析过的 HAST 树，虚拟列表滚动卸载后再挂载时直接跳过 remark 与 KaTeX 同步解析。
 const markdownTreeCache = createLruCache<Root>(120);
 
-function parseMarkdownTree(text: string): Root {
-  const cached = markdownTreeCache.get(text);
-  if (cached) return cached;
+function parseMarkdownTree(text: string, isStreaming: boolean): Root {
+  if (!isStreaming) {
+    const cached = markdownTreeCache.get(text);
+    if (cached) return cached;
+  }
   const tree = markdownProcessor.runSync(markdownProcessor.parse(text));
-  markdownTreeCache.set(text, tree);
+  if (!isStreaming) {
+    markdownTreeCache.set(text, tree);
+  }
   return tree;
 }
 
-// 当前后端整条推送回复，直接使用最终 React 渲染，无需流式 DOM 动画或未闭合语法修补。
+// Markdown 渲染助手正文：支持流式增量解析（跳过 LRU 缓存污染）并在遇到 ```openui 围栏时无缝切换 OpenUI 渲染。
 export const Markdown = memo(function Markdown({
   text,
   className,
+  isStreaming = false,
 }: {
   text: string;
   className?: string;
+  isStreaming?: boolean;
 }) {
-  const tree = parseMarkdownTree(text);
+  const tree = parseMarkdownTree(text, isStreaming);
   return (
-    <div className={joinClassNames(MARKDOWN_ROOT_CLASS, className)}>
-      {toJsxRuntime(tree, { Fragment, jsx, jsxs, components: markdownComponents, passNode: true })}
-    </div>
+    <MarkdownStreamingContext.Provider value={isStreaming}>
+      <div className={joinClassNames(MARKDOWN_ROOT_CLASS, className)}>
+        {toJsxRuntime(tree, {
+          Fragment,
+          jsx,
+          jsxs,
+          components: markdownComponents,
+          passNode: true,
+        })}
+      </div>
+    </MarkdownStreamingContext.Provider>
   );
 });
