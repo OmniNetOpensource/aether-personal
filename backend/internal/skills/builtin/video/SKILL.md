@@ -19,6 +19,7 @@ Use this workflow whenever a user shares a video link, uploads a video attachmen
 ## 1. Acquire Video & Cheap Text Index First
 1. **Chat attachment (`oss://...`)**: Import it first via `sandbox_import_file(source="oss://...", path="/mnt/workspace/video/<slug>/source.mp4")`, then run `video_tool.py fetch /mnt/workspace/video/<slug>/source.mp4 --out /mnt/workspace/video/<slug>` to probe metadata (duration, resolution, audio track).
 2. **External link**:
+   - **Douyin / Bilibili / YouTube text-first shortcut**: if the user only needs what was said (quotes, arguments, summary, timeline) and does not need visual frame verification, call `fetch_url` first—it returns video metadata plus platform subtitles/spoken transcript directly without launching the sandbox. Only launch the sandbox below when visual frame inspection is needed or `fetch_url` returns no transcript/subtitles.
    - Run `python3 /opt/aether/skills/video/video_tool.py fetch "<url>" --out /mnt/workspace/video/<slug>` (set bash timeout to `180`s for longer downloads).
    - `fetch` probes metadata, downloads available Chinese/English subtitles (including auto-captions) into a cleaned `[MM:SS]` `transcript.txt`, and downloads the video capped at `<= 720p`. For X/Twitter links it automatically falls back to `vxtwitter` if needed.
    - For Xiaohongshu/WeChat/platform notes where `fetch_url` already returned a direct MP4 URL, pass that direct MP4 URL straight to `fetch`.
