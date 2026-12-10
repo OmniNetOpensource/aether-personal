@@ -13,6 +13,7 @@ export function CollapsibleMessage({
   variant = 'assistant',
   disableCollapse = false,
   footerActions,
+  footerMeta,
   children,
 }: {
   expanded: boolean;
@@ -20,6 +21,7 @@ export function CollapsibleMessage({
   variant?: 'assistant' | 'user';
   disableCollapse?: boolean;
   footerActions?: ReactNode;
+  footerMeta?: ReactNode;
   children: ReactNode;
 }) {
   const clip = useRef<HTMLDivElement>(null);
@@ -123,13 +125,22 @@ export function CollapsibleMessage({
         </div>
       </div>
       {variant === 'assistant' ? (
-        footerActions || toggleControl ? (
+        footerActions || toggleControl || footerMeta ? (
           <div className="mt-1.5 flex flex-wrap items-center gap-x-0.5 gap-y-1.5">
             {footerActions}
-            {footerActions && toggleControl ? (
+            {footerActions && (toggleControl || footerMeta) ? (
               <span className="mx-1.5 h-3 w-px shrink-0 bg-line" aria-hidden="true" />
             ) : null}
             {toggleControl}
+            {toggleControl && footerMeta ? (
+              <span
+                className="mx-1.5 text-[12px] leading-4 text-ink-muted/55 select-none"
+                aria-hidden="true"
+              >
+                ·
+              </span>
+            ) : null}
+            {footerMeta}
           </div>
         ) : null
       ) : toggleControl ? (

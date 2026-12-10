@@ -1,8 +1,9 @@
-// 本文件是用户消息气泡组件：将连续的图片与文件归入单排横向滚动的大号托盘卡片展示，文字与引用按原顺序渲染且可折叠。
+// 本文件是用户消息气泡组件：将连续的图片与文件归入单排横向滚动的大号托盘卡片展示，文字与引用按原顺序渲染且可折叠，底部右对齐展示发送时间。
 
 import { FileAttachmentCard } from '../attachments/FileAttachmentCard.js';
 import { ImagePreview } from '../attachments/ImagePreview.js';
 import { CollapsibleMessage } from './CollapsibleMessage.js';
+import { MessageTimestamp } from './MessageTimestamp.js';
 import type { MessagePart, MessageQuote } from '../../../lib/messageAttachments.js';
 import type { ChatMessage } from '../../../lib/ChatController.js';
 
@@ -68,7 +69,7 @@ export function UserMessageBubble({
   const blocks = groupMessageParts(message.parts);
 
   return (
-    <div className={`flex flex-row justify-end ${joinedWithPrevious ? 'mt-1' : 'mt-4'}`}>
+    <div className={`flex flex-row justify-end ${joinedWithPrevious ? 'mt-2' : 'mt-4'}`}>
       <article
         className="flex min-w-0 max-w-[min(82%,640px)] flex-col items-end max-[699px]:max-w-[88%]"
         aria-label="你"
@@ -159,6 +160,9 @@ export function UserMessageBubble({
               )}
             </div>
           </CollapsibleMessage>
+        </div>
+        <div className="mt-1 flex justify-end pr-0.5">
+          <MessageTimestamp createdAt={message.createdAt} />
         </div>
       </article>
     </div>

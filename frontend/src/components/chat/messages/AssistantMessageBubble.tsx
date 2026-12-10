@@ -1,4 +1,4 @@
-// 本文件是助手消息气泡组件：渲染可折叠的 Markdown 正文、底部朗读与复制操作栏，以及 aether 从工作区发回的独立图片与可下载文件气泡。
+// 本文件是助手消息气泡组件：渲染可折叠的 Markdown 正文、底部朗读/复制/时间栏，以及 aether 从工作区发回的独立图片与可下载文件气泡。
 
 import { useEffect, useRef, useState } from 'react';
 import { trackEvent } from '../../../lib/analytics.js';
@@ -8,6 +8,7 @@ import { CollapsibleMessage } from './CollapsibleMessage.js';
 import { FileAttachmentCard } from '../attachments/FileAttachmentCard.js';
 import { ImagePreview } from '../attachments/ImagePreview.js';
 import { InlineSpeechPlayer } from './InlineSpeechPlayer.js';
+import { MessageTimestamp } from './MessageTimestamp.js';
 
 // CopyMessageButton 独立维护复制反馈状态，点击时只更新按钮本身而不触发整条 Markdown 正文重渲染。
 function CopyMessageButton({ text }: { text: string }) {
@@ -96,13 +97,13 @@ export function AssistantMessageBubble({
     !message.text && attachments.length > 0 && attachments.every((part) => part.type === 'image');
   const isPureFile =
     !message.text && attachments.length > 0 && attachments.every((part) => part.type === 'file');
-  const containerClass =
-    isPureMedia || isPureFile
-      ? 'rounded-[14px] border border-bubble-border bg-surface p-[6px] shadow-card max-[699px]:p-[5px]'
-      : 'bg-transparent px-0.5 py-0.5';
+  const isStandaloneCard = isPureMedia || isPureFile;
+  const containerClass = isStandaloneCard
+    ? 'rounded-[14px] border border-bubble-border bg-surface p-[6px] shadow-card max-[699px]:p-[5px]'
+    : 'bg-transparent px-0.5 py-0.5';
 
   return (
-    <div className={`flex flex-row ${joinedWithPrevious ? 'mt-1.5' : 'mt-4'}`}>
+    <div className={`flex flex-row ${joinedWithPrevious ? 'mt-2' : 'mt-4'}`}>
       <article
         className="flex w-full min-w-0 max-w-full flex-col items-stretch"
         aria-label="aether"
@@ -122,6 +123,11 @@ export function AssistantMessageBubble({
                   {enableSpeech ? <InlineSpeechPlayer messageID={message.id} /> : null}
                   <CopyMessageButton text={message.text} />
                 </>
+              ) : undefined
+            }
+            footerMeta={
+              !isStandaloneCard && !isStreaming ? (
+                <MessageTimestamp createdAt={message.createdAt} />
               ) : undefined
             }
           >
@@ -160,6 +166,11 @@ export function AssistantMessageBubble({
             )}
           </CollapsibleMessage>
         </div>
+        {isStandaloneCard && !isStreaming ? (
+          <div className="mt-1.5 flex justify-start pl-0.5">
+            <MessageTimestamp createdAt={message.createdAt} />
+          </div>
+        ) : null}
       </article>
     </div>
   );
