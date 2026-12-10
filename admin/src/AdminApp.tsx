@@ -1,4 +1,4 @@
-// 本文件是管理看板根组件：身份认证完全由 Cloudflare Access 托管，顶部提供「使用统计」「运行过程」与「记忆」三视图切换及账号/时间筛选。
+// 本文件是管理看板根组件：身份认证完全由 Cloudflare Access 托管，顶部提供「使用统计」「运行过程」「记忆」与「Skills」四视图切换及账号/时间筛选。
 
 import { useCallback, useEffect, useState } from 'react';
 import { useAtom, useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -7,6 +7,7 @@ import { AsyncResult } from 'effect/reactivity';
 import { AnalyticsPage } from './Analytics.js';
 import { formatAdminCause } from './api.js';
 import { MemoriesPage } from './Memories.js';
+import { SkillsPage } from './Skills.js';
 import {
   activeTabAtom,
   analyticsDataAtom,
@@ -23,10 +24,17 @@ import {
   notifyToastAtom,
   refreshAnalyticsAtom,
   refreshMemoriesAtom,
+  refreshSkillsAtom,
   refreshTimelineAtom,
   selectedMemoryPathAtom,
+  selectedSkillSlugAtom,
   selectedUserAtom,
   selectMemoryFileAtom,
+  selectSkillAtom,
+  skillDetailDataAtom,
+  skillDetailLoadErrorAtom,
+  skillListDataAtom,
+  skillListLoadErrorAtom,
   snapshotDataAtom,
   timelineAutoRefreshAtom,
   timelineDataAtom,
@@ -51,9 +59,10 @@ const tabOptions: readonly { readonly value: AdminTab; readonly label: string }[
   { value: 'analytics', label: '使用统计' },
   { value: 'trace', label: '运行过程' },
   { value: 'memory', label: '记忆' },
+  { value: 'skills', label: 'Skills' },
 ];
 
-// AdminApp 承载「使用统计」「运行过程」与「记忆」三视图，顶栏控件随当前视图切换。
+// AdminApp 承载「使用统计」「运行过程」「记忆」与「Skills」四视图，顶栏控件随当前视图切换。
 export function AdminApp() {
   useAtomMount(timelineAutoRefreshAtom);
 
@@ -73,6 +82,11 @@ export function AdminApp() {
   const selectedMemoryPath = useAtomValue(selectedMemoryPathAtom);
   const memoryFileData = useAtomValue(memoryFileDataAtom);
   const memoryFileLoadError = useAtomValue(memoryFileLoadErrorAtom);
+  const skillListData = useAtomValue(skillListDataAtom);
+  const skillListLoadError = useAtomValue(skillListLoadErrorAtom);
+  const selectedSkillSlug = useAtomValue(selectedSkillSlugAtom);
+  const skillDetailData = useAtomValue(skillDetailDataAtom);
+  const skillDetailLoadError = useAtomValue(skillDetailLoadErrorAtom);
   const authExpired = useAtomValue(authExpiredAtom);
   const toast = useAtomValue(toastMessageAtom);
 
@@ -84,6 +98,10 @@ export function AdminApp() {
   const triggerRefreshMemories = useAtomSet(refreshMemoriesAtom);
   const selectMemoryFileResult = useAtomValue(selectMemoryFileAtom);
   const triggerSelectMemoryFile = useAtomSet(selectMemoryFileAtom);
+  const refreshSkillsResult = useAtomValue(refreshSkillsAtom);
+  const triggerRefreshSkills = useAtomSet(refreshSkillsAtom);
+  const selectSkillResult = useAtomValue(selectSkillAtom);
+  const triggerSelectSkill = useAtomSet(selectSkillAtom);
   const loadEarlier = useAtomSet(loadEarlierTimelineAtom, { mode: 'promiseExit' });
   const loadFullMessage = useAtomSet(loadTimelineMessageAtom, { mode: 'promiseExit' });
   const notify = useAtomSet(notifyToastAtom);
@@ -97,6 +115,8 @@ export function AdminApp() {
       triggerRefreshTimeline(undefined);
     } else if (activeTab === 'memory') {
       triggerRefreshMemories(undefined);
+    } else if (activeTab === 'skills') {
+      triggerRefreshSkills(undefined);
     } else {
       triggerRefreshAnalytics(undefined);
     }
@@ -106,6 +126,7 @@ export function AdminApp() {
     analyticsRange,
     triggerRefreshTimeline,
     triggerRefreshMemories,
+    triggerRefreshSkills,
     triggerRefreshAnalytics,
   ]);
 
@@ -137,26 +158,35 @@ export function AdminApp() {
 
   const isAnalytics = activeTab === 'analytics';
   const isMemory = activeTab === 'memory';
+  const isSkills = activeTab === 'skills';
   const busy = isAnalytics
     ? AsyncResult.isWaiting(refreshAnalyticsResult)
     : isMemory
       ? AsyncResult.isWaiting(refreshMemoriesResult)
-      : AsyncResult.isWaiting(refreshTimelineResult);
+      : isSkills
+        ? AsyncResult.isWaiting(refreshSkillsResult)
+        : AsyncResult.isWaiting(refreshTimelineResult);
   const loadError = isAnalytics
     ? analyticsLoadError
     : isMemory
       ? memoryListLoadError
-      : timelineLoadError;
+      : isSkills
+        ? skillListLoadError
+        : timelineLoadError;
   const hasPreviousData = isAnalytics
     ? Boolean(analyticsData)
     : isMemory
       ? Boolean(memoryListData)
-      : Boolean(snapshot);
+      : isSkills
+        ? Boolean(skillListData)
+        : Boolean(snapshot);
   const triggerRefresh = isAnalytics
     ? () => triggerRefreshAnalytics(undefined)
     : isMemory
       ? () => triggerRefreshMemories(undefined)
-      : () => triggerRefreshTimeline(undefined);
+      : isSkills
+        ? () => triggerRefreshSkills(undefined)
+        : () => triggerRefreshTimeline(undefined);
 
   const segmentedShellClass =
     'inline-flex h-[34px] items-center gap-[2px] rounded-[10px] border border-card-border bg-tab-track p-[3px]';
@@ -382,6 +412,20 @@ export function AdminApp() {
               }
               fileError={memoryFileLoadError}
               onSelectFile={(path) => triggerSelectMemoryFile(path)}
+              notify={notify}
+            />
+          ) : isSkills ? (
+            <SkillsPage
+              userID={selectedUser}
+              list={skillListData}
+              selectedSlug={selectedSkillSlug}
+              detail={skillDetailData}
+              detailLoading={
+                AsyncResult.isWaiting(selectSkillResult) ||
+                AsyncResult.isWaiting(refreshSkillsResult)
+              }
+              detailError={skillDetailLoadError}
+              onSelectSkill={(slug) => triggerSelectSkill(slug)}
               notify={notify}
             />
           ) : !snapshot ? (

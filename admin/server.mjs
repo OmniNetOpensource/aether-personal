@@ -54,6 +54,8 @@ const apiMethods = new Map(
     ['/admin/timeline', 'GET'],
     ['/admin/memories', 'GET'],
     ['/admin/memories/file', 'GET'],
+    ['/admin/skills', 'GET'],
+    ['/admin/skills/detail', 'GET'],
     // ChatGPT 订阅授权由维护者本机 scripts/chatgpt-auth.py 经看板域名调用，前端页面不暴露配置入口。
     ['/admin/chatgpt', 'GET DELETE'],
     ['/admin/chatgpt/start', 'POST'],

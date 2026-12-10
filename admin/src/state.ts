@@ -5,24 +5,28 @@ import { Atom } from 'effect/reactivity';
 import {
   AdminApi,
   AdminApiLive,
+  AdminSkillListSchema,
   AnalyticsSchema,
   MemoryFileSchema,
   MemoryListSchema,
+  SkillDetailSchema,
   SnapshotSchema,
   TimelineItemSchema,
   TimelineSchema,
 } from './api.js';
 import type {
+  AdminSkillList,
   AnalyticsReport,
   MemoryFile,
   MemoryList,
+  SkillDetail,
   Snapshot,
   Timeline,
   TimelineItem,
 } from './api.js';
 
 // AdminTab 与 AnalyticsRange 分别表示管理看板的顶层视图与使用统计的时间窗口。
-export type AdminTab = 'trace' | 'analytics' | 'memory';
+export type AdminTab = 'trace' | 'analytics' | 'memory' | 'skills';
 export type AnalyticsRange = '24h' | '7d' | '30d';
 
 const analyticsRangeHours: Readonly<Record<AnalyticsRange, number>> = {
@@ -57,6 +61,11 @@ export const memoryListLoadErrorAtom = Atom.make('');
 export const selectedMemoryPathAtom = Atom.make('');
 export const memoryFileDataAtom = Atom.make<MemoryFile | null>(null);
 export const memoryFileLoadErrorAtom = Atom.make('');
+export const skillListDataAtom = Atom.make<AdminSkillList | null>(null);
+export const skillListLoadErrorAtom = Atom.make('');
+export const selectedSkillSlugAtom = Atom.make('');
+export const skillDetailDataAtom = Atom.make<SkillDetail | null>(null);
+export const skillDetailLoadErrorAtom = Atom.make('');
 export const authExpiredAtom = Atom.make(false);
 export const browsingPagesAtom = Atom.make(false);
 export const toastMessageAtom = Atom.make('');
@@ -292,6 +301,114 @@ export const selectMemoryFileAtom = adminRuntime.fn<string>()((filePath, get) =>
     get.set(authExpiredAtom, false);
     get.set(memoryFileDataAtom, loadedFile);
     get.set(memoryFileLoadErrorAtom, '');
+  }),
+);
+
+// ---- Skills 只读看板（用户视角内置+个人清单 + 详情正文） ----
+
+// refreshSkillsAtom 拉取账号列表（若尚未加载）与选中账号的 Skills 列表，并自动打开首个或上次选中的 Skill 正文。
+export const refreshSkillsAtom = adminRuntime.fn((_arg: void, get) =>
+  Effect.gen(function* () {
+    const api = yield* AdminApi;
+    const userID = get(selectedUserAtom);
+    const needUsers = get(knownUsersAtom).size === 0;
+
+    const now = new Date();
+    const snapshotParams = new URLSearchParams({
+      from: new Date(now.getTime() - defaultWindowHours * 3600000).toISOString(),
+      to: now.toISOString(),
+    });
+    const skillsParams = new URLSearchParams();
+    if (userID) skillsParams.set('user_id', userID);
+
+    const [loadedList, loadedSnapshot] = yield* Effect.all(
+      [
+        userID
+          ? api.getJson(`/admin/skills?${skillsParams}`, AdminSkillListSchema)
+          : Effect.succeed(null),
+        needUsers
+          ? api.getJson(`/admin/snapshot?${snapshotParams}`, SnapshotSchema)
+          : Effect.succeed(null),
+      ],
+      { concurrency: 'unbounded' },
+    ).pipe(
+      Effect.tapError((error) => {
+        if (error._tag === 'AdminAuthError') {
+          get.set(authExpiredAtom, true);
+        }
+        get.set(skillListLoadErrorAtom, error.message);
+        return Effect.void;
+      }),
+    );
+
+    get.set(authExpiredAtom, false);
+    if (loadedSnapshot) {
+      get.set(snapshotDataAtom, loadedSnapshot);
+      const nextUsers = new Map(get(knownUsersAtom));
+      for (const item of loadedSnapshot.users.items) {
+        nextUsers.set(item.id, item.username);
+      }
+      get.set(knownUsersAtom, nextUsers);
+    }
+
+    get.set(skillListDataAtom, loadedList);
+    get.set(skillListLoadErrorAtom, '');
+
+    if (!loadedList || loadedList.skills.length === 0) {
+      get.set(selectedSkillSlugAtom, '');
+      get.set(skillDetailDataAtom, null);
+      get.set(skillDetailLoadErrorAtom, '');
+      return;
+    }
+
+    const currentSlug = get(selectedSkillSlugAtom);
+    const hasCurrent = loadedList.skills.some((item) => item.slug === currentSlug);
+    const nextSlug = hasCurrent ? currentSlug : loadedList.skills[0].slug;
+    get.set(selectedSkillSlugAtom, nextSlug);
+
+    const detailParams = new URLSearchParams({ user_id: userID, slug: nextSlug });
+    const loadedDetail = yield* api
+      .getJson(`/admin/skills/detail?${detailParams}`, SkillDetailSchema)
+      .pipe(
+        Effect.tapError((error) => {
+          if (error._tag === 'AdminAuthError') {
+            get.set(authExpiredAtom, true);
+          }
+          get.set(skillDetailLoadErrorAtom, error.message);
+          return Effect.void;
+        }),
+      );
+    get.set(skillDetailDataAtom, loadedDetail);
+    get.set(skillDetailLoadErrorAtom, '');
+  }),
+);
+
+// selectSkillAtom 切换并读取当前账号下指定 slug 的 Skill 完整详情，自动中断前一次未完成的详情加载。
+export const selectSkillAtom = adminRuntime.fn<string>()((slug, get) =>
+  Effect.gen(function* () {
+    const api = yield* AdminApi;
+    const userID = get(selectedUserAtom);
+    if (!userID || !slug) return;
+
+    get.set(selectedSkillSlugAtom, slug);
+    get.set(skillDetailLoadErrorAtom, '');
+
+    const detailParams = new URLSearchParams({ user_id: userID, slug });
+    const loadedDetail = yield* api
+      .getJson(`/admin/skills/detail?${detailParams}`, SkillDetailSchema)
+      .pipe(
+        Effect.tapError((error) => {
+          if (error._tag === 'AdminAuthError') {
+            get.set(authExpiredAtom, true);
+          }
+          get.set(skillDetailLoadErrorAtom, error.message);
+          return Effect.void;
+        }),
+      );
+    if (get(selectedUserAtom) !== userID || get(selectedSkillSlugAtom) !== slug) return;
+    get.set(authExpiredAtom, false);
+    get.set(skillDetailDataAtom, loadedDetail);
+    get.set(skillDetailLoadErrorAtom, '');
   }),
 );
 
