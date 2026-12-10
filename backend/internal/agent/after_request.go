@@ -179,7 +179,7 @@ func (r *Runner) notifyPushFinalReply(replyText string) {
 
 const (
 	// hotCompactAtTokens 是最终回复后触发热压缩的输入 Token 阈值；属于 Agent 运行时策略常量，不经环境变量配置。
-	hotCompactAtTokens int32 = 60000
+	hotCompactAtTokens int32 = 35000
 	// runtimeCompactAtTokens 是多轮工具执行期间触发自动运行中压缩的输入 Token 阈值，防止长工具链无限膨胀。
 	runtimeCompactAtTokens int32 = 200000
 )
