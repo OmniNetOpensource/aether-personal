@@ -1,5 +1,6 @@
 .git
 .local
+.worktrees
 **/node_modules
 **/.pnpm-store
 **/.env
