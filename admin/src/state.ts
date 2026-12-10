@@ -6,14 +6,23 @@ import {
   AdminApi,
   AdminApiLive,
   AnalyticsSchema,
+  MemoryFileSchema,
+  MemoryListSchema,
   SnapshotSchema,
   TimelineItemSchema,
   TimelineSchema,
 } from './api.js';
-import type { AnalyticsReport, Snapshot, Timeline, TimelineItem } from './api.js';
+import type {
+  AnalyticsReport,
+  MemoryFile,
+  MemoryList,
+  Snapshot,
+  Timeline,
+  TimelineItem,
+} from './api.js';
 
 // AdminTab 与 AnalyticsRange 分别表示管理看板的顶层视图与使用统计的时间窗口。
-export type AdminTab = 'trace' | 'analytics';
+export type AdminTab = 'trace' | 'analytics' | 'memory';
 export type AnalyticsRange = '24h' | '7d' | '30d';
 
 const analyticsRangeHours: Readonly<Record<AnalyticsRange, number>> = {
@@ -43,6 +52,11 @@ export const timelineWindowAtom = Atom.make<{ readonly from: string; readonly to
   null,
 );
 export const timelineLoadErrorAtom = Atom.make('');
+export const memoryListDataAtom = Atom.make<MemoryList | null>(null);
+export const memoryListLoadErrorAtom = Atom.make('');
+export const selectedMemoryPathAtom = Atom.make('');
+export const memoryFileDataAtom = Atom.make<MemoryFile | null>(null);
+export const memoryFileLoadErrorAtom = Atom.make('');
 export const authExpiredAtom = Atom.make(false);
 export const browsingPagesAtom = Atom.make(false);
 export const toastMessageAtom = Atom.make('');
@@ -169,6 +183,115 @@ export const refreshAnalyticsAtom = adminRuntime.fn((_arg: void, get) =>
     }
     get.set(analyticsDataAtom, loadedAnalytics);
     get.set(analyticsLoadErrorAtom, '');
+  }),
+);
+
+// ---- 记忆只读看板（用户文件清单 + 单文件正文） ----
+
+// refreshMemoriesAtom 拉取账号列表（若尚未加载）与选中账号的记忆清单，并默认打开根记忆或保留当前选中文件。
+export const refreshMemoriesAtom = adminRuntime.fn((_arg: void, get) =>
+  Effect.gen(function* () {
+    const api = yield* AdminApi;
+    const userID = get(selectedUserAtom);
+    const needUsers = get(knownUsersAtom).size === 0;
+
+    const now = new Date();
+    const snapshotParams = new URLSearchParams({
+      from: new Date(now.getTime() - defaultWindowHours * 3600000).toISOString(),
+      to: now.toISOString(),
+    });
+    const memoryParams = new URLSearchParams();
+    if (userID) memoryParams.set('user_id', userID);
+
+    const [loadedList, loadedSnapshot] = yield* Effect.all(
+      [
+        userID
+          ? api.getJson(`/admin/memories?${memoryParams}`, MemoryListSchema)
+          : Effect.succeed(null),
+        needUsers
+          ? api.getJson(`/admin/snapshot?${snapshotParams}`, SnapshotSchema)
+          : Effect.succeed(null),
+      ],
+      { concurrency: 'unbounded' },
+    ).pipe(
+      Effect.tapError((error) => {
+        if (error._tag === 'AdminAuthError') {
+          get.set(authExpiredAtom, true);
+        }
+        get.set(memoryListLoadErrorAtom, error.message);
+        return Effect.void;
+      }),
+    );
+
+    get.set(authExpiredAtom, false);
+    if (loadedSnapshot) {
+      get.set(snapshotDataAtom, loadedSnapshot);
+      const nextUsers = new Map(get(knownUsersAtom));
+      for (const item of loadedSnapshot.users.items) {
+        nextUsers.set(item.id, item.username);
+      }
+      get.set(knownUsersAtom, nextUsers);
+    }
+
+    get.set(memoryListDataAtom, loadedList);
+    get.set(memoryListLoadErrorAtom, '');
+
+    if (!loadedList || loadedList.files.length === 0) {
+      get.set(selectedMemoryPathAtom, '');
+      get.set(memoryFileDataAtom, null);
+      get.set(memoryFileLoadErrorAtom, '');
+      return;
+    }
+
+    const currentPath = get(selectedMemoryPathAtom);
+    const hasCurrent = loadedList.files.some((item) => item.path === currentPath);
+    const rootFile = loadedList.files.find((item) => item.path === '/memories/memory.md');
+    const nextPath = hasCurrent ? currentPath : (rootFile?.path ?? loadedList.files[0].path);
+    get.set(selectedMemoryPathAtom, nextPath);
+
+    const fileParams = new URLSearchParams({ user_id: userID, path: nextPath });
+    const loadedFile = yield* api
+      .getJson(`/admin/memories/file?${fileParams}`, MemoryFileSchema)
+      .pipe(
+        Effect.tapError((error) => {
+          if (error._tag === 'AdminAuthError') {
+            get.set(authExpiredAtom, true);
+          }
+          get.set(memoryFileLoadErrorAtom, error.message);
+          return Effect.void;
+        }),
+      );
+    get.set(memoryFileDataAtom, loadedFile);
+    get.set(memoryFileLoadErrorAtom, '');
+  }),
+);
+
+// selectMemoryFileAtom 切换并读取当前账号下指定路径的记忆文件正文，自动中断前一次未完成的单文件加载。
+export const selectMemoryFileAtom = adminRuntime.fn<string>()((filePath, get) =>
+  Effect.gen(function* () {
+    const api = yield* AdminApi;
+    const userID = get(selectedUserAtom);
+    if (!userID || !filePath) return;
+
+    get.set(selectedMemoryPathAtom, filePath);
+    get.set(memoryFileLoadErrorAtom, '');
+
+    const fileParams = new URLSearchParams({ user_id: userID, path: filePath });
+    const loadedFile = yield* api
+      .getJson(`/admin/memories/file?${fileParams}`, MemoryFileSchema)
+      .pipe(
+        Effect.tapError((error) => {
+          if (error._tag === 'AdminAuthError') {
+            get.set(authExpiredAtom, true);
+          }
+          get.set(memoryFileLoadErrorAtom, error.message);
+          return Effect.void;
+        }),
+      );
+    if (get(selectedUserAtom) !== userID || get(selectedMemoryPathAtom) !== filePath) return;
+    get.set(authExpiredAtom, false);
+    get.set(memoryFileDataAtom, loadedFile);
+    get.set(memoryFileLoadErrorAtom, '');
   }),
 );
 

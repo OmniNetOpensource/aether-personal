@@ -234,6 +234,35 @@ export const AnalyticsSchema = Schema.Struct({
 });
 export type AnalyticsReport = typeof AnalyticsSchema.Type;
 
+// MemoryFileSummarySchema 描述用户记忆目录树中的单文件元信息。
+export const MemoryFileSummarySchema = Schema.Struct({
+  path: Schema.String,
+  chars: Schema.Number,
+  bytes: Schema.Number,
+  updated_at: Schema.String,
+});
+export type MemoryFileSummary = typeof MemoryFileSummarySchema.Type;
+
+// MemoryListSchema 对应 GET /admin/memories 返回的文件清单与单文件字符上限策略。
+export const MemoryListSchema = Schema.Struct({
+  user_id: Schema.String,
+  max_file_chars: Schema.Number,
+  warn_file_chars: Schema.Number,
+  files: Schema.Array(MemoryFileSummarySchema),
+});
+export type MemoryList = typeof MemoryListSchema.Type;
+
+// MemoryFileSchema 对应 GET /admin/memories/file 返回的单文件完整正文与元信息。
+export const MemoryFileSchema = Schema.Struct({
+  user_id: Schema.String,
+  path: Schema.String,
+  content: Schema.String,
+  chars: Schema.Number,
+  bytes: Schema.Number,
+  updated_at: Schema.String,
+});
+export type MemoryFile = typeof MemoryFileSchema.Type;
+
 // ---- 同源 /api 请求服务（由 Cloudflare Access 统一鉴权，浏览器自动携带会话 Cookie） ----
 
 export type AdminJsonDecoder<A = unknown> = Schema.Decoder<A, never>;
