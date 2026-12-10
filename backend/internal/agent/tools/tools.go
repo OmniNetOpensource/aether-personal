@@ -65,6 +65,7 @@ var eagerMainTools = []Tool{
 	readImageTool,
 	readTextAttachmentTool,
 	launchSandboxTool,
+	launchBrowserTool,
 	toolSearchTool,
 	callTool,
 	readToolOutputTool,
@@ -79,11 +80,14 @@ var searchableDeferredTools = []Tool{
 	requestFormTool,
 }
 
-// sandboxDeferredTools 是由 launch_sandbox 启动成功后一次性下发 Schema、再经 call_tool 调用的电脑与浏览器工具集合。
+// sandboxDeferredTools 是由 launch_sandbox 启动成功后一次性下发 Schema、再经 call_tool 调用的无头沙箱工具集合。
 var sandboxDeferredTools = sandboxTools()
 
-// all 是 Main 可执行的完整工具登记表（常驻 + 可检索延迟 + 沙箱延迟），供按名查找与调用日志归类使用。
-var all = append(append(append([]Tool{}, eagerMainTools...), searchableDeferredTools...), sandboxDeferredTools...)
+// browserDeferredTools 是由 launch_browser 启动成功后下发的受控浏览器凭据工具集合。
+var browserDeferredTools = []Tool{browserFillCredentialTool}
+
+// all 是 Main 可执行的完整工具登记表（常驻 + 可检索延迟 + 沙箱延迟 + 浏览器延迟），供按名查找与调用日志归类使用。
+var all = append(append(append(append([]Tool{}, eagerMainTools...), searchableDeferredTools...), sandboxDeferredTools...), browserDeferredTools...)
 
 // Definitions 返回 Main 常驻核心工具的定义，顺序与 eagerMainTools 一致；
 // 首次压缩前隐藏归档历史检索工具，未启用外部采集时裁剪 tool_search 描述。

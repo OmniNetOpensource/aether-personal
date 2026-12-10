@@ -180,7 +180,7 @@ func userMessageContent(input sendMessageRequest) json.RawMessage {
 			}
 			blocks = append(blocks, map[string]string{
 				"type": "text",
-				"text": fmt.Sprintf("[Attached file: %s (%d bytes, %s, source: %s) — for UTF-8 text/code/CSV files use read_text_attachment directly without starting the computer; for PDF/Office/media/binary files or editing, call launch_sandbox and sandbox_import_file]", file.Name, file.Size, file.MIMEType, file.StorageURL),
+				"text": fmt.Sprintf("[Attached file: %s (%d bytes, %s, source: %s) — for UTF-8 text/code/CSV files use read_text_attachment directly without starting the sandbox; for PDF/Office/media/binary files or editing, call launch_sandbox and sandbox_import_file]", file.Name, file.Size, file.MIMEType, file.StorageURL),
 			})
 		}
 	}

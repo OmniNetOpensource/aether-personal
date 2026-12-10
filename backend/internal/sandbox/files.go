@@ -264,12 +264,12 @@ func (s *Store) ImportFile(ctx context.Context, userID uuid.UUID, rawSource, raw
 	if err != nil {
 		return "", err
 	}
-	instance, _, err := s.ensure(ctx, userID)
+	instance, _, err := s.ensureSandbox(ctx, userID)
 	if err != nil {
 		return "", err
 	}
 	defer func() {
-		if timeoutErr := s.resetIdleTimeout(ctx, userID, instance); timeoutErr != nil {
+		if timeoutErr := s.resetIdleTimeout(ctx, instance); timeoutErr != nil {
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after importing file: %w", timeoutErr))
 		}
 	}()
@@ -302,12 +302,12 @@ func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	instance, _, err := s.ensure(ctx, userID)
+	instance, _, err := s.ensureSandbox(ctx, userID)
 	if err != nil {
 		return "", nil, err
 	}
 	defer func() {
-		if timeoutErr := s.resetIdleTimeout(ctx, userID, instance); timeoutErr != nil {
+		if timeoutErr := s.resetIdleTimeout(ctx, instance); timeoutErr != nil {
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after sending file: %w", timeoutErr))
 		}
 	}()
@@ -380,12 +380,12 @@ func (s *Store) readWorkspaceBytes(ctx context.Context, userID uuid.UUID, rawPat
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	instance, token, err := s.ensure(ctx, userID)
+	instance, token, err := s.ensureSandbox(ctx, userID)
 	if err != nil {
 		return "", nil, "", err
 	}
 	defer func() {
-		if timeoutErr := s.resetIdleTimeout(ctx, userID, instance); timeoutErr != nil {
+		if timeoutErr := s.resetIdleTimeout(ctx, instance); timeoutErr != nil {
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after reading workspace file: %w", timeoutErr))
 		}
 	}()

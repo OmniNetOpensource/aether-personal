@@ -25,7 +25,6 @@ import { requestDefaultPushPermission } from '../../../lib/push.js';
 import { FileTypeBadge } from '../attachments/FileAttachmentCard.js';
 import { ImagePreview } from '../attachments/ImagePreview.js';
 import { QuoteCommentPopover } from '../messages/QuoteSelection.js';
-import { DesktopViewer } from '../desktop/DesktopViewer.js';
 import { CredentialRequestDrawer } from './CredentialRequestDrawer.js';
 import { FormRequestDrawer } from './FormRequestDrawer.js';
 
@@ -332,9 +331,7 @@ export function MessageComposer({
   const username = useAtomValue(chatStateAtom, (state) => state.username);
   const token = useAtomValue(chatStateAtom, (state) => state.token);
   const connected = useAtomValue(chatStateAtom, (state) => state.connected);
-  const desktopAvailable = useAtomValue(chatStateAtom, (state) => state.desktopAvailable);
-  const desktopRunning = useAtomValue(chatStateAtom, (state) => state.desktopRunning);
-  const mainThinking = useAtomValue(chatStateAtom, (state) => state.mainThinking);
+  const sandboxAvailable = useAtomValue(chatStateAtom, (state) => state.sandboxAvailable);
   const currentStatus = useAtomValue(chatStateAtom, (state) => state.currentStatus);
   const pendingCredentialRequest = useAtomValue(
     chatStateAtom,
@@ -455,12 +452,12 @@ export function MessageComposer({
   const addFiles = (files: File[]) => {
     if (sendingRef.current || files.length === 0 || !token) return;
     clientMessageID.current = crypto.randomUUID();
-    addAttachments({ token, files, workspaceEnabled: desktopAvailable });
+    addAttachments({ token, files, workspaceEnabled: sandboxAvailable });
   };
 
   const handleRetryAttachment = (id: string) => {
     if (sendingRef.current || !token) return;
-    retryAttachment({ id, token, workspaceEnabled: desktopAvailable });
+    retryAttachment({ id, token, workspaceEnabled: sandboxAvailable });
   };
 
   const handleRemoveAttachment = (id: string) => {
@@ -573,14 +570,12 @@ export function MessageComposer({
     }
   };
 
-  const showDesktopDrawer = Boolean(desktopRunning && token);
   const showCredentialDrawer = Boolean(pendingCredentialRequest && token);
   const showFormDrawer = Boolean(pendingFormRequest && token);
   const hasInteractiveDrawer = showCredentialDrawer || showFormDrawer;
   const showStatusTab = connected && currentStatus !== '';
-  const topDrawerCount =
-    (showDesktopDrawer ? 1 : 0) + (showCredentialDrawer ? 1 : 0) + (showFormDrawer ? 1 : 0);
-  const hasTopDrawer = showDesktopDrawer || hasInteractiveDrawer || showStatusTab;
+  const topDrawerCount = (showCredentialDrawer ? 1 : 0) + (showFormDrawer ? 1 : 0);
+  const hasTopDrawer = hasInteractiveDrawer || showStatusTab;
 
   const statusTabStackClass =
     topDrawerCount === 1
@@ -644,13 +639,6 @@ export function MessageComposer({
             </span>
           </div>
         )}
-        {showDesktopDrawer && token && (
-          <DesktopViewer
-            token={token}
-            agentThinking={mainThinking}
-            hasStackedDrawer={hasInteractiveDrawer}
-          />
-        )}
         {showCredentialDrawer && pendingCredentialRequest && token && (
           <CredentialRequestDrawer
             key={pendingCredentialRequest.id}
@@ -692,9 +680,9 @@ export function MessageComposer({
             ref={fileInput}
             type="file"
             multiple
-            accept={desktopAvailable ? undefined : 'image/png,image/jpeg,image/gif,image/webp'}
+            accept={sandboxAvailable ? undefined : 'image/png,image/jpeg,image/gif,image/webp'}
             hidden
-            aria-label={desktopAvailable ? '选择图片或文件' : '选择图片'}
+            aria-label={sandboxAvailable ? '选择图片或文件' : '选择图片'}
             onChange={(event) => {
               addFiles(Array.from(event.currentTarget.files ?? []));
               event.currentTarget.value = '';
@@ -765,7 +753,7 @@ export function MessageComposer({
                 addFiles(files);
                 return;
               }
-              if (!desktopAvailable || !token) return;
+              if (!sandboxAvailable || !token) return;
               const pastedText = event.clipboardData?.getData('text/plain') ?? '';
               if (shouldConvertPastedTextToMarkdown(pastedText)) {
                 event.preventDefault();
@@ -777,9 +765,9 @@ export function MessageComposer({
             <button
               type="button"
               className="grid place-items-center shrink-0 size-8 pointer-coarse:size-10 rounded-full border border-line bg-transparent text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:outline-offset-2"
-              aria-label={desktopAvailable ? '添加图片或文件' : '添加图片'}
+              aria-label={sandboxAvailable ? '添加图片或文件' : '添加图片'}
               title={
-                desktopAvailable
+                sandboxAvailable
                   ? '添加图片或文件（上限 50 MB），也可粘贴或拖入'
                   : '添加图片，也可粘贴或拖入'
               }

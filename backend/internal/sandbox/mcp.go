@@ -51,13 +51,13 @@ func ConnectMCP(ctx context.Context, endpoint, token, traffic string) (*mcp.Clie
 func (s *Store) Call(ctx context.Context, userID uuid.UUID, name, arguments string) (output string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	instance, token, err := s.ensure(ctx, userID)
+	instance, token, err := s.ensureSandbox(ctx, userID)
 	if err != nil {
 		return "", err
 	}
-	// 即使 MCP 调用超时，也把实例交回 FC 的空闲销毁策略并同步刷新活跃态 TTL；不取消已经落在 NAS 的文件。
+	// 即使 MCP 调用超时，也把实例交回 FC 的空闲销毁策略；不取消已经落在 NAS 的文件。
 	defer func() {
-		if timeoutErr := s.resetIdleTimeout(ctx, userID, instance); timeoutErr != nil {
+		if timeoutErr := s.resetIdleTimeout(ctx, instance); timeoutErr != nil {
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after tool execution: %w", timeoutErr))
 		}
 	}()

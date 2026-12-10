@@ -1,4 +1,4 @@
-// 本文件实现 Main 的非电脑延迟工具检索与统一代理调用：常驻前缀仅保留高频核心工具、launch_sandbox 与 tool_search/call_tool，低频工具按需加载以压缩固定底噪且不破坏前缀缓存。
+// 本文件实现 Main 的低频延迟工具检索与统一代理调用：常驻前缀仅保留高频核心工具、launch_sandbox、launch_browser 与 tool_search/call_tool，低频工具按需加载以压缩固定底噪且不破坏前缀缓存。
 
 package tools
 
@@ -31,7 +31,7 @@ const scheduleGuidelines = `Schedule rules:
 var (
 	toolSearchDefinitionWithCollector = functionDefinition(
 		ToolSearchName,
-		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), collected external notifications/messages search (search_collector_events), saved website login credentials (credentials), and structured user input forms / SMS verification codes (request_form). For personal Linux computer and browser tools, call launch_sandbox directly instead. Pass space-separated keywords (e.g. 'schedule', 'collector', 'credentials', 'form', 'otp') or '*' to list all searchable deferred tools.",
+		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), collected external notifications/messages search (search_collector_events), saved website login credentials (credentials), and structured user input forms / SMS verification codes (request_form). For Linux sandbox tools call launch_sandbox directly; for persistent Chrome browsing call launch_browser directly. Pass space-separated keywords (e.g. 'schedule', 'collector', 'credentials', 'form', 'otp') or '*' to list all searchable deferred tools.",
 		toolParams{
 			Properties: map[string]toolParam{
 				"query": {
@@ -44,7 +44,7 @@ var (
 	)
 	toolSearchDefinitionWithoutCollector = functionDefinition(
 		ToolSearchName,
-		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), saved website login credentials (credentials), and structured user input forms / SMS verification codes (request_form). For personal Linux computer and browser tools, call launch_sandbox directly instead. Pass space-separated keywords (e.g. 'schedule', 'credentials', 'form', 'otp') or '*' to list all searchable deferred tools.",
+		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), saved website login credentials (credentials), and structured user input forms / SMS verification codes (request_form). For Linux sandbox tools call launch_sandbox directly; for persistent Chrome browsing call launch_browser directly. Pass space-separated keywords (e.g. 'schedule', 'credentials', 'form', 'otp') or '*' to list all searchable deferred tools.",
 		toolParams{
 			Properties: map[string]toolParam{
 				"query": {
@@ -91,7 +91,7 @@ var callTool = Tool{
 	Name: CallToolName,
 	Definition: functionDefinition(
 		CallToolName,
-		"Invoke a deferred tool (returned by launch_sandbox or tool_search) by exact name and its arguments object.",
+		"Invoke a deferred tool (returned by launch_sandbox, launch_browser, or tool_search) by exact name and its arguments object.",
 		toolParams{
 			Properties: map[string]toolParam{
 				"name": {
@@ -183,14 +183,28 @@ func deferredKeywords(name string) string {
 	}
 }
 
-// isSandboxQuery 判断检索词是否在寻找已改为由 launch_sandbox 解锁的电脑或桌面工具。
-func isSandboxQuery(tokens []string) bool {
+// isBrowserQuery 判断检索词是否在寻找由 launch_browser 解锁的浏览器工具。
+func isBrowserQuery(tokens []string) bool {
 	for _, token := range tokens {
-		if strings.HasPrefix(token, "sandbox") || strings.HasPrefix(token, "browser") || strings.HasPrefix(token, "computer") {
+		if strings.HasPrefix(token, "browser") || strings.HasPrefix(token, "chrome") {
 			return true
 		}
 		switch token {
-		case "linux", "desktop", "workspace", "terminal", "bash", "code", "file", "pdf", "slides", "screenshot":
+		case "web", "webpage", "screenshot", "playwright", "cdp", "agent-browser":
+			return true
+		}
+	}
+	return false
+}
+
+// isSandboxQuery 判断检索词是否在寻找由 launch_sandbox 解锁的沙箱与文件工具。
+func isSandboxQuery(tokens []string) bool {
+	for _, token := range tokens {
+		if strings.HasPrefix(token, "sandbox") || strings.HasPrefix(token, "computer") {
+			return true
+		}
+		switch token {
+		case "linux", "desktop", "workspace", "terminal", "bash", "code", "file", "pdf", "slides":
 			return true
 		}
 	}
@@ -228,7 +242,7 @@ func searchDeferredTools(query string, hasCollector bool) string {
 		}
 		encoded, _ := json.Marshal(map[string]any{
 			"deferred_tools": items,
-			"hint":           "Call tool_search with specific tool names or keywords to retrieve full parameter schemas, then invoke via call_tool(name, arguments). To use personal Linux computer or browser tools, call launch_sandbox directly.",
+			"hint":           "Call tool_search with specific tool names or keywords to retrieve full parameter schemas, then invoke via call_tool(name, arguments). Use launch_sandbox directly for Linux sandbox tools and launch_browser directly for persistent Chrome browsing.",
 		})
 		return string(encoded)
 	}
@@ -266,14 +280,17 @@ func searchDeferredTools(query string, hasCollector bool) string {
 		return matches[i].index < matches[j].index
 	})
 	if len(matches) == 0 {
+		if isBrowserQuery(tokens) {
+			return "Browser tools (agent-browser CLI + browser_fill_credential) are unlocked by calling launch_browser directly (not tool_search). Call launch_browser first."
+		}
 		if isSandboxQuery(tokens) {
-			return "Sandbox and desktop (computer_use) tools are unlocked by calling launch_sandbox directly (not tool_search). Call launch_sandbox first, then invoke the returned sandbox_* or computer_use tools via call_tool."
+			return "Sandbox tools (sandbox_*) are unlocked by calling launch_sandbox directly (not tool_search). Call launch_sandbox first, then invoke the returned sandbox_* tools via call_tool."
 		}
 		names := make([]string, 0, len(candidates))
 		for _, tool := range candidates {
 			names = append(names, tool.Name)
 		}
-		return "No deferred tools matched. Available searchable deferred tools: " + strings.Join(names, ", ") + ". For personal Linux computer and browser tools, call launch_sandbox directly."
+		return "No deferred tools matched. Available searchable deferred tools: " + strings.Join(names, ", ") + ". Call launch_sandbox directly for sandbox tools or launch_browser directly for Chrome browsing."
 	}
 
 	matchedTools := make([]deferredToolMeta, 0, len(matches))

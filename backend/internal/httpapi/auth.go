@@ -45,10 +45,10 @@ type authTokenResponse struct {
 	Username string `json:"username"`
 }
 
-// authSessionResponse 返回当前登录账号的用户名与个人电脑工作区可用状态。
+// authSessionResponse 返回当前登录账号的用户名与沙箱工作区可用状态。
 type authSessionResponse struct {
 	Username         string `json:"username"`
-	DesktopAvailable bool   `json:"desktop_available"`
+	SandboxAvailable bool   `json:"sandbox_available"`
 }
 
 // authAccountResponse 在自助修改用户名或密码成功后返回最新用户名。
@@ -359,16 +359,16 @@ func (s *server) devLogin(w http.ResponseWriter, r *http.Request) {
 	writeAdminJSON(w, authTokenResponse{Token: token, Username: devUserUsername})
 }
 
-// getAuthSession 返回当前有效会话对应的用户名与只读桌面可用性。
+// getAuthSession 返回当前有效会话对应的用户名与沙箱可用性。
 func (s *server) getAuthSession(w http.ResponseWriter, r *http.Request, session database.GetActiveSessionRow) {
-	desktopAvailable, err := s.sandbox.Available(r.Context(), session.UserID)
+	sandboxAvailable, err := s.sandbox.Available(r.Context(), session.UserID)
 	if err != nil {
-		internalError(w, r, "check desktop availability", err)
+		internalError(w, r, "check sandbox availability", err)
 		return
 	}
 	writeAdminJSON(w, authSessionResponse{
 		Username:         session.Username,
-		DesktopAvailable: desktopAvailable,
+		SandboxAvailable: sandboxAvailable,
 	})
 }
 

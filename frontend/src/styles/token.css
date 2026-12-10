@@ -121,7 +121,6 @@
   --tray-failed-scrim-hover: oklch(0.5771 0.2152 27.325 / 0.94);
   --tray-close-bg: oklch(0.141 0.005 285.82 / 0.76);
   --tray-close-bg-hover: oklch(0.141 0.005 285.82 / 0.94);
-  --desktop-canvas: #101116;
   --lightbox-scrim: oklch(0.08 0.004 286 / 0.84);
 
   /* 文件类型色标（Light: bg=200, fg=600） */
@@ -674,7 +673,6 @@
   --color-tray-failed-scrim-hover: var(--tray-failed-scrim-hover);
   --color-tray-close-bg: var(--tray-close-bg);
   --color-tray-close-bg-hover: var(--tray-close-bg-hover);
-  --color-desktop-canvas: var(--desktop-canvas);
   --color-lightbox-scrim: var(--lightbox-scrim);
 
   --color-ft-pdf-bg: var(--ft-pdf-bg);
