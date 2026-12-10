@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# 本脚本安装固定版本的桌面工具、办公文档处理工具链与 AIO，并把用户主目录指向未来挂载的工作区；供 Docker 与 FC 模板构建共用。
+# 本脚本安装固定版本的沙箱工具链、正式版 Chrome、agent-browser 与 AIO，并把用户主目录指向未来挂载的工作区；供 Docker 与 FC 模板构建共用。
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
     curl ca-certificates ripgrep tmux python3 python3-pil nodejs npm xvfb x11-utils dbus-x11 \
-    libatspi2.0-0 at-spi2-core libgtk-3-0 libxdo3 xdotool xclip xfwm4 ffmpeg util-linux scrot \
+    libatspi2.0-0 at-spi2-core libgtk-3-0 ffmpeg util-linux \
     fonts-noto-cjk fonts-noto-cjk-extra fonts-dejavu-core fonts-liberation poppler-utils \
-    python3-websockets libxtst6 \
     qpdf pandoc jq zip unzip p7zip-full \
     libreoffice-core-nogui libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui
 # 安装正式消费版 Chrome 替代基础镜像自带的 Chrome for Testing wrapper，避免自动化特征暴露与强制 --disable-gpu。
@@ -1599,370 +1598,37 @@ echo '6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b  /opt/aet
 chmod -R a+rX /opt/aether/node /opt/aether/skills /opt/aether/models
 chmod 755 /opt/aether/skills/slides/render_slides.cjs /opt/aether/skills/slides/thumbnail.py /opt/aether/skills/video/video_tool.py /opt/aether/skills/video/video_edit.py
 
-# 写入 30 FPS 只读 H.264 桌面流服务端脚本，确保 Docker 与 FC 模板快照构建共用同一份实现。
-cat <<'EOF' > /opt/aether/desktop_stream.py
-#!/usr/bin/python3
-# 本脚本在沙箱内按需采集 X11 画面并编码为 30 FPS 只读 H.264 经 WebSocket 推送；握手强制校验 AIO_API_KEY。
+# 固定安装 Vercel agent-browser 静态 Rust 二进制与对应版本的 core 技能文档，零 Node 运行时依赖且免 glibc 版本耦合。
+curl --fail --show-error --location https://github.com/vercel-labs/agent-browser/releases/download/v0.45.0/agent-browser-linux-musl-x64 -o /usr/local/bin/agent-browser
+echo '2f546d64dcf5faca94b8b98effa78233ffe25de1d7b78c8392ac444e6e9858b3  /usr/local/bin/agent-browser' | sha256sum -c -
+curl --fail --show-error --location https://registry.npmjs.org/agent-browser/-/agent-browser-0.45.0.tgz -o /tmp/agent-browser.tgz
+echo '81dc341752891b7e47c0c58226a9ecfe563066c5e69fed1628f1e01bc9b789c1  /tmp/agent-browser.tgz' | sha256sum -c -
+mkdir -p /opt/aether/agent-browser-skills
+tar -xzf /tmp/agent-browser.tgz -C /opt/aether/agent-browser-skills --strip-components=2 package/skill-data/core
+rm -f /tmp/agent-browser.tgz
 
-import asyncio
-import hmac
-import http
-import os
-import signal
-import struct
-import sys
-import time
-import websockets
-
-DISPLAY_NAME = os.environ.get("DISPLAY", ":1")
-LISTEN_HOST = os.environ.get("AETHER_DESKTOP_HOST", "0.0.0.0")
-LISTEN_PORT = int(os.environ.get("AETHER_DESKTOP_PORT", "18092"))
-STREAM_API_KEY = os.environ.get("AIO_API_KEY", "").strip()
-SCREEN_WIDTH = 1440
-SCREEN_HEIGHT = 900
-FRAME_RATE = 30
-
-FLAG_KEYFRAME = 0x01
-# 单观众队列容纳 2 秒帧缓冲，避免单次 stdout 读入多帧时同步入队误触发丢帧；新关键帧到来且积压超 8 帧时再清空旧帧直达最新画面。
-CLIENT_QUEUE_SIZE = 60
-KEYFRAME_FLUSH_DEPTH = 8
-
-
-# find_start_code 在字节流中定位下一个 Annex-B 起始码（00 00 01 或 00 00 00 01）。
-def find_start_code(buf: bytearray, start: int) -> tuple[int, int]:
-    pos = start
-    limit = len(buf) - 3
-    while pos <= limit:
-        idx = buf.find(b"\x00\x00", pos)
-        if idx == -1 or idx > limit:
-            return -1, 0
-        if buf[idx + 2] == 1:
-            return idx, 3
-        if idx + 3 < len(buf) and buf[idx + 2] == 0 and buf[idx + 3] == 1:
-            return idx, 4
-        pos = idx + 1
-    return -1, 0
-
-
-# H264AccessUnitParser 将 ffmpeg 输出的 Annex-B 字节流按 AUD 边界组装为完整单帧，确保每个关键帧附带 SPS 与 PPS。
-class H264AccessUnitParser:
-    def __init__(self):
-        self._buf = bytearray()
-        self._sps = b""
-        self._pps = b""
-        self._current_nals: list[bytes] = []
-        self._current_is_key = False
-        self._current_has_vcl = False
-
-    def feed(self, chunk: bytes) -> list[tuple[bool, bytes]]:
-        self._buf.extend(chunk)
-        frames: list[tuple[bool, bytes]] = []
-
-        first_pos, first_len = find_start_code(self._buf, 0)
-        if first_pos == -1:
-            if len(self._buf) > 4:
-                del self._buf[:-4]
-            return frames
-        if first_pos > 0:
-            del self._buf[:first_pos]
-
-        pos = 0
-        start_len = first_len
-        while True:
-            next_pos, next_len = find_start_code(self._buf, pos + start_len)
-            if next_pos == -1:
-                break
-            nalu = bytes(self._buf[pos:next_pos])
-            if len(nalu) > start_len:
-                nal_type = nalu[start_len] & 0x1F
-                self._push_nalu(nal_type, nalu, frames)
-            pos = next_pos
-            start_len = next_len
-
-        if pos > 0:
-            del self._buf[:pos]
-        return frames
-
-    def _push_nalu(self, nal_type: int, nalu: bytes, frames: list[tuple[bool, bytes]]) -> None:
-        if nal_type == 9:  # AUD：标志着上一帧结束、下一帧开始
-            self._flush(frames)
-            return
-        if nal_type == 7:
-            self._sps = nalu
-            return
-        if nal_type == 8:
-            self._pps = nalu
-            return
-        if nal_type == 6:  # 跳过 SEI，保持喂给 WebCodecs 的码流纯净
-            return
-        if nal_type == 5:
-            self._current_is_key = True
-            self._current_has_vcl = True
-            self._current_nals.append(nalu)
-            return
-        if nal_type == 1:
-            self._current_has_vcl = True
-            self._current_nals.append(nalu)
-
-    def _flush(self, frames: list[tuple[bool, bytes]]) -> None:
-        if not self._current_has_vcl:
-            self._current_nals.clear()
-            self._current_is_key = False
-            return
-        parts: list[bytes] = []
-        if self._current_is_key:
-            if not self._sps or not self._pps:
-                self._current_nals.clear()
-                self._current_is_key = False
-                self._current_has_vcl = False
-                return
-            parts.append(self._sps)
-            parts.append(self._pps)
-        parts.extend(self._current_nals)
-        frames.append((self._current_is_key, b"".join(parts)))
-        self._current_nals.clear()
-        self._current_is_key = False
-        self._current_has_vcl = False
-
-
-# ClientSlot 隔离每个观众的发送队列与关键帧等待状态，单个慢客户端不会阻塞编码管道或其他观众。
-class ClientSlot:
-    def __init__(self, websocket):
-        self.websocket = websocket
-        self.video_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=CLIENT_QUEUE_SIZE)
-        self.need_keyframe = True
-
-    def enqueue_video(self, is_key: bool, packet: bytes) -> None:
-        if self.need_keyframe and not is_key:
-            return
-        if is_key and (self.video_queue.full() or self.video_queue.qsize() > KEYFRAME_FLUSH_DEPTH):
-            while not self.video_queue.empty():
-                try:
-                    self.video_queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    break
-        elif self.video_queue.full():
-            self.need_keyframe = True
-            return
-        try:
-            self.video_queue.put_nowait(packet)
-            if is_key:
-                self.need_keyframe = False
-        except asyncio.QueueFull:
-            self.need_keyframe = True
-
-
-# DesktopStreamServer 协调按需启停 ffmpeg 并向只读观众广播 H.264 视频帧。
-class DesktopStreamServer:
-    def __init__(self):
-        self.clients: set[ClientSlot] = set()
-        self.encoder_proc: asyncio.subprocess.Process | None = None
-        self.encoder_task: asyncio.Task | None = None
-        self.fatal_error: BaseException | None = None
-        self.stop_event = asyncio.Event()
-
-    async def start_encoder_if_needed(self) -> None:
-        if self.encoder_task and not self.encoder_task.done():
-            return
-        self.encoder_task = asyncio.create_task(self._run_encoder())
-
-    async def stop_encoder_if_idle(self) -> None:
-        if self.clients:
-            return
-        if self.encoder_task and not self.encoder_task.done():
-            self.encoder_task.cancel()
-            try:
-                await self.encoder_task
-            except asyncio.CancelledError:
-                pass
-        self.encoder_task = None
-
-    async def _run_encoder(self) -> None:
-        cmd = [
-            "ffmpeg",
-            "-loglevel",
-            "error",
-            "-fflags",
-            "nobuffer",
-            "-f",
-            "x11grab",
-            "-draw_mouse",
-            "1",
-            "-framerate",
-            str(FRAME_RATE),
-            "-video_size",
-            f"{SCREEN_WIDTH}x{SCREEN_HEIGHT}",
-            "-i",
-            DISPLAY_NAME,
-            "-an",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-tune",
-            "zerolatency",
-            "-pix_fmt",
-            "yuv420p",
-            "-profile:v",
-            "baseline",
-            "-bf",
-            "0",
-            "-g",
-            "30",
-            "-keyint_min",
-            "15",
-            "-x264-params",
-            "repeat-headers=1:aud=1",
-            "-b:v",
-            "2500k",
-            "-maxrate",
-            "4000k",
-            "-bufsize",
-            "1500k",
-            "-flush_packets",
-            "1",
-            "-f",
-            "h264",
-            "pipe:1",
-        ]
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env={**os.environ, "DISPLAY": DISPLAY_NAME},
-        )
-        self.encoder_proc = proc
-        parser = H264AccessUnitParser()
-        start_ns = time.monotonic_ns()
-        last_timestamp_us = 0
-        try:
-            assert proc.stdout is not None
-            while True:
-                chunk = await proc.stdout.read(65536)
-                if not chunk:
-                    break
-                for is_key, payload in parser.feed(chunk):
-                    flags = FLAG_KEYFRAME if is_key else 0
-                    now_us = (time.monotonic_ns() - start_ns) // 1000
-                    timestamp_us = now_us if now_us > last_timestamp_us else last_timestamp_us + 1
-                    last_timestamp_us = timestamp_us
-                    packet = struct.pack(">BQ", flags, timestamp_us) + payload
-                    for client in list(self.clients):
-                        client.enqueue_video(is_key, packet)
-            stderr_bytes = await proc.stderr.read() if proc.stderr else b""
-            rc = await proc.wait()
-            # 仍有观众时 ffmpeg 意外退出属于运行故障，通知主循环退出以触发 start.sh 整组重启。
-            if self.clients:
-                detail = stderr_bytes.decode("utf-8", errors="replace").strip()
-                self.fatal_error = RuntimeError(f"ffmpeg exited with code {rc}: {detail}")
-                self.stop_event.set()
-        except asyncio.CancelledError:
-            if proc.returncode is None:
-                proc.terminate()
-                try:
-                    await asyncio.wait_for(proc.wait(), timeout=3)
-                except asyncio.TimeoutError:
-                    proc.kill()
-                    await proc.wait()
-            raise
-        finally:
-            if self.encoder_proc is proc:
-                self.encoder_proc = None
-
-    async def handle_client(self, websocket, *_args) -> None:
-        slot = ClientSlot(websocket)
-        self.clients.add(slot)
-        await self.start_encoder_if_needed()
-
-        async def write_video() -> None:
-            while True:
-                packet = await slot.video_queue.get()
-                await websocket.send(packet)
-
-        async def drain_client() -> None:
-            async for _message in websocket:
-                pass
-
-        tasks = [
-            asyncio.create_task(write_video()),
-            asyncio.create_task(drain_client()),
-        ]
-        try:
-            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for task in pending:
-                task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
-            for task in done:
-                exc = task.exception()
-                if exc and not isinstance(exc, (websockets.exceptions.ConnectionClosed, asyncio.CancelledError)):
-                    raise exc
-        finally:
-            self.clients.discard(slot)
-            await self.stop_encoder_if_idle()
-
-
-async def verify_handshake_auth(arg1, arg2):
-    """校验后端代理携带的每实例随机 AIO_API_KEY，兼容 websockets 10~15 的握手签名，防止同网段未授权访问。"""
-    headers = getattr(arg2, "headers", arg2)
-    provided = (headers.get("Authorization") or "") if hasattr(headers, "get") else ""
-    if hmac.compare_digest(provided, "Bearer " + STREAM_API_KEY):
-        return None
-    if hasattr(arg1, "respond"):
-        return arg1.respond(http.HTTPStatus.UNAUTHORIZED, "unauthorized\n")
-    return (http.HTTPStatus.UNAUTHORIZED, [("Content-Type", "text/plain")], b"unauthorized\n")
-
-
-async def main() -> None:
-    if not STREAM_API_KEY:
-        raise RuntimeError("AIO_API_KEY is required")
-
-    server = DesktopStreamServer()
-
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, server.stop_event.set)
-
-    try:
-        async with websockets.serve(
-            server.handle_client,
-            LISTEN_HOST,
-            LISTEN_PORT,
-            process_request=verify_handshake_auth,
-            max_size=8 * 1024,
-            ping_interval=15,
-            ping_timeout=15,
-        ):
-            await server.stop_event.wait()
-    finally:
-        for client in list(server.clients):
-            await client.websocket.close()
-        await server.stop_encoder_if_idle()
-
-    if server.fatal_error is not None:
-        raise server.fatal_error
-
-
-if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except Exception as exc:
-        print(f"desktop_stream fatal: {exc}", file=sys.stderr)
-        sys.exit(1)
+# 写入只读全局配置：固定附着本地 Chrome CDP 9222、统一工作区下载目录、开启页面不可信内容边界与输出上限。
+cat <<'EOF' > /opt/aether/agent-browser.json
+{
+  "cdp": "9222",
+  "downloadPath": "/mnt/workspace/Downloads",
+  "contentBoundaries": true,
+  "maxOutput": 50000
+}
 EOF
+chmod -R a+rX /opt/aether/agent-browser-skills
+chmod 644 /opt/aether/agent-browser.json
 
-# 固定下载地址与摘要，使快照和自有镜像使用相同的守护进程。
+# 固定下载地址与摘要，使快照和自有镜像使用相同的 AIO 守护进程。
 curl --fail --show-error --location https://aio-static.tos-cn-beijing.volces.com/v0.9.2/linux-x86_64/aiod -o /usr/local/bin/aiod
-curl --fail --show-error --location https://aio-static.tos-cn-beijing.volces.com/v0.9.2/linux-x86_64/computer-use -o /usr/local/bin/computer-use
 echo '1f52cb04e3e6e9df42e0937db060b390c3220af49a14e17bee8696ab9f11faae  /usr/local/bin/aiod' | sha256sum -c -
-echo '7b8458e9e89ec6206eea36505efe55b8630e711adcff75afeca033029439405e  /usr/local/bin/computer-use' | sha256sum -c -
-chmod 755 /usr/local/bin/aiod /usr/local/bin/computer-use /opt/aether/start.sh /opt/aether/desktop_stream.py
+chmod 755 /usr/local/bin/aiod /usr/local/bin/agent-browser /opt/aether/start.sh
 
-# 构建期校验 30 FPS H.264 桌面流所需的编码器、采集器与 WebSocket 库，以及预置文档/数据工具链，避免坏模板进入生产。
+# 构建期校验 agent-browser、视频编码器与预置文档/媒体工具链，避免坏模板进入生产。
 # 不用 grep -q，避免 set -o pipefail 下提前关闭管道触发 ffmpeg SIGPIPE (141)。
+/usr/local/bin/agent-browser --version >/dev/null
+AGENT_BROWSER_SKILLS_DIR=/opt/aether/agent-browser-skills /usr/local/bin/agent-browser skills get core >/dev/null
 ffmpeg -hide_banner -encoders | grep -w libx264 >/dev/null
-ffmpeg -hide_banner -devices | grep -w x11grab >/dev/null
-/usr/bin/python3 -c 'import websockets'
-/usr/bin/python3 -m py_compile /opt/aether/desktop_stream.py
 python3 -c 'import fitz, pikepdf, pypdf, pdfplumber, reportlab, docx, openpyxl, xlsxwriter, pptx, markitdown, pandas, numpy, matplotlib, PIL, cv2, av, onnxruntime'
 python3 /opt/aether/skills/slides/thumbnail.py --help >/dev/null
 python3 /opt/aether/skills/video/video_edit.py --help >/dev/null
@@ -1976,7 +1642,6 @@ uv --version >/dev/null
 zip -v >/dev/null
 unzip -v >/dev/null
 7z --help >/dev/null
-scrot --version >/dev/null
 
 # 主目录和显式浏览器配置都落在挂载点；保留基础镜像的旧主目录供运维查看。
 test "$(id -u user)" = 1000
