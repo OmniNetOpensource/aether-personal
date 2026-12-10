@@ -43,8 +43,20 @@ type CodeModeToolRunner func(ctx context.Context, tool Tool, arguments string) (
 
 // runCodeTool 声明常驻的脚本编排入口；真正执行由 agent 请求后阶段调用 ExecuteCodeMode 以接管子事务租约校验。
 var runCodeTool = Tool{
-	Name:               RunCodeName,
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"run_code","description":"Run a short synchronous JavaScript (ES6+) script in an isolated in-process sandbox to orchestrate multiple tool calls with explicit ordering, bounded parallelism, loops, regex, try/catch, and filtering before returning concise results. Synchronous builtins available inside the script: call(name, arguments={}) runs one tool and returns a string; parallel(calls) runs up to 16 calls concurrently (max 8 in flight), where each item is [name, arguments] or {name, arguments}, and returns a string array in input order; print(...args) and console.log(...args) append output returned to you (or the final expression value is returned if nothing was printed). Standard JS globals (JSON, RegExp, Date, Math, Array, Map, Set, template literals, optional chaining ?., nullish coalescing ??) are available; there is no require, fs, fetch, setTimeout, or async I/O. Any tool available directly or via call_tool (including sandbox_* and deferred tools) can be called by exact name (never call run_code or call_tool recursively). Images from read_image/screenshot and chat cards from sandbox_send_file are forwarded automatically. Prefer run_code when combining dependent steps, loops, conditional branches, or filtering large intermediate outputs; use normal direct calls for a single tool or step-by-step GUI exploration.","parameters":{"type":"object","additionalProperties":false,"properties":{"code":{"type":"string","description":"Synchronous JavaScript script using call(), parallel(), and print()/console.log()."}},"required":["code"]}}}`),
+	Name: RunCodeName,
+	Definition: functionDefinition(
+		RunCodeName,
+		"Run a short synchronous JavaScript (ES6+) script in an isolated in-process sandbox to orchestrate multiple tool calls with explicit ordering, bounded parallelism, loops, regex, try/catch, and filtering before returning concise results. Synchronous builtins available inside the script: call(name, arguments={}) runs one tool and returns a string; parallel(calls) runs up to 16 calls concurrently (max 8 in flight), where each item is [name, arguments] or {name, arguments}, and returns a string array in input order; print(...args) and console.log(...args) append output returned to you (or the final expression value is returned if nothing was printed). Standard JS globals (JSON, RegExp, Date, Math, Array, Map, Set, template literals, optional chaining ?., nullish coalescing ??) are available; there is no require, fs, fetch, setTimeout, or async I/O. Any tool available directly or via call_tool (including sandbox_* and deferred tools) can be called by exact name (never call run_code or call_tool recursively). Images from read_image/screenshot and chat cards from sandbox_send_file are forwarded automatically. Prefer run_code when combining dependent steps, loops, conditional branches, or filtering large intermediate outputs; use normal direct calls for a single tool or step-by-step GUI exploration.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"code": {
+					Type:        "string",
+					Description: "Synchronous JavaScript script using call(), parallel(), and print()/console.log().",
+				},
+			},
+			Required: []string{"code"},
+		},
+	),
 	OutsideTransaction: true,
 	ContentArray:       true,
 	UserVisibleParts:   true,

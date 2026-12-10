@@ -42,9 +42,38 @@ var readToolOutputCNHeading = regexp.MustCompile(`^(第[一二三四五六七八
 
 // readToolOutputTool 登记 read_tool_output：只读点查 tool_outputs 且自带长度上限，豁免二次落盘防递归。
 var readToolOutputTool = Tool{
-	Name:               "read_tool_output",
-	StatusText:         "正在读取工具结果",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"read_tool_output","description":"Read or search a large tool output previously saved as output_id. Supports three modes (max ~12,000 chars per call): (1) Ranked paragraph search via queries (OR keywords, ranked by multi-term coverage and relevance—best for long articles/reports); (2) Exact regex search via pattern (case-insensitive RE2, returns matching lines with +-3 context lines; pair with start_line to continue scanning); (3) Line-range read via start_line/end_line (1-based; negative start_line such as -80 reads the last N lines like tail). Do not pass both queries and pattern in the same call.","parameters":{"type":"object","additionalProperties":false,"properties":{"output_id":{"type":"string","description":"UUID of the saved tool output from the truncation notice."},"queries":{"type":"array","items":{"type":"string"},"description":"Keywords for relevance-ranked paragraph search (OR matching, up to 10 terms). Best for finding key sections in long documents when a single term appears many times."},"pattern":{"type":"string","description":"Case-insensitive RE2 regex to locate exact strings, numbers, identifiers, or error lines. Returns matching lines with +-3 lines of context."},"start_line":{"type":"integer","description":"1-based starting line number for line-range read (default 1) or to resume pattern search from a later line. Negative value (e.g. -80) reads the last N lines in line-range mode."},"end_line":{"type":"integer","description":"1-based inclusive ending line number for line-range read. Ignored when queries or pattern is set; automatically capped at ~12,000 chars per call."}},"required":["output_id"]}}}`),
+	Name:       "read_tool_output",
+	StatusText: "正在读取工具结果",
+	Definition: functionDefinition(
+		"read_tool_output",
+		"Read or search a large tool output previously saved as output_id. Supports three modes (max ~12,000 chars per call): (1) Ranked paragraph search via queries (OR keywords, ranked by multi-term coverage and relevance—best for long articles/reports); (2) Exact regex search via pattern (case-insensitive RE2, returns matching lines with +-3 context lines; pair with start_line to continue scanning); (3) Line-range read via start_line/end_line (1-based; negative start_line such as -80 reads the last N lines like tail). Do not pass both queries and pattern in the same call.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"output_id": {
+					Type:        "string",
+					Description: "UUID of the saved tool output from the truncation notice.",
+				},
+				"queries": {
+					Type:        "array",
+					Items:       &toolParam{Type: "string"},
+					Description: "Keywords for relevance-ranked paragraph search (OR matching, up to 10 terms). Best for finding key sections in long documents when a single term appears many times.",
+				},
+				"pattern": {
+					Type:        "string",
+					Description: "Case-insensitive RE2 regex to locate exact strings, numbers, identifiers, or error lines. Returns matching lines with +-3 lines of context.",
+				},
+				"start_line": {
+					Type:        "integer",
+					Description: "1-based starting line number for line-range read (default 1) or to resume pattern search from a later line. Negative value (e.g. -80) reads the last N lines in line-range mode.",
+				},
+				"end_line": {
+					Type:        "integer",
+					Description: "1-based inclusive ending line number for line-range read. Ignored when queries or pattern is set; automatically capped at ~12,000 chars per call.",
+				},
+			},
+			Required: []string{"output_id"},
+		},
+	),
 	OutsideTransaction: true,
 	NoSpill:            true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {

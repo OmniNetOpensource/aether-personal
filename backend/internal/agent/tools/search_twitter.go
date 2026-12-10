@@ -14,9 +14,36 @@ import (
 
 // searchTwitterTool 登记 search_twitter：联网请求在事务外执行，回执单独提交。
 var searchTwitterTool = Tool{
-	Name:               "search_twitter",
-	StatusText:         "正在搜索 X",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"search_twitter","description":"Search public X (Twitter) posts via EveryInfra. Returns post text, source URLs, media URLs, expanded links, authors, publication times, engagement counts and an optional next_page_token for pagination. Query supports X search operators such as from:, since: and until:. Defaults to Top results (20 per page); latest is only a preference and does not guarantee chronological order. Results may be fewer than requested and are not a complete archive. Cite original post URLs inline where used; missing counts are unknown, not zero.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1},"limit":{"type":"integer","minimum":1,"maximum":200,"default":20},"sort":{"type":"string","enum":["top","latest"],"default":"top"},"page_token":{"type":"string","description":"Pagination cursor from the previous response's next_page_token."}},"required":["query"]}}}`),
+	Name:       "search_twitter",
+	StatusText: "正在搜索 X",
+	Definition: functionDefinition(
+		"search_twitter",
+		"Search public X (Twitter) posts via EveryInfra. Returns post text, source URLs, media URLs, expanded links, authors, publication times, engagement counts and an optional next_page_token for pagination. Query supports X search operators such as from:, since: and until:. Defaults to Top results (20 per page); latest is only a preference and does not guarantee chronological order. Results may be fewer than requested and are not a complete archive. Cite original post URLs inline where used; missing counts are unknown, not zero.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"query": {
+					Type:      "string",
+					MinLength: 1,
+				},
+				"limit": {
+					Type:    "integer",
+					Minimum: 1,
+					Maximum: 200,
+					Default: 20,
+				},
+				"sort": {
+					Type:    "string",
+					Enum:    []string{"top", "latest"},
+					Default: "top",
+				},
+				"page_token": {
+					Type:        "string",
+					Description: "Pagination cursor from the previous response's next_page_token.",
+				},
+			},
+			Required: []string{"query"},
+		},
+	),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
 		client := newWebClient(deps)

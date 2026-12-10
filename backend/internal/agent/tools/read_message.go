@@ -25,9 +25,35 @@ const (
 
 // readMessageTool 登记 read_message：纯只读查库走连接池在事务外执行，支持同轮并发读取。
 var readMessageTool = Tool{
-	Name:               "read_message",
-	StatusText:         "正在翻看历史消息",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"read_message","description":"Read the full text of one archived message returned by search_message, with its speaker and timestamp. Optionally pass before and/or after (0-10) to include immediately surrounding archived messages in chronological order.","parameters":{"type":"object","additionalProperties":false,"properties":{"message_id":{"type":"string","description":"A message UUID returned by search_message."},"before":{"type":"integer","minimum":0,"maximum":10,"default":0,"description":"Optional number of immediately preceding archived messages to include."},"after":{"type":"integer","minimum":0,"maximum":10,"default":0,"description":"Optional number of immediately following archived messages to include."}},"required":["message_id"]}}}`),
+	Name:       "read_message",
+	StatusText: "正在翻看历史消息",
+	Definition: functionDefinition(
+		"read_message",
+		"Read the full text of one archived message returned by search_message, with its speaker and timestamp. Optionally pass before and/or after (0-10) to include immediately surrounding archived messages in chronological order.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"message_id": {
+					Type:        "string",
+					Description: "A message UUID returned by search_message.",
+				},
+				"before": {
+					Type:        "integer",
+					Minimum:     0,
+					Maximum:     10,
+					Default:     0,
+					Description: "Optional number of immediately preceding archived messages to include.",
+				},
+				"after": {
+					Type:        "integer",
+					Minimum:     0,
+					Maximum:     10,
+					Default:     0,
+					Description: "Optional number of immediately following archived messages to include.",
+				},
+			},
+			Required: []string{"message_id"},
+		},
+	),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {
 		return executeReadMessage(ctx, deps, userID, arguments)

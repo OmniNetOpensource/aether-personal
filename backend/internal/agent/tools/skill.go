@@ -4,7 +4,6 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/skills"
@@ -15,36 +14,41 @@ import (
 var skillTool = Tool{
 	Name:       skills.ToolName,
 	StatusText: "正在查看技能",
-	Definition: buildSkillToolDefinition(),
-	NoSpill:    true,
+	Definition: functionDefinition(
+		skills.ToolName,
+		skills.ToolDescription,
+		toolParams{
+			Properties: map[string]toolParam{
+				"command": {
+					Type: "string",
+					Enum: []string{"read", "list", "create", "update", "set_enabled", "delete"},
+				},
+				"slug": {
+					Type:        "string",
+					Description: "Lowercase kebab-case skill identifier, e.g. slides or weekly-report",
+				},
+				"name": {
+					Type:        "string",
+					Description: "Short display title (1-80 chars)",
+				},
+				"description": {
+					Type:        "string",
+					Description: "Concise trigger description (1-300 chars) explaining when to use this skill",
+				},
+				"content": {
+					Type:        "string",
+					Description: "Full Markdown workflow instructions (1-16000 chars)",
+				},
+				"enabled": {
+					Type:        "boolean",
+					Description: "Whether the skill is active and listed in <available_skills>",
+				},
+			},
+			Required: []string{"command"},
+		},
+	),
+	NoSpill: true,
 	Execute: func(ctx context.Context, _ Dependencies, queries *database.Queries, userID uuid.UUID, arguments string) (string, error) {
 		return skills.ExecuteInTx(ctx, queries, userID, arguments)
 	},
-}
-
-// buildSkillToolDefinition 从 skills 包的元数据构建函数工具定义，确保工具描述与参数 Schema 单一定义。
-func buildSkillToolDefinition() json.RawMessage {
-	encoded, err := json.Marshal(struct {
-		Type     string `json:"type"`
-		Function struct {
-			Name        string          `json:"name"`
-			Description string          `json:"description"`
-			Parameters  json.RawMessage `json:"parameters"`
-		} `json:"function"`
-	}{
-		Type: "function",
-		Function: struct {
-			Name        string          `json:"name"`
-			Description string          `json:"description"`
-			Parameters  json.RawMessage `json:"parameters"`
-		}{
-			Name:        skills.ToolName,
-			Description: skills.ToolDescription,
-			Parameters:  skills.InputSchema,
-		},
-	})
-	if err != nil {
-		panic(err)
-	}
-	return encoded
 }

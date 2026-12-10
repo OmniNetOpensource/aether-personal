@@ -46,9 +46,13 @@ var sandboxCatalog []byte
 
 // launchSandboxTool 在 Main 需要操作个人 Linux 电脑或桌面时先启动/复用实例，仅在就绪后返回全部沙箱工具 Schema 与操作守则。
 var launchSandboxTool = Tool{
-	Name:               LaunchSandboxName,
-	StatusText:         "正在启动云电脑",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"launch_sandbox","description":"Start or reconnect your personal Linux computer and desktop. On success, returns workspace status together with the full JSON parameter schemas and usage rules for all sandbox_* and computer_use tools (which you then invoke via call_tool). Safe to call again after context compaction to reload schemas.","parameters":{"type":"object","additionalProperties":false,"properties":{}}}}`),
+	Name:       LaunchSandboxName,
+	StatusText: "正在启动云电脑",
+	Definition: functionDefinition(
+		LaunchSandboxName,
+		"Start or reconnect your personal Linux computer and desktop. On success, returns workspace status together with the full JSON parameter schemas and usage rules for all sandbox_* and computer_use tools (which you then invoke via call_tool). Safe to call again after context compaction to reload schemas.",
+		toolParams{},
+	),
 	OutsideTransaction: true,
 	NoSpill:            true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, _ string) (string, error) {
@@ -77,9 +81,25 @@ func launchSandboxPayload() string {
 
 // sandboxImportFileTool 按需把用户聊天附件从私有 OSS 流式放入 /mnt/workspace。
 var sandboxImportFileTool = Tool{
-	Name:               "sandbox_import_file",
-	StatusText:         "正在导入文件",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"sandbox_import_file","description":"Copy a user-attached file or image from chat (identified by its oss:// source URL) into /mnt/workspace on your Linux computer, creating parent directories if needed. Wait for this call to finish before running subsequent commands that read the imported file.","parameters":{"type":"object","additionalProperties":false,"properties":{"source":{"type":"string","description":"The attachment's oss:// storage URL shown in the chat message"},"path":{"type":"string","description":"Absolute destination file path inside /mnt/workspace, for example /mnt/workspace/uploads/report.csv"}},"required":["source","path"]}}}`),
+	Name:       "sandbox_import_file",
+	StatusText: "正在导入文件",
+	Definition: functionDefinition(
+		"sandbox_import_file",
+		"Copy a user-attached file or image from chat (identified by its oss:// source URL) into /mnt/workspace on your Linux computer, creating parent directories if needed. Wait for this call to finish before running subsequent commands that read the imported file.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"source": {
+					Type:        "string",
+					Description: "The attachment's oss:// storage URL shown in the chat message",
+				},
+				"path": {
+					Type:        "string",
+					Description: "Absolute destination file path inside /mnt/workspace, for example /mnt/workspace/uploads/report.csv",
+				},
+			},
+			Required: []string{"source", "path"},
+		},
+	),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {
 		var parsed struct {
@@ -98,9 +118,21 @@ var sandboxImportFileTool = Tool{
 
 // sandboxSendFileTool 把 /mnt/workspace 中的最终文件作为独立聊天气泡发送给用户。
 var sandboxSendFileTool = Tool{
-	Name:               "sandbox_send_file",
-	StatusText:         "正在发送文件",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"sandbox_send_file","description":"Send a finished file from /mnt/workspace to the user in chat as a standalone downloadable file card (or an inline image preview when the file is a PNG, JPEG, GIF or WebP up to 20 MiB). Maximum file size is 50 MiB; archive directories first.","parameters":{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string","description":"Absolute path of an existing non-empty file inside /mnt/workspace, for example /mnt/workspace/report.pdf"}},"required":["path"]}}}`),
+	Name:       "sandbox_send_file",
+	StatusText: "正在发送文件",
+	Definition: functionDefinition(
+		"sandbox_send_file",
+		"Send a finished file from /mnt/workspace to the user in chat as a standalone downloadable file card (or an inline image preview when the file is a PNG, JPEG, GIF or WebP up to 20 MiB). Maximum file size is 50 MiB; archive directories first.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"path": {
+					Type:        "string",
+					Description: "Absolute path of an existing non-empty file inside /mnt/workspace, for example /mnt/workspace/report.pdf",
+				},
+			},
+			Required: []string{"path"},
+		},
+	),
 	OutsideTransaction: true,
 	UserVisibleParts:   true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {
@@ -124,9 +156,30 @@ var sandboxSendFileTool = Tool{
 
 // sandboxTranscribeAudioTool 读取 /mnt/workspace 内的压缩音频文件并由后端调用 Gemini 原生音频接口返回带时间戳逐字稿，不向沙箱暴露 API Key。
 var sandboxTranscribeAudioTool = Tool{
-	Name:               "sandbox_transcribe_audio",
-	StatusText:         "正在转写音频",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"sandbox_transcribe_audio","description":"Transcribe an audio file stored inside /mnt/workspace (up to 14 MiB; supports .mp3, .wav, .ogg, .opus, .flac, .aac, .m4a, .webm) into a verbatim timestamped transcript using Gemini audio understanding. Extract mono 16kHz 32kbps MP3 first via /opt/aether/skills/video/video_tool.py extract-audio so up to ~45 minutes fits in one call. For split segments, pass offset_seconds so returned timestamps match the original video timeline.","parameters":{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string","description":"Absolute path of an audio file inside /mnt/workspace, for example /mnt/workspace/video/audio_01.mp3"},"hint":{"type":"string","description":"Optional short context hint (video title, speaker names, technical terms) to improve transcription accuracy"},"offset_seconds":{"type":"integer","description":"Optional start offset in seconds within the source video for sliced audio segments; shifts returned timestamps automatically","minimum":0}},"required":["path"]}}}`),
+	Name:       "sandbox_transcribe_audio",
+	StatusText: "正在转写音频",
+	Definition: functionDefinition(
+		"sandbox_transcribe_audio",
+		"Transcribe an audio file stored inside /mnt/workspace (up to 14 MiB; supports .mp3, .wav, .ogg, .opus, .flac, .aac, .m4a, .webm) into a verbatim timestamped transcript using Gemini audio understanding. Extract mono 16kHz 32kbps MP3 first via /opt/aether/skills/video/video_tool.py extract-audio so up to ~45 minutes fits in one call. For split segments, pass offset_seconds so returned timestamps match the original video timeline.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"path": {
+					Type:        "string",
+					Description: "Absolute path of an audio file inside /mnt/workspace, for example /mnt/workspace/video/audio_01.mp3",
+				},
+				"hint": {
+					Type:        "string",
+					Description: "Optional short context hint (video title, speaker names, technical terms) to improve transcription accuracy",
+				},
+				"offset_seconds": {
+					Type:        "integer",
+					Minimum:     0,
+					Description: "Optional start offset in seconds within the source video for sliced audio segments; shifts returned timestamps automatically",
+				},
+			},
+			Required: []string{"path"},
+		},
+	),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {
 		return executeSandboxTranscribeAudio(ctx, deps, userID, arguments)
