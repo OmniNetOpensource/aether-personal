@@ -50,9 +50,145 @@ type computerUseInput struct {
 
 // computerUseTool 将 Chrome CDP 语义操控与 X11 桌面视觉键鼠收口为单个工具：网页优先用 browser_*，视觉/非浏览器窗口用截图坐标兜底。
 var computerUseTool = Tool{
-	Name:               ComputerUseName,
-	StatusText:         "正在操作云电脑",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"computer_use","description":"Control the personal Linux desktop (X11 1440x900 display) and its persistent Chrome browser. For web pages, prefer the semantic browser_* actions (fast, UTF-8/Chinese safe, React/Vue compatible, and supports domain-verified credential autofill): browser_navigate (go to URL or back/forward/reload and return snapshot), browser_snapshot (get compact interactive elements with e1/e2 refs + page text, optionally with include_screenshot=true), browser_click (click by ref), browser_fill_form (fill 1-30 fields in one call, including saved credentials via credential_id + credential_field without exposing passwords, plus optional submit_ref/press_enter), and browser_tabs (list/switch/new/close tabs). Use X11 GUI actions (screenshot, click, double_click, right_click, move, drag, scroll, type, press, hotkey, wait) for visual verification, canvas/captcha widgets, or non-browser desktop apps. Tool calls in one turn run concurrently without guaranteed order, so run dependent steps via run_code or across turns.","parameters":{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["browser_snapshot","browser_navigate","browser_tabs","browser_click","browser_fill_form","screenshot","click","double_click","right_click","move","move_rel","drag","drag_rel","mouse_down","mouse_up","scroll","type","press","key_down","key_up","hotkey","wait"],"description":"Browser semantic action (browser_*) or X11 desktop action to perform"},"url":{"type":"string","description":"Target http(s) URL (or 'back', 'forward', 'reload') for browser_navigate, or optional URL for browser_tabs(tab_action='new')"},"ref":{"type":"string","description":"Element ref (e.g. 'e3') returned by browser_snapshot/browser_navigate, required for browser_click"},"tab_action":{"type":"string","enum":["list","switch","new","close"],"description":"Tab operation for browser_tabs (default 'list')"},"tab_index":{"type":"integer","minimum":0,"description":"Zero-based tab index for browser_tabs switch/close"},"include_screenshot":{"type":"boolean","description":"Also attach a viewport screenshot for visual inspection on browser_snapshot/browser_navigate/browser_tabs (default false)"},"fields":{"type":"array","minItems":1,"maxItems":30,"description":"Fields to fill in one batch for browser_fill_form.","items":{"type":"object","additionalProperties":false,"properties":{"ref":{"type":"string","description":"Element ref from browser_snapshot (e.g. 'e4')"},"value":{"type":"string","description":"Text value for textbox/textarea/contenteditable or option label/value for select (omit when using credential_id)"},"checked":{"type":"boolean","description":"Target checked state for checkbox/radio/switch"},"slowly":{"type":"boolean","description":"Type character-by-character instead of instant fill (useful for split 6-box OTP inputs or custom keystroke listeners)"},"credential_id":{"type":"string","description":"UUID of a saved website credential from credentials(action='list') or credential_event; backend decrypts and verifies page domain match automatically"},"credential_field":{"type":"string","enum":["username","password"],"description":"Required when credential_id is set: fills username or decrypted password directly into the target ref (password enforces <input type='password'>)"}},"required":["ref"]}},"submit_ref":{"type":"string","description":"Optional button ref to click immediately after filling all fields in browser_fill_form"},"press_enter":{"type":"boolean","description":"Optional: press Enter after filling fields in browser_fill_form when submit_ref is not set"},"x":{"type":"number","description":"Absolute horizontal pixel coordinate (0..1439) for X11 move/drag/click/double_click/right_click"},"y":{"type":"number","description":"Absolute vertical pixel coordinate (0..899) for X11 move/drag/click/double_click/right_click"},"x_offset":{"type":"number","description":"Relative horizontal pixel offset for X11 move_rel/drag_rel"},"y_offset":{"type":"number","description":"Relative vertical pixel offset for X11 move_rel/drag_rel"},"button":{"type":"string","enum":["left","right","middle"],"description":"Mouse button for X11 click/mouse_down/mouse_up"},"num_clicks":{"type":"integer","description":"Click count for X11 click (default 1)"},"dx":{"type":"number","description":"Horizontal scroll delta for X11 scroll"},"dy":{"type":"number","description":"Vertical scroll delta for X11 scroll"},"text":{"type":"string","description":"Literal ASCII text to type for X11 type"},"key":{"type":"string","description":"Single key name (for example Enter, Tab, Escape, BackSpace) for X11 press/key_down/key_up"},"keys":{"type":"array","items":{"type":"string"},"description":"Key combination list (for example [\"ctrl\", \"l\"]) for X11 hotkey"},"duration":{"type":"number","description":"Seconds to pause (0 < duration <= 60) for X11 wait"}},"required":["action"]}}}`),
+	Name:       ComputerUseName,
+	StatusText: "正在操作云电脑",
+	Definition: functionDefinition(
+		ComputerUseName,
+		"Control the personal Linux desktop (X11 1440x900 display) and its persistent Chrome browser. For web pages, prefer the semantic browser_* actions (fast, UTF-8/Chinese safe, React/Vue compatible, and supports domain-verified credential autofill): browser_navigate (go to URL or back/forward/reload and return snapshot), browser_snapshot (get compact interactive elements with e1/e2 refs + page text, optionally with include_screenshot=true), browser_click (click by ref), browser_fill_form (fill 1-30 fields in one call, including saved credentials via credential_id + credential_field without exposing passwords, plus optional submit_ref/press_enter), and browser_tabs (list/switch/new/close tabs). Use X11 GUI actions (screenshot, click, double_click, right_click, move, drag, scroll, type, press, hotkey, wait) for visual verification, canvas/captcha widgets, or non-browser desktop apps. Tool calls in one turn run concurrently without guaranteed order, so run dependent steps via run_code or across turns.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"action": {
+					Type: "string",
+					Enum: []string{
+						"browser_snapshot", "browser_navigate", "browser_tabs", "browser_click", "browser_fill_form",
+						"screenshot", "click", "double_click", "right_click", "move", "move_rel",
+						"drag", "drag_rel", "mouse_down", "mouse_up", "scroll", "type", "press",
+						"key_down", "key_up", "hotkey", "wait",
+					},
+					Description: "Browser semantic action (browser_*) or X11 desktop action to perform",
+				},
+				"url": {
+					Type:        "string",
+					Description: "Target http(s) URL (or 'back', 'forward', 'reload') for browser_navigate, or optional URL for browser_tabs(tab_action='new')",
+				},
+				"ref": {
+					Type:        "string",
+					Description: "Element ref (e.g. 'e3') returned by browser_snapshot/browser_navigate, required for browser_click",
+				},
+				"tab_action": {
+					Type:        "string",
+					Enum:        []string{"list", "switch", "new", "close"},
+					Description: "Tab operation for browser_tabs (default 'list')",
+				},
+				"tab_index": {
+					Type:        "integer",
+					Minimum:     0,
+					Description: "Zero-based tab index for browser_tabs switch/close",
+				},
+				"include_screenshot": {
+					Type:        "boolean",
+					Description: "Also attach a viewport screenshot for visual inspection on browser_snapshot/browser_navigate/browser_tabs (default false)",
+				},
+				"fields": {
+					Type:        "array",
+					MinItems:    1,
+					MaxItems:    30,
+					Description: "Fields to fill in one batch for browser_fill_form.",
+					Items: &toolParam{
+						Type:                 "object",
+						AdditionalProperties: false,
+						Properties: map[string]toolParam{
+							"ref": {
+								Type:        "string",
+								Description: "Element ref from browser_snapshot (e.g. 'e4')",
+							},
+							"value": {
+								Type:        "string",
+								Description: "Text value for textbox/textarea/contenteditable or option label/value for select (omit when using credential_id)",
+							},
+							"checked": {
+								Type:        "boolean",
+								Description: "Target checked state for checkbox/radio/switch",
+							},
+							"slowly": {
+								Type:        "boolean",
+								Description: "Type character-by-character instead of instant fill (useful for split 6-box OTP inputs or custom keystroke listeners)",
+							},
+							"credential_id": {
+								Type:        "string",
+								Description: "UUID of a saved website credential from credentials(action='list') or credential_event; backend decrypts and verifies page domain match automatically",
+							},
+							"credential_field": {
+								Type:        "string",
+								Enum:        []string{"username", "password"},
+								Description: "Required when credential_id is set: fills username or decrypted password directly into the target ref (password enforces <input type='password'>)",
+							},
+						},
+						Required: []string{"ref"},
+					},
+				},
+				"submit_ref": {
+					Type:        "string",
+					Description: "Optional button ref to click immediately after filling all fields in browser_fill_form",
+				},
+				"press_enter": {
+					Type:        "boolean",
+					Description: "Optional: press Enter after filling fields in browser_fill_form when submit_ref is not set",
+				},
+				"x": {
+					Type:        "number",
+					Description: "Absolute horizontal pixel coordinate (0..1439) for X11 move/drag/click/double_click/right_click",
+				},
+				"y": {
+					Type:        "number",
+					Description: "Absolute vertical pixel coordinate (0..899) for X11 move/drag/click/double_click/right_click",
+				},
+				"x_offset": {
+					Type:        "number",
+					Description: "Relative horizontal pixel offset for X11 move_rel/drag_rel",
+				},
+				"y_offset": {
+					Type:        "number",
+					Description: "Relative vertical pixel offset for X11 move_rel/drag_rel",
+				},
+				"button": {
+					Type:        "string",
+					Enum:        []string{"left", "right", "middle"},
+					Description: "Mouse button for X11 click/mouse_down/mouse_up",
+				},
+				"num_clicks": {
+					Type:        "integer",
+					Description: "Click count for X11 click (default 1)",
+				},
+				"dx": {
+					Type:        "number",
+					Description: "Horizontal scroll delta for X11 scroll",
+				},
+				"dy": {
+					Type:        "number",
+					Description: "Vertical scroll delta for X11 scroll",
+				},
+				"text": {
+					Type:        "string",
+					Description: "Literal ASCII text to type for X11 type",
+				},
+				"key": {
+					Type:        "string",
+					Description: "Single key name (for example Enter, Tab, Escape, BackSpace) for X11 press/key_down/key_up",
+				},
+				"keys": {
+					Type:        "array",
+					Items:       &toolParam{Type: "string"},
+					Description: `Key combination list (for example ["ctrl", "l"]) for X11 hotkey`,
+				},
+				"duration": {
+					Type:        "number",
+					Description: "Seconds to pause (0 < duration <= 60) for X11 wait",
+				},
+			},
+			Required: []string{"action"},
+		},
+	),
 	OutsideTransaction: true,
 	ContentArray:       true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {

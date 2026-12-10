@@ -30,14 +30,11 @@ const (
 	MaxContentRunes     = 16000
 )
 
-// ToolName、ToolDescription 与 InputSchema 定义常驻 skill 工具的协议契约，供 tools 包直接登记。
+// ToolName 与 ToolDescription 定义常驻 skill 工具的名称与说明，供 tools 包登记使用。
 const (
 	ToolName        = "skill"
 	ToolDescription = "Read and manage reusable workflow skills (both built-in and the user's personal skills stored in PostgreSQL, outside the sandbox). Commands: read fetches the full Markdown instructions of a skill by slug (always read a matching skill from <available_skills> before following it); list returns all built-in and personal skills including disabled ones; create saves a new personal skill (requires slug, name, description, content; slug must be lowercase kebab-case and cannot collide with built-in slugs); update edits an existing personal skill (slug plus any of name, description, content, enabled); set_enabled enables or disables any built-in or personal skill (requires slug and enabled); delete removes a personal skill by slug. Built-in skills are read-only except for set_enabled."
 )
-
-// InputSchema 定义 skill 工具参数的 JSON Schema。
-var InputSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"command":{"type":"string","enum":["read","list","create","update","set_enabled","delete"]},"slug":{"type":"string","description":"Lowercase kebab-case skill identifier, e.g. slides or weekly-report"},"name":{"type":"string","description":"Short display title (1-80 chars)"},"description":{"type":"string","description":"Concise trigger description (1-300 chars) explaining when to use this skill"},"content":{"type":"string","description":"Full Markdown workflow instructions (1-16000 chars)"},"enabled":{"type":"boolean","description":"Whether the skill is active and listed in <available_skills>"}},"required":["command"]}`)
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 

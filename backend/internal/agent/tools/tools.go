@@ -53,6 +53,13 @@ var eagerMainTools = []Tool{
 	searchWeixinTool,
 	searchRednoteTool,
 	searchTwitterTool,
+	searchDouyinTool,
+	searchRedditTool,
+	searchBilibiliTool,
+	searchYouTubeTool,
+	searchTaobaoTool,
+	searchJDTool,
+	searchXianyuTool,
 	fetchURLTool,
 	readImageTool,
 	launchSandboxTool,
@@ -109,4 +116,67 @@ func RecordedName(name string) string {
 		return name
 	}
 	return "other"
+}
+
+// toolParam 描述工具单个参数（含数组元素与嵌套对象）的 JSON Schema 约束；可能取 0 或 false 的字段用 any，防止 omitempty 吞掉有效零值。
+type toolParam struct {
+	Type                 string               `json:"type,omitempty"`
+	Description          string               `json:"description,omitempty"`
+	Enum                 []string             `json:"enum,omitempty"`
+	Default              any                  `json:"default,omitempty"`
+	MinLength            int                  `json:"minLength,omitempty"`
+	MaxLength            int                  `json:"maxLength,omitempty"`
+	Minimum              any                  `json:"minimum,omitempty"`
+	Maximum              any                  `json:"maximum,omitempty"`
+	MinItems             int                  `json:"minItems,omitempty"`
+	MaxItems             int                  `json:"maxItems,omitempty"`
+	Items                *toolParam           `json:"items,omitempty"`
+	AdditionalProperties any                  `json:"additionalProperties,omitempty"`
+	Properties           map[string]toolParam `json:"properties,omitempty"`
+	Required             []string             `json:"required,omitempty"`
+}
+
+// toolParams 描述函数工具的顶层参数表与必填项；由 functionDefinition 自动补齐 type="object" 与 additionalProperties=false。
+type toolParams struct {
+	Properties map[string]toolParam
+	Required   []string
+}
+
+// functionDefinition 将声明式的工具定义编码为紧凑且顺序确定的 JSON，避免手写单行原始 JSON 字符串。
+func functionDefinition(name, description string, params toolParams) json.RawMessage {
+	type parametersSchema struct {
+		Type                 string               `json:"type"`
+		AdditionalProperties bool                 `json:"additionalProperties"`
+		Properties           map[string]toolParam `json:"properties"`
+		Required             []string             `json:"required,omitempty"`
+	}
+	type functionSchema struct {
+		Name        string           `json:"name"`
+		Description string           `json:"description"`
+		Parameters  parametersSchema `json:"parameters"`
+	}
+	properties := params.Properties
+	if properties == nil {
+		properties = map[string]toolParam{}
+	}
+	encoded, err := json.Marshal(struct {
+		Type     string         `json:"type"`
+		Function functionSchema `json:"function"`
+	}{
+		Type: "function",
+		Function: functionSchema{
+			Name:        name,
+			Description: description,
+			Parameters: parametersSchema{
+				Type:                 "object",
+				AdditionalProperties: false,
+				Properties:           properties,
+				Required:             params.Required,
+			},
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return encoded
 }

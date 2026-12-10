@@ -29,8 +29,32 @@ const scheduleGuidelines = `Schedule rules:
 // toolSearchDefinitionWithCollector 与 toolSearchDefinitionWithoutCollector 按用户是否启用外部采集提供对应的工具描述，
 // 未启用采集时不暴露 search_collector_events，避免模型在普通问答里误搜空表。
 var (
-	toolSearchDefinitionWithCollector    = json.RawMessage(`{"type":"function","function":{"name":"tool_search","description":"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), collected external notifications/messages search (search_collector_events), saved website login credentials (credentials), and structured user input forms / SMS verification codes (request_form). For personal Linux computer and browser tools, call launch_sandbox directly instead. Pass space-separated keywords (e.g. 'schedule', 'collector', 'credentials', 'form', 'otp') or '*' to list all searchable deferred tools.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","description":"Keywords, exact tool name, category ('schedule', 'collector', 'credentials', 'request_form'), or '*' for a compact catalog of searchable deferred tools."}},"required":["query"]}}}`)
-	toolSearchDefinitionWithoutCollector = json.RawMessage(`{"type":"function","function":{"name":"tool_search","description":"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), saved website login credentials (credentials), and structured user input forms / SMS verification codes (request_form). For personal Linux computer and browser tools, call launch_sandbox directly instead. Pass space-separated keywords (e.g. 'schedule', 'credentials', 'form', 'otp') or '*' to list all searchable deferred tools.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","description":"Keywords, exact tool name, category ('schedule', 'credentials', 'request_form'), or '*' for a compact catalog of searchable deferred tools."}},"required":["query"]}}}`)
+	toolSearchDefinitionWithCollector = functionDefinition(
+		ToolSearchName,
+		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), collected external notifications/messages search (search_collector_events), saved website login credentials (credentials), and structured user input forms / SMS verification codes (request_form). For personal Linux computer and browser tools, call launch_sandbox directly instead. Pass space-separated keywords (e.g. 'schedule', 'collector', 'credentials', 'form', 'otp') or '*' to list all searchable deferred tools.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"query": {
+					Type:        "string",
+					Description: "Keywords, exact tool name, category ('schedule', 'collector', 'credentials', 'request_form'), or '*' for a compact catalog of searchable deferred tools.",
+				},
+			},
+			Required: []string{"query"},
+		},
+	)
+	toolSearchDefinitionWithoutCollector = functionDefinition(
+		ToolSearchName,
+		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), saved website login credentials (credentials), and structured user input forms / SMS verification codes (request_form). For personal Linux computer and browser tools, call launch_sandbox directly instead. Pass space-separated keywords (e.g. 'schedule', 'credentials', 'form', 'otp') or '*' to list all searchable deferred tools.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"query": {
+					Type:        "string",
+					Description: "Keywords, exact tool name, category ('schedule', 'credentials', 'request_form'), or '*' for a compact catalog of searchable deferred tools.",
+				},
+			},
+			Required: []string{"query"},
+		},
+	)
 )
 
 // toolSearchDefinition 按用户是否启用采集返回对应的 tool_search 工具定义。
@@ -64,8 +88,24 @@ var toolSearchTool = Tool{
 
 // callTool 声明 Main 的统一代理调用入口；真正执行由 agent 请求后阶段解包为目标工具以保留其事务、图文及气泡属性。
 var callTool = Tool{
-	Name:       CallToolName,
-	Definition: json.RawMessage(`{"type":"function","function":{"name":"call_tool","description":"Invoke a deferred tool (returned by launch_sandbox or tool_search) by exact name and its arguments object.","parameters":{"type":"object","additionalProperties":false,"properties":{"name":{"type":"string","description":"Exact name of the deferred tool to run"},"arguments":{"type":"object","description":"JSON arguments object matching the target tool's parameter schema"}},"required":["name","arguments"]}}}`),
+	Name: CallToolName,
+	Definition: functionDefinition(
+		CallToolName,
+		"Invoke a deferred tool (returned by launch_sandbox or tool_search) by exact name and its arguments object.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"name": {
+					Type:        "string",
+					Description: "Exact name of the deferred tool to run",
+				},
+				"arguments": {
+					Type:        "object",
+					Description: "JSON arguments object matching the target tool's parameter schema",
+				},
+			},
+			Required: []string{"name", "arguments"},
+		},
+	),
 	Execute: func(_ context.Context, _ Dependencies, _ *database.Queries, _ uuid.UUID, _ string) (string, error) {
 		return "Error: call_tool must be dispatched through the agent runner", nil
 	},

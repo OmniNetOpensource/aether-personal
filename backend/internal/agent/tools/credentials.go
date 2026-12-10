@@ -19,9 +19,39 @@ import (
 // credentialsTool 让 Main 查询已保存站点账号元数据、按需唤起前端输入框上方凭据抽屉或删除旧凭据，永不返回密码明文。
 // OutsideTransaction 确保 pending 请求事务提交后再发送聊天推送，避免前端读到未提交状态。
 var credentialsTool = Tool{
-	Name:               "credentials",
-	StatusText:         "正在处理网站凭据",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"credentials","description":"Manage this user's encrypted website login credentials without ever seeing plaintext passwords. action='list' lists saved sites and usernames (optionally filtered by site). action='request' opens the credential drawer above the user's chat input so the user can enter credentials or pick a saved account; call this when a site requires login and no saved credential exists, login failed, or multiple saved accounts exist for the same site—then briefly tell the user and stop calling tools until a credential_event arrives. action='delete' deletes a saved credential by id.","parameters":{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["list","request","delete"]},"site":{"type":"string","description":"Website domain or URL (normalized to lowercase hostname without www., e.g. github.com). Optional filter for list; required for request."},"site_name":{"type":"string","maxLength":80,"description":"Human-readable site label shown in the drawer header (e.g. GitHub). Optional for request; defaults to site."},"reason":{"type":"string","maxLength":240,"description":"Short explanation shown in the drawer for why login is needed. Required for request."},"id":{"type":"string","description":"Credential UUID to delete. Required for delete."}},"required":["action"]}}}`),
+	Name:       "credentials",
+	StatusText: "正在处理网站凭据",
+	Definition: functionDefinition(
+		"credentials",
+		"Manage this user's encrypted website login credentials without ever seeing plaintext passwords. action='list' lists saved sites and usernames (optionally filtered by site). action='request' opens the credential drawer above the user's chat input so the user can enter credentials or pick a saved account; call this when a site requires login and no saved credential exists, login failed, or multiple saved accounts exist for the same site—then briefly tell the user and stop calling tools until a credential_event arrives. action='delete' deletes a saved credential by id.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"action": {
+					Type: "string",
+					Enum: []string{"list", "request", "delete"},
+				},
+				"site": {
+					Type:        "string",
+					Description: "Website domain or URL (normalized to lowercase hostname without www., e.g. github.com). Optional filter for list; required for request.",
+				},
+				"site_name": {
+					Type:        "string",
+					MaxLength:   80,
+					Description: "Human-readable site label shown in the drawer header (e.g. GitHub). Optional for request; defaults to site.",
+				},
+				"reason": {
+					Type:        "string",
+					MaxLength:   240,
+					Description: "Short explanation shown in the drawer for why login is needed. Required for request.",
+				},
+				"id": {
+					Type:        "string",
+					Description: "Credential UUID to delete. Required for delete.",
+				},
+			},
+			Required: []string{"action"},
+		},
+	),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {
 		var input struct {
