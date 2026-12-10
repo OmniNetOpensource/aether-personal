@@ -1,19 +1,4 @@
--- 本文件是通用外部消息采集的查询集合：管理采集令牌、幂等写入采集事件、扫描待决策或达累积阈值的批次、更新决策状态，以及供 Agent 按条件检索历史采集事件（sqlc 据此生成代码）。
-
--- name: CreateCollectorToken :one
-INSERT INTO collector_tokens (user_id, name, token_hash)
-VALUES ($1, $2, $3)
-RETURNING id, name, last_used_at, created_at;
-
--- name: ListCollectorTokens :many
-SELECT id, name, last_used_at, created_at
-FROM collector_tokens
-WHERE user_id = $1
-ORDER BY created_at DESC, id DESC;
-
--- name: DeleteCollectorToken :execrows
-DELETE FROM collector_tokens
-WHERE user_id = $1 AND id = $2;
+-- 本文件是通用外部消息采集的查询集合：校验采集令牌、幂等写入采集事件、扫描待决策或达累积阈值的批次、更新决策状态，以及供 Agent 按条件检索历史采集事件（sqlc 据此生成代码）。
 
 -- name: GetCollectorTokenByHash :one
 SELECT id, user_id

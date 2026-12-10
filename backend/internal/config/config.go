@@ -149,7 +149,7 @@ func Load() (Config, error) {
 		port = "8080"
 	}
 
-	// 对外公开访问源地址，供外部采集上报地址与 Web Push VAPID 主体使用；dev 默认使用本机端口，prod 留空时不阻断主服务启动。
+	// 对外公开访问源地址，供 Web Push VAPID 主体默认回退使用；dev 默认使用本机端口，prod 留空时不阻断主服务启动。
 	publicOrigin := strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_ORIGIN")), "/")
 	if publicOrigin == "" && appEnv == "dev" {
 		publicOrigin = "http://localhost:" + port

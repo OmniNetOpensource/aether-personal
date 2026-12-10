@@ -12,58 +12,8 @@ import (
 	"github.com/google/uuid"
 )
 
-const createCollectorToken = `-- name: CreateCollectorToken :one
-
-INSERT INTO collector_tokens (user_id, name, token_hash)
-VALUES ($1, $2, $3)
-RETURNING id, name, last_used_at, created_at
-`
-
-type CreateCollectorTokenParams struct {
-	UserID    uuid.UUID
-	Name      string
-	TokenHash []byte
-}
-
-type CreateCollectorTokenRow struct {
-	ID         uuid.UUID
-	Name       string
-	LastUsedAt *time.Time
-	CreatedAt  time.Time
-}
-
-// 本文件是通用外部消息采集的查询集合：管理采集令牌、幂等写入采集事件、扫描待决策或达累积阈值的批次、更新决策状态，以及供 Agent 按条件检索历史采集事件（sqlc 据此生成代码）。
-func (q *Queries) CreateCollectorToken(ctx context.Context, arg CreateCollectorTokenParams) (CreateCollectorTokenRow, error) {
-	row := q.db.QueryRow(ctx, createCollectorToken, arg.UserID, arg.Name, arg.TokenHash)
-	var i CreateCollectorTokenRow
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.LastUsedAt,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
-const deleteCollectorToken = `-- name: DeleteCollectorToken :execrows
-DELETE FROM collector_tokens
-WHERE user_id = $1 AND id = $2
-`
-
-type DeleteCollectorTokenParams struct {
-	UserID uuid.UUID
-	ID     uuid.UUID
-}
-
-func (q *Queries) DeleteCollectorToken(ctx context.Context, arg DeleteCollectorTokenParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteCollectorToken, arg.UserID, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const getCollectorTokenByHash = `-- name: GetCollectorTokenByHash :one
+
 SELECT id, user_id
 FROM collector_tokens
 WHERE token_hash = $1
@@ -74,6 +24,7 @@ type GetCollectorTokenByHashRow struct {
 	UserID uuid.UUID
 }
 
+// 本文件是通用外部消息采集的查询集合：校验采集令牌、幂等写入采集事件、扫描待决策或达累积阈值的批次、更新决策状态，以及供 Agent 按条件检索历史采集事件（sqlc 据此生成代码）。
 func (q *Queries) GetCollectorTokenByHash(ctx context.Context, tokenHash []byte) (GetCollectorTokenByHashRow, error) {
 	row := q.db.QueryRow(ctx, getCollectorTokenByHash, tokenHash)
 	var i GetCollectorTokenByHashRow
@@ -187,45 +138,6 @@ func (q *Queries) InsertServerErrorCollectorEvent(ctx context.Context, arg Inser
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const listCollectorTokens = `-- name: ListCollectorTokens :many
-SELECT id, name, last_used_at, created_at
-FROM collector_tokens
-WHERE user_id = $1
-ORDER BY created_at DESC, id DESC
-`
-
-type ListCollectorTokensRow struct {
-	ID         uuid.UUID
-	Name       string
-	LastUsedAt *time.Time
-	CreatedAt  time.Time
-}
-
-func (q *Queries) ListCollectorTokens(ctx context.Context, userID uuid.UUID) ([]ListCollectorTokensRow, error) {
-	rows, err := q.db.Query(ctx, listCollectorTokens, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListCollectorTokensRow
-	for rows.Next() {
-		var i ListCollectorTokensRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.LastUsedAt,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listTriagedPendingCollectorSummaryForUser = `-- name: ListTriagedPendingCollectorSummaryForUser :many

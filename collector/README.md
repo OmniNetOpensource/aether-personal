@@ -4,8 +4,15 @@
 
 ## 快速接入
 
-1. **在 aether 网页端生成采集令牌**
-   - 登录 aether，点击右上角「账号」→「消息采集」→ 输入名称（如 `MacBook 通知中心`）生成令牌，复制**上报地址**与**令牌明文**。
+1. **由维护者本地签发采集令牌并写入数据库**
+   - 生成一枚高熵随机明文令牌并计算其 SHA-256 哈希，直接写入 PostgreSQL `collector_tokens` 表（前端不再提供令牌创建界面）：
+     ```sh
+     TOKEN=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
+     HASH=$(printf '%s' "$TOKEN" | shasum -a 256 | awk '{print $1}')
+     echo "token=$TOKEN"
+     echo "INSERT INTO collector_tokens (user_id, name, token_hash) VALUES ('<user_uuid>', 'MacBook 通知中心', decode('$HASH', 'hex'));"
+     ```
+   - 执行输出的 `INSERT` 语句（需要撤销时按 `id` 或 `name` 从 `collector_tokens` 删除对应记录即可）。
 2. **创建本机配置**
    ```sh
    cd collector

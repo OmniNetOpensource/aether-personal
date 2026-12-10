@@ -32,41 +32,10 @@ type DeleteUserPushSubscriptionByEndpointParams struct {
 	Endpoint string
 }
 
-// 删除当前用户指定设备的推送订阅，用于用户主动关闭通知或退出登录解绑。
+// 删除当前用户指定设备的推送订阅，用于退出登录解绑。
 func (q *Queries) DeleteUserPushSubscriptionByEndpoint(ctx context.Context, arg DeleteUserPushSubscriptionByEndpointParams) error {
 	_, err := q.db.Exec(ctx, deleteUserPushSubscriptionByEndpoint, arg.UserID, arg.Endpoint)
 	return err
-}
-
-const getUserPushSubscriptionByEndpoint = `-- name: GetUserPushSubscriptionByEndpoint :one
-SELECT id, endpoint, p256dh, auth
-FROM push_subscriptions
-WHERE user_id = $1 AND endpoint = $2
-`
-
-type GetUserPushSubscriptionByEndpointParams struct {
-	UserID   uuid.UUID
-	Endpoint string
-}
-
-type GetUserPushSubscriptionByEndpointRow struct {
-	ID       uuid.UUID
-	Endpoint string
-	P256dh   string
-	Auth     string
-}
-
-// 按用户与 endpoint 精确读取单条订阅，供当前设备发送测试通知时校验归属。
-func (q *Queries) GetUserPushSubscriptionByEndpoint(ctx context.Context, arg GetUserPushSubscriptionByEndpointParams) (GetUserPushSubscriptionByEndpointRow, error) {
-	row := q.db.QueryRow(ctx, getUserPushSubscriptionByEndpoint, arg.UserID, arg.Endpoint)
-	var i GetUserPushSubscriptionByEndpointRow
-	err := row.Scan(
-		&i.ID,
-		&i.Endpoint,
-		&i.P256dh,
-		&i.Auth,
-	)
-	return i, err
 }
 
 const listUserPushSubscriptions = `-- name: ListUserPushSubscriptions :many
