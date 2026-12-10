@@ -1,6 +1,6 @@
 ---
-name: Video Understanding
-description: Analyze, summarize, transcribe, or frame-verify videos from links (X/Twitter, YouTube, Bilibili, Xiaohongshu, Douyin, direct URLs) or uploaded video files using coarse-to-fine audio + visual inspection in the sandbox.
+name: Video Understanding & Editing
+description: Analyze, summarize, transcribe, frame-verify, or erase hardcoded subtitles/watermarks/overlays from video links (X/Twitter, YouTube, Bilibili, Xiaohongshu, Douyin, direct URLs) or uploaded videos/images in the sandbox.
 ---
 
 # Video Understanding Skill
@@ -8,11 +8,14 @@ description: Analyze, summarize, transcribe, or frame-verify videos from links (
 Use this workflow whenever a user shares a video link, uploads a video attachment, or asks what happened / what was said in a video. Never rely solely on cover thumbnails or secondhand summaries when actual video evidence is needed. Call `launch_sandbox` first and work in a dedicated directory under `/mnt/workspace/video/<slug>/`.
 
 ## Toolchain (preinstalled in sandbox + backend)
-- Sandbox helper CLI: `python3 /opt/aether/skills/video/video_tool.py <subcommand> ...`
+- Sandbox helper CLI (inspection): `python3 /opt/aether/skills/video/video_tool.py <subcommand> ...`
   - `fetch <url_or_path> --out <dir> [--max-height 720] [--subs-only]`
   - `extract-audio <video> --out <dir> [--start S] [--end E] [--segment-seconds 2700]`
   - `overview <video> --out <dir> [--mode uniform|scene] [--count 18] [--cols 3] [--max-per-grid 9]`
   - `inspect <video> --start S --end E --out <dir> [--fps 4] [--crop x,y,w,h] [--single]`
+- Sandbox helper CLI (erasing/inpainting, preinstalled OpenCV DIS flow + MI-GAN ONNX + PyAV VFR remux): `python3 /opt/aether/skills/video/video_edit.py <subcommand> ...`
+  - `inpaint-video <video> --out <out.mp4> [--start S --end E] (--box x,y,w,h ... | --mask <mask.png>) [--auto-text-mask] [--flow-roi x,y,w,h] [--preview <cmp.jpg>]`
+  - `inpaint-image <image> --out <out.png> (--box x,y,w,h ... | --mask <mask.png>)`
 - Audio transcription (backend Gemini ASR): `sandbox_transcribe_audio(path="/mnt/workspace/...", hint="...", offset_seconds=...)`
 - Visual inspection: `read_image(source="/mnt/workspace/...")`
 
@@ -53,3 +56,19 @@ Follow a two-stage visual loop instead of dumping dozens of full-res frames into
 ## 5. Grounded Reporting
 - Cite concrete `[MM:SS]` timestamps for key claims, quotes, or visual evidence.
 - Clearly distinguish what you directly observed in frames, what was heard in the audio/transcript, and what came from external web corroboration. If a visual detail is too blurry or off-camera to confirm, state that plainly.
+
+## 6. Erasing Hardcoded Subtitles, Watermarks & Overlays (CPU-Fast Workflow)
+Use `video_edit.py` directly—**do not install PyTorch/CUDA packages at runtime**, and **do not waste turns writing ad-hoc SIFT/ECC homography alignment scripts** on shaky, smoky, or screen-recorded footage.
+1. **Locate exact interval & region first**:
+   - Run `video_tool.py overview` (and `inspect` near the appear/disappear transitions) and check with `read_image` to determine the exact `--start` / `--end` timestamps and normalized `--box x,y,w,h` covering the text or watermark.
+   - Distinguish the user's requested target (e.g., center burned-in captions) from platform chrome/status bars; do not crop away frame area unless asked.
+2. **Choose the right mode**:
+   - **Tiny corner logo on a uniform background**: `ffmpeg -vf delogo=x=...:y=...:w=...:h=...` is sufficient and instantaneous.
+   - **Burned-in subtitles / titles / dynamic overlays in video**: Run `python3 /opt/aether/skills/video/video_edit.py inpaint-video <source.mp4> --out <cleaned.mp4> --start <S> --end <E> --box <x,y,w,h> --auto-text-mask --preview <dir>/compare.jpg`.
+     - `--auto-text-mask` refines `--box` into a tight static text+stroke mask so real background between characters is preserved as anchors.
+     - The CLI automatically deduplicates screen-recording duplicate frames, excludes static phone/app UI chrome during DIS bidirectional optical-flow propagation from nearby clean frames, fills any remaining occluded pixels with the preinstalled MI-GAN ONNX model, and remuxes via PyAV preserving original VFR timestamps and untouched audio.
+     - Pass `--no-flow` only when the overlay spans the entire clip with no clean reference frames or across constant rapid scene cuts.
+   - **Single image watermark/text removal**: Run `python3 /opt/aether/skills/video/video_edit.py inpaint-image <in.png> --out <out.png> --box <x,y,w,h>` (or pass a custom `--mask`).
+3. **Verify once & deliver**:
+   - Inspect `<dir>/compare.jpg` with `read_image` to confirm clean removal with no residual stroke halo or edge seams; if the mask clipped a shadow edge, re-run with slightly larger `--dilate` (e.g. `7` or `8`).
+   - Deliver the final video/image via `sandbox_send_file` and keep intermediate frames/previews in `/mnt/workspace`.
