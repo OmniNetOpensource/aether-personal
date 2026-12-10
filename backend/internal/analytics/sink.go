@@ -34,7 +34,6 @@ var allowedEvents = map[string]struct{}{
 	"open_schedules":             {},
 	"open_credentials":           {},
 	"open_account_settings":      {},
-	"open_desktop_viewer":        {},
 	"resolve_form_request":       {},
 	"resolve_credential_request": {},
 }

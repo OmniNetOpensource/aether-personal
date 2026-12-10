@@ -1,4 +1,4 @@
-// 本文件提供站点凭据管理延迟工具（credentials）：模型只接触站点、账号与 ID，绝不接触密码明文；实际填写由 computer_use(action="browser_fill_form") 经后端解密并校验域名后写入网页。
+// 本文件提供站点凭据管理延迟工具（credentials）：模型只接触站点、账号与 ID，绝不接触密码明文；实际填写由 browser_fill_credential 经后端解密并校验域名与密码框后写入网页。
 
 package tools
 

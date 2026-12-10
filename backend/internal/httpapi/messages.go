@@ -33,14 +33,13 @@ type chatMessages struct {
 	Messages []chatMessage `json:"messages"`
 }
 
-// initialMessagesResponse 用于首屏加载：一次返回最新一页历史、实时推送游标、Main 运行状态与当前动作文案、云电脑运行态、待填凭据与待填表单抽屉请求。
+// initialMessagesResponse 用于首屏加载：一次返回最新一页历史、实时推送游标、Main 运行状态与当前动作文案、待填凭据与待填表单抽屉请求。
 type initialMessagesResponse struct {
 	Messages                 []chatMessage             `json:"messages"`
 	ChangeCursor             int64                     `json:"change_cursor,string"`
 	MainThinking             bool                      `json:"main_thinking"`
 	CurrentStatus            string                    `json:"current_status,omitempty"`
 	MainFailed               bool                      `json:"main_failed"`
-	DesktopRunning           bool                      `json:"desktop_running"`
 	PendingCredentialRequest *pendingCredentialRequest `json:"pending_credential_request"`
 	PendingFormRequest       *pendingFormRequest       `json:"pending_form_request"`
 }
@@ -95,18 +94,12 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request, userID uui
 		internalError(w, r, "load pending form request", err)
 		return
 	}
-	desktopRunning, err := s.sandbox.IsDesktopRunning(ctx, userID)
-	if err != nil {
-		internalError(w, r, "load desktop running state", err)
-		return
-	}
 	writeAdminJSON(w, initialMessagesResponse{
 		Messages:                 page.Messages,
 		ChangeCursor:             changeCursor,
 		MainThinking:             thinking,
 		CurrentStatus:            currentStatus,
 		MainFailed:               failed,
-		DesktopRunning:           desktopRunning,
 		PendingCredentialRequest: pendingCredential,
 		PendingFormRequest:       pendingForm,
 	})

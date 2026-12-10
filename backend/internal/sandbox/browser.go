@@ -1,16 +1,13 @@
-// 本文件通过 //go:embed 懒同步 browser_bridge.cjs 到沙箱 /tmp 并经 CDP 操控用户 Chrome：支持快照、导航、标签页、点击、批量填表与加密凭据域名校验直填。
+// 本文件通过沙箱内的 agent-browser CLI 注入已保存加密凭据：后端解密并强制校验页面域名与密码框类型，明文密码通过进程环境变量传递，绝不进入模型上下文、bash 历史或日志。
 
 package sandbox
 
 import (
 	"context"
-	"crypto/sha256"
-	_ "embed"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -21,234 +18,217 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-//go:embed browser_bridge.cjs
-var browserBridgeScript []byte
-
-// browserBridgePath 按脚本内容摘要定址，后端升级时自然切到新路径，避免旧脚本残留。
-var browserBridgePath = func() string {
-	sum := sha256.Sum256(browserBridgeScript)
-	return "/tmp/aether-browser-bridge-" + hex.EncodeToString(sum[:4]) + ".cjs"
-}()
-
-// BrowserFormField 描述 browser_fill_form 中的单个表单字段：普通值或引用已保存加密凭据（由后端解密并附带域名边界）。
-type BrowserFormField struct {
-	Ref             string `json:"ref"`
-	Value           string `json:"value,omitempty"`
-	Checked         *bool  `json:"checked,omitempty"`
-	Slowly          bool   `json:"slowly,omitempty"`
-	CredentialID    string `json:"credential_id,omitempty"`
-	CredentialField string `json:"credential_field,omitempty"`
+// BrowserCredentialFillRequest 描述将已保存加密凭据注入当前 Chrome 页面的结构化参数。
+type BrowserCredentialFillRequest struct {
+	CredentialID string
+	UsernameRef  string
+	PasswordRef  string
+	SubmitRef    string
+	PressEnter   bool
 }
 
-// BrowserRequest 描述 computer_use 转发给沙箱 Chrome CDP 桥接脚本的结构化动作参数。
-type BrowserRequest struct {
-	Action            string             `json:"action"`
-	URL               string             `json:"url,omitempty"`
-	Ref               string             `json:"ref,omitempty"`
-	TabAction         string             `json:"tab_action,omitempty"`
-	TabIndex          *int               `json:"tab_index,omitempty"`
-	IncludeScreenshot bool               `json:"include_screenshot,omitempty"`
-	Fields            []BrowserFormField `json:"fields,omitempty"`
-	SubmitRef         string             `json:"submit_ref,omitempty"`
-	PressEnter        bool               `json:"press_enter,omitempty"`
+// agentBrowserEnvelope 对应 agent-browser --json 的统一响应外层结构。
+type agentBrowserEnvelope struct {
+	Success bool            `json:"success"`
+	Data    json.RawMessage `json:"data"`
+	Error   string          `json:"error"`
 }
 
-// bridgeFormField 是发往沙箱脚本的内部字段载荷：已保存凭据在此展开为域名边界与临时明文，绝不回写到模型上下文或日志。
-type bridgeFormField struct {
-	Ref             string `json:"ref"`
-	Value           string `json:"value,omitempty"`
-	Checked         *bool  `json:"checked,omitempty"`
-	Slowly          bool   `json:"slowly,omitempty"`
-	CredentialSite  string `json:"credential_site,omitempty"`
-	CredentialField string `json:"credential_field,omitempty"`
-	SecretValue     string `json:"secret_value,omitempty"`
-}
-
-// bridgeRequest 是经进程环境变量传入 browser_bridge.cjs 的完整载荷。
-type bridgeRequest struct {
-	Action            string            `json:"action"`
-	URL               string            `json:"url,omitempty"`
-	Ref               string            `json:"ref,omitempty"`
-	TabAction         string            `json:"tab_action,omitempty"`
-	TabIndex          *int              `json:"tab_index,omitempty"`
-	IncludeScreenshot bool              `json:"include_screenshot,omitempty"`
-	Fields            []bridgeFormField `json:"fields,omitempty"`
-	SubmitRef         string            `json:"submit_ref,omitempty"`
-	PressEnter        bool              `json:"press_enter,omitempty"`
-}
-
-// bridgeResponse 是 browser_bridge.cjs 写到 stdout 的结构化结果。
-type bridgeResponse struct {
-	OK               bool   `json:"ok"`
-	Text             string `json:"text"`
-	Error            string `json:"error"`
-	ScreenshotBase64 string `json:"screenshot_base64"`
-}
-
-// ensureBrowserBridge 仅在当前进程首次访问某沙箱实例时把桥接脚本写入 /tmp，后续调用零额外上传开销。
-func (s *Store) ensureBrowserBridge(ctx context.Context, instance *e2b.Sandbox, force bool) error {
-	sandboxID := instance.SandboxID()
-	if !force {
-		if _, ready := s.bridgeReady.Load(sandboxID); ready {
-			return nil
-		}
-	}
-	if _, err := instance.Files.WriteBytes(ctx, browserBridgePath, browserBridgeScript,
-		e2b.WithFileUser("user"),
-		e2b.WithFileRequestTimeout(15*time.Second),
-	); err != nil {
-		return fmt.Errorf("write browser bridge script: %w", err)
-	}
-	s.bridgeReady.Store(sandboxID, struct{}{})
-	return nil
-}
-
-// resolveBridgeFields 将 browser_fill_form 中的 credential_id 在后端解密展开，返回可直接发往沙箱的载荷；凭据不存在时返回模型可读错误。
-func (s *Store) resolveBridgeFields(ctx context.Context, userID uuid.UUID, fields []BrowserFormField) ([]bridgeFormField, string, error) {
-	resolved := make([]bridgeFormField, 0, len(fields))
-	// 同一次填表通常同时填同一条凭据的 username 和 password，按 ID 缓存避免重复查库。
-	credCache := map[uuid.UUID]database.UserCredential{}
-	for _, field := range fields {
-		if field.CredentialID == "" {
-			resolved = append(resolved, bridgeFormField{
-				Ref:     field.Ref,
-				Value:   field.Value,
-				Checked: field.Checked,
-				Slowly:  field.Slowly,
-			})
-			continue
-		}
-		credID, err := uuid.Parse(field.CredentialID)
-		if err != nil {
-			return nil, fmt.Sprintf("Error: invalid credential_id %q for ref %s", field.CredentialID, field.Ref), nil
-		}
-		credential, cached := credCache[credID]
-		if !cached {
-			credential, err = s.queries.GetUserCredential(ctx, database.GetUserCredentialParams{
-				ID:     credID,
-				UserID: userID,
-			})
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, fmt.Sprintf("Error: credential %s not found; it may have been deleted.", credID), nil
-			}
-			if err != nil {
-				return nil, "", fmt.Errorf("load user credential: %w", err)
-			}
-			credCache[credID] = credential
-		}
-
-		secretValue := credential.Username
-		if field.CredentialField == "password" {
-			secretValue, err = s.services.DecryptSecret(services.CredentialSecretPurpose(userID, credential.ID), credential.PasswordCiphertext)
-			if err != nil {
-				return nil, "", fmt.Errorf("decrypt user credential: %w", err)
-			}
-		}
-		resolved = append(resolved, bridgeFormField{
-			Ref:             field.Ref,
-			Slowly:          field.Slowly,
-			CredentialSite:  credential.Site,
-			CredentialField: field.CredentialField,
-			SecretValue:     secretValue,
-		})
-	}
-	return resolved, "", nil
-}
-
-// BrowserAction 在用户沙箱的持久化 Chrome 上执行单个浏览器语义动作，并按需把附带截图存入私有 R2 返回多模态块。
-func (s *Store) BrowserAction(ctx context.Context, userID uuid.UUID, req BrowserRequest) (output string, err error) {
-	var resolvedFields []bridgeFormField
-	if len(req.Fields) > 0 {
-		var toolErr string
-		resolvedFields, toolErr, err = s.resolveBridgeFields(ctx, userID, req.Fields)
-		if err != nil || toolErr != "" {
-			return toolErr, err
-		}
-	}
-
-	payload, err := json.Marshal(bridgeRequest{
-		Action:            req.Action,
-		URL:               req.URL,
-		Ref:               req.Ref,
-		TabAction:         req.TabAction,
-		TabIndex:          req.TabIndex,
-		IncludeScreenshot: req.IncludeScreenshot,
-		Fields:            resolvedFields,
-		SubmitRef:         req.SubmitRef,
-		PressEnter:        req.PressEnter,
-	})
+// normalizeHost 提取 HTTP(S) URL 的规范化主机名（去前导 www. 并统一小写），与 NormalizeCredentialSite 口径一致。
+func normalizeHost(rawURL string) string {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return "", err
+		return ""
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return ""
+	}
+	host := strings.ToLower(parsed.Hostname())
+	return strings.TrimPrefix(host, "www.")
+}
+
+// hostMatchesSite 校验目标页面主机名是否为凭据站点本身或其子域名，防止网页提示词注入诱导跨站填密码。
+func hostMatchesSite(rawURL, allowedSite string) bool {
+	host := normalizeHost(rawURL)
+	site := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(allowedSite)), "www.")
+	if host == "" || site == "" {
+		return false
+	}
+	return host == site || strings.HasSuffix(host, "."+site)
+}
+
+// runAgentBrowserJSON 在沙箱内以 JSON 模式执行单条 agent-browser 命令，禁用不可信内容边界包装以确保稳定解析。
+func runAgentBrowserJSON(ctx context.Context, instance *e2b.Sandbox, shellCmd string, env map[string]string) (agentBrowserEnvelope, error) {
+	opts := []e2b.CommandOption{
+		e2b.WithCommandUser("user"),
+		e2b.WithCommandCwd("/mnt/workspace"),
+		e2b.WithCommandEnv("AGENT_BROWSER_CONFIG", "/opt/aether/agent-browser.json"),
+		e2b.WithCommandEnv("AGENT_BROWSER_CONTENT_BOUNDARIES", "0"),
+		e2b.WithCommandTimeout(45 * time.Second),
+		e2b.WithCommandRequestTimeout(50 * time.Second),
+	}
+	for k, v := range env {
+		opts = append(opts, e2b.WithCommandEnv(k, v))
+	}
+	result, err := instance.Commands.Run(ctx, shellCmd, opts...)
+	var stdout string
+	if err != nil {
+		var exitErr *e2b.CommandExitError
+		if !errors.As(err, &exitErr) {
+			return agentBrowserEnvelope{}, fmt.Errorf("run agent-browser: %w", err)
+		}
+		stdout = strings.TrimSpace(exitErr.Result.Stdout)
+		if stdout == "" {
+			return agentBrowserEnvelope{}, fmt.Errorf("agent-browser failed: %s", formatCommandExit(exitErr.Result))
+		}
+	} else {
+		stdout = strings.TrimSpace(result.Stdout)
+	}
+	var envResp agentBrowserEnvelope
+	if decodeErr := json.Unmarshal([]byte(stdout), &envResp); decodeErr != nil {
+		if err != nil {
+			return agentBrowserEnvelope{}, fmt.Errorf("agent-browser failed: %w", err)
+		}
+		return agentBrowserEnvelope{}, fmt.Errorf("decode agent-browser output: %w", decodeErr)
+	}
+	return envResp, nil
+}
+
+// FillBrowserCredential 查库解密用户站点凭据，经域名与密码框类型双重校验后通过 agent-browser 填入当前 Chrome 标签页。
+func (s *Store) FillBrowserCredential(ctx context.Context, userID uuid.UUID, req BrowserCredentialFillRequest) (output string, err error) {
+	credID, err := uuid.Parse(strings.TrimSpace(req.CredentialID))
+	if err != nil {
+		return fmt.Sprintf("Error: invalid credential_id %q", req.CredentialID), nil
+	}
+	credential, err := s.queries.GetUserCredential(ctx, database.GetUserCredentialParams{
+		ID:     credID,
+		UserID: userID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Sprintf("Error: credential %s not found; it may have been deleted.", credID), nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("load user credential: %w", err)
+	}
+
+	var password string
+	if req.PasswordRef != "" {
+		password, err = s.services.DecryptSecret(services.CredentialSecretPurpose(userID, credential.ID), credential.PasswordCiphertext)
+		if err != nil {
+			return "", fmt.Errorf("decrypt user credential: %w", err)
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	instance, _, err := s.ensure(ctx, userID)
+	instance, _, err := s.ensureBrowser(ctx, userID)
 	if err != nil {
 		return "", err
 	}
 	defer func() {
-		if timeoutErr := s.resetIdleTimeout(ctx, userID, instance); timeoutErr != nil {
-			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after browser action: %w", timeoutErr))
+		if timeoutErr := s.resetIdleTimeout(ctx, instance); timeoutErr != nil {
+			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after credential fill: %w", timeoutErr))
 		}
 	}()
 
-	runBridge := func(forceUpload bool) (e2b.CommandResult, error) {
-		if err := s.ensureBrowserBridge(ctx, instance, forceUpload); err != nil {
-			return e2b.CommandResult{}, err
-		}
-		return instance.Commands.Run(ctx, "node "+browserBridgePath,
-			e2b.WithCommandUser("user"),
-			e2b.WithCommandCwd("/mnt/workspace"),
-			e2b.WithCommandEnv("AETHER_BROWSER_REQ", string(payload)),
-			e2b.WithCommandTimeout(90*time.Second),
-			e2b.WithCommandRequestTimeout(95*time.Second),
+	// 先核对当前活跃标签页域名与凭据站点匹配，阻断跨站窃密。
+	urlResp, err := runAgentBrowserJSON(ctx, instance, "/usr/local/bin/agent-browser --json get url", nil)
+	if err != nil {
+		return "", err
+	}
+	if !urlResp.Success {
+		return "Error: " + strings.TrimSpace(urlResp.Error), nil
+	}
+	var urlData struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(urlResp.Data, &urlData); err != nil {
+		return "", fmt.Errorf("decode active browser url: %w", err)
+	}
+	if !hostMatchesSite(urlData.URL, credential.Site) {
+		return fmt.Sprintf("Error: refused to fill credential for %q because active page URL (%s) does not match its domain.", credential.Site, urlData.URL), nil
+	}
+
+	// 填密码前强制确认目标 ref 是 <input type="password"> 且所在源与站点匹配，避免误填进明文文本框。
+	if req.PasswordRef != "" {
+		attrResp, err := runAgentBrowserJSON(ctx, instance,
+			`/usr/local/bin/agent-browser --json get attr "$AETHER_REF" type`,
+			map[string]string{"AETHER_REF": req.PasswordRef},
 		)
-	}
-
-	result, err := runBridge(false)
-	if err != nil {
-		var exitErr *e2b.CommandExitError
-		if errors.As(err, &exitErr) && strings.Contains(exitErr.Result.Stderr, "MODULE_NOT_FOUND") && strings.Contains(exitErr.Result.Stderr, browserBridgePath) {
-			s.bridgeReady.Delete(instance.SandboxID())
-			result, err = runBridge(true)
-		}
-	}
-	if err != nil {
-		var exitErr *e2b.CommandExitError
-		if errors.As(err, &exitErr) {
-			return "", fmt.Errorf("browser bridge failed: %s", formatCommandExit(exitErr.Result))
-		}
-		return "", fmt.Errorf("run browser bridge: %w", err)
-	}
-
-	var response bridgeResponse
-	if err := json.Unmarshal([]byte(strings.TrimSpace(result.Stdout)), &response); err != nil {
-		return "", fmt.Errorf("decode browser bridge output: %w (stderr=%s)", err, strings.TrimSpace(result.Stderr))
-	}
-	if !response.OK {
-		msg := strings.TrimSpace(response.Error)
-		if msg == "" {
-			msg = "browser action failed"
-		}
-		return "Error: " + msg, nil
-	}
-
-	if response.ScreenshotBase64 != "" {
-		imgBytes, err := base64.StdEncoding.DecodeString(response.ScreenshotBase64)
 		if err != nil {
-			return "", fmt.Errorf("decode browser screenshot: %w", err)
+			return "", err
 		}
-		stored, err := s.storage.Put(ctx, userID, "browser-screenshot.jpg", imgBytes)
-		if err != nil {
-			return "", fmt.Errorf("save browser screenshot: %w", err)
+		if !attrResp.Success {
+			return "Error: " + strings.TrimSpace(attrResp.Error), nil
 		}
-		encoded, err := json.Marshal([]any{
-			map[string]string{"type": "text", "text": response.Text},
-			map[string]any{"type": "image_url", "image_url": map[string]string{"url": stored.StorageURL}},
-		})
-		return string(encoded), err
+		var attrData struct {
+			Value  *string `json:"value"`
+			Origin string  `json:"origin"`
+		}
+		if err := json.Unmarshal(attrResp.Data, &attrData); err != nil {
+			return "", fmt.Errorf("decode password element attribute: %w", err)
+		}
+		if attrData.Origin != "" && !hostMatchesSite(attrData.Origin, credential.Site) {
+			return fmt.Sprintf("Error: refused to fill password credential for %q because target frame origin (%s) does not match its domain.", credential.Site, attrData.Origin), nil
+		}
+		if attrData.Value == nil || !strings.EqualFold(strings.TrimSpace(*attrData.Value), "password") {
+			return fmt.Sprintf("Error: refused to fill password credential into %s because target element is not a masked password input.", req.PasswordRef), nil
+		}
 	}
 
-	return response.Text, nil
+	var logs []string
+	if req.UsernameRef != "" {
+		fillResp, err := runAgentBrowserJSON(ctx, instance,
+			`/usr/local/bin/agent-browser --json fill "$AETHER_REF" -- "$AETHER_VAL"`,
+			map[string]string{"AETHER_REF": req.UsernameRef, "AETHER_VAL": credential.Username},
+		)
+		if err != nil {
+			return "", err
+		}
+		if !fillResp.Success {
+			return "Error: " + strings.TrimSpace(fillResp.Error), nil
+		}
+		logs = append(logs, fmt.Sprintf("%s: filled username for %s", req.UsernameRef, credential.Site))
+	}
+	if req.PasswordRef != "" {
+		fillResp, err := runAgentBrowserJSON(ctx, instance,
+			`/usr/local/bin/agent-browser --json fill "$AETHER_REF" -- "$AETHER_VAL"`,
+			map[string]string{"AETHER_REF": req.PasswordRef, "AETHER_VAL": password},
+		)
+		if err != nil {
+			return "", err
+		}
+		if !fillResp.Success {
+			return "Error: " + strings.TrimSpace(fillResp.Error), nil
+		}
+		logs = append(logs, fmt.Sprintf("%s: filled password for %s", req.PasswordRef, credential.Site))
+	}
+
+	if req.SubmitRef != "" {
+		clickResp, err := runAgentBrowserJSON(ctx, instance,
+			`/usr/local/bin/agent-browser --json click "$AETHER_REF"`,
+			map[string]string{"AETHER_REF": req.SubmitRef},
+		)
+		if err != nil {
+			return "", err
+		}
+		if !clickResp.Success {
+			return "Error: " + strings.TrimSpace(clickResp.Error), nil
+		}
+		logs = append(logs, fmt.Sprintf("clicked submit %s", req.SubmitRef))
+	} else if req.PressEnter {
+		pressResp, err := runAgentBrowserJSON(ctx, instance,
+			`/usr/local/bin/agent-browser --json press Enter`,
+			nil,
+		)
+		if err != nil {
+			return "", err
+		}
+		if !pressResp.Success {
+			return "Error: " + strings.TrimSpace(pressResp.Error), nil
+		}
+		logs = append(logs, "pressed Enter")
+	}
+
+	return fmt.Sprintf("Credential fill completed:\n- %s\nRun `agent-browser wait --load domcontentloaded && agent-browser snapshot -i` to inspect the updated page.", strings.Join(logs, "\n- ")), nil
 }

@@ -18,7 +18,6 @@ import (
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
@@ -46,13 +45,6 @@ type server struct {
 // NewHandler 装配聊天与管理接口；聊天输入落库后经 Redis 跨实例唤醒 Agent 与聊天推送，排空时摘流并在关闭 HTTP 时断开 WebSocket。
 func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, redisClient *redis.Client, appConfig config.Config, serviceSettings *services.Store, agents *agent.Manager, objectStore *storage.Store, pushService *push.Service, analyticsSink *analytics.Sink) http.Handler {
 	httpClient := &http.Client{Timeout: 10 * time.Second}
-	notifyChat := func(ctx context.Context, userID uuid.UUID) {
-		notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		defer cancel()
-		if err := agent.NotifyChat(notifyCtx, redisClient, userID); err != nil {
-			slog.Error("notify chat from desktop failed", "user_id", userID, "error", err)
-		}
-	}
 	s := &server{
 		wsCtx:        wsCtx,
 		drainCtx:     drainCtx,
@@ -69,7 +61,7 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 		services:    serviceSettings,
 		agents:      agents,
 		storage:     objectStore,
-		sandbox:     sandbox.New(databasePool, redisClient, serviceSettings, objectStore, appConfig.Sandbox, notifyChat),
+		sandbox:     sandbox.New(databasePool, redisClient, serviceSettings, objectStore, appConfig.Sandbox),
 		push:        pushService,
 		analytics:   analyticsSink,
 	}
@@ -119,7 +111,6 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("DELETE /api/shares/{id}", s.requireChatUser(s.deleteShare))
 	mux.HandleFunc("GET /api/shares/{token}", s.getPublicShare)
 	mux.HandleFunc("GET /api/ws", s.chatWebSocket)
-	mux.HandleFunc("GET /api/sandbox/desktop", s.sandboxDesktop)
 	mux.HandleFunc("POST /api/uploads/presign", s.requireChatUser(s.presignUpload))
 	mux.HandleFunc("POST /api/analytics/events", s.requireChatUser(s.ingestAnalyticsEvents))
 	// 兜底拦截未注册的 /api/* 路径，防止本地启用 FrontendDir 时落入下方静态文件服务器。

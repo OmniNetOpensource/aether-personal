@@ -1,4 +1,4 @@
-// 本文件按用户恢复、启动或创建 FC 实例，并把实例挂到已有长期工作区；跨实例经 Redis 锁串行化创建，防止重复建机。
+// 本文件按用户恢复、启动或创建 FC 实例，并分别拉起无头沙箱（aiod）或持久化 Chrome 浏览器进程组；跨实例经 Redis 锁串行化创建，防止重复建机。
 
 package sandbox
 
@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
@@ -25,32 +24,54 @@ import (
 )
 
 const (
-	ensureLockTTL                = 3 * time.Minute
-	ensureLockRetryInterval      = 500 * time.Millisecond
-	desktopStreamMetadataVersion = "h264v2"
+	ensureLockTTL           = 3 * time.Minute
+	ensureLockRetryInterval = 500 * time.Millisecond
 )
 
-// Store 共享无状态依赖；跨后端容器使用 Redis 互斥锁保护实例创建与运行活跃态。
+// releaseRedisLockLua 仅在值仍与本方持锁令牌一致时删键，避免误删后来者的锁。
+const releaseRedisLockLua = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+	return redis.call("DEL", KEYS[1])
+end
+return 0
+`
+
+// Store 共享无状态依赖；跨后端容器使用 Redis 互斥锁保护实例创建与进程组启动。
 type Store struct {
-	queries         *database.Queries
-	redisClient     *redis.Client
-	services        *services.Store
-	storage         *storage.Store
-	config          Config
-	onDesktopChange func(context.Context, uuid.UUID)
-	bridgeReady     sync.Map
+	queries     *database.Queries
+	redisClient *redis.Client
+	services    *services.Store
+	storage     *storage.Store
+	config      Config
 }
 
-// New 组装沙箱存储依赖；onDesktopChange 在云电脑状态变更时通知聊天实时推送通道。
-func New(pool *pgxpool.Pool, redisClient *redis.Client, serviceStore *services.Store, objectStore *storage.Store, config Config, onDesktopChange func(context.Context, uuid.UUID)) *Store {
+// New 组装沙箱存储依赖，供工具执行与首屏可用性判定共用。
+func New(pool *pgxpool.Pool, redisClient *redis.Client, serviceStore *services.Store, objectStore *storage.Store, config Config) *Store {
 	return &Store{
-		queries:         database.New(pool),
-		redisClient:     redisClient,
-		services:        serviceStore,
-		storage:         objectStore,
-		config:          config,
-		onDesktopChange: onDesktopChange,
+		queries:     database.New(pool),
+		redisClient: redisClient,
+		services:    serviceStore,
+		storage:     objectStore,
+		config:      config,
 	}
+}
+
+// Available 判断当前部署是否已配置沙箱基础设施且允许该用户使用（开启自动开通，或用户已有绑定记录），供首屏放行非图片文件上传。
+func (s *Store) Available(ctx context.Context, userID uuid.UUID) (bool, error) {
+	if s.config.Validate() != nil {
+		return false, nil
+	}
+	if s.config.ProvisionEnabled() {
+		return true, nil
+	}
+	_, err := s.queries.GetSandboxWorkspace(ctx, userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // ensureLockKey 生成单用户沙箱启动互斥锁的 Redis 键名。
@@ -58,7 +79,7 @@ func ensureLockKey(userID uuid.UUID) string {
 	return "sandbox:ensure:" + userID.String()
 }
 
-// acquireEnsureLock 串行化同一用户的实例恢复与创建，避免多个 Agent 工具并发创建两台云电脑。
+// acquireEnsureLock 串行化同一用户的实例恢复、创建与服务启动，避免并发工具调用重复建机或双启浏览器。
 func (s *Store) acquireEnsureLock(ctx context.Context, userID uuid.UUID) (func(), error) {
 	key := ensureLockKey(userID)
 	holder := rand.Text()
@@ -84,16 +105,8 @@ func (s *Store) acquireEnsureLock(ctx context.Context, userID uuid.UUID) (func()
 	}
 }
 
-// ensure 先恢复现有实例，再启动挂载后的用户进程；启动失败也保留映射，下一次调用继续同一个实例。
-func (s *Store) ensure(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, string, error) {
-	if err := s.config.Validate(); err != nil {
-		return nil, "", err
-	}
-	releaseLock, err := s.acquireEnsureLock(ctx, userID)
-	if err != nil {
-		return nil, "", err
-	}
-	defer releaseLock()
+// ensureSandboxLocked 在调用方已持有 sandbox:ensure:<user_id> 锁的前提下恢复/创建 FC 实例并确保无头沙箱（aiod）就绪。
+func (s *Store) ensureSandboxLocked(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, string, error) {
 	workspace, err := s.queries.GetSandboxWorkspace(ctx, userID)
 	provisioned := false
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -115,7 +128,7 @@ func (s *Store) ensure(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, str
 	if err != nil {
 		return nil, "", err
 	}
-	// 工具可能持续四分钟，执行期间不能按空闲策略销毁；回执处理结束后再设置空闲时长。
+	// 工具可能持续四分钟，执行期间不能按空闲策略销毁；调用结束后再交回配置的空闲时长。
 	seconds := int(max(s.config.Timeout, 5*time.Minute).Seconds())
 	var instance *e2b.Sandbox
 	var token string
@@ -160,7 +173,7 @@ func (s *Store) ensure(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, str
 			instance, err = client.CreateSandbox(ctx, e2b.WithTemplate(s.config.Template), e2b.WithTimeout(seconds), e2b.WithSecure(true),
 				e2b.WithLifecycle(e2b.SandboxLifecycle{OnTimeout: "kill", AutoResume: false}),
 				e2b.WithNetwork(e2b.SandboxNetworkOpts{AllowPublicTraffic: &public}),
-				e2b.WithMetadata(map[string]string{"aether.user_id": userID.String(), "aether.desktop_stream": desktopStreamMetadataVersion, "fc.sandbox.storage.agenticfs": string(storage), "fc.sandbox.network.vpc": string(network), "fc.sandbox.auth.role": workspace.RoleArn}))
+				e2b.WithMetadata(map[string]string{"aether.user_id": userID.String(), "fc.sandbox.storage.agenticfs": string(storage), "fc.sandbox.network.vpc": string(network), "fc.sandbox.auth.role": workspace.RoleArn}))
 			if err == nil {
 				break
 			}
@@ -169,7 +182,6 @@ func (s *Store) ensure(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, str
 			return nil, "", err
 		}
 	}
-	// 令牌只由正常的创建／连接路径更新；监控端读取密文，不调用会恢复实例的 ConnectSandbox。
 	id := instance.SandboxID()
 	if err := s.queries.SaveSandboxInstance(ctx, database.SaveSandboxInstanceParams{
 		UserID: userID, SandboxID: &id, TokenCiphertext: s.services.EncryptSecret("sandbox:"+userID.String(), token),
@@ -184,26 +196,71 @@ func (s *Store) ensure(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, str
 		_, killErr := client.KillSandbox(cleanup, id)
 		return nil, "", errors.Join(err, killErr)
 	}
-	result, err := instance.Commands.Run(ctx, "/opt/aether/start.sh", e2b.WithCommandUser("user"),
-		e2b.WithCommandCwd("/mnt/workspace"), e2b.WithCommandEnv("AIO_API_KEY", token),
-		e2b.WithCommandTimeout(75*time.Second), e2b.WithCommandRequestTimeout(80*time.Second))
-	if err != nil {
-		var exitErr *e2b.CommandExitError
-		if errors.As(err, &exitErr) {
-			return nil, "", fmt.Errorf("start workspace services: %s", formatCommandExit(exitErr.Result))
-		}
-		return nil, "", fmt.Errorf("start workspace services: %w", err)
-	}
-	if result.ExitCode != 0 {
-		return nil, "", fmt.Errorf("start workspace services: %s", formatCommandExit(result))
-	}
-	if err := s.markDesktopActive(ctx, userID, id, time.Duration(seconds)*time.Second); err != nil {
+	if err := runStartService(ctx, instance, "sandbox", token); err != nil {
 		return nil, "", err
 	}
 	return instance, token, nil
 }
 
-// formatCommandExit 整理沙箱启动命令非零退出时的诊断信息，优先保留 stderr、stdout 与 SDK 错误文本的尾部片段。
+// runStartService 在沙箱内以 UID 1000 执行 start.sh 的指定子命令（sandbox 或 browser），整理非零退出诊断。
+func runStartService(ctx context.Context, instance *e2b.Sandbox, service, aioToken string) error {
+	opts := []e2b.CommandOption{
+		e2b.WithCommandUser("user"),
+		e2b.WithCommandCwd("/mnt/workspace"),
+		e2b.WithCommandTimeout(75 * time.Second),
+		e2b.WithCommandRequestTimeout(80 * time.Second),
+	}
+	if aioToken != "" {
+		opts = append(opts, e2b.WithCommandEnv("AIO_API_KEY", aioToken))
+	}
+	result, err := instance.Commands.Run(ctx, "/opt/aether/start.sh "+service, opts...)
+	if err != nil {
+		var exitErr *e2b.CommandExitError
+		if errors.As(err, &exitErr) {
+			return fmt.Errorf("start %s service: %s", service, formatCommandExit(exitErr.Result))
+		}
+		return fmt.Errorf("start %s service: %w", service, err)
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("start %s service: %s", service, formatCommandExit(result))
+	}
+	return nil
+}
+
+// ensureSandbox 串行化恢复/建机并只启动无头沙箱（aiod），供 bash、文件编辑与双向文件传输复用。
+func (s *Store) ensureSandbox(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, string, error) {
+	if err := s.config.Validate(); err != nil {
+		return nil, "", err
+	}
+	releaseLock, err := s.acquireEnsureLock(ctx, userID)
+	if err != nil {
+		return nil, "", err
+	}
+	defer releaseLock()
+	return s.ensureSandboxLocked(ctx, userID)
+}
+
+// ensureBrowser 在同一把 ensure 锁内先确保无头沙箱就绪，再按需拉起持久化 Chrome 浏览器进程组。
+func (s *Store) ensureBrowser(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, string, error) {
+	if err := s.config.Validate(); err != nil {
+		return nil, "", err
+	}
+	releaseLock, err := s.acquireEnsureLock(ctx, userID)
+	if err != nil {
+		return nil, "", err
+	}
+	defer releaseLock()
+	instance, token, err := s.ensureSandboxLocked(ctx, userID)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := runStartService(ctx, instance, "browser", ""); err != nil {
+		return nil, "", err
+	}
+	return instance, token, nil
+}
+
+// formatCommandExit 整理沙箱命令非零退出时的诊断信息，优先保留 stderr、stdout 与 SDK 错误文本的尾部片段。
 func formatCommandExit(result e2b.CommandResult) string {
 	const maxDetailRunes = 2000
 	tail := func(value string) string {
@@ -226,33 +283,46 @@ func formatCommandExit(result e2b.CommandResult) string {
 	return strings.Join(parts, "; ")
 }
 
-// resetIdleTimeout 将实例交回配置的空闲超时策略并同步更新 Redis 活跃键 TTL，供所有 Agent 沙箱工具收尾共用。
-func (s *Store) resetIdleTimeout(ctx context.Context, userID uuid.UUID, instance *e2b.Sandbox) error {
+// resetIdleTimeout 将实例交回配置的空闲超时策略，供所有 Agent 沙箱与浏览器工具收尾共用。
+func (s *Store) resetIdleTimeout(ctx context.Context, instance *e2b.Sandbox) error {
 	cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer stop()
-	if err := instance.SetTimeout(cleanup, int(s.config.Timeout.Seconds())); err != nil {
-		return err
-	}
-	return s.markDesktopActive(cleanup, userID, instance.SandboxID(), s.config.Timeout)
+	return instance.SetTimeout(cleanup, int(s.config.Timeout.Seconds()))
 }
 
-// Launch 在 Agent 需要操作个人电脑时启动或复用工作区实例，完成后归还配置的空闲超时策略。
-func (s *Store) Launch(ctx context.Context, userID uuid.UUID) (err error) {
+// LaunchSandbox 启动或复用无头 Linux 沙箱（仅 aiod），完成后归还配置的空闲超时策略。
+func (s *Store) LaunchSandbox(ctx context.Context, userID uuid.UUID) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	instance, _, err := s.ensure(ctx, userID)
+	instance, _, err := s.ensureSandbox(ctx, userID)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		if timeoutErr := s.resetIdleTimeout(ctx, userID, instance); timeoutErr != nil {
+		if timeoutErr := s.resetIdleTimeout(ctx, instance); timeoutErr != nil {
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after launch: %w", timeoutErr))
 		}
 	}()
 	return nil
 }
 
-// client 为工具执行和桌面监控创建同地域客户端；凭证由启动环境变量注入。
+// LaunchBrowser 启动或复用沙箱及持久化 Chrome 浏览器，完成后归还配置的空闲超时策略。
+func (s *Store) LaunchBrowser(ctx context.Context, userID uuid.UUID) (err error) {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer cancel()
+	instance, _, err := s.ensureBrowser(ctx, userID)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if timeoutErr := s.resetIdleTimeout(ctx, instance); timeoutErr != nil {
+			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after browser launch: %w", timeoutErr))
+		}
+	}()
+	return nil
+}
+
+// client 创建同地域 FC 客户端；凭证由启动环境变量注入。
 func (s *Store) client(ctx context.Context) (*e2b.Client, error) {
 	settings, err := s.services.Load(services.AliyunFC)
 	if err != nil {

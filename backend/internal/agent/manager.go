@@ -152,7 +152,7 @@ func NewManager(pool *pgxpool.Pool, redisClient *redis.Client, settings config.C
 			Services:     serviceSettings,
 			Storage:      objectStore,
 			HTTPClient:   &http.Client{Timeout: 120 * time.Second},
-			Sandbox:      sandbox.New(pool, redisClient, serviceSettings, objectStore, settings.Sandbox, notifyChat),
+			Sandbox:      sandbox.New(pool, redisClient, serviceSettings, objectStore, settings.Sandbox),
 			NotifyChat:   notifyChat,
 			NotifyPush:   notifyPush,
 		},
