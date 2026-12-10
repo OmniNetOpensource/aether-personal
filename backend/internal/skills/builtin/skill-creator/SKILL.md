@@ -7,7 +7,8 @@ description: Design, create, or refine reusable personal workflow skills via the
 
 Use this workflow whenever the user asks to create a new personal skill, turn a repeated workflow/template into a skill, or improve/debug an existing personal skill.
 
-## 1. Confirm It Belongs in Skills
+## 1. Confirm It Belongs in Skills (Not Memory)
+- **Use `memory`** for personal facts, relationships, preferences, dates, and ongoing project context ("who / what").
 - **Use `skill`** for repeatable **how-to workflows, output templates, checklists, or domain rubrics** that should activate on specific types of tasks ("how").
 - Before creating a new skill, call `skill(command="list")` to check existing built-in and personal skills so you avoid duplicates or slug collisions. If the user wants to customize a built-in skill, read the built-in skill first, create a new personal skill with a distinct slug, and ask whether to disable the built-in one.
 
