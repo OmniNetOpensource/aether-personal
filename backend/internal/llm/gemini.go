@@ -46,6 +46,23 @@ type geminiContent struct {
 	Parts []json.RawMessage `json:"parts"`
 }
 
+// normalizeGeminiFunctionArgs 将跨模型迁入的工具参数规范化为合法且无重复键的 JSON 对象：
+// Gemini 服务端底层用 Protobuf Struct 解析 args，重复键或非对象值会直接返回 HTTP 400；
+// 经 map[string]any + UseNumber 重新编码可递归去重并保留数字原始精度。
+func normalizeGeminiFunctionArgs(raw string) json.RawMessage {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	var args map[string]any
+	if err := decoder.Decode(&args); err != nil || args == nil {
+		return json.RawMessage(`{}`)
+	}
+	encoded, err := json.Marshal(args)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return encoded
+}
+
 // geminiFunctionCall 记录原生工具标识；没有 ID 的旧版模型按名称接收结果。
 type geminiFunctionCall struct {
 	ID   string          `json:"id,omitempty"`
@@ -188,7 +205,7 @@ func geminiRequestBody(prepared Request) ([]byte, error) {
 					}
 				}
 				for _, call := range message.ToolCalls {
-					function := geminiFunctionCall{ID: call.ID, Name: call.Function.Name, Args: json.RawMessage(call.Function.Arguments)}
+					function := geminiFunctionCall{ID: call.ID, Name: call.Function.Name, Args: normalizeGeminiFunctionArgs(call.Function.Arguments)}
 					toolCalls[call.ID] = function
 					// Google 官方为迁入其他模型的工具历史提供此签名占位值，不伪造原模型签名。
 					part, err := json.Marshal(map[string]any{"functionCall": function, "thoughtSignature": "skip_thought_signature_validator"})
