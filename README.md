@@ -30,7 +30,7 @@
 | 需求队列与并行 Subagent | `tasks` 持久化需求，支持多项独立的调研与分析任务同时标为 `in_progress` 并交由独立上下文的后台 Subagent 异步并行执行，跑完后经 `subagent_event` 唤醒 Main，由 `forward_subagent` 零改写损耗直发聊天并结项（个人沙箱电脑任务仍由 Main 单线程串行执行）；前端通过输入框上方胶囊与右上角浮层实时展示任务进展 |
 | 主对话上下文 | 每用户一条长期主对话，使用同一份 `messageList` |
 | 主题记忆 | 不自动注入记忆，Main 需要时通过只读 `memory` 工具先读根索引、再读相关主题；长期抽象档案由离线定期任务从历史对话提炼维护 |
-| Skills | 内置 Skills 经 `//go:embed` 编译进后端，用户个人 Skills 存 PostgreSQL（不放沙箱）；请求前注入精简 `<available_skills>` 索引，Main 通过常驻 `skill` 工具按需读取与维护，前端提供只读浏览界面 |
+| Skills | 内置 Skills 经 `//go:embed` 编译进后端，用户个人 Skills 存 PostgreSQL（不放沙箱）；请求前注入精简 `<available_skills>` 索引，Main 通过常驻 `skill` 工具按需读取与维护，管理看板提供只读观测界面 |
 | Linux 沙盒工作环境 | 阿里云 FC Agent Sandbox + AgenticFS 持久 `/mnt/workspace`，支持只读实时桌面观看与 50 MB 聊天双向文件互传 |
 | 处理中收到新消息 | 当前模型请求或工具调用结束后，在下一次模型调用前加入新消息 |
 | 环境 | 实现时同时考虑 dev 和 prod |
