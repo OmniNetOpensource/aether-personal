@@ -32,7 +32,7 @@ type messageFile = storage.File
 // maxMessageCharacters 是单条用户消息的字符上限，发送接口的校验以此为准。
 const maxMessageCharacters = 64000
 
-// sendMessageRequest 描述 POST /api/messages 提交的消息载荷；Quotes/Images/Files 由 normalizeMessageInput 从 Parts 推导。
+// sendMessageRequest 描述 POST /api/messages 提交的消息载荷；Quotes/Images/Files 由 normalizeMessageInput 从 Parts 推导，InlineTexts 由附件核验阶段填充。
 type sendMessageRequest struct {
 	ClientMessageID uuid.UUID      `json:"client_message_id"`
 	Text            string         `json:"text"`
@@ -41,6 +41,7 @@ type sendMessageRequest struct {
 	Quotes          []messageQuote `json:"-"`
 	Images          []messageImage `json:"-"`
 	Files           []messageFile  `json:"-"`
+	InlineTexts     map[int]string `json:"-"`
 }
 
 // messagePart 保留用户与助手消息的多模态顺序，外部输入在 validMessageInput 校验后才落库。
@@ -170,9 +171,16 @@ func userMessageContent(input sendMessageRequest) json.RawMessage {
 			file.URL = ""
 			file.Name = storage.CleanFileName(file.Name)
 			persisted[index].File = &file
+			if inlineText, ok := input.InlineTexts[index]; ok {
+				blocks = append(blocks, map[string]string{
+					"type": "text",
+					"text": fmt.Sprintf("[Attached file: %s (%d bytes, %s, source: %s) — UTF-8 text content inlined below; only call launch_sandbox and sandbox_import_file if you need to run code or modify this file]\n%s", file.Name, file.Size, file.MIMEType, file.StorageURL, inlineText),
+				})
+				continue
+			}
 			blocks = append(blocks, map[string]string{
 				"type": "text",
-				"text": fmt.Sprintf("[Attached file: %s (%d bytes, %s, source: %s) — call launch_sandbox if needed, then sandbox_import_file via call_tool to copy it into /mnt/workspace before reading it on the computer]", file.Name, file.Size, file.MIMEType, file.StorageURL),
+				"text": fmt.Sprintf("[Attached file: %s (%d bytes, %s, source: %s) — for UTF-8 text/code/CSV files use read_text_attachment directly without starting the computer; for PDF/Office/media/binary files or editing, call launch_sandbox and sandbox_import_file]", file.Name, file.Size, file.MIMEType, file.StorageURL),
 			})
 		}
 	}

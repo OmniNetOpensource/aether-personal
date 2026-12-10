@@ -121,7 +121,14 @@ func (s *server) chatMessagesWithPreviews(ctx context.Context, rows []database.L
 	return messages
 }
 
-// checkMessageAttachments 在写入前并行核对图片与工作区文件的真实大小与图片魔数，网络请求发生在数据库事务之外。
+const (
+	// maxInlineTextFileBytes 是单个 UTF-8 纯文本附件直接内联到用户消息中的体积上限（32 KiB）。
+	maxInlineTextFileBytes = 32 << 10
+	// maxInlineTextTotalBytes 是单条用户消息内联纯文本附件的合计体积上限（48 KiB），防止多文件撑爆首轮上下文。
+	maxInlineTextTotalBytes = 48 << 10
+)
+
+// checkMessageAttachments 在写入前并行核对图片与工作区文件的真实大小与图片魔数，并顺手内联小体积 UTF-8 纯文本附件；网络请求发生在数据库事务之外。
 func (s *server) checkMessageAttachments(ctx context.Context, userID uuid.UUID, input *sendMessageRequest) bool {
 	if len(input.Files) > 0 {
 		available, err := s.sandbox.Available(ctx, userID)
@@ -130,6 +137,8 @@ func (s *server) checkMessageAttachments(ctx context.Context, userID uuid.UUID, 
 		}
 	}
 	sizes := make([]int64, len(input.Parts))
+	inlineCandidates := make([]string, len(input.Parts))
+	hasInlineCandidate := make([]bool, len(input.Parts))
 	group, checkCtx := errgroup.WithContext(ctx)
 	for index, part := range input.Parts {
 		switch {
@@ -149,6 +158,18 @@ func (s *server) checkMessageAttachments(ctx context.Context, userID uuid.UUID, 
 		case part.File != nil:
 			file := *part.File
 			group.Go(func() error {
+				if file.Size <= maxInlineTextFileBytes {
+					size, text, isText, err := s.storage.ReadTextFile(checkCtx, file.StorageURL, maxInlineTextFileBytes)
+					if err != nil || size != file.Size {
+						return errors.New("invalid message file")
+					}
+					sizes[index] = size
+					if isText {
+						inlineCandidates[index] = text
+						hasInlineCandidate[index] = true
+					}
+					return nil
+				}
 				size, _, err := s.storage.InspectFile(checkCtx, file.StorageURL)
 				if err != nil || size != file.Size {
 					return errors.New("invalid message file")
@@ -165,5 +186,23 @@ func (s *server) checkMessageAttachments(ctx context.Context, userID uuid.UUID, 
 	for _, size := range sizes {
 		total += size
 	}
-	return total <= storage.MaxFileBytes
+	if total > storage.MaxFileBytes {
+		return false
+	}
+	var inlineTotal int64
+	for index, ok := range hasInlineCandidate {
+		if !ok {
+			continue
+		}
+		textSize := int64(len(inlineCandidates[index]))
+		if inlineTotal+textSize > maxInlineTextTotalBytes {
+			continue
+		}
+		if input.InlineTexts == nil {
+			input.InlineTexts = make(map[int]string)
+		}
+		input.InlineTexts[index] = inlineCandidates[index]
+		inlineTotal += textSize
+	}
+	return true
 }

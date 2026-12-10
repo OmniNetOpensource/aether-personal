@@ -63,6 +63,7 @@ var eagerMainTools = []Tool{
 	searchXianyuTool,
 	fetchURLTool,
 	readImageTool,
+	readTextAttachmentTool,
 	launchSandboxTool,
 	toolSearchTool,
 	callTool,
