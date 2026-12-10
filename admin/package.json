@@ -11,9 +11,9 @@
     "start": "node --env-file-if-exists=.env server.mjs"
   },
   "dependencies": {
-    "@effect/atom-react": "^4.1.6",
-    "@tanstack/react-router": "1.170.46",
-    "effect": "^4.1.6",
+    "@effect/atom-react": "^4.2.1",
+    "@tanstack/react-router": "1.171.0",
+    "effect": "^4.2.1",
     "hast-util-to-jsx-runtime": "^2.3.7",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -27,16 +27,16 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
-    "@tanstack/router-plugin": "^1.169.0",
+    "@tanstack/router-plugin": "^1.170.1",
     "@types/hast": "^3.0.5",
     "@types/node": "^24.0.0",
-    "@types/react": "^19.0.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^6.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.0",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
-    "vite-plus": "^1.8.0"
+    "vite-plus": "^1.9.0"
   },
   "engines": {
     "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
