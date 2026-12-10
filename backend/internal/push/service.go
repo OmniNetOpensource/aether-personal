@@ -1,11 +1,10 @@
-// 本文件提供跨实例前台在线态追踪与 Web Push 异步/同步投递服务，负责前台免打扰、并发发送、失效订阅清理与回复纯文本摘要。
+// 本文件提供跨实例前台在线态追踪与 Web Push 异步投递服务，负责前台免打扰、并发发送、失效订阅清理与回复纯文本摘要。
 
 package push
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -17,7 +16,6 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
@@ -163,49 +161,6 @@ func (s *Service) Wait() {
 	}
 	s.wg.Wait()
 }
-
-// SendTestToEndpoint 同步向当前用户指定的单个设备发送测试通知，绕过前台免打扰检查以便实时验证设备通道。
-func (s *Service) SendTestToEndpoint(ctx context.Context, userID uuid.UUID, endpoint string) error {
-	if !s.Enabled() {
-		return fmt.Errorf("设备通知服务未配置")
-	}
-	queries := database.New(s.pool)
-	row, err := queries.GetUserPushSubscriptionByEndpoint(ctx, database.GetUserPushSubscriptionByEndpointParams{
-		UserID:   userID,
-		Endpoint: endpoint,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrSubscriptionNotFound
-	}
-	if err != nil {
-		return err
-	}
-	err = sendWebPush(ctx, s.httpClient, s.vapid, Subscription{
-		Endpoint: row.Endpoint,
-		P256dh:   row.P256dh,
-		Auth:     row.Auth,
-	}, Payload{
-		Title:   "aether",
-		Body:    "这是一条测试通知，当前设备已可正常接收提醒。",
-		URL:     "/",
-		Tag:     "aether-test",
-		Urgency: "high",
-	})
-	if errors.Is(err, errSubscriptionGone) {
-		if delErr := queries.DeletePushSubscriptionByEndpoint(ctx, row.Endpoint); delErr != nil {
-			slog.Warn("delete expired push subscription failed", "user_id", userID, "error", delErr)
-		}
-		return ErrSubscriptionExpired
-	}
-	return err
-}
-
-var (
-	// ErrSubscriptionNotFound 表示数据库里没有找到属于当前用户的该设备订阅。
-	ErrSubscriptionNotFound = errors.New("push subscription not found")
-	// ErrSubscriptionExpired 表示推送服务告知该订阅已失效并已自动清理。
-	ErrSubscriptionExpired = errors.New("push subscription expired")
-)
 
 // deliverToUser 查询该用户的全部设备并受限并发投递；遇到 404/410 自动清理僵尸订阅。
 func (s *Service) deliverToUser(ctx context.Context, userID uuid.UUID, payload Payload) {
