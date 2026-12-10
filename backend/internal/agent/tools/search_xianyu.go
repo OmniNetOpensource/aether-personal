@@ -14,9 +14,28 @@ import (
 
 // searchXianyuTool 登记 search_xianyu：联网请求在事务外执行，回执单独提交。
 var searchXianyuTool = Tool{
-	Name:               "search_xianyu",
-	StatusText:         "正在搜索闲鱼",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"search_xianyu","description":"Search Xianyu (Goofish) secondhand listings via EveryInfra. Returns item IDs, URLs, titles, prices, original prices, locations, want counts, shipping/auction flags, tags, publication times and seller names. Use Chinese product terms or model numbers for best matches (1-100 chars). Read specific listings with fetch_url for full seller description, condition, SKUs and credit info.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1,"maxLength":100},"limit":{"type":"integer","minimum":1,"maximum":50,"default":20}},"required":["query"]}}}`),
+	Name:       "search_xianyu",
+	StatusText: "正在搜索闲鱼",
+	Definition: functionDefinition(
+		"search_xianyu",
+		"Search Xianyu (Goofish) secondhand listings via EveryInfra. Returns item IDs, URLs, titles, prices, original prices, locations, want counts, shipping/auction flags, tags, publication times and seller names. Use Chinese product terms or model numbers for best matches (1-100 chars). Read specific listings with fetch_url for full seller description, condition, SKUs and credit info.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"query": {
+					Type:      "string",
+					MinLength: 1,
+					MaxLength: 100,
+				},
+				"limit": {
+					Type:    "integer",
+					Minimum: 1,
+					Maximum: 50,
+					Default: 20,
+				},
+			},
+			Required: []string{"query"},
+		},
+	),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
 		client := newWebClient(deps)

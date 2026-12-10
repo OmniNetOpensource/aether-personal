@@ -14,9 +14,31 @@ import (
 
 // searchJDTool 登记 search_jd：联网请求在事务外执行，回执单独提交。
 var searchJDTool = Tool{
-	Name:               "search_jd",
-	StatusText:         "正在搜索京东",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"search_jd","description":"Search JD.com products via EveryInfra. Returns item IDs, URLs, titles, prices, shop names, JD self-operated flags, review counts, good rates and an optional next_page_token for sequential pagination. Defaults to 10 items per call (max 30). Read specific products with fetch_url for detailed specs, stock and variants.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1},"limit":{"type":"integer","minimum":1,"maximum":30,"default":10},"page_token":{"type":"string","description":"Pagination cursor from the previous response's next_page_token."}},"required":["query"]}}}`),
+	Name:       "search_jd",
+	StatusText: "正在搜索京东",
+	Definition: functionDefinition(
+		"search_jd",
+		"Search JD.com products via EveryInfra. Returns item IDs, URLs, titles, prices, shop names, JD self-operated flags, review counts, good rates and an optional next_page_token for sequential pagination. Defaults to 10 items per call (max 30). Read specific products with fetch_url for detailed specs, stock and variants.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"query": {
+					Type:      "string",
+					MinLength: 1,
+				},
+				"limit": {
+					Type:    "integer",
+					Minimum: 1,
+					Maximum: 30,
+					Default: 10,
+				},
+				"page_token": {
+					Type:        "string",
+					Description: "Pagination cursor from the previous response's next_page_token.",
+				},
+			},
+			Required: []string{"query"},
+		},
+	),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
 		client := newWebClient(deps)

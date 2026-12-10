@@ -14,9 +14,36 @@ import (
 
 // searchYouTubeTool 登记 search_youtube：联网请求在事务外执行，回执单独提交。
 var searchYouTubeTool = Tool{
-	Name:               "search_youtube",
-	StatusText:         "正在搜索 YouTube",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"search_youtube","description":"Search YouTube videos via EveryInfra. Returns video titles, URLs, descriptions, durations, channels, publication times, view/like/comment counts and an optional next_page_token for pagination. Missing counts are unknown, not zero. Read relevant videos with fetch_url to get full metadata and transcripts before using them as evidence.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1},"sort":{"type":"string","enum":["relevance","newest","most_viewed","top_rated"],"default":"relevance"},"limit":{"type":"integer","minimum":1,"maximum":50,"default":20},"page_token":{"type":"string","description":"Pagination cursor from the previous response's next_page_token."}},"required":["query"]}}}`),
+	Name:       "search_youtube",
+	StatusText: "正在搜索 YouTube",
+	Definition: functionDefinition(
+		"search_youtube",
+		"Search YouTube videos via EveryInfra. Returns video titles, URLs, descriptions, durations, channels, publication times, view/like/comment counts and an optional next_page_token for pagination. Missing counts are unknown, not zero. Read relevant videos with fetch_url to get full metadata and transcripts before using them as evidence.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"query": {
+					Type:      "string",
+					MinLength: 1,
+				},
+				"sort": {
+					Type:    "string",
+					Enum:    []string{"relevance", "newest", "most_viewed", "top_rated"},
+					Default: "relevance",
+				},
+				"limit": {
+					Type:    "integer",
+					Minimum: 1,
+					Maximum: 50,
+					Default: 20,
+				},
+				"page_token": {
+					Type:        "string",
+					Description: "Pagination cursor from the previous response's next_page_token.",
+				},
+			},
+			Required: []string{"query"},
+		},
+	),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
 		client := newWebClient(deps)

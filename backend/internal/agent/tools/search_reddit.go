@@ -14,9 +14,46 @@ import (
 
 // searchRedditTool 登记 search_reddit：联网请求在事务外执行，回执单独提交。
 var searchRedditTool = Tool{
-	Name:               "search_reddit",
-	StatusText:         "正在搜索 Reddit",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"search_reddit","description":"Search public Reddit posts via EveryInfra. Returns post titles, URLs, excerpts, subreddit names, authors, publication times, upvotes, comment counts, external links and an optional next_page_token for pagination. Defaults to relevance sorting over the past month (date_range=past_month); set date_range=all_time for broader history. Read relevant threads with fetch_url to get full post text and comments before using them as evidence.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1},"sort":{"type":"string","enum":["relevance","newest","top","popular","rising","controversial"],"default":"relevance"},"date_range":{"type":"string","enum":["past_hour","past_day","past_week","past_month","past_year","all_time"],"default":"past_month"},"include_post_text":{"type":"boolean","default":false,"description":"When true, also reads text attached to image/video/link posts (same price, slightly slower)."},"limit":{"type":"integer","minimum":1,"maximum":100,"default":20},"page_token":{"type":"string","description":"Pagination cursor from the previous response's next_page_token."}},"required":["query"]}}}`),
+	Name:       "search_reddit",
+	StatusText: "正在搜索 Reddit",
+	Definition: functionDefinition(
+		"search_reddit",
+		"Search public Reddit posts via EveryInfra. Returns post titles, URLs, excerpts, subreddit names, authors, publication times, upvotes, comment counts, external links and an optional next_page_token for pagination. Defaults to relevance sorting over the past month (date_range=past_month); set date_range=all_time for broader history. Read relevant threads with fetch_url to get full post text and comments before using them as evidence.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"query": {
+					Type:      "string",
+					MinLength: 1,
+				},
+				"sort": {
+					Type:    "string",
+					Enum:    []string{"relevance", "newest", "top", "popular", "rising", "controversial"},
+					Default: "relevance",
+				},
+				"date_range": {
+					Type:    "string",
+					Enum:    []string{"past_hour", "past_day", "past_week", "past_month", "past_year", "all_time"},
+					Default: "past_month",
+				},
+				"include_post_text": {
+					Type:        "boolean",
+					Default:     false,
+					Description: "When true, also reads text attached to image/video/link posts (same price, slightly slower).",
+				},
+				"limit": {
+					Type:    "integer",
+					Minimum: 1,
+					Maximum: 100,
+					Default: 20,
+				},
+				"page_token": {
+					Type:        "string",
+					Description: "Pagination cursor from the previous response's next_page_token.",
+				},
+			},
+			Required: []string{"query"},
+		},
+	),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
 		client := newWebClient(deps)

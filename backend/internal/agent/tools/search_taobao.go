@@ -14,9 +14,45 @@ import (
 
 // searchTaobaoTool 登记 search_taobao：联网请求在事务外执行，回执单独提交。
 var searchTaobaoTool = Tool{
-	Name:               "search_taobao",
-	StatusText:         "正在搜索淘宝",
-	Definition:         json.RawMessage(`{"type":"function","function":{"name":"search_taobao","description":"Search Taobao and Tmall products via EveryInfra. Returns titles, URLs, prices (with price_basis indicating page/list/promotion), shop names, locations, sales text, ratings and shipping flags. Only plain keyword searches (default relevance sort, no min_price/max_price/tmall_only) support page > 1 (20 per page); filtered or popular/price_desc searches return up to 10-20 items on page 1 only. Read specific products with fetch_url for SKU prices, attributes and sample reviews.","parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1},"sort":{"type":"string","enum":["relevance","popular","price_desc"],"default":"relevance"},"min_price":{"type":"number","minimum":0},"max_price":{"type":"number","minimum":0},"tmall_only":{"type":"boolean","default":false},"page":{"type":"integer","minimum":1,"maximum":50,"default":1,"description":"Page number (1-50), allowed only when no price/tmall_only filter is set and sort is relevance."}},"required":["query"]}}}`),
+	Name:       "search_taobao",
+	StatusText: "正在搜索淘宝",
+	Definition: functionDefinition(
+		"search_taobao",
+		"Search Taobao and Tmall products via EveryInfra. Returns titles, URLs, prices (with price_basis indicating page/list/promotion), shop names, locations, sales text, ratings and shipping flags. Only plain keyword searches (default relevance sort, no min_price/max_price/tmall_only) support page > 1 (20 per page); filtered or popular/price_desc searches return up to 10-20 items on page 1 only. Read specific products with fetch_url for SKU prices, attributes and sample reviews.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"query": {
+					Type:      "string",
+					MinLength: 1,
+				},
+				"sort": {
+					Type:    "string",
+					Enum:    []string{"relevance", "popular", "price_desc"},
+					Default: "relevance",
+				},
+				"min_price": {
+					Type:    "number",
+					Minimum: 0,
+				},
+				"max_price": {
+					Type:    "number",
+					Minimum: 0,
+				},
+				"tmall_only": {
+					Type:    "boolean",
+					Default: false,
+				},
+				"page": {
+					Type:        "integer",
+					Minimum:     1,
+					Maximum:     50,
+					Default:     1,
+					Description: "Page number (1-50), allowed only when no price/tmall_only filter is set and sort is relevance.",
+				},
+			},
+			Required: []string{"query"},
+		},
+	),
 	OutsideTransaction: true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
 		client := newWebClient(deps)
