@@ -139,8 +139,11 @@ function MarkdownTable({
   );
 }
 
-// buildComponents 生成单次渲染所需的自定义元素映射，将 Tailwind 排版类与复制提示回调注入各 Markdown 节点。
-function buildComponents(notify: (message: string) => void): Partial<Components> {
+// buildComponents 生成单次渲染所需的自定义元素映射，将 Tailwind 排版类与复制提示回调注入各 Markdown 节点；可选拦截 /memories/ 内链用于记忆看板跳转。
+function buildComponents(
+  notify: (message: string) => void,
+  onOpenMemoryPath?: (path: string) => void,
+): Partial<Components> {
   function MarkdownPre({ node, children }: ComponentProps<'pre'> & { node?: Element }) {
     const codeNode = node?.children[0];
     if (codeNode?.type !== 'element' || codeNode.tagName !== 'code') return <pre>{children}</pre>;
@@ -255,7 +258,24 @@ function buildComponents(notify: (message: string) => void): Partial<Components>
         )}
       />
     ),
-    a: MarkdownLink,
+    a: (props) => {
+      if (onOpenMemoryPath && props.href?.startsWith('/memories/')) {
+        const targetPath = props.href;
+        return (
+          <button
+            type="button"
+            className={mergeClass(
+              `${markdownLinkClass} cursor-pointer border-0 bg-transparent p-0 text-left [font:inherit]`,
+              props.className,
+            )}
+            onClick={() => onOpenMemoryPath(targetPath)}
+          >
+            {props.children}
+          </button>
+        );
+      }
+      return <MarkdownLink {...props} />;
+    },
     img: MarkdownImage,
     table: MarkdownTable,
     th: ({ node: _node, className, ...props }) => (
@@ -286,16 +306,21 @@ function buildComponents(notify: (message: string) => void): Partial<Components>
   };
 }
 
-// Markdown 渲染单条助手回答的 Markdown 正文；以 memo 包裹配合 LRU 缓存减少轮询开销。
+// Markdown 渲染单条助手回答或记忆文件的 Markdown 正文；以 memo 包裹配合 LRU 缓存减少轮询开销。
 export const Markdown = memo(function Markdown({
   text,
   notify,
+  onOpenMemoryPath,
 }: {
   text: string;
   notify: (message: string) => void;
+  onOpenMemoryPath?: (path: string) => void;
 }) {
   const tree = parseMarkdownTree(text);
-  const components = useMemo(() => buildComponents(notify), [notify]);
+  const components = useMemo(
+    () => buildComponents(notify, onOpenMemoryPath),
+    [notify, onOpenMemoryPath],
+  );
 
   return (
     <div className="min-w-0 max-w-full text-[14.5px] leading-[1.68] text-ink [overflow-wrap:anywhere] [&>:first-child]:mt-0 [&>:last-child]:mb-0">

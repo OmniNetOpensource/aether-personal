@@ -1,4 +1,4 @@
-// 本文件是管理看板根组件：身份认证完全由 Cloudflare Access 托管，顶部提供「运行过程」与「使用统计」双视图切换及账号/时间筛选。
+// 本文件是管理看板根组件：身份认证完全由 Cloudflare Access 托管，顶部提供「使用统计」「运行过程」与「记忆」三视图切换及账号/时间筛选。
 
 import { useCallback, useEffect, useState } from 'react';
 import { useAtom, useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -6,6 +6,7 @@ import { Cause, Exit } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { AnalyticsPage } from './Analytics.js';
 import { formatAdminCause } from './api.js';
+import { MemoriesPage } from './Memories.js';
 import {
   activeTabAtom,
   analyticsDataAtom,
@@ -15,10 +16,17 @@ import {
   knownUsersAtom,
   loadEarlierTimelineAtom,
   loadTimelineMessageAtom,
+  memoryFileDataAtom,
+  memoryFileLoadErrorAtom,
+  memoryListDataAtom,
+  memoryListLoadErrorAtom,
   notifyToastAtom,
   refreshAnalyticsAtom,
+  refreshMemoriesAtom,
   refreshTimelineAtom,
+  selectedMemoryPathAtom,
   selectedUserAtom,
+  selectMemoryFileAtom,
   snapshotDataAtom,
   timelineAutoRefreshAtom,
   timelineDataAtom,
@@ -42,9 +50,10 @@ const analyticsRangeOptions: readonly { readonly value: AnalyticsRange; readonly
 const tabOptions: readonly { readonly value: AdminTab; readonly label: string }[] = [
   { value: 'analytics', label: '使用统计' },
   { value: 'trace', label: '运行过程' },
+  { value: 'memory', label: '记忆' },
 ];
 
-// AdminApp 承载「运行过程」Trace 流与「使用统计」聚合看板，顶栏控件随当前视图切换。
+// AdminApp 承载「使用统计」「运行过程」与「记忆」三视图，顶栏控件随当前视图切换。
 export function AdminApp() {
   useAtomMount(timelineAutoRefreshAtom);
 
@@ -59,6 +68,11 @@ export function AdminApp() {
   const timelineLoadError = useAtomValue(timelineLoadErrorAtom);
   const analyticsData = useAtomValue(analyticsDataAtom);
   const analyticsLoadError = useAtomValue(analyticsLoadErrorAtom);
+  const memoryListData = useAtomValue(memoryListDataAtom);
+  const memoryListLoadError = useAtomValue(memoryListLoadErrorAtom);
+  const selectedMemoryPath = useAtomValue(selectedMemoryPathAtom);
+  const memoryFileData = useAtomValue(memoryFileDataAtom);
+  const memoryFileLoadError = useAtomValue(memoryFileLoadErrorAtom);
   const authExpired = useAtomValue(authExpiredAtom);
   const toast = useAtomValue(toastMessageAtom);
 
@@ -66,6 +80,10 @@ export function AdminApp() {
   const triggerRefreshTimeline = useAtomSet(refreshTimelineAtom);
   const refreshAnalyticsResult = useAtomValue(refreshAnalyticsAtom);
   const triggerRefreshAnalytics = useAtomSet(refreshAnalyticsAtom);
+  const refreshMemoriesResult = useAtomValue(refreshMemoriesAtom);
+  const triggerRefreshMemories = useAtomSet(refreshMemoriesAtom);
+  const selectMemoryFileResult = useAtomValue(selectMemoryFileAtom);
+  const triggerSelectMemoryFile = useAtomSet(selectMemoryFileAtom);
   const loadEarlier = useAtomSet(loadEarlierTimelineAtom, { mode: 'promiseExit' });
   const loadFullMessage = useAtomSet(loadTimelineMessageAtom, { mode: 'promiseExit' });
   const notify = useAtomSet(notifyToastAtom);
@@ -77,10 +95,19 @@ export function AdminApp() {
   useEffect(() => {
     if (activeTab === 'trace') {
       triggerRefreshTimeline(undefined);
+    } else if (activeTab === 'memory') {
+      triggerRefreshMemories(undefined);
     } else {
       triggerRefreshAnalytics(undefined);
     }
-  }, [activeTab, selectedUser, analyticsRange, triggerRefreshTimeline, triggerRefreshAnalytics]);
+  }, [
+    activeTab,
+    selectedUser,
+    analyticsRange,
+    triggerRefreshTimeline,
+    triggerRefreshMemories,
+    triggerRefreshAnalytics,
+  ]);
 
   // handleLoadFull 按条读取时间线全文与截图，成功后按钮自动消失，失败时恢复按钮。
   const handleLoadFull = useCallback(
@@ -109,14 +136,27 @@ export function AdminApp() {
   );
 
   const isAnalytics = activeTab === 'analytics';
+  const isMemory = activeTab === 'memory';
   const busy = isAnalytics
     ? AsyncResult.isWaiting(refreshAnalyticsResult)
-    : AsyncResult.isWaiting(refreshTimelineResult);
-  const loadError = isAnalytics ? analyticsLoadError : timelineLoadError;
-  const hasPreviousData = isAnalytics ? Boolean(analyticsData) : Boolean(snapshot);
+    : isMemory
+      ? AsyncResult.isWaiting(refreshMemoriesResult)
+      : AsyncResult.isWaiting(refreshTimelineResult);
+  const loadError = isAnalytics
+    ? analyticsLoadError
+    : isMemory
+      ? memoryListLoadError
+      : timelineLoadError;
+  const hasPreviousData = isAnalytics
+    ? Boolean(analyticsData)
+    : isMemory
+      ? Boolean(memoryListData)
+      : Boolean(snapshot);
   const triggerRefresh = isAnalytics
     ? () => triggerRefreshAnalytics(undefined)
-    : () => triggerRefreshTimeline(undefined);
+    : isMemory
+      ? () => triggerRefreshMemories(undefined)
+      : () => triggerRefreshTimeline(undefined);
 
   const segmentedShellClass =
     'inline-flex h-[34px] items-center gap-[2px] rounded-[10px] border border-card-border bg-tab-track p-[3px]';
@@ -330,6 +370,20 @@ export function AdminApp() {
                 onSelectUser={setSelectedUser}
               />
             )
+          ) : isMemory ? (
+            <MemoriesPage
+              userID={selectedUser}
+              list={memoryListData}
+              selectedPath={selectedMemoryPath}
+              file={memoryFileData}
+              fileLoading={
+                AsyncResult.isWaiting(selectMemoryFileResult) ||
+                AsyncResult.isWaiting(refreshMemoriesResult)
+              }
+              fileError={memoryFileLoadError}
+              onSelectFile={(path) => triggerSelectMemoryFile(path)}
+              notify={notify}
+            />
           ) : !snapshot ? (
             loadError ? (
               <Empty
