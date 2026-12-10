@@ -77,7 +77,7 @@ export function CopyButton({
   return (
     <button
       type="button"
-      className="rounded-[5px] bg-transparent px-[6px] py-[2px] text-[12px] text-ink-muted transition-[background-color,color] duration-[120ms] hover:bg-surface-muted hover:text-ink motion-reduce:transition-none"
+      className="rounded-[5px] bg-transparent px-[6px] py-[2px] text-[12px] text-ink-muted transition-[background-color,color] duration-[120ms] hover:bg-source-chip-bg hover:text-ink motion-reduce:transition-none"
       title={title}
       aria-label={ariaLabel}
       onClick={copy}

@@ -504,6 +504,13 @@ function InputNode({
     ? `${traceCardBaseClass} w-full max-w-[780px] border border-user-card-border bg-user-card text-user-text shadow-card`
     : `${traceCardBaseClass} w-full max-w-[780px] border border-dashed border-line-strong bg-code-surface shadow-none`;
   const metaToneClass = isUser ? 'text-ink-secondary' : 'text-ink-muted';
+  const copyTarget = item.is_summary
+    ? item.step_id
+      ? { label: '步骤 ID', value: item.step_id }
+      : null
+    : item.id
+      ? { label: '消息 ID', value: item.id }
+      : null;
 
   return (
     <article className={cardClass}>
@@ -516,10 +523,21 @@ function InputNode({
           </span>
           <time className={`${itemTimeBaseClass} ${metaToneClass}`}>{formatTime(item.at)}</time>
         </div>
-        {item.is_summary && item.usage ? (
-          <StepUsage usage={item.usage} />
-        ) : turnSummary ? (
-          <span className={`${itemTimeBaseClass} ${metaToneClass}`}>{turnSummary}</span>
+        {(item.is_summary && item.usage) || turnSummary || copyTarget ? (
+          <div className={toolActionsClass}>
+            {item.is_summary && item.usage ? (
+              <StepUsage usage={item.usage} />
+            ) : turnSummary ? (
+              <span className={`${itemTimeBaseClass} ${metaToneClass}`}>{turnSummary}</span>
+            ) : null}
+            {copyTarget ? (
+              <CopyButton
+                label={copyTarget.label}
+                value={copyTarget.value}
+                notify={props.notify}
+              />
+            ) : null}
+          </div>
         ) : null}
       </header>
       <div className="flex flex-col gap-[14px]">
@@ -569,6 +587,11 @@ function AssistantNode({
           <span className={`${itemRoleBaseClass} text-accent-text`}>{`第 ${stepNumber} 步`}</span>
           <time className={`${itemTimeBaseClass} text-ink-muted`}>{formatTime(item.at)}</time>
         </div>
+        {item.step_id ? (
+          <div className={toolActionsClass}>
+            <CopyButton label="步骤 ID" value={item.step_id} notify={props.notify} />
+          </div>
+        ) : null}
       </header>
       {item.usage ? <StepUsage usage={item.usage} className="mb-3" /> : null}
       <div className="flex flex-col gap-[14px]">

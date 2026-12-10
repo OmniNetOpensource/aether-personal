@@ -37,6 +37,7 @@ type timelineItem struct {
 	Type       string             `json:"type"`
 	At         time.Time          `json:"at"`
 	ID         *uuid.UUID         `json:"id,omitempty"`
+	StepID     *uuid.UUID         `json:"step_id,omitempty"`
 	Sequence   int64              `json:"sequence,omitempty"`
 	Role       string             `json:"role,omitempty"`
 	Sender     *string            `json:"sender,omitempty"`
@@ -326,7 +327,7 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 	items := make([]timelineItem, 0, len(rows))
 	for _, row := range rows {
 		item := timelineMessage(row.Role, row.Content, timelineTextLimit)
-		item.ID, item.Sequence, item.At = &row.ID, row.Sequence, row.At
+		item.ID, item.StepID, item.Sequence, item.At = &row.ID, row.StepID, row.Sequence, row.At
 		item.Sender, item.IsSummary = row.Sender, row.IsSummary
 		item.Usage = buildTimelineStepUsage(row.StepModel, row.StepPurpose, row.StepInputTokens, row.StepCachedInputTokens, row.StepOutputTokens, row.StepCost)
 		items = append(items, item)

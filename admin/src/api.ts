@@ -113,6 +113,7 @@ export const TimelineItemSchema = Schema.Struct({
   type: Schema.String,
   at: Schema.String,
   id: Schema.optional(Schema.String),
+  step_id: Schema.optional(Schema.String),
   sequence: Schema.optional(Schema.Number),
   role: Schema.optional(Schema.String),
   sender: Schema.optional(Schema.NullOr(Schema.String)),
