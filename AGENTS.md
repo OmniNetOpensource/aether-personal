@@ -4,11 +4,10 @@
 
 ## 协作约束
 
-- `main` 为 GitHub 受保护分支（要求通过 PR 合并且通过 `CI / Check` 检查，禁止直接推送或强推）。每次本地开发新 feature 或修复 bug 前，必须先获取远端最新 `origin/main` 并新建独立 worktree 与分支（如 `git fetch origin && git worktree add --no-track -b feat/<slug> .worktrees/<slug> origin/main`，修复用 `fix/<slug>`），在该 worktree 内开发并提交，完成后推送分支向 `main` 提 PR；若当前会话已处于基于最新 `origin/main` 创建的独立 worktree 中，确认基线为最新 `origin/main` 后直接在该 worktree 开发，不在主仓库检出（`main`）直接改代码。PR 合并后清理本地 worktree 与分支。
+- `main` 为 GitHub 受保护分支（要求通过 PR 合并且通过 `CI / Check` 检查，禁止直接推送或强推）。每次本地开发新 feature 或修复 bug 前，必须先获取远端最新 `origin/main` 并新建独立 worktree 与分支（如 `git fetch origin && git worktree add --no-track -b feat/<slug> .worktrees/<slug> origin/main`，修复用 `fix/<slug>`），在该 worktree 内开发并提交；首次完成后直接推送分支并创建指向 `main` 的 PR（无需询问用户），后续如有修改直接追加提交并推送到同一 PR 分支。若当前会话已处于基于最新 `origin/main` 创建的独立 worktree 中，确认基线为最新 `origin/main` 后直接在该 worktree 开发，不在主仓库检出（`main`）直接改代码。PR 合并后清理本地 worktree 与分支。
 - 产品决策询问用户，一次讨论一个问题。命名、依赖、表结构、接口形状等技术实现由代理判断，不逐项询问；代码修改仍须遵守下一条的事前确认要求。
 - 修改代码之前，必须先完成调查，向用户说明调查结论、拟修改的内容与影响范围，并取得用户对该修改方案的明确确认后再动手。用户提出修改需求不等于已确认具体方案。已确认范围内的实现细节无需逐项询问，超出该范围时须重新确认。已确认的代码修改可以同时更新与之对应的文档，使文档与实现保持一致；与本次改动无关的文档不改。单独修改文档仍须用户明确要求。这是用户在 2026-11-12 明确更新的协作方式。
 - 维护者正通过本项目学习 Go 与后端知识。解释时说清楚背后的知识点，不要只给结论；涉及 Go 语言特性、标准库、并发、HTTP、数据库等概念时，结合本项目的具体代码讲清其作用与取舍，避免默认维护者已熟悉相关概念，也不要脱离当前任务展开无关教学。
-- 推送分支到 GitHub（公开仓库）或创建 PR 前需用户同意。
 
 ## 编码原则
 

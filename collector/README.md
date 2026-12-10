@@ -40,8 +40,8 @@
       "channel": "2023级就业交流群",
       "sender": "",
       "body": "张三: 明天下午两点开会",
-      "metadata": { "rec_id": 5821 },
-      "external_id": "macbook:5821",
+      "metadata": { "rec_id": 5821, "uuid": "42f7abd83fc4429cb2fd9c936f93b4cd" },
+      "external_id": "macbook:42f7abd83fc4429cb2fd9c936f93b4cd",
       "occurred_at": "2026-12-03T02:00:00Z"
     }
   ]
