@@ -174,7 +174,7 @@ export function MemoriesPage({
     return (
       <Empty
         title="该账号暂无记忆文件"
-        description="当主代理在对话中写入 /memories 后，这里会自动展示目录树、字符占用与完整内容。"
+        description="当离线记忆整理任务写入 /memories 后，这里会自动展示目录树、字符占用与完整内容。"
       />
     );
   }

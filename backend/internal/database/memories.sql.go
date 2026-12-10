@@ -12,47 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const createMemoryFile = `-- name: CreateMemoryFile :exec
-INSERT INTO memory_files (user_id, path, content) VALUES ($1, $2, $3)
-`
-
-type CreateMemoryFileParams struct {
-	UserID  uuid.UUID
-	Path    string
-	Content string
-}
-
-func (q *Queries) CreateMemoryFile(ctx context.Context, arg CreateMemoryFileParams) error {
-	_, err := q.db.Exec(ctx, createMemoryFile, arg.UserID, arg.Path, arg.Content)
-	return err
-}
-
-const deleteMemoryPath = `-- name: DeleteMemoryPath :exec
-DELETE FROM memory_files WHERE user_id = $1
-AND (path = $2 OR starts_with(path, $2::text || '/'))
-`
-
-type DeleteMemoryPathParams struct {
-	UserID uuid.UUID
-	Path   string
-}
-
-func (q *Queries) DeleteMemoryPath(ctx context.Context, arg DeleteMemoryPathParams) error {
-	_, err := q.db.Exec(ctx, deleteMemoryPath, arg.UserID, arg.Path)
-	return err
-}
-
-const ensureMemoryRoot = `-- name: EnsureMemoryRoot :exec
-INSERT INTO memory_files (user_id, path, content)
-VALUES ($1, '/memories/memory.md', E'# Memory\n\n## 核心约定\n\n## 主题索引\n')
-ON CONFLICT (user_id, path) DO NOTHING
-`
-
-func (q *Queries) EnsureMemoryRoot(ctx context.Context, userID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, ensureMemoryRoot, userID)
-	return err
-}
-
 const getAdminMemoryFile = `-- name: GetAdminMemoryFile :one
 SELECT path, content, char_length(content)::bigint AS chars, octet_length(content)::bigint AS bytes, updated_at
 FROM memory_files
@@ -143,6 +102,7 @@ func (q *Queries) ListAdminMemoryFiles(ctx context.Context, userID uuid.UUID) ([
 }
 
 const listMemoryFiles = `-- name: ListMemoryFiles :many
+
 SELECT path, octet_length(content)::bigint AS bytes FROM memory_files
 WHERE user_id = $1 ORDER BY path
 `
@@ -152,6 +112,7 @@ type ListMemoryFilesRow struct {
 	Bytes int64
 }
 
+// 本文件按用户只读查询虚拟记忆文件，供主代理按需读取、采集分流参考与管理看板观测使用；记忆写入由离线提炼任务维护。
 func (q *Queries) ListMemoryFiles(ctx context.Context, userID uuid.UUID) ([]ListMemoryFilesRow, error) {
 	rows, err := q.db.Query(ctx, listMemoryFiles, userID)
 	if err != nil {
@@ -170,49 +131,4 @@ func (q *Queries) ListMemoryFiles(ctx context.Context, userID uuid.UUID) ([]List
 		return nil, err
 	}
 	return items, nil
-}
-
-const lockUserMemory = `-- name: LockUserMemory :exec
-
-SELECT pg_advisory_xact_lock(hashtextextended('memory:' || $1::uuid::text, 0))
-`
-
-// 本文件按用户保存虚拟记忆文件，供主代理读写与采集分流参考使用，请求组装不自动加载记忆。
-// 事务内持有，提交时释放：串行化同一用户的记忆修改，防并发读改写覆盖。
-func (q *Queries) LockUserMemory(ctx context.Context, userID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, lockUserMemory, userID)
-	return err
-}
-
-const renameMemoryPath = `-- name: RenameMemoryPath :exec
-UPDATE memory_files
-SET path = $1::text || substr(path, length($2::text) + 1), updated_at = now()
-WHERE user_id = $3
-AND (path = $2::text OR starts_with(path, $2::text || '/'))
-`
-
-type RenameMemoryPathParams struct {
-	NewPath string
-	OldPath string
-	UserID  uuid.UUID
-}
-
-func (q *Queries) RenameMemoryPath(ctx context.Context, arg RenameMemoryPathParams) error {
-	_, err := q.db.Exec(ctx, renameMemoryPath, arg.NewPath, arg.OldPath, arg.UserID)
-	return err
-}
-
-const updateMemoryFile = `-- name: UpdateMemoryFile :exec
-UPDATE memory_files SET content = $3, updated_at = now() WHERE user_id = $1 AND path = $2
-`
-
-type UpdateMemoryFileParams struct {
-	UserID  uuid.UUID
-	Path    string
-	Content string
-}
-
-func (q *Queries) UpdateMemoryFile(ctx context.Context, arg UpdateMemoryFileParams) error {
-	_, err := q.db.Exec(ctx, updateMemoryFile, arg.UserID, arg.Path, arg.Content)
-	return err
 }
