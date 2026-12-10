@@ -28,10 +28,10 @@ export const AuthTokenSchema = Schema.Struct({
 });
 export type AuthToken = typeof AuthTokenSchema.Type;
 
-// AuthSessionSchema 描述当前会话对应的用户名与只读桌面可用状态。
+// AuthSessionSchema 描述当前会话对应的用户名与沙箱工作区可用状态。
 export const AuthSessionSchema = Schema.Struct({
   username: Schema.String,
-  desktop_available: Schema.Boolean,
+  sandbox_available: Schema.Boolean,
 });
 export type AuthSession = typeof AuthSessionSchema.Type;
 
@@ -48,14 +48,13 @@ export interface UpdateAccountInput {
   readonly newPassword?: string;
 }
 
-// InitialMessagesSchema 描述首屏拉取的最新一页历史、实时推送游标、Main 运行态与当前状态文案、云电脑运行态、待填凭据与待填表单请求。
+// InitialMessagesSchema 描述首屏拉取的最新一页历史、实时推送游标、Main 运行态与当前状态文案、待填凭据与待填表单请求。
 export const InitialMessagesSchema = Schema.Struct({
   messages: Schema.NullOr(Schema.Array(ChatMessageRowSchema)),
   change_cursor: Schema.String,
   main_thinking: Schema.Boolean,
   current_status: Schema.optional(Schema.String),
   main_failed: Schema.Boolean,
-  desktop_running: Schema.Boolean,
   pending_credential_request: Schema.optional(Schema.NullOr(PendingCredentialRequestSchema)),
   pending_form_request: Schema.optional(Schema.NullOr(PendingFormRequestSchema)),
 });

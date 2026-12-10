@@ -11,7 +11,7 @@ import {
 } from './api.js';
 import type { AnalyticsRange } from './state.js';
 
-// featureCatalog 登记前端全部 14 个埋点功能的中英文映射，用于渲染排行并补全 0 次使用的功能。
+// featureCatalog 登记前端全部 13 个埋点功能的中英文映射，用于渲染排行并补全 0 次使用的功能。
 const featureCatalog: readonly (readonly [string, string])[] = [
   ['send_message', '发送消息'],
   ['app_open', '打开应用'],
@@ -24,7 +24,6 @@ const featureCatalog: readonly (readonly [string, string])[] = [
   ['open_schedules', '定时安排'],
   ['open_credentials', '已保存账号'],
   ['open_account_settings', '账号与密码'],
-  ['open_desktop_viewer', '查看云桌面'],
   ['resolve_form_request', '表单交互'],
   ['resolve_credential_request', '凭据交互'],
 ];

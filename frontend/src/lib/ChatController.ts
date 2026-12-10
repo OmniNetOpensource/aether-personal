@@ -87,7 +87,6 @@ export interface ChatState {
   readonly mainThinking: boolean;
   readonly currentStatus: string;
   readonly mainFailed: boolean;
-  readonly desktopRunning: boolean;
   readonly pendingCredentialRequest: PendingCredentialRequest | null;
   readonly pendingFormRequest: PendingFormRequest | null;
   readonly loadingHistory: boolean;
@@ -96,7 +95,7 @@ export interface ChatState {
   readonly username: string;
   readonly iconURL: string;
   readonly devLoginAvailable: boolean;
-  readonly desktopAvailable: boolean;
+  readonly sandboxAvailable: boolean;
   readonly turnstileSiteKey: string;
   readonly error: string | null;
   readonly token: string | null;
@@ -111,7 +110,6 @@ export const initialChatState: ChatState = {
   mainThinking: false,
   currentStatus: '',
   mainFailed: false,
-  desktopRunning: false,
   pendingCredentialRequest: null,
   pendingFormRequest: null,
   loadingHistory: false,
@@ -120,7 +118,7 @@ export const initialChatState: ChatState = {
   username: '',
   iconURL: '/app-icon.png',
   devLoginAvailable: false,
-  desktopAvailable: false,
+  sandboxAvailable: false,
   turnstileSiteKey: '',
   error: null,
   token: null,
@@ -366,11 +364,10 @@ export const makeChatSession: Effect.Effect<
       ...state,
       token: null,
       connected: false,
-      desktopAvailable: false,
+      sandboxAvailable: false,
       mainThinking: false,
       currentStatus: '',
       mainFailed: false,
-      desktopRunning: false,
       pendingCredentialRequest: null,
       pendingFormRequest: null,
       streamingDraft: null,
@@ -437,17 +434,12 @@ export const makeChatSession: Effect.Effect<
           const nextThinking = event.main_thinking === true;
           const nextStatus = resolveCurrentStatus(nextThinking, event.current_status);
           const nextFailed = event.main_failed === true;
-          const hasDesktopRunning = event.desktop_running !== undefined;
-          const nextDesktopRunning = event.desktop_running === true;
           const hasPendingField = event.pending_credential_request !== undefined;
           const nextPending = event.pending_credential_request ?? null;
           const hasPendingFormField = event.pending_form_request !== undefined;
           const nextPendingForm = event.pending_form_request ?? null;
           yield* updateState((state) => {
             const merged = mergeRows(state.messages, event);
-            const resolvedDesktopRunning = hasDesktopRunning
-              ? nextDesktopRunning
-              : state.desktopRunning;
             const resolvedPending = hasPendingField ? nextPending : state.pendingCredentialRequest;
             const resolvedPendingForm = hasPendingFormField
               ? nextPendingForm
@@ -469,7 +461,6 @@ export const makeChatSession: Effect.Effect<
               state.mainThinking !== nextThinking ||
               state.currentStatus !== nextStatus ||
               state.mainFailed !== nextFailed ||
-              state.desktopRunning !== resolvedDesktopRunning ||
               state.error !== null ||
               pendingChanged ||
               pendingFormChanged ||
@@ -481,7 +472,6 @@ export const makeChatSession: Effect.Effect<
               mainThinking: nextThinking,
               currentStatus: nextStatus,
               mainFailed: nextFailed,
-              desktopRunning: resolvedDesktopRunning,
               pendingCredentialRequest: resolvedPending,
               pendingFormRequest: resolvedPendingForm,
               error: null,
@@ -744,11 +734,10 @@ export const makeChatSession: Effect.Effect<
                 ...state,
                 token,
                 username: session.username,
-                desktopAvailable: session.desktop_available,
+                sandboxAvailable: session.sandbox_available,
                 mainThinking: initial.main_thinking,
                 currentStatus: resolveCurrentStatus(initial.main_thinking, initial.current_status),
                 mainFailed: initial.main_failed,
-                desktopRunning: initial.desktop_running,
                 pendingCredentialRequest: initial.pending_credential_request ?? null,
                 pendingFormRequest: initial.pending_form_request ?? null,
                 error: null,
@@ -1046,7 +1035,6 @@ export const makeChatSession: Effect.Effect<
                       initial.current_status,
                     ),
                     mainFailed: initial.main_failed,
-                    desktopRunning: initial.desktop_running,
                     pendingCredentialRequest: initial.pending_credential_request ?? null,
                     pendingFormRequest: initial.pending_form_request ?? null,
                     error: null,
