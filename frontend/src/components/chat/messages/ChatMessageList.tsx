@@ -526,7 +526,7 @@ export function ChatMessageList({
         <div ref={virtualizer.containerRef} style={{ position: 'relative', width: '100%' }}>
           {virtualItems.map((virtualItem) => {
             const message = messages[virtualItem.index];
-            const { showTime, joinedWithPrevious, endsGroup } = getMessageGroupState(
+            const { joinedWithPrevious, endsGroup } = getMessageGroupState(
               messages,
               virtualItem.index,
             );
@@ -544,7 +544,6 @@ export function ChatMessageList({
                 <div className={listTrackClass} data-chat-row={message.id}>
                   <ChatMessageEntry
                     message={message}
-                    showTime={showTime}
                     joinedWithPrevious={joinedWithPrevious}
                     endsGroup={endsGroup}
                     expanded={expandedMessages.has(message.id)}

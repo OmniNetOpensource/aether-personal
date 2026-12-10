@@ -1,30 +1,25 @@
-// 本文件共用聊天消息的时间分隔、说话人分组和气泡渲染，供实时列表、历史上下文窗口与公开分享页使用。
+// 本文件共用聊天消息的说话人分组和气泡渲染，供实时列表与历史上下文窗口使用。
 
 import { memo, useCallback } from 'react';
 import type { ChatMessage } from '../../../lib/ChatController.js';
 import type { MessageQuote } from '../../../lib/messageAttachments.js';
 import { AssistantMessageBubble } from './AssistantMessageBubble.js';
 import { UserMessageBubble } from './UserMessageBubble.js';
-import { MessageTimeSeparator, sameDay } from './MessageTimeSeparator.js';
+import { sameDay } from './MessageTimestamp.js';
 
-// getMessageGroupState 根据完整列表中的相邻消息计算时间分隔与连续气泡圆角分组。
+// getMessageGroupState 根据完整列表中的相邻消息计算连续气泡圆角与紧凑间距分组。
 export function getMessageGroupState(messages: readonly ChatMessage[], index: number) {
   const message = messages[index];
   const previous = messages[index - 1];
   const next = messages[index + 1];
-  const showTime =
-    !previous ||
-    !sameDay(previous.createdAt, message.createdAt) ||
-    Math.abs(message.createdAt.getTime() - previous.createdAt.getTime()) >= 30 * 60000;
   const joinedWithPrevious = Boolean(previous && sameGroup(previous, message));
   const endsGroup = !(next && sameGroup(message, next));
-  return { showTime, joinedWithPrevious, endsGroup };
+  return { joinedWithPrevious, endsGroup };
 }
 
-// ChatMessageEntry 渲染一条消息及其时间分隔；按单条消息与分组布尔值做 memo，避免其他行更新时整表重渲染。
+// ChatMessageEntry 渲染单条用户或助手消息；按消息与分组布尔值做 memo，避免其他行更新时整表重渲染。
 export const ChatMessageEntry = memo(function ChatMessageEntry({
   message,
-  showTime,
   joinedWithPrevious,
   endsGroup,
   onQuoteNavigate,
@@ -33,7 +28,6 @@ export const ChatMessageEntry = memo(function ChatMessageEntry({
   enableSpeech = false,
 }: {
   message: ChatMessage;
-  showTime: boolean;
   joinedWithPrevious: boolean;
   endsGroup: boolean;
   onQuoteNavigate: (quote: MessageQuote) => void;
@@ -47,29 +41,24 @@ export const ChatMessageEntry = memo(function ChatMessageEntry({
     },
     [message.id, onExpandedChange],
   );
-  return (
-    <>
-      {showTime && <MessageTimeSeparator createdAt={message.createdAt} />}
-      {message.isUser ? (
-        <UserMessageBubble
-          message={message}
-          joinedWithPrevious={joinedWithPrevious}
-          endsGroup={endsGroup}
-          onQuoteNavigate={onQuoteNavigate}
-          expanded={expanded}
-          onExpandedChange={handleExpandedChange}
-        />
-      ) : (
-        <AssistantMessageBubble
-          message={message}
-          joinedWithPrevious={joinedWithPrevious}
-          endsGroup={endsGroup}
-          expanded={expanded}
-          onExpandedChange={handleExpandedChange}
-          enableSpeech={enableSpeech}
-        />
-      )}
-    </>
+  return message.isUser ? (
+    <UserMessageBubble
+      message={message}
+      joinedWithPrevious={joinedWithPrevious}
+      endsGroup={endsGroup}
+      onQuoteNavigate={onQuoteNavigate}
+      expanded={expanded}
+      onExpandedChange={handleExpandedChange}
+    />
+  ) : (
+    <AssistantMessageBubble
+      message={message}
+      joinedWithPrevious={joinedWithPrevious}
+      endsGroup={endsGroup}
+      expanded={expanded}
+      onExpandedChange={handleExpandedChange}
+      enableSpeech={enableSpeech}
+    />
   );
 });
 

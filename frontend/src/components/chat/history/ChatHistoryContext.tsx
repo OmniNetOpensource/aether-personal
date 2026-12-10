@@ -280,10 +280,7 @@ export function ChatHistoryContext({
             )}
           </div>
           {state.messages.map((message, index) => {
-            const { showTime, joinedWithPrevious, endsGroup } = getMessageGroupState(
-              state.messages,
-              index,
-            );
+            const { joinedWithPrevious, endsGroup } = getMessageGroupState(state.messages, index);
             const isAnchor = message.id === anchor.id;
             return (
               <div
@@ -297,17 +294,11 @@ export function ChatHistoryContext({
               >
                 {isAnchor && (
                   <p className="m-0 mb-[9px] text-xs leading-[22px] text-on-forest">
-                    {anchor.quote ? '引用原文' : '找到的消息'} ·{' '}
-                    {message.createdAt.toLocaleTimeString('zh-CN', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      hour12: false,
-                    })}
+                    {anchor.quote ? '引用原文' : '找到的消息'}
                   </p>
                 )}
                 <ChatMessageEntry
                   message={message}
-                  showTime={showTime}
                   joinedWithPrevious={joinedWithPrevious}
                   endsGroup={endsGroup}
                   expanded={expanded.has(message.id)}
@@ -360,9 +351,9 @@ function highlightSearchKeyword(root: HTMLElement, keyword: string) {
     if (node instanceof Text) {
       const parent = node.parentElement;
       const button = parent?.closest('button');
-      // 引用卡片虽然是按钮，其快照仍属于聊天正文；代码复制等工具按钮不参与搜索高亮。
+      // 引用卡片虽然是按钮，其快照仍属于聊天正文；代码复制、时间戳等非正文元素不参与搜索高亮。
       if (
-        !parent?.closest('header, .katex-mathml, [hidden], [aria-hidden="true"]') &&
+        !parent?.closest('header, time, .katex-mathml, [hidden], [aria-hidden="true"]') &&
         (!button || button.hasAttribute('data-sent-quote'))
       )
         nodes.push(node);
