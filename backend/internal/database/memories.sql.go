@@ -7,6 +7,7 @@ package database
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -52,6 +53,39 @@ func (q *Queries) EnsureMemoryRoot(ctx context.Context, userID uuid.UUID) error 
 	return err
 }
 
+const getAdminMemoryFile = `-- name: GetAdminMemoryFile :one
+SELECT path, content, char_length(content)::bigint AS chars, octet_length(content)::bigint AS bytes, updated_at
+FROM memory_files
+WHERE user_id = $1 AND path = $2
+`
+
+type GetAdminMemoryFileParams struct {
+	UserID uuid.UUID
+	Path   string
+}
+
+type GetAdminMemoryFileRow struct {
+	Path      string
+	Content   string
+	Chars     int64
+	Bytes     int64
+	UpdatedAt time.Time
+}
+
+// 管理看板只读单文件详情：返回正文及字符数、字节数与更新时间。
+func (q *Queries) GetAdminMemoryFile(ctx context.Context, arg GetAdminMemoryFileParams) (GetAdminMemoryFileRow, error) {
+	row := q.db.QueryRow(ctx, getAdminMemoryFile, arg.UserID, arg.Path)
+	var i GetAdminMemoryFileRow
+	err := row.Scan(
+		&i.Path,
+		&i.Content,
+		&i.Chars,
+		&i.Bytes,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getMemoryFile = `-- name: GetMemoryFile :one
 SELECT content FROM memory_files WHERE user_id = $1 AND path = $2
 `
@@ -66,6 +100,46 @@ func (q *Queries) GetMemoryFile(ctx context.Context, arg GetMemoryFileParams) (s
 	var content string
 	err := row.Scan(&content)
 	return content, err
+}
+
+const listAdminMemoryFiles = `-- name: ListAdminMemoryFiles :many
+SELECT path, char_length(content)::bigint AS chars, octet_length(content)::bigint AS bytes, updated_at
+FROM memory_files
+WHERE user_id = $1
+ORDER BY path
+`
+
+type ListAdminMemoryFilesRow struct {
+	Path      string
+	Chars     int64
+	Bytes     int64
+	UpdatedAt time.Time
+}
+
+// 管理看板只读清单：按路径排序返回单文件字符数、字节数与最近更新时间。
+func (q *Queries) ListAdminMemoryFiles(ctx context.Context, userID uuid.UUID) ([]ListAdminMemoryFilesRow, error) {
+	rows, err := q.db.Query(ctx, listAdminMemoryFiles, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAdminMemoryFilesRow
+	for rows.Next() {
+		var i ListAdminMemoryFilesRow
+		if err := rows.Scan(
+			&i.Path,
+			&i.Chars,
+			&i.Bytes,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listMemoryFiles = `-- name: ListMemoryFiles :many

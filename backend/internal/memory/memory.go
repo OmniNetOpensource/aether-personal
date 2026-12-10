@@ -18,12 +18,12 @@ import (
 )
 
 // 根目录与根文件是固定逻辑名称，路径只映射数据库记录，不访问宿主机文件系统。
-// maxMemoryFileCharacters 限制单个记忆文件的最大字符数，避免单次读取撑爆上下文；warnMemoryFileCharacters 为 80% 软提醒线。
+// MaxFileCharacters 限制单个记忆文件的最大字符数，避免单次读取撑爆上下文；WarnFileCharacters 为 80% 软提醒线。
 const (
-	memoryDirectory          = "/memories"
-	memoryRootPath           = "/memories/memory.md"
-	maxMemoryFileCharacters  = 8000
-	warnMemoryFileCharacters = 6400
+	memoryDirectory    = "/memories"
+	memoryRootPath     = "/memories/memory.md"
+	MaxFileCharacters  = 8000
+	WarnFileCharacters = 6400
 )
 
 // ToolName 与 ToolDescription 定义单一 memory 工具的协议名称和面向模型的调用说明。
@@ -196,17 +196,17 @@ func executeParsedInTx(ctx context.Context, queries *database.Queries, userID uu
 func validateFileSize(filePath, oldContent, newContent string, isCreate bool) (string, string) {
 	newRunes := utf8.RuneCountInString(newContent)
 	oldRunes := utf8.RuneCountInString(oldContent)
-	if newRunes > maxMemoryFileCharacters {
+	if newRunes > MaxFileCharacters {
 		if isCreate {
-			return fmt.Sprintf("Error: %s would be %d characters, exceeding the %d-character per-file limit. Split into smaller focused topic files (e.g. under /memories/topics/...) and link them from /memories/memory.md.", filePath, newRunes, maxMemoryFileCharacters), ""
+			return fmt.Sprintf("Error: %s would be %d characters, exceeding the %d-character per-file limit. Split into smaller focused topic files (e.g. under /memories/topics/...) and link them from /memories/memory.md.", filePath, newRunes, MaxFileCharacters), ""
 		}
 		if newRunes >= oldRunes {
-			return fmt.Sprintf("Error: %s would be %d characters (previously %d), exceeding the %d-character per-file limit. Move content into focused subtopic files first, then trim %s and update links in /memories/memory.md.", filePath, newRunes, oldRunes, maxMemoryFileCharacters, filePath), ""
+			return fmt.Sprintf("Error: %s would be %d characters (previously %d), exceeding the %d-character per-file limit. Move content into focused subtopic files first, then trim %s and update links in /memories/memory.md.", filePath, newRunes, oldRunes, MaxFileCharacters, filePath), ""
 		}
-		return "", fmt.Sprintf(" Note: %s is now %d/%d characters; continue splitting until it is under the limit.", filePath, newRunes, maxMemoryFileCharacters)
+		return "", fmt.Sprintf(" Note: %s is now %d/%d characters; continue splitting until it is under the limit.", filePath, newRunes, MaxFileCharacters)
 	}
-	if newRunes >= warnMemoryFileCharacters {
-		return "", fmt.Sprintf(" Note: %s is now %d/%d characters; consider splitting into focused subtopic files before it reaches the limit.", filePath, newRunes, maxMemoryFileCharacters)
+	if newRunes >= WarnFileCharacters {
+		return "", fmt.Sprintf(" Note: %s is now %d/%d characters; consider splitting into focused subtopic files before it reaches the limit.", filePath, newRunes, MaxFileCharacters)
 	}
 	return "", ""
 }
