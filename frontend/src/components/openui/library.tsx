@@ -153,8 +153,8 @@ const BarChart = defineComponent({
   name: 'BarChart',
   description: 'Clean horizontal bar chart comparing numeric values across labeled items.',
   props: z.object({
-    title: z.string().optional(),
     items: z.array(BarItemSchema),
+    title: z.string().optional(),
   }),
   component: ({ props }) => {
     const items = props.items ?? [];
@@ -348,8 +348,8 @@ const Card = defineComponent({
   description: 'Elevated Neutral Zinc card with title, optional subtitle, and structured children.',
   props: z.object({
     title: z.string(),
-    subtitle: z.string().optional(),
     children: z.array(LeafUnion),
+    subtitle: z.string().optional(),
   }),
   component: ({ props, renderNode }) => (
     <section className="rounded-[14px] border border-line bg-surface p-4 shadow-bubble">
