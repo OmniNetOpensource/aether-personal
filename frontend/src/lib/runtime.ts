@@ -14,11 +14,6 @@ import type {
   MessagePart,
 } from './messageAttachments.js';
 import {
-  createCollectorTokenEffect,
-  deleteCollectorTokenEffect,
-  fetchCollectorTokensEffect,
-} from './collector.js';
-import {
   cancelCredentialRequestEffect,
   deleteCredentialEffect,
   fetchCredentialsEffect,
@@ -29,15 +24,8 @@ import type { SubmitCredentialInput } from './credentials.js';
 import { cancelFormRequestEffect, submitFormRequestEffect } from './forms.js';
 import type { FormFieldValue } from './forms.js';
 import { fetchSchedulesEffect } from './schedules.js';
-import { fetchSkillDetailEffect, fetchSkillsEffect } from './skills.js';
 import { SessionStorageLive } from './platform.js';
-import {
-  completeDefaultPushEffect,
-  disableDevicePushEffect,
-  enableDevicePushEffect,
-  inspectDevicePushEffect,
-  testDevicePushEffect,
-} from './push.js';
+import { completeDefaultPushEffect } from './push.js';
 import { initialSpeechPlayerState, makeSpeechPlayer } from './speechPlayer.js';
 import type { SpeechPlayer, SpeechPlayerState } from './speechPlayer.js';
 
@@ -348,22 +336,6 @@ export const cycleSpeechSpeedAtom = appRuntime.fn((_arg: void, get) =>
   withSpeechPlayer(get, (player) => player.cycleSpeed),
 );
 
-// ---- 外部消息采集令牌 Atom ----
-
-export const collectorTokensAtom = Atom.family((token: string) =>
-  appRuntime.atom(fetchCollectorTokensEffect(token)),
-);
-
-export const createCollectorTokenAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly name: string;
-}>()((args) => createCollectorTokenEffect(args.token, args.name));
-
-export const deleteCollectorTokenAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly tokenID: string;
-}>()((args) => deleteCollectorTokenEffect(args.token, args.tokenID));
-
 // ---- 已保存站点账号与凭据抽屉 Atom ----
 
 export const savedCredentialsAtom = Atom.family((token: string) =>
@@ -449,40 +421,7 @@ export const schedulesAtom = Atom.family((token: string) =>
   appRuntime.atom(fetchSchedulesEffect(token)),
 );
 
-// ---- Skills 只读查看 Atom ----
-
-export const skillsAtom = Atom.family((token: string) => appRuntime.atom(fetchSkillsEffect(token)));
-
-export const skillDetailAtom = Atom.family((key: string) =>
-  appRuntime.atom(() => {
-    const separator = key.indexOf('\0');
-    const token = key.slice(0, separator);
-    const slug = key.slice(separator + 1);
-    return fetchSkillDetailEffect(token, slug);
-  }),
-);
-
 // ---- Web Push 设备通知 Atom ----
-
-export const inspectDevicePushAtom = appRuntime.fn<string>()((token) =>
-  inspectDevicePushEffect(token),
-);
-
-export const enableDevicePushAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly vapidPublicKey: string;
-}>()((args) => enableDevicePushEffect(args.token, args.vapidPublicKey));
-
-export const disableDevicePushAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly vapidPublicKey: string;
-}>()((args) => disableDevicePushEffect(args.token, args.vapidPublicKey));
-
-export const testDevicePushAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly vapidPublicKey: string;
-  readonly endpoint: string;
-}>()((args) => testDevicePushEffect(args.token, args.vapidPublicKey, args.endpoint));
 
 export const completeDefaultPushAtom = appRuntime.fn<{
   readonly token: string;

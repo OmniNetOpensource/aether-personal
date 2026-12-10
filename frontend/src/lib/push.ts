@@ -1,11 +1,10 @@
-// 本文件封装浏览器 Web Push 环境检测、Service Worker 订阅管理与后端 /api/push/* 接口调用。
+// 本文件封装浏览器 Web Push 静默订阅管理：登录后缓存公钥并同步已有授权，首次发消息时在用户手势内直接申请权限，登出时解绑。
 
 import { Effect, Schema } from 'effect';
 import { HttpBody } from 'effect/http';
 import { ApiClient } from './api.js';
 import type { ApiError } from './api.js';
-import { HttpApiError } from './errors.js';
-import type { AuthError, NetworkError } from './errors.js';
+import type { AuthError, HttpApiError, NetworkError } from './errors.js';
 
 // PushConfigSchema 描述服务端返回的 Web Push 启用状态与 VAPID 公钥。
 export const PushConfigSchema = Schema.Struct({
@@ -17,29 +16,19 @@ export type PushConfig = typeof PushConfigSchema.Type;
 // DevicePushEnvironment 区分当前浏览环境对 Web Push 的支持形态。
 export type DevicePushEnvironment = 'supported' | 'ios_browser' | 'unsupported';
 
-// DevicePushState 描述「消息通知」弹窗在单台设备上的完整可观测状态。
-export type DevicePushState =
-  | { readonly kind: 'unconfigured' }
-  | { readonly kind: 'ios_browser_guide' }
-  | { readonly kind: 'unsupported' }
-  | { readonly kind: 'denied' }
-  | { readonly kind: 'disabled'; readonly vapidPublicKey: string }
-  | { readonly kind: 'enabled'; readonly vapidPublicKey: string; readonly endpoint: string };
-
 // PushOperationError 用于包装浏览器 Service Worker / PushManager API 抛出的本地错误。
 export class PushOperationError extends Error {
   readonly _tag = 'PushOperationError';
 }
 
 const serviceWorkerURL = '/sw.js';
-const pushOptOutKey = 'aether_push_opt_out';
 const pushPromptedKey = 'aether_push_prompted';
 
 // cachedVapidPublicKey 在登录后缓存服务端 VAPID 公钥，供首次发消息时在同步用户手势内触发系统授权框。
 let cachedVapidPublicKey: string | null = null;
 let gesturePromptInFlight = false;
 
-// readPushFlag 安全读取本机通知偏好标记，浏览器禁用 localStorage 时返回 false。
+// readPushFlag 安全读取本机通知标记，浏览器禁用 localStorage 时返回 false。
 function readPushFlag(key: string): boolean {
   try {
     return localStorage.getItem(key) === '1';
@@ -48,13 +37,13 @@ function readPushFlag(key: string): boolean {
   }
 }
 
-// writePushFlag 安全写入或清除本机通知偏好标记。
+// writePushFlag 安全写入或清除本机通知标记。
 function writePushFlag(key: string, enabled: boolean): void {
   try {
     if (enabled) localStorage.setItem(key, '1');
     else localStorage.removeItem(key);
   } catch {
-    // 浏览器禁用本地存储时忽略偏好持久化。
+    // 浏览器禁用本地存储时忽略持久化。
   }
 }
 
@@ -138,9 +127,7 @@ function subscriptionMatchesKey(subscription: PushSubscription, expectedKey: Uin
 }
 
 // fetchPushConfigEffect 读取服务端 Web Push 启用状态与 VAPID 公钥。
-export function fetchPushConfigEffect(
-  token: string,
-): Effect.Effect<PushConfig, ApiError, ApiClient> {
+function fetchPushConfigEffect(token: string): Effect.Effect<PushConfig, ApiError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
     return yield* api.requestJson('/api/push/config', token, PushConfigSchema, {
@@ -151,7 +138,7 @@ export function fetchPushConfigEffect(
 }
 
 // savePushSubscriptionEffect 向后端登记或刷新当前设备的推送订阅。
-export function savePushSubscriptionEffect(
+function savePushSubscriptionEffect(
   token: string,
   subscription: PushSubscription,
 ): Effect.Effect<void, AuthError | HttpApiError | NetworkError | PushOperationError, ApiClient> {
@@ -170,7 +157,7 @@ export function savePushSubscriptionEffect(
 }
 
 // deletePushSubscriptionEffect 从后端删除当前设备的推送订阅。
-export function deletePushSubscriptionEffect(
+function deletePushSubscriptionEffect(
   token: string,
   endpoint: string,
 ): Effect.Effect<void, AuthError | HttpApiError | NetworkError, ApiClient> {
@@ -180,21 +167,6 @@ export function deletePushSubscriptionEffect(
       method: 'DELETE',
       body: HttpBody.jsonUnsafe({ endpoint }),
       fallbackError: '关闭设备通知失败，请稍后重试',
-    });
-  });
-}
-
-// sendTestPushEffect 请求后端同步向当前设备发送一条测试通知。
-export function sendTestPushEffect(
-  token: string,
-  endpoint: string,
-): Effect.Effect<void, AuthError | HttpApiError | NetworkError, ApiClient> {
-  return Effect.gen(function* () {
-    const api = yield* ApiClient;
-    yield* api.requestVoid('/api/push/test', token, {
-      method: 'POST',
-      body: HttpBody.jsonUnsafe({ endpoint }),
-      fallbackError: '发送测试通知失败，请稍后重试',
     });
   });
 }
@@ -250,146 +222,6 @@ function subscribeAndSaveEffect(
   });
 }
 
-// inspectDevicePushEffect 检查后端配置、当前浏览环境、通知权限与现有订阅，返回弹窗初始状态。
-export function inspectDevicePushEffect(
-  token: string,
-): Effect.Effect<DevicePushState, ApiError | PushOperationError, ApiClient> {
-  return Effect.gen(function* () {
-    const config = yield* fetchPushConfigEffect(token);
-    if (!config.enabled || !config.vapid_public_key) {
-      cachedVapidPublicKey = null;
-      return { kind: 'unconfigured' } as const;
-    }
-    cachedVapidPublicKey = config.vapid_public_key;
-    const env = detectPushEnvironment();
-    if (env === 'ios_browser') {
-      return { kind: 'ios_browser_guide' } as const;
-    }
-    if (env === 'unsupported') {
-      return { kind: 'unsupported' } as const;
-    }
-    if (Notification.permission === 'denied') {
-      return { kind: 'denied' } as const;
-    }
-    const existing = yield* Effect.tryPromise({
-      try: async () => {
-        const registration = await getExistingRegistration();
-        return registration ? registration.pushManager.getSubscription() : null;
-      },
-      catch: () => new PushOperationError('无法读取当前设备的通知订阅状态'),
-    });
-    if (existing && Notification.permission === 'granted') {
-      const expectedKey = urlBase64ToUint8Array(config.vapid_public_key);
-      if (subscriptionMatchesKey(existing, expectedKey)) {
-        // 打开设置弹窗且本地已订阅时顺手同步一次，确保后端存在最新记录。
-        yield* savePushSubscriptionEffect(token, existing);
-        return {
-          kind: 'enabled',
-          vapidPublicKey: config.vapid_public_key,
-          endpoint: existing.endpoint,
-        } as const;
-      }
-    }
-    return { kind: 'disabled', vapidPublicKey: config.vapid_public_key } as const;
-  });
-}
-
-// enableDevicePushEffect 在用户点击后申请权限、注册 Service Worker、建立推送订阅并同步到后端。
-export function enableDevicePushEffect(
-  token: string,
-  vapidPublicKey: string,
-): Effect.Effect<DevicePushState, ApiError | PushOperationError, ApiClient> {
-  return Effect.gen(function* () {
-    const permission = yield* Effect.tryPromise({
-      try: async () =>
-        Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission(),
-      catch: () => new PushOperationError('请求系统通知权限失败，请稍后重试'),
-    });
-    if (permission !== 'granted') {
-      if (permission === 'denied') {
-        return { kind: 'denied' } as const;
-      }
-      return { kind: 'disabled', vapidPublicKey } as const;
-    }
-
-    const subscription = yield* subscribeAndSaveEffect(token, vapidPublicKey);
-    cachedVapidPublicKey = vapidPublicKey;
-    writePushFlag(pushOptOutKey, false);
-    writePushFlag(pushPromptedKey, false);
-
-    return {
-      kind: 'enabled',
-      vapidPublicKey,
-      endpoint: subscription.endpoint,
-    } as const;
-  });
-}
-
-// disableDevicePushEffect 删除后端订阅并解除浏览器本地推送订阅，同时记住本机手动关闭偏好避免再次自动开启。
-export function disableDevicePushEffect(
-  token: string,
-  vapidPublicKey: string,
-): Effect.Effect<
-  DevicePushState,
-  AuthError | HttpApiError | NetworkError | PushOperationError,
-  ApiClient
-> {
-  return Effect.gen(function* () {
-    const subscription = yield* Effect.tryPromise({
-      try: async () => {
-        const registration = await getExistingRegistration();
-        return registration ? registration.pushManager.getSubscription() : null;
-      },
-      catch: () => new PushOperationError('无法读取当前设备订阅'),
-    });
-    if (subscription) {
-      yield* deletePushSubscriptionEffect(token, subscription.endpoint);
-      yield* Effect.tryPromise({
-        try: () => subscription.unsubscribe(),
-        catch: () => new PushOperationError('取消浏览器本地订阅失败'),
-      });
-    }
-    writePushFlag(pushOptOutKey, true);
-    return { kind: 'disabled', vapidPublicKey } as const;
-  });
-}
-
-// testDevicePushEffect 向当前设备发测试通知；若上游回报订阅已过期则同步清理本地订阅并返回 disabled 状态。
-export function testDevicePushEffect(
-  token: string,
-  vapidPublicKey: string,
-  endpoint: string,
-): Effect.Effect<
-  'sent' | 'expired',
-  AuthError | HttpApiError | NetworkError | PushOperationError,
-  ApiClient
-> {
-  return Effect.gen(function* () {
-    const result = yield* sendTestPushEffect(token, endpoint).pipe(Effect.result);
-    if (result._tag === 'Success') {
-      return 'sent' as const;
-    }
-    if (
-      result.failure instanceof HttpApiError &&
-      (result.failure.status === 404 || result.failure.status === 410)
-    ) {
-      // 后端已确认订阅不存在或失效，顺手清理本地残余订阅以便用户直接重开。
-      yield* Effect.tryPromise({
-        try: async () => {
-          const registration = await getExistingRegistration();
-          const current = await registration?.pushManager.getSubscription();
-          if (current && current.endpoint === endpoint) {
-            await current.unsubscribe();
-          }
-        },
-        catch: () => undefined,
-      }).pipe(Effect.ignore);
-      if (vapidPublicKey) return 'expired' as const;
-    }
-    return yield* Effect.fail(result.failure);
-  });
-}
-
 // requestDefaultPushPermission 在首次发消息的同步用户手势内触发系统原生通知授权框，满足 Safari/Firefox 手势要求且不阻塞发消息。
 export function requestDefaultPushPermission(): {
   readonly vapidPublicKey: string;
@@ -400,7 +232,6 @@ export function requestDefaultPushPermission(): {
     !cachedVapidPublicKey ||
     detectPushEnvironment() !== 'supported' ||
     Notification.permission !== 'default' ||
-    readPushFlag(pushOptOutKey) ||
     readPushFlag(pushPromptedKey)
   ) {
     return null;
@@ -441,7 +272,7 @@ export function completeDefaultPushEffect(
   );
 }
 
-// syncExistingPushSubscriptionEffect 在登录态恢复后缓存服务端 VAPID 公钥；若系统已授权且本机未手动关闭，则自动确保订阅生效并同步后端。
+// syncExistingPushSubscriptionEffect 在登录态恢复后缓存服务端 VAPID 公钥；若系统已授权则自动确保订阅生效并同步后端。
 export function syncExistingPushSubscriptionEffect(
   token: string,
 ): Effect.Effect<void, never, ApiClient> {
@@ -457,7 +288,7 @@ export function syncExistingPushSubscriptionEffect(
     }
     const vapidPublicKey = config.value.vapid_public_key;
     cachedVapidPublicKey = vapidPublicKey;
-    if (readPushFlag(pushOptOutKey) || Notification.permission !== 'granted') {
+    if (Notification.permission !== 'granted') {
       return;
     }
     yield* subscribeAndSaveEffect(token, vapidPublicKey).pipe(Effect.ignore);

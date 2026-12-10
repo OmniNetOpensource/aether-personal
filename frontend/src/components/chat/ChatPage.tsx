@@ -1,4 +1,4 @@
-// 本文件组合聊天列表、输入框、共享文件、历史搜索、只读定时安排、只读 Skills 与账号入口；状态通过 Effect Atom 细粒度订阅。
+// 本文件组合聊天列表、输入框、共享文件、历史搜索、只读定时安排与账号入口；状态通过 Effect Atom 细粒度订阅。
 
 import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -12,11 +12,8 @@ import { MessageComposer } from './composer/MessageComposer.js';
 import { ChatSharedFiles } from './files/ChatSharedFiles.js';
 import { ChatHistorySearch } from './history/ChatHistorySearch.js';
 import { ChatAccountSettings } from './account/ChatAccountSettings.js';
-import { ChatCollectorTokens } from './collector/ChatCollectorTokens.js';
 import { ChatSavedCredentials } from './credentials/ChatSavedCredentials.js';
-import { ChatNotifications } from './notifications/ChatNotifications.js';
 import { ChatSchedules } from './schedules/ChatSchedules.js';
-import { ChatSkills } from './skills/ChatSkills.js';
 
 // ChatPage 承载登录后的全屏对话界面与右上角悬浮操作入口。
 export function ChatPage() {
@@ -33,10 +30,7 @@ export function ChatPage() {
   const [schedulesOpen, setSchedulesOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
-  const [skillsOpen, setSkillsOpen] = useState(false);
-  const [collectorOpen, setCollectorOpen] = useState(false);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const accountButton = useRef<HTMLButtonElement>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [latestRequest, setLatestRequest] = useState(0);
@@ -270,37 +264,6 @@ export function ChatPage() {
                   className={accountItemClass}
                   onClick={() => {
                     setAccountOpen(false);
-                    setSkillsOpen(true);
-                    trackEvent('open_skills');
-                  }}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M12 3 4.5 7.5 12 12l7.5-4.5L12 3Z" />
-                    <path d="M4.5 12.5 12 17l7.5-4.5" />
-                    <path d="M4.5 17 12 21l7.5-4" />
-                  </svg>
-                  <span>Skills</span>
-                </button>
-                <button
-                  type="button"
-                  className={accountItemClass}
-                  onClick={() => {
-                    setAccountOpen(false);
-                    setCollectorOpen(true);
-                    trackEvent('open_collector');
-                  }}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <circle cx="12" cy="12" r="8" />
-                    <path d="M12 8v4l2.5 2.5" />
-                  </svg>
-                  <span>消息采集</span>
-                </button>
-                <button
-                  type="button"
-                  className={accountItemClass}
-                  onClick={() => {
-                    setAccountOpen(false);
                     setCredentialsOpen(true);
                     trackEvent('open_credentials');
                   }}
@@ -310,21 +273,6 @@ export function ChatPage() {
                     <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
                   </svg>
                   <span>已保存账号</span>
-                </button>
-                <button
-                  type="button"
-                  className={accountItemClass}
-                  onClick={() => {
-                    setAccountOpen(false);
-                    setNotificationsOpen(true);
-                    trackEvent('open_notifications');
-                  }}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M18 8a6 6 0 1 0-12 0c0 7-3 8.5-3 8.5h18s-3-1.5-3-8.5" />
-                    <path d="M10.3 20.5a2 2 0 0 0 3.4 0" />
-                  </svg>
-                  <span>消息通知</span>
                 </button>
                 <button type="button" className={accountItemClass} onClick={toggleTheme}>
                   <ThemeModeIcon theme={theme} />
@@ -358,38 +306,11 @@ export function ChatPage() {
           }}
         />
       )}
-      {skillsOpen && token && (
-        <ChatSkills
-          token={token}
-          onClose={() => {
-            setSkillsOpen(false);
-            requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
-          }}
-        />
-      )}
-      {collectorOpen && token && (
-        <ChatCollectorTokens
-          token={token}
-          onClose={() => {
-            setCollectorOpen(false);
-            requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
-          }}
-        />
-      )}
       {credentialsOpen && token && (
         <ChatSavedCredentials
           token={token}
           onClose={() => {
             setCredentialsOpen(false);
-            requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
-          }}
-        />
-      )}
-      {notificationsOpen && token && (
-        <ChatNotifications
-          token={token}
-          onClose={() => {
-            setNotificationsOpen(false);
             requestAnimationFrame(() => accountButton.current?.focus({ preventScroll: true }));
           }}
         />
