@@ -107,9 +107,6 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 	return request, stepID, nil
 }
 
-// silentToolRoundsBeforeReminder 是从最近一条用户消息或 Main 的可见正文算起，连续多少轮只调工具后插入一次进度提醒。
-const silentToolRoundsBeforeReminder = 4
-
 // parsedContextMessage 是组装上下文时从一条已存消息里读出的共用字段。
 type parsedContextMessage struct {
 	Name       string          `json:"name"`
@@ -157,7 +154,7 @@ func formatCurrentTime(createdAt time.Time, timezone string) string {
 }
 
 // assembleMessages 按组装规则把当前世代的消息排成请求顺序，普通请求与压缩请求共用：
-// 每个工具调用的回执紧跟在它的 assistant 之后；用户本人消息后附时间，连续 4 轮无正文工具调用后插进度提醒。
+// 每个工具调用的回执紧跟在它的 assistant 之后；用户本人消息后附时间。
 func assembleMessages(rows []database.ListAgentContextRowsRow) []json.RawMessage {
 	results := map[string]json.RawMessage{}
 	for _, row := range rows {
@@ -166,7 +163,6 @@ func assembleMessages(rows []database.ListAgentContextRowsRow) []json.RawMessage
 		}
 	}
 	messages := []json.RawMessage{}
-	silentToolRounds := 0
 	for _, row := range rows {
 		message := parseContextMessage(row.Content)
 		switch message.Role {
@@ -176,24 +172,11 @@ func assembleMessages(rows []database.ListAgentContextRowsRow) []json.RawMessage
 			messages = append(messages, requestMessage(row))
 			if row.Sender != nil && *row.Sender == "user" {
 				messages = append(messages, runtimeMessage(currentTimeMessageName, formatCurrentTime(row.CreatedAt, message.Timezone)))
-				silentToolRounds = 0
 			}
 		case "assistant":
 			messages = append(messages, requestMessage(row))
 			for _, call := range message.ToolCalls {
 				messages = append(messages, results[call.ID])
-			}
-			if AssistantTextToUser(row.Content) != "" {
-				silentToolRounds = 0
-				continue
-			}
-			if len(message.ToolCalls) == 0 {
-				continue
-			}
-			silentToolRounds++
-			if silentToolRounds == silentToolRoundsBeforeReminder {
-				messages = append(messages, runtimeMessage(progressReminderMessageName, progressReminder))
-				silentToolRounds = 0
 			}
 		}
 	}
