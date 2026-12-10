@@ -74,6 +74,7 @@ func (s *Store) Call(ctx context.Context, userID uuid.UUID, name, arguments stri
 	if result.IsError {
 		parts = append(parts, map[string]any{"type": "text", "text": "Error: sandbox tool reported failure."})
 	}
+	reportToolError := result.IsError && name != sandboxEditorMCPName
 	var errorTexts []string
 	for _, content := range result.Content {
 		switch item := content.(type) {
@@ -82,7 +83,7 @@ func (s *Store) Call(ctx context.Context, userID uuid.UUID, name, arguments stri
 			if name == sandboxEditorMCPName {
 				text = compactEditorOutput(text)
 			}
-			if result.IsError && strings.TrimSpace(text) != "" {
+			if reportToolError && strings.TrimSpace(text) != "" {
 				errorTexts = append(errorTexts, text)
 			}
 			parts = append(parts, map[string]any{"type": "text", "text": text})
@@ -96,7 +97,8 @@ func (s *Store) Call(ctx context.Context, userID uuid.UUID, name, arguments stri
 			return "", fmt.Errorf("unsupported sandbox MCP content %T", content)
 		}
 	}
-	if result.IsError {
+	// 文件编辑工具的 IsError 多为模型传错 old_str 等正常自纠错回执，不作为后端故障上报；真正的连接与 RPC 错误由上层记录。
+	if reportToolError {
 		detail := strings.Join(errorTexts, "\n")
 		if detail == "" {
 			detail = "sandbox tool reported failure"
