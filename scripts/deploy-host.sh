@@ -13,7 +13,7 @@ project=${PUBLISH_PROJECT:-aether-personal-prod}
 [[ $# == 2 ]] || { echo '用法：deploy-host.sh <配置上传目录> <完整提交 SHA>' >&2; exit 1; }
 staging_dir=$1
 revision=$2
-[[ $staging_dir == /tmp/aether-deploy-* && -f $staging_dir/compose.yaml && -f $staging_dir/Caddyfile ]] || { echo '缺少待同步的生产配置文件' >&2; exit 1; }
+[[ $staging_dir == /tmp/aether-deploy-* && -f $staging_dir/compose.yaml && -f $staging_dir/Caddyfile && -f $staging_dir/check-migrations.py ]] || { echo '缺少待同步的生产配置文件' >&2; exit 1; }
 [[ $revision =~ ^[a-f0-9]{40}$ ]] || { echo '无效的提交 SHA' >&2; exit 1; }
 [[ $(uname -m) == x86_64 ]] || { echo '当前镜像仅支持 linux/amd64 应用主机' >&2; exit 1; }
 command -v flock >/dev/null
@@ -88,6 +88,12 @@ compose exec -T postgres pg_restore --list < "$backup.partial" >/dev/null
 chmod 600 "$backup.partial"
 mv "$backup.partial" "$backup"
 printf '在线热备完成：%s\n' "$backup"
+
+# 执行迁移前先核验镜像内尚未应用的迁移脚本，禁止包含任何 DROP 或 TRUNCATE，防止破坏性变更落库。
+current_db_version=$(compose exec -T postgres psql -U aether -d aether -Atc 'SELECT coalesce(max(version_id), 0) FROM goose_db_version WHERE is_applied')
+migrations_check_dir=$(mktemp -d "$staging_dir/migrations.XXXXXX")
+compose run --rm --pull never --no-deps --entrypoint sh api-1 -c 'tar -C /app/db/migrations -cf - .' | tar -C "$migrations_check_dir" -xf -
+python3 "$staging_dir/check-migrations.py" --min-version "$((current_db_version + 1))" "$migrations_check_dir"
 
 # 先执行向后兼容的数据库迁移，再依次滚动替换 api-1 与 api-2，全程保证至少一个健康后端承接流量。
 compose run --rm --pull never migrate

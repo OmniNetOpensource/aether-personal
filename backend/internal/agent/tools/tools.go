@@ -46,6 +46,7 @@ type Tool struct {
 
 // eagerMainTools 是每次发给 Main 模型的常驻核心工具定义，顺序固定以保住前缀缓存。
 var eagerMainTools = []Tool{
+	memoryTool,
 	searchMessageTool,
 	readMessageTool,
 	skillTool,

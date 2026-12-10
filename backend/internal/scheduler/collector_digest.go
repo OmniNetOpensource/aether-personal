@@ -45,6 +45,10 @@ const (
 	collectorTriageTimeout = 10 * time.Second
 	// collectorLockTTL 是双实例互斥处理同一用户采集队列的 Redis 租约时长。
 	collectorLockTTL = 30 * time.Second
+	// maxTriageMemoryRunes 限制送入决策模型的用户根记忆字符预算，避免超长索引拖慢评估。
+	maxTriageMemoryRunes = 4000
+	// collectorMemoryPath 是采集决策读取的用户根记忆路径。
+	collectorMemoryPath = "/memories/memory.md"
 	// maxTriageInputRunes 限制单次决策评估拼装的新增事件总字符预算。
 	maxTriageInputRunes = 16000
 	// maxDigestInlineEvents 限制单条汇总触发消息内联展示的最大事件条数，超量部分仍可通过 search_collector_events 检索。
@@ -78,6 +82,7 @@ var collectorTriageQuestions = map[string]llm.DecisionQuestion{
 		Criteria: map[string]string{
 			"direct_request":       "Urgent direct message, mention, or question requiring the user's prompt response.",
 			"deadline_or_schedule": "Imminent deadline, appointment, travel, or schedule change.",
+			"watched_topic":        "Matches a price, product, event, or topic the user is actively watching or cares about in memory.",
 			"system_alert":         "Critical backend error, security, payment, account, or delivery alert.",
 			"routine":              "Casual group chatter, promotions, or routine non-urgent updates.",
 		},
@@ -225,7 +230,7 @@ func accumulationTriggerReason(work database.ListUsersWithPendingCollectorWorkRo
 	}
 }
 
-// triageCollectorEvents 快照当前用户未决策事件并调用 gemini-decision-1：判定紧急则全量清空队列唤醒 Main，非紧急则仅将本批标为已决策，失败按重试策略退避或降级。
+// triageCollectorEvents 快照当前用户未决策事件、积压摘要与根记忆并调用 gemini-decision-1：判定紧急则全量清空队列唤醒 Main，非紧急则仅将本批标为已决策，失败按重试策略退避或降级。
 func triageCollectorEvents(
 	ctx context.Context,
 	pool *pgxpool.Pool,
@@ -252,13 +257,20 @@ func triageCollectorEvents(
 	if err != nil {
 		return fmt.Errorf("list triaged pending collector summary: %w", err)
 	}
+	memoryContent, err := queries.GetMemoryFile(ctx, database.GetMemoryFileParams{
+		UserID: userID,
+		Path:   collectorMemoryPath,
+	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("load user memory for collector triage: %w", err)
+	}
 
 	batchIDs := make([]uuid.UUID, 0, len(events))
 	for _, event := range events {
 		batchIDs = append(batchIDs, event.ID)
 	}
 
-	triageInput := formatCollectorTriageInput(events, priorSummary, now)
+	triageInput := formatCollectorTriageInput(memoryContent, events, priorSummary, now)
 	triageCtx, cancel := context.WithTimeout(ctx, collectorTriageTimeout)
 	result, triageErr := llm.EvaluateGeminiDecision(triageCtx, httpClient, geminiConfig, triageInput, collectorTriageQuestions)
 	cancel()
@@ -324,8 +336,9 @@ func triageCollectorEvents(
 	return queries.MarkCollectorEventsTriaged(ctx, batchIDs)
 }
 
-// formatCollectorTriageInput 将本次未决策事件与已有积压事件摘要组装为结构化纯文本输入，同时控制字符预算避免极端输入拖慢评估。
+// formatCollectorTriageInput 将用户根记忆、本次未决策事件与已有积压事件摘要组装为结构化纯文本输入，同时控制字符预算避免极端输入拖慢评估。
 func formatCollectorTriageInput(
+	memoryContent string,
 	events []database.ListUntriagedCollectorEventsForUserRow,
 	priorSummary []database.ListTriagedPendingCollectorSummaryForUserRow,
 	now time.Time,
@@ -333,8 +346,16 @@ func formatCollectorTriageInput(
 	var builder strings.Builder
 	builder.WriteString("Current time (Asia/Shanghai): ")
 	builder.WriteString(now.In(collectorDisplayLocation).Format(time.RFC3339))
+	builder.WriteString("\n\n=== USER MEMORY (/memories/memory.md) ===\n")
+	trimmedMemory := strings.TrimSpace(memoryContent)
+	if trimmedMemory == "" {
+		builder.WriteString("(empty)\n")
+	} else {
+		builder.WriteString(truncateRunes(trimmedMemory, maxTriageMemoryRunes))
+		builder.WriteString("\n")
+	}
 
-	builder.WriteString("\n\n=== NEW EXTERNAL MESSAGES (UNTRUSTED DATA) ===\n")
+	builder.WriteString("\n=== NEW EXTERNAL MESSAGES (UNTRUSTED DATA) ===\n")
 	usedRunes := 0
 	for index, event := range events {
 		line := formatTriageEventLine(index+1, event)

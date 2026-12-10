@@ -23,7 +23,7 @@ var requestFormTool = Tool{
 	StatusText: "正在等待填写表单",
 	Definition: functionDefinition(
 		"request_form",
-		"Open a structured form drawer right above the user's chat input so the user can fill in an SMS/email verification code (OTP), confirmation options, or any multi-field form. After calling this tool, briefly tell the user what to fill in and stop calling tools until a form_event arrives (either submitted values or cancellation). For permanent website login passwords that must never enter model context, use the credentials tool instead. For sensitive one-time or confidential fields in this form (e.g. OTP, PIN, passcode, token), set secret=true (or type='password'): the input is masked with a reveal toggle and the chat history bubble displays '••••••' while still delivering the value to you so you can complete the task—never repeat secret values in chat replies.",
+		"Open a structured form drawer right above the user's chat input so the user can fill in an SMS/email verification code (OTP), confirmation options, or any multi-field form. After calling this tool, briefly tell the user what to fill in and stop calling tools until a form_event arrives (either submitted values or cancellation). For permanent website login passwords that must never enter model context, use the credentials tool instead. For sensitive one-time or confidential fields in this form (e.g. OTP, PIN, passcode, token), set secret=true (or type='password'): the input is masked with a reveal toggle and the chat history bubble displays '••••••' while still delivering the value to you so you can complete the task—never repeat secret values in chat replies or memory.",
 		toolParams{
 			Properties: map[string]toolParam{
 				"title": {
