@@ -228,6 +228,66 @@ func (q *Queries) ListCollectorTokens(ctx context.Context, userID uuid.UUID) ([]
 	return items, nil
 }
 
+const listTriagedPendingCollectorSummaryForUser = `-- name: ListTriagedPendingCollectorSummaryForUser :many
+SELECT
+    source,
+    app,
+    channel,
+    count(*)::bigint AS event_count,
+    coalesce(
+        string_agg(DISTINCT sender, ', ' ORDER BY sender) FILTER (WHERE sender <> ''),
+        ''
+    )::text AS senders,
+    min(occurred_at)::timestamptz AS first_occurred_at,
+    max(occurred_at)::timestamptz AS last_occurred_at
+FROM collector_events
+WHERE user_id = $1
+  AND status = 'pending'
+  AND triaged_at IS NOT NULL
+GROUP BY source, app, channel
+ORDER BY count(*) DESC, max(occurred_at) DESC
+LIMIT 20
+`
+
+type ListTriagedPendingCollectorSummaryForUserRow struct {
+	Source          string
+	App             string
+	Channel         string
+	EventCount      int64
+	Senders         string
+	FirstOccurredAt time.Time
+	LastOccurredAt  time.Time
+}
+
+// 按通道汇总当前用户已判定暂缓、仍待投递的积压事件，供决策模型识别跨分钟持续报错或重复催促，复用 pending 部分索引且不持锁。
+func (q *Queries) ListTriagedPendingCollectorSummaryForUser(ctx context.Context, userID uuid.UUID) ([]ListTriagedPendingCollectorSummaryForUserRow, error) {
+	rows, err := q.db.Query(ctx, listTriagedPendingCollectorSummaryForUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTriagedPendingCollectorSummaryForUserRow
+	for rows.Next() {
+		var i ListTriagedPendingCollectorSummaryForUserRow
+		if err := rows.Scan(
+			&i.Source,
+			&i.App,
+			&i.Channel,
+			&i.EventCount,
+			&i.Senders,
+			&i.FirstOccurredAt,
+			&i.LastOccurredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUntriagedCollectorEventsForUser = `-- name: ListUntriagedCollectorEventsForUser :many
 SELECT id, source, app, channel, sender, body, occurred_at, received_at, triage_attempts
 FROM collector_events

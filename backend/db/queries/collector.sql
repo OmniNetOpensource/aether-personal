@@ -87,6 +87,27 @@ WHERE user_id = $1 AND status = 'pending' AND triaged_at IS NULL
 ORDER BY occurred_at ASC, id ASC
 LIMIT 100;
 
+-- name: ListTriagedPendingCollectorSummaryForUser :many
+-- 按通道汇总当前用户已判定暂缓、仍待投递的积压事件，供决策模型识别跨分钟持续报错或重复催促，复用 pending 部分索引且不持锁。
+SELECT
+    source,
+    app,
+    channel,
+    count(*)::bigint AS event_count,
+    coalesce(
+        string_agg(DISTINCT sender, ', ' ORDER BY sender) FILTER (WHERE sender <> ''),
+        ''
+    )::text AS senders,
+    min(occurred_at)::timestamptz AS first_occurred_at,
+    max(occurred_at)::timestamptz AS last_occurred_at
+FROM collector_events
+WHERE user_id = $1
+  AND status = 'pending'
+  AND triaged_at IS NOT NULL
+GROUP BY source, app, channel
+ORDER BY count(*) DESC, max(occurred_at) DESC
+LIMIT 20;
+
 -- name: MarkCollectorEventsTriaged :exec
 -- 将本批判定非紧急或放弃决策的事件标记为已决策；仅作用于仍处于 pending 的行，避免覆盖并发投递结果。
 UPDATE collector_events
