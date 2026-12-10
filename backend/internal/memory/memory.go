@@ -31,9 +31,30 @@ const (
 	ToolDescription = "Read this user's private read-only /memories files (long-term distilled user context, preferences, relationships, recurring patterns, and active multi-week threads maintained offline from past conversations). Pass path to read a file in full or list a directory up to two levels deep; omit path to read /memories/memory.md. No memory is loaded automatically—read /memories/memory.md first when stored background or prior agreements would help, then read only the relevant linked files. Skip unnecessary reads. All paths must stay under /memories."
 )
 
-// readInput 描述一次只读记忆查询参数；path 省略时默认读取根索引 /memories/memory.md。
+// readInput 描述一次只读记忆查询参数；同时显式捕获模型可能误传的写命令与写字段，以便直接返回清晰的只读拒绝提示。
 type readInput struct {
-	Path string `json:"path"`
+	Path       string          `json:"path"`
+	Command    string          `json:"command"`
+	FileText   json.RawMessage `json:"file_text"`
+	OldStr     json.RawMessage `json:"old_str"`
+	NewStr     json.RawMessage `json:"new_str"`
+	InsertLine json.RawMessage `json:"insert_line"`
+	Content    json.RawMessage `json:"content"`
+}
+
+// isWriteAttempt 判断工具入参是否包含非只读 command 或写入类字段。
+func (in readInput) isWriteAttempt() bool {
+	cmd := strings.ToLower(strings.TrimSpace(in.Command))
+	if cmd != "" && cmd != "view" && cmd != "read" && cmd != "list" {
+		return true
+	}
+	for _, field := range []json.RawMessage{in.FileText, in.OldStr, in.NewStr, in.InsertLine, in.Content} {
+		trimmed := strings.TrimSpace(string(field))
+		if trimmed != "" && trimmed != "null" {
+			return true
+		}
+	}
+	return false
 }
 
 // ReadInTx 沿用调用方已开启的事务执行只读记忆查询，不产生写锁或隐式初始化写入。
@@ -63,13 +84,16 @@ func ReadInTx(ctx context.Context, queries *database.Queries, userID uuid.UUID, 
 	return "Error: memory path does not exist", nil
 }
 
-// parseReadPath 解析工具 JSON 参数并校验逻辑路径，拒绝目录穿越或越出 /memories 的路径。
+// parseReadPath 解析工具 JSON 参数并校验逻辑路径，拒绝写入尝试、目录穿越或越出 /memories 的路径。
 func parseReadPath(arguments string) (string, string) {
 	var input readInput
 	if strings.TrimSpace(arguments) != "" {
 		if err := json.Unmarshal([]byte(arguments), &input); err != nil {
 			return "", "Error: memory arguments must be valid JSON"
 		}
+	}
+	if input.isWriteAttempt() {
+		return "", "Error: /memories is read-only and distilled offline automatically; write commands are not supported. Do not retry writing."
 	}
 	rawPath := strings.TrimSpace(input.Path)
 	if rawPath == "" {

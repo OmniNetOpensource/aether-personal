@@ -20,7 +20,7 @@ import (
 
 const (
 	// maxInlineToolOutputRunes 是单个工具调用直接内联进上下文的字符上限，超过则落库并改为按需读取。
-	maxInlineToolOutputRunes = 16000
+	maxInlineToolOutputRunes = 10000
 	// maxTurnInlineToolOutputRunes 是同一轮并行工具调用累计内联的字符上限，防止多路并发把上下文凑爆。
 	maxTurnInlineToolOutputRunes = 32000
 
