@@ -1,0 +1,449 @@
+# 本文件通过现有发布 SSH 连接导出生产增量对话与记忆文件，并将离线抽象提炼后的记忆原子写回生产 PostgreSQL。
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[2]
+PROJECT_FILTER = "label=com.docker.compose.project=aether-personal-prod"
+MAX_FILE_CHARS = 4000
+MAX_TOTAL_CHARS = 10000
+MAX_FILES_PER_USER = 6
+FORBIDDEN_NAME_RE = re.compile(r"(^|[-_/])(log|part-\d+|\d{4}-\d{2}-\d{2})([-_./]|$)", re.IGNORECASE)
+
+
+# 沿用发布配置中的 SSH 目标与主机公钥校验，不引入额外连接配置。
+def ssh_command(config, repo_root):
+    host = config["ssh_host"]
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]*", host):
+        raise ValueError("ssh_host 必须为 SSH alias 或 user@host")
+    command = [
+        "ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+        "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15",
+        "-o", "ServerAliveCountMax=3",
+    ]
+    if "ssh_config" in config:
+        command.extend(["-F", str(repo_root / Path(config["ssh_config"]).expanduser())])
+    return [*command, host]
+
+
+# 在远端宿主执行 Docker 命令并通过 stdin 传递 SQL，避免远端 shell 拼接转义风险。
+def docker(ssh, *arguments, input_text=None):
+    result = subprocess.run(
+        [*ssh, shlex.join(["sudo", "-n", "docker", *arguments])],
+        input=input_text,
+        stdin=subprocess.DEVNULL if input_text is None else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=True,
+    )
+    return result.stdout
+
+
+# 按 Compose 标签定位生产 PostgreSQL 容器，发布重建容器后依然可用。
+def find_postgres_container(ssh):
+    containers = docker(
+        ssh, "ps", "-aq", "--filter", PROJECT_FILTER,
+        "--filter", "label=com.docker.compose.service=postgres",
+    ).splitlines()
+    if len(containers) != 1:
+        raise ValueError(f"生产 postgres 服务匹配到 {len(containers)} 个容器")
+    return containers[0]
+
+
+# 执行返回单列单行 JSON 的只读 SQL 查询，便于 Python 直接解析复杂正文。
+def query_json(ssh, container, sql):
+    wrapped = (
+        "BEGIN READ ONLY;\n"
+        "SET LOCAL statement_timeout = '30s';\n"
+        "SET LOCAL TIME ZONE 'UTC';\n"
+        f"{sql.strip()}\n"
+        "ROLLBACK;\n"
+    )
+    output = docker(
+        ssh, "exec", "-i", container, "psql", "-U", "aether", "-d", "aether",
+        "-X", "-q", "-t", "-A", "--no-password", "--set=ON_ERROR_STOP=1",
+        "--pset=pager=off", "--file=-",
+        input_text=wrapped,
+    ).strip()
+    return json.loads(output) if output else None
+
+
+# 按用户名或 UUID 解析唯一目标用户，避免误改他人记忆。
+def resolve_user(ssh, container, identifier):
+    ident_hex = identifier.encode("utf-8").hex()
+    row = query_json(
+        ssh,
+        container,
+        f"""
+        SELECT coalesce(
+            (SELECT json_build_object('id', id, 'username', username)
+             FROM users
+             WHERE username = convert_from(decode('{ident_hex}', 'hex'), 'UTF8')
+                OR id::text = convert_from(decode('{ident_hex}', 'hex'), 'UTF8')
+             LIMIT 1),
+            'null'::json
+        );
+        """,
+    )
+    if not row:
+        raise ValueError(f"未找到用户：{identifier}")
+    return row
+
+
+# 列出指定小时窗口内有新用户对话的活跃账号，供定时整理逐一拉取提炼。
+def cmd_active_users(ssh, container, hours):
+    if hours <= 0 or hours > 720:
+        raise ValueError("hours 必须在 1 到 720 之间")
+    rows = query_json(
+        ssh,
+        container,
+        f"""
+        WITH recent AS (
+            SELECT user_id,
+                   count(*) AS new_user_messages,
+                   min(created_at) AS first_msg_at,
+                   max(created_at) AS last_msg_at
+            FROM messages
+            WHERE created_at >= now() - interval '{hours} hours'
+              AND role = 'user'
+              AND NOT is_summary
+              AND content ->> 'name' IS DISTINCT FROM 'current_time'
+            GROUP BY user_id
+        ),
+        mem AS (
+            SELECT user_id,
+                   count(*) AS memory_files,
+                   coalesce(sum(char_length(content)), 0) AS memory_chars,
+                   max(updated_at) AS last_memory_updated_at
+            FROM memory_files
+            GROUP BY user_id
+        )
+        SELECT coalesce(json_agg(row_to_json(t) ORDER BY t.last_msg_at DESC), '[]'::json)
+        FROM (
+            SELECT u.id,
+                   u.username,
+                   r.new_user_messages,
+                   r.first_msg_at,
+                   r.last_msg_at,
+                   coalesce(m.memory_files, 0) AS memory_files,
+                   coalesce(m.memory_chars, 0) AS memory_chars,
+                   m.last_memory_updated_at
+            FROM recent r
+            JOIN users u ON u.id = r.user_id
+            LEFT JOIN mem m ON m.user_id = u.id
+        ) t;
+        """,
+    )
+    print(json.dumps(rows, ensure_ascii=False, indent=2))
+
+
+# 抽取消息 JSON 中适合离线抽象的简洁文本，跳过工具参数细节与大段工具回执。
+def extract_message_text(content_obj):
+    if not isinstance(content_obj, dict):
+        return ""
+    raw = content_obj.get("content")
+    if isinstance(raw, str):
+        return raw.strip()
+    if isinstance(raw, list):
+        parts = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            item_type = item.get("type")
+            if item_type == "text" and isinstance(item.get("text"), str):
+                parts.append(item["text"].strip())
+            elif item_type == "image_url":
+                parts.append("[image]")
+        return "\n".join(p for p in parts if p)
+    return ""
+
+
+# 导出指定用户的当前记忆文件、定时任务与窗口内增量对话，供离线模型抽象提炼。
+def cmd_export(ssh, container, user_identifier, hours, since, memory_only, out_path):
+    user = resolve_user(ssh, container, user_identifier)
+    user_id = user["id"]
+
+    memory_files = query_json(
+        ssh,
+        container,
+        f"""
+        SELECT coalesce(
+            json_agg(
+                json_build_object(
+                    'path', path,
+                    'chars', char_length(content),
+                    'updated_at', updated_at,
+                    'content', content
+                ) ORDER BY path
+            ),
+            '[]'::json
+        )
+        FROM memory_files
+        WHERE user_id = '{user_id}'::uuid;
+        """,
+    )
+
+    schedules = query_json(
+        ssh,
+        container,
+        f"""
+        SELECT coalesce(
+            json_agg(
+                json_build_object(
+                    'id', id,
+                    'title', title,
+                    'cron', cron,
+                    'paused', paused,
+                    'next_run_at', next_run_at
+                ) ORDER BY created_at DESC
+            ),
+            '[]'::json
+        )
+        FROM schedules
+        WHERE user_id = '{user_id}'::uuid AND NOT paused;
+        """,
+    )
+
+    messages = []
+    if not memory_only:
+        if since:
+            since_hex = since.encode("utf-8").hex()
+            time_clause = f"created_at >= convert_from(decode('{since_hex}', 'hex'), 'UTF8')::timestamptz"
+        else:
+            if hours <= 0 or hours > 720:
+                raise ValueError("hours 必须在 1 到 720 之间")
+            time_clause = f"created_at >= now() - interval '{hours} hours'"
+
+        raw_messages = query_json(
+            ssh,
+            container,
+            f"""
+            SELECT coalesce(
+                json_agg(
+                    json_build_object(
+                        'sequence', sequence,
+                        'role', role,
+                        'name', content ->> 'name',
+                        'created_at', created_at,
+                        'content', content
+                    ) ORDER BY sequence ASC
+                ),
+                '[]'::json
+            )
+            FROM messages
+            WHERE user_id = '{user_id}'::uuid
+              AND {time_clause}
+              AND NOT is_summary
+              AND role IN ('user', 'assistant')
+              AND content ->> 'name' IS DISTINCT FROM 'current_time';
+            """,
+        )
+        for item in raw_messages:
+            text = extract_message_text(item.get("content"))
+            if not text:
+                continue
+            # 外部采集批次正文可能较长，截断展示避免单条群聊刷屏挤占提炼上下文。
+            if item.get("name") == "collector_digest" and len(text) > 2000:
+                text = text[:2000] + "\n...[truncated collector_digest]"
+            messages.append({
+                "sequence": item["sequence"],
+                "role": item["role"],
+                "name": item.get("name"),
+                "created_at": item["created_at"],
+                "text": text,
+            })
+
+    payload = {
+        "user": user,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "memory_files": memory_files,
+        "active_schedules": schedules,
+        "messages": messages,
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, indent=2)
+    if out_path:
+        target = Path(out_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(encoded + "\n", encoding="utf-8")
+        print(f"Exported {user['username']}: {len(memory_files)} memory files, {len(messages)} messages -> {target}")
+    else:
+        print(encoded)
+
+
+# 校验待写入的目标记忆集合，确保路径合法且不退化为日期流水账或超大堆砌。
+def validate_memory_bundle(files_map, max_file_chars, max_total_chars):
+    if not isinstance(files_map, dict) or not files_map:
+        raise ValueError("输入 JSON 必须包含非空的 files 对象")
+    if "/memories/memory.md" not in files_map:
+        raise ValueError("files 必须包含根索引 /memories/memory.md")
+    if len(files_map) > MAX_FILES_PER_USER:
+        raise ValueError(f"单用户记忆文件数 ({len(files_map)}) 超过上限 {MAX_FILES_PER_USER}")
+
+    total_chars = 0
+    normalized = {}
+    for file_path, content in files_map.items():
+        if not isinstance(file_path, str) or not isinstance(content, str):
+            raise ValueError("files 的键和值都必须是字符串")
+        if not file_path.startswith("/memories/") or not file_path.endswith(".md"):
+            raise ValueError(f"非法记忆路径（须位于 /memories/ 且以 .md 结尾）：{file_path}")
+        if ".." in file_path or "\\" in file_path or "//" in file_path:
+            raise ValueError(f"非法记忆路径：{file_path}")
+        rel = file_path[len("/memories/"):]
+        if FORBIDDEN_NAME_RE.search(rel):
+            raise ValueError(f"禁止按日期流水账或分卷命名记忆文件：{file_path}")
+        body = content.strip() + "\n"
+        chars = len(body)
+        if chars > max_file_chars:
+            raise ValueError(f"{file_path} 长度 {chars} 超过单文件上限 {max_file_chars}")
+        total_chars += chars
+        normalized[file_path] = body
+
+    if total_chars > max_total_chars:
+        raise ValueError(f"总字数 {total_chars} 超过单用户上限 {max_total_chars}")
+    return normalized, total_chars
+
+
+# 写前将生产现有记忆备份到 .local/memory-backups/（权限 0600），便于随时回滚。
+def backup_existing_memory(ssh, container, user, backup_dir):
+    existing = query_json(
+        ssh,
+        container,
+        f"""
+        SELECT coalesce(
+            json_agg(
+                json_build_object('path', path, 'content', content, 'updated_at', updated_at)
+                ORDER BY path
+            ),
+            '[]'::json
+        )
+        FROM memory_files
+        WHERE user_id = '{user["id"]}'::uuid;
+        """,
+    )
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(backup_dir, 0o700)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", user["username"])
+    backup_path = backup_dir / f"{safe_name}-{stamp}.json"
+    backup_path.write_text(
+        json.dumps({"user": user, "backed_up_at": stamp, "files": existing}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    os.chmod(backup_path, 0o600)
+    return backup_path, len(existing)
+
+
+# 在单个 PostgreSQL 事务内原子同步用户记忆：删除废弃文件，仅在正文变化时更新内容与时间戳。
+def cmd_apply(ssh, container, user_identifier, input_path, max_file_chars, max_total_chars, dry_run, backup_dir):
+    raw = json.loads(Path(input_path).read_text(encoding="utf-8"))
+    files_map = raw["files"] if isinstance(raw, dict) and "files" in raw else raw
+    normalized, total_chars = validate_memory_bundle(files_map, max_file_chars, max_total_chars)
+    user = resolve_user(ssh, container, user_identifier)
+    user_id = user["id"]
+
+    if dry_run:
+        print(f"[DRY RUN] {user['username']}: {len(normalized)} files, {total_chars} chars valid")
+        for p, body in sorted(normalized.items()):
+            print(f"  {p} ({len(body)} chars)")
+        return
+
+    backup_path, prev_count = backup_existing_memory(ssh, container, user, backup_dir)
+
+    path_literals = ", ".join(
+        f"convert_from(decode('{p.encode('utf-8').hex()}', 'hex'), 'UTF8')"
+        for p in sorted(normalized)
+    )
+    statements = [
+        "BEGIN;",
+        "SET LOCAL statement_timeout = '30s';",
+        f"DELETE FROM memory_files WHERE user_id = '{user_id}'::uuid AND path NOT IN ({path_literals});",
+    ]
+    for p, body in sorted(normalized.items()):
+        p_hex = p.encode("utf-8").hex()
+        b_hex = body.encode("utf-8").hex()
+        statements.append(
+            f"""
+            INSERT INTO memory_files (user_id, path, content, updated_at)
+            VALUES (
+                '{user_id}'::uuid,
+                convert_from(decode('{p_hex}', 'hex'), 'UTF8'),
+                convert_from(decode('{b_hex}', 'hex'), 'UTF8'),
+                now()
+            )
+            ON CONFLICT (user_id, path) DO UPDATE
+            SET content = EXCLUDED.content,
+                updated_at = now()
+            WHERE memory_files.content IS DISTINCT FROM EXCLUDED.content;
+            """.strip()
+        )
+    statements.append("COMMIT;")
+
+    docker(
+        ssh, "exec", "-i", container, "psql", "-U", "aether", "-d", "aether",
+        "-X", "-q", "--no-password", "--set=ON_ERROR_STOP=1",
+        "--pset=pager=off", "--file=-",
+        input_text="\n".join(statements) + "\n",
+    )
+    print(
+        f"Applied memory for {user['username']}: "
+        f"{prev_count} -> {len(normalized)} files, {total_chars} chars "
+        f"(backup: {backup_path})"
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description="离线导出生产增量对话并将抽象记忆原子写回 PostgreSQL。")
+    parser.add_argument("--config", type=Path, default=ROOT / ".local/publish.json")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_active = sub.add_parser("active-users", help="列出指定小时窗口内有新用户对话的账号")
+    p_active.add_argument("--hours", type=int, default=26)
+
+    p_export = sub.add_parser("export", help="导出指定用户的当前记忆与增量对话")
+    p_export.add_argument("--user", required=True, help="用户名或 UUID")
+    p_export.add_argument("--hours", type=int, default=26)
+    p_export.add_argument("--since", help="RFC3339 起始时间（覆盖 --hours）")
+    p_export.add_argument("--memory-only", action="store_true", help="仅导出记忆文件，不拉取对话")
+    p_export.add_argument("--out", help="输出到指定 JSON 文件")
+
+    p_apply = sub.add_parser("apply", help="校验并原子写回指定用户的完整记忆文件集")
+    p_apply.add_argument("--user", required=True, help="用户名或 UUID")
+    p_apply.add_argument("--input", required=True, help="包含 files 映射的 JSON 文件路径")
+    p_apply.add_argument("--max-file-chars", type=int, default=MAX_FILE_CHARS)
+    p_apply.add_argument("--max-total-chars", type=int, default=MAX_TOTAL_CHARS)
+    p_apply.add_argument("--dry-run", action="store_true", help="仅校验不写库")
+
+    args = parser.parse_args()
+    config_path = args.config.resolve()
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    repo_root = config_path.parent.parent if config_path.parent.name == ".local" else ROOT
+    ssh = ssh_command(config, repo_root)
+    container = find_postgres_container(ssh)
+
+    if args.command == "active-users":
+        cmd_active_users(ssh, container, args.hours)
+    elif args.command == "export":
+        cmd_export(ssh, container, args.user, args.hours, args.since, args.memory_only, args.out)
+    elif args.command == "apply":
+        backup_dir = args.config.resolve().parent / "memory-backups"
+        cmd_apply(ssh, container, args.user, args.input, args.max_file_chars, args.max_total_chars, args.dry_run, backup_dir)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        if error.stderr:
+            print(error.stderr.rstrip("\n"), file=sys.stderr)
+        sys.exit(error.returncode if error.returncode > 0 else 1)
+    except (KeyError, OSError, TypeError, ValueError, json.JSONDecodeError) as error:
+        sys.exit(f"记忆同步失败：{error}")
