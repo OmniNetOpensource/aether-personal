@@ -1,11 +1,12 @@
-// 本文件管理聊天工作区文件的 R2 预签名直传、服务端流式读写与下载签名：文件保存在用户专属子目录，下载链接按原文件名返回。
+// 本文件管理聊天工作区文件的 R2 预签名直传、短时效直读签名、纯文本直读与下载签名：文件保存在用户专属子目录，下载链接按原文件名返回。
 
 package storage
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"io"
 	"net/url"
 	"path/filepath"
@@ -19,8 +20,14 @@ import (
 	"github.com/google/uuid"
 )
 
-// MaxFileBytes 是单个工作区附件与单条消息全部附件合计的字节上限（50 MiB）。
-const MaxFileBytes = 50 << 20
+const (
+	// MaxFileBytes 是单个工作区附件与单条消息全部附件合计的字节上限（50 MiB）。
+	MaxFileBytes = 50 << 20
+	// textSniffBytes 是读取 R2 文件前先嗅探二进制特征的头部字节数，避免把大二进制文件整块拉入内存。
+	textSniffBytes = 4096
+)
+
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 // File 保存工作区文件在消息中的持久对象引用与展示信息；URL 只在读取聊天记录时临时签名。
 type File struct {
@@ -104,40 +111,6 @@ func (s *Store) PresignFileUpload(ctx context.Context, userID uuid.UUID, name, m
 	}, nil
 }
 
-// PutFile 按已知长度流式上传工作区文件，避免为计算载荷哈希而缓存整个文件。
-func (s *Store) PutFile(ctx context.Context, userID uuid.UUID, name, mimeType string, body io.Reader, size int64) (File, error) {
-	if size <= 0 || size > MaxFileBytes {
-		return File{}, fmt.Errorf("文件大小必须在 1 字节到 50 MiB 之间")
-	}
-	client, bucket, err := s.client()
-	if err != nil {
-		return File{}, err
-	}
-	cleanName := CleanFileName(name)
-	cleanMIME := cleanMIMEType(mimeType)
-	key := "aether-chat/" + userID.String() + "/files/" + uuid.NewString()
-	_, err = client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket:        aws.String(bucket),
-		Key:           aws.String(key),
-		Body:          body,
-		ContentLength: aws.Int64(size),
-		ContentType:   aws.String(cleanMIME),
-		CacheControl:  aws.String("private, max-age=86400"),
-		IfNoneMatch:   aws.String("*"),
-	}, func(o *s3.Options) {
-		o.APIOptions = append(o.APIOptions, v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)
-	})
-	if err != nil {
-		return File{}, fmt.Errorf("R2 文件上传失败: %w", err)
-	}
-	storageURL := "oss://" + bucket + "/" + key
-	downloadURL, err := s.DownloadURL(ctx, storageURL, cleanName)
-	if err != nil {
-		return File{}, err
-	}
-	return File{Name: cleanName, URL: downloadURL, StorageURL: storageURL, Size: size, MIMEType: cleanMIME}, nil
-}
-
 // OwnedFileReference 检查文件对象引用属于当前用户的 files 子目录，与视觉图片引用严格隔离。
 func OwnedFileReference(reference string, userID uuid.UUID) bool {
 	parsed, err := url.Parse(reference)
@@ -219,22 +192,84 @@ func (s *Store) InspectFile(ctx context.Context, reference string) (int64, strin
 	return aws.ToInt64(result.ContentLength), mimeType, nil
 }
 
-// OpenObject 打开当前 Bucket 下任意聊天图片或文件的读取流，供 sandbox_import_file 按需流式写入 /mnt/workspace。
-func (s *Store) OpenObject(ctx context.Context, reference string) (io.ReadCloser, error) {
+// PresignObjectRead 为当前 Bucket 下任意聊天图片或文件签发短时效只读 GET 地址，供沙箱直连 R2 拉取并绕开 FC 网关请求体上限。
+func (s *Store) PresignObjectRead(ctx context.Context, reference string, ttl time.Duration) (string, error) {
 	client, bucket, err := s.client()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	key, err := fileObjectKey(reference, bucket)
 	if err != nil {
 		key, err = objectKey(reference, bucket)
 		if err != nil {
-			return nil, err
+			return "", err
 		}
+	}
+	result, err := s3.NewPresignClient(client).PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(key),
+	}, func(o *s3.PresignOptions) { o.Expires = ttl })
+	if err != nil {
+		return "", fmt.Errorf("R2 附件直读签名生成失败: %w", err)
+	}
+	return result.URL, nil
+}
+
+// isBinaryPrefix 快速判断头部字节是否属于明显二进制或 PDF 载荷，用于提前中止下载大文件。
+func isBinaryPrefix(prefix []byte) bool {
+	if bytes.IndexByte(prefix, 0) >= 0 {
+		return true
+	}
+	// 纯 ASCII 头的未压缩 PDF 也可能满足 UTF-8，按魔数直接排除，避免把 PDF 原码当纯文本读出。
+	return bytes.HasPrefix(bytes.TrimPrefix(prefix, utf8BOM), []byte("%PDF-"))
+}
+
+// ReadTextFile 读取不超过 maxBytes 的 UTF-8 纯文本附件：先核对大小并嗅探头部，超限或二进制文件直接返回 isText=false 且不继续下载。
+func (s *Store) ReadTextFile(ctx context.Context, reference string, maxBytes int64) (int64, string, bool, error) {
+	client, bucket, err := s.client()
+	if err != nil {
+		return 0, "", false, err
+	}
+	key, err := fileObjectKey(reference, bucket)
+	if err != nil {
+		return 0, "", false, err
 	}
 	result, err := client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
 	if err != nil {
-		return nil, fmt.Errorf("读取 R2 附件失败: %w", err)
+		return 0, "", false, fmt.Errorf("读取 R2 附件失败: %w", err)
 	}
-	return result.Body, nil
+	defer result.Body.Close()
+
+	size := aws.ToInt64(result.ContentLength)
+	if size <= 0 || size > MaxFileBytes {
+		return 0, "", false, fmt.Errorf("R2 文件不存在或超出大小限制")
+	}
+	if size > maxBytes {
+		return size, "", false, nil
+	}
+
+	// 先读前 4 KiB 检测 NUL 字节与 PDF 魔数，命中时直接关闭连接，避免把数 MB 二进制完整读入内存。
+	var sniff [textSniffBytes]byte
+	n, readErr := io.ReadFull(io.LimitReader(result.Body, maxBytes+1), sniff[:])
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return 0, "", false, fmt.Errorf("读取 R2 附件失败: %w", readErr)
+	}
+	prefix := sniff[:n]
+	if isBinaryPrefix(prefix) {
+		return size, "", false, nil
+	}
+
+	var buf bytes.Buffer
+	buf.Grow(int(size))
+	buf.Write(prefix)
+	if readErr == nil {
+		if _, copyErr := io.Copy(&buf, io.LimitReader(result.Body, maxBytes+1-int64(n))); copyErr != nil {
+			return 0, "", false, fmt.Errorf("读取 R2 附件失败: %w", copyErr)
+		}
+	}
+	data := buf.Bytes()
+	if len(data) == 0 || int64(len(data)) > maxBytes || bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+		return size, "", false, nil
+	}
+	return size, string(bytes.TrimPrefix(data, utf8BOM)), true, nil
 }

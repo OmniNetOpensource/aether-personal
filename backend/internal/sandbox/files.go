@@ -1,16 +1,15 @@
-// 本文件负责聊天与沙箱 /mnt/workspace 的双向文件流转：经以 UID 1000 运行的 aiod /v2/fs/* 接口流式导入与导出，避免 E2B envd (root) 触发 NFS root_squash 权限报错。
+// 本文件负责聊天与沙箱 /mnt/workspace 的双向文件流转：ImportFile 与 SendFile 经 UID 1000 进程配合 R2 预签名链接直连传输，绕开 FC 网关 32 MiB 请求体上限；ReadImage 与 ReadWorkspaceFile 经 aiod 读取受限字节。
 
 package sandbox
 
 import (
-	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
-	"mime/multipart"
 	"net/http"
 	"net/url"
 	"path"
@@ -19,13 +18,83 @@ import (
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
+	e2b "github.com/aliyun-fc/e2b-go-sdk"
 	"github.com/google/uuid"
 )
 
 const (
-	workspaceRoot     = "/mnt/workspace"
-	maxAIOErrorBytes  = 4096
+	workspaceRoot          = "/mnt/workspace"
+	maxAIOErrorBytes       = 4096
+	transferPresignTTL     = 5 * time.Minute
+	transferCommandTimeout = 220 * time.Second
+	transferRequestTimeout = 230 * time.Second
+	probeCommandTimeout    = 30 * time.Second
+	probeRequestTimeout    = 40 * time.Second
 )
+
+// workspaceImportScript 在沙箱内以 UID 1000 从 R2 预签名链接流式下载到同目录临时文件并原子替换目标，URL 与路径均由环境变量传入。
+const workspaceImportScript = `set -eu
+if [ -d "$AETHER_TRANSFER_PATH" ]; then
+	echo "target path is a directory" >&2
+	exit 2
+fi
+dir=$(dirname -- "$AETHER_TRANSFER_PATH")
+mkdir -p -- "$dir"
+tmp=$(mktemp "$dir/.aether-import-XXXXXX.part")
+trap 'rm -f -- "$tmp"' EXIT
+curl --fail --silent --show-error --max-redirs 0 --connect-timeout 15 --output "$tmp" --config - <<EOF
+url = "$AETHER_TRANSFER_URL"
+EOF
+mv -fT -- "$tmp" "$AETHER_TRANSFER_PATH"
+`
+
+// workspaceProbeScript 在沙箱内检查目标路径的文件类型、字节长度并读取前 512 字节用于后端 MIME 魔数识别。
+const workspaceProbeScript = `python3 - <<'PY'
+import base64, errno, json, os, stat, sys
+p = os.environ["AETHER_TRANSFER_PATH"]
+try:
+    st = os.stat(p)
+except OSError as e:
+    if e.errno == errno.ENOENT:
+        print(json.dumps({"status": "not_found"}))
+    elif e.errno in (errno.EACCES, errno.EPERM):
+        print(json.dumps({"status": "permission_denied"}))
+    else:
+        print(json.dumps({"status": "error", "detail": str(e)}))
+    sys.exit(0)
+if not stat.S_ISREG(st.st_mode):
+    print(json.dumps({"status": "not_file"}))
+    sys.exit(0)
+head = b""
+if st.st_size > 0:
+    try:
+        with open(p, "rb") as f:
+            head = f.read(512)
+    except OSError as e:
+        if e.errno in (errno.EACCES, errno.EPERM):
+            print(json.dumps({"status": "permission_denied"}))
+        else:
+            print(json.dumps({"status": "error", "detail": str(e)}))
+        sys.exit(0)
+print(json.dumps({"status": "ok", "size": st.st_size, "head_b64": base64.b64encode(head).decode("ascii")}))
+PY`
+
+// workspaceUploadScript 在沙箱内调用 curl 将工作区文件以 O(1) 内存流式 PUT 直传 R2，禁止重定向防止签名头外泄。
+const workspaceUploadScript = `python3 - <<'PY'
+import json, os, subprocess, sys
+headers = json.loads(os.environ["AETHER_UPLOAD_HEADERS"])
+cmd = [
+    "curl", "--fail", "--silent", "--show-error",
+    "--max-redirs", "0", "--connect-timeout", "15",
+    "-X", "PUT", "--upload-file", os.environ["AETHER_TRANSFER_PATH"],
+    "-H", "Expect:",
+]
+for k, v in headers.items():
+    cmd.extend(["-H", f"{k}: {v}"])
+cmd.extend(["--config", "-"])
+config = f'url = {json.dumps(os.environ["AETHER_TRANSFER_URL"])}\n'
+sys.exit(subprocess.run(cmd, input=config, text=True).returncode)
+PY`
 
 // cleanWorkspacePath 校验模型给出的工作区绝对路径，拒绝跳出 /mnt/workspace 的路径穿越。
 func cleanWorkspacePath(raw string) (string, error) {
@@ -38,6 +107,17 @@ func cleanWorkspacePath(raw string) (string, error) {
 		return "", fmt.Errorf("path must point to a file inside /mnt/workspace")
 	}
 	return cleaned, nil
+}
+
+// redactTransferError 清除沙箱传输报错中可能带出的预签名链接，防止临时凭证进入日志或模型上下文。
+func redactTransferError(text string, secrets ...string) string {
+	cleaned := text
+	for _, secret := range secrets {
+		if secret != "" {
+			cleaned = strings.ReplaceAll(cleaned, secret, "<redacted>")
+		}
+	}
+	return cleaned
 }
 
 // aioFileClient 复用 authenticatedTransport 携带 FC 流量令牌与 AIO 令牌，并禁止重定向防止凭证泄露。
@@ -70,84 +150,6 @@ func readAIOErrorDetail(body io.Reader, statusCode int) string {
 	return trimmed
 }
 
-// aioMakeDir 经 aiod 创建缺失的父目录（mkdir -p 语义），目录已存在时幂等成功。
-func aioMakeDir(ctx context.Context, client *http.Client, baseURL, dirPath string) error {
-	payload, err := json.Marshal(map[string]any{"path": dirPath, "parents": true})
-	if err != nil {
-		return err
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v2/fs/mkdir", bytes.NewReader(payload))
-	if err != nil {
-		return err
-	}
-	request.Header.Set("Content-Type", "application/json")
-	response, err := client.Do(request)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d: %s", response.StatusCode, readAIOErrorDetail(response.Body, response.StatusCode))
-	}
-	return nil
-}
-
-// aioUploadStream 用零缓冲 io.Pipe 将输入流打包成 multipart/form-data 边读边发给 aiod，保持 O(1) 内存占用且退出时绝不泄漏生产者协程。
-func aioUploadStream(ctx context.Context, client *http.Client, baseURL, targetPath string, body io.Reader) error {
-	pipeReader, pipeWriter := io.Pipe()
-	writer := multipart.NewWriter(pipeWriter)
-	contentType := writer.FormDataContentType()
-
-	done := make(chan error, 1)
-	go func() {
-		var writeErr error
-		defer func() {
-			_ = pipeWriter.CloseWithError(writeErr)
-			done <- writeErr
-		}()
-		// 先写入 path 字段再流式写入 file 字段，使 aiod 在落盘 .part 临时文件前即可确定目标目录。
-		if writeErr = writer.WriteField("path", targetPath); writeErr != nil {
-			return
-		}
-		part, err := writer.CreateFormFile("file", path.Base(targetPath))
-		if err != nil {
-			writeErr = err
-			return
-		}
-		if _, writeErr = io.Copy(part, body); writeErr != nil {
-			return
-		}
-		writeErr = writer.Close()
-	}()
-
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v2/fs/upload", pipeReader)
-	if err != nil {
-		_ = pipeReader.Close()
-		<-done
-		return err
-	}
-	request.Header.Set("Content-Type", contentType)
-
-	response, reqErr := client.Do(request)
-	// 无论 HTTP 请求正常结束还是提前失败，都立即关闭读端以唤醒可能阻塞在 pipeWriter.Write 的生产者。
-	_ = pipeReader.Close()
-	copyErr := <-done
-	if reqErr != nil {
-		if copyErr != nil && !errors.Is(copyErr, io.ErrClosedPipe) {
-			return errors.Join(reqErr, copyErr)
-		}
-		return reqErr
-	}
-	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d: %s", response.StatusCode, readAIOErrorDetail(response.Body, response.StatusCode))
-	}
-	if copyErr != nil {
-		return copyErr
-	}
-	return nil
-}
-
 // aioDownloadStream 经 aiod 打开工作区文件的只读字节流：4xx 转为模型可读的工具错误，5xx 与网络故障作为系统错误向上抛出。
 func aioDownloadStream(ctx context.Context, client *http.Client, baseURL, targetPath string) (io.ReadCloser, int64, string, error) {
 	endpoint := baseURL + "/v2/fs/download?path=" + url.QueryEscape(targetPath)
@@ -170,7 +172,83 @@ func aioDownloadStream(ctx context.Context, client *http.Client, baseURL, target
 	return response.Body, response.ContentLength, "", nil
 }
 
-// ImportFile 将当前用户的聊天图片或文件从私有 OSS 流式写入 /mnt/workspace 下的指定路径，路径与归属校验先于实例唤醒。
+// workspaceFileProbe 保存沙箱内单个文件的体积与头部魔数字节，供 SendFile 决策走图片预览还是普通文件直传。
+type workspaceFileProbe struct {
+	size int64
+	head []byte
+}
+
+// probeWorkspaceFile 在沙箱内以 UID 1000 探查目标文件状态与前 512 字节，缺失、目录或权限问题转为模型可读工具错误。
+func probeWorkspaceFile(ctx context.Context, instance *e2b.Sandbox, targetPath string) (workspaceFileProbe, string, error) {
+	result, err := instance.Commands.Run(ctx, workspaceProbeScript,
+		e2b.WithCommandUser("user"),
+		e2b.WithCommandCwd(workspaceRoot),
+		e2b.WithCommandEnv("AETHER_TRANSFER_PATH", targetPath),
+		e2b.WithCommandTimeout(probeCommandTimeout),
+		e2b.WithCommandRequestTimeout(probeRequestTimeout),
+	)
+	if err != nil {
+		var exitErr *e2b.CommandExitError
+		if errors.As(err, &exitErr) {
+			return workspaceFileProbe{}, "", fmt.Errorf("probe %s: %s", targetPath, formatCommandExit(exitErr.Result))
+		}
+		return workspaceFileProbe{}, "", fmt.Errorf("probe %s: %w", targetPath, err)
+	}
+	var payload struct {
+		Status  string `json:"status"`
+		Size    int64  `json:"size"`
+		HeadB64 string `json:"head_b64"`
+		Detail  string `json:"detail"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(result.Stdout)), &payload); err != nil {
+		return workspaceFileProbe{}, "", fmt.Errorf("parse probe output for %s: %w", targetPath, err)
+	}
+	switch payload.Status {
+	case "ok":
+		head, err := base64.StdEncoding.DecodeString(payload.HeadB64)
+		if err != nil {
+			return workspaceFileProbe{}, "", fmt.Errorf("decode header for %s: %w", targetPath, err)
+		}
+		return workspaceFileProbe{size: payload.Size, head: head}, "", nil
+	case "not_found":
+		return workspaceFileProbe{}, fmt.Sprintf("Error: cannot read %s: file does not exist", targetPath), nil
+	case "not_file":
+		return workspaceFileProbe{}, fmt.Sprintf("Error: cannot read %s: path is not a regular file", targetPath), nil
+	case "permission_denied":
+		return workspaceFileProbe{}, fmt.Sprintf("Error: cannot read %s: permission denied", targetPath), nil
+	default:
+		return workspaceFileProbe{}, fmt.Sprintf("Error: cannot read %s: %s", targetPath, payload.Detail), nil
+	}
+}
+
+// uploadWorkspaceFileToR2 通过沙箱内 UID 1000 的 curl 进程将工作区文件按预签名 PUT 链接直传 R2。
+func uploadWorkspaceFileToR2(ctx context.Context, instance *e2b.Sandbox, targetPath, uploadURL string, headers map[string]string) error {
+	encodedHeaders, err := json.Marshal(headers)
+	if err != nil {
+		return err
+	}
+	_, err = instance.Commands.Run(ctx, workspaceUploadScript,
+		e2b.WithCommandUser("user"),
+		e2b.WithCommandCwd(workspaceRoot),
+		e2b.WithCommandEnvs(map[string]string{
+			"AETHER_TRANSFER_PATH":  targetPath,
+			"AETHER_TRANSFER_URL":   uploadURL,
+			"AETHER_UPLOAD_HEADERS": string(encodedHeaders),
+		}),
+		e2b.WithCommandTimeout(transferCommandTimeout),
+		e2b.WithCommandRequestTimeout(transferRequestTimeout),
+	)
+	if err != nil {
+		var exitErr *e2b.CommandExitError
+		if errors.As(err, &exitErr) {
+			return fmt.Errorf("upload %s to R2: %s", targetPath, redactTransferError(formatCommandExit(exitErr.Result), uploadURL))
+		}
+		return fmt.Errorf("upload %s to R2: %s", targetPath, redactTransferError(err.Error(), uploadURL))
+	}
+	return nil
+}
+
+// ImportFile 将当前用户的聊天图片或文件经短时效 R2 预签名链接直接拉入 /mnt/workspace，路径、归属与签名先于实例唤醒。
 func (s *Store) ImportFile(ctx context.Context, userID uuid.UUID, rawSource, rawPath string) (summary string, err error) {
 	source := strings.TrimSpace(rawSource)
 	if !storage.OwnedFileReference(source, userID) && !storage.OwnedReference(source, userID) {
@@ -182,7 +260,11 @@ func (s *Store) ImportFile(ctx context.Context, userID uuid.UUID, rawSource, raw
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	instance, token, err := s.ensure(ctx, userID)
+	downloadURL, err := s.storage.PresignObjectRead(ctx, source, transferPresignTTL)
+	if err != nil {
+		return "", err
+	}
+	instance, _, err := s.ensure(ctx, userID)
 	if err != nil {
 		return "", err
 	}
@@ -191,27 +273,27 @@ func (s *Store) ImportFile(ctx context.Context, userID uuid.UUID, rawSource, raw
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after importing file: %w", timeoutErr))
 		}
 	}()
-	baseURL := "https://" + instance.GetHost(18091)
-	client := aioFileClient(token, instance.TrafficAccessToken())
-	// 若目标位于子目录，先按 mkdir -p 语义确保父目录存在，模型无需提前单独建目录。
-	if parentDir := path.Dir(targetPath); parentDir != workspaceRoot {
-		if err := aioMakeDir(ctx, client, baseURL, parentDir); err != nil {
-			return "", fmt.Errorf("create workspace directory %s: %w", parentDir, err)
-		}
-	}
-	// 等沙箱就绪后再打开 OSS 读取流，直接将对象字节流式推入工作区，不在宿主机落临时文件或整块读入内存。
-	stream, err := s.storage.OpenObject(ctx, source)
+	_, err = instance.Commands.Run(ctx, workspaceImportScript,
+		e2b.WithCommandUser("user"),
+		e2b.WithCommandCwd(workspaceRoot),
+		e2b.WithCommandEnvs(map[string]string{
+			"AETHER_TRANSFER_PATH": targetPath,
+			"AETHER_TRANSFER_URL":  downloadURL,
+		}),
+		e2b.WithCommandTimeout(transferCommandTimeout),
+		e2b.WithCommandRequestTimeout(transferRequestTimeout),
+	)
 	if err != nil {
-		return "", err
-	}
-	defer stream.Close()
-	if err := aioUploadStream(ctx, client, baseURL, targetPath, stream); err != nil {
-		return "", fmt.Errorf("write %s to %s: %w", source, targetPath, err)
+		var exitErr *e2b.CommandExitError
+		if errors.As(err, &exitErr) {
+			return "", fmt.Errorf("write %s to %s: %s", source, targetPath, redactTransferError(formatCommandExit(exitErr.Result), downloadURL))
+		}
+		return "", fmt.Errorf("write %s to %s: %s", source, targetPath, redactTransferError(err.Error(), downloadURL))
 	}
 	return fmt.Sprintf("Imported %s to %s.", source, targetPath), nil
 }
 
-// SendFile 从 /mnt/workspace 读取指定文件并存入私有 OSS：20 MiB 以内支持格式图片作为预览图发送，其余作为可下载文件发送。
+// SendFile 探查 /mnt/workspace 指定文件并经 R2 预签名直传：20 MiB 以内受支持图片作为预览图发送，其余作为可下载文件发送。
 // 返回给模型的文本摘要与写入聊天记录的可见 parts 一并返回。
 func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) (summary string, chatParts json.RawMessage, err error) {
 	targetPath, err := cleanWorkspacePath(rawPath)
@@ -220,7 +302,7 @@ func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	instance, token, err := s.ensure(ctx, userID)
+	instance, _, err := s.ensure(ctx, userID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -230,76 +312,58 @@ func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) 
 		}
 	}()
 
-	baseURL := "https://" + instance.GetHost(18091)
-	client := aioFileClient(token, instance.TrafficAccessToken())
-	stream, contentLength, toolErr, err := aioDownloadStream(ctx, client, baseURL, targetPath)
+	probe, toolErr, err := probeWorkspaceFile(ctx, instance, targetPath)
 	if err != nil || toolErr != "" {
 		return toolErr, nil, err
 	}
-	defer stream.Close()
-
-	if contentLength == 0 {
+	if probe.size == 0 {
 		return fmt.Sprintf("Error: %s is empty", targetPath), nil, nil
 	}
-	if contentLength < 0 {
-		return "", nil, fmt.Errorf("download %s: missing Content-Length header", targetPath)
-	}
-	if contentLength > storage.MaxFileBytes {
-		return fmt.Sprintf("Error: %s is %d bytes, exceeding the 50 MiB limit", targetPath, contentLength), nil, nil
+	if probe.size > storage.MaxFileBytes {
+		return fmt.Sprintf("Error: %s is %d bytes, exceeding the 50 MiB limit", targetPath, probe.size), nil, nil
 	}
 
 	fileName := storage.CleanFileName(path.Base(targetPath))
-	// 20 MiB 以内先嗅探前 512 字节确认是否为受支持的聊天图片：是则读入完整字节发预览气泡，否则保持流式发普通文件卡片，避免把大 PDF/ZIP 整块读入内存。
-	var uploadBody io.Reader = stream
-	var sniffedMIME string
-	if contentLength <= storage.MaxImageBytes {
-		var header [512]byte
-		n, readErr := io.ReadFull(stream, header[:])
-		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
-			return "", nil, fmt.Errorf("read %s header: %w", targetPath, readErr)
-		}
-		prefix := header[:n]
-		if _, validErr := storage.ValidateBytes(prefix); validErr == nil {
-			var buf bytes.Buffer
-			buf.Grow(int(contentLength))
-			buf.Write(prefix)
-			if readErr == nil {
-				if _, copyErr := io.Copy(&buf, io.LimitReader(stream, storage.MaxImageBytes+1-int64(n))); copyErr != nil {
-					return "", nil, fmt.Errorf("read %s bytes: %w", targetPath, copyErr)
-				}
+	// 20 MiB 以内按真实文件头魔数识别受支持图片，命中则走图片直传并发聊天预览气泡。
+	if probe.size <= storage.MaxImageBytes {
+		if imageMIME, validErr := storage.ValidateBytes(probe.head); validErr == nil {
+			presigned, presignErr := s.storage.PresignImageUpload(ctx, userID, fileName, imageMIME, probe.size)
+			if presignErr != nil {
+				return "", nil, presignErr
 			}
-			data := buf.Bytes()
-			if int64(len(data)) <= storage.MaxImageBytes {
-				storedImage, putErr := s.storage.Put(ctx, userID, fileName, data)
-				if putErr != nil {
-					return "", nil, putErr
-				}
-				storedImage.URL = ""
-				partsJSON, marshalErr := json.Marshal([]map[string]any{{"type": "image", "image": storedImage}})
-				if marshalErr != nil {
-					return "", nil, marshalErr
-				}
-				return fmt.Sprintf("Sent image %s (%d bytes) from %s to the user in chat.", storedImage.Name, storedImage.Size, targetPath), partsJSON, nil
+			if uploadErr := uploadWorkspaceFileToR2(ctx, instance, targetPath, presigned.UploadURL, presigned.UploadHeaders); uploadErr != nil {
+				return "", nil, uploadErr
 			}
-			uploadBody = io.MultiReader(bytes.NewReader(data), stream)
-		} else {
-			uploadBody = io.MultiReader(bytes.NewReader(prefix), stream)
-			sniffedMIME = http.DetectContentType(prefix)
+			storedImage := storage.Image{
+				Name:       presigned.Attachment.Name,
+				StorageURL: presigned.Attachment.StorageURL,
+				Size:       int(presigned.Attachment.Size),
+				MIMEType:   presigned.Attachment.MIMEType,
+			}
+			partsJSON, marshalErr := json.Marshal([]map[string]any{{"type": "image", "image": storedImage}})
+			if marshalErr != nil {
+				return "", nil, marshalErr
+			}
+			return fmt.Sprintf("Sent image %s (%d bytes) from %s to the user in chat.", storedImage.Name, storedImage.Size, targetPath), partsJSON, nil
 		}
 	}
 
 	detectedMIME := mime.TypeByExtension(strings.ToLower(filepath.Ext(fileName)))
 	if detectedMIME == "" {
-		if sniffedMIME != "" {
-			detectedMIME = sniffedMIME
+		if sniffed := http.DetectContentType(probe.head); sniffed != "" {
+			detectedMIME = sniffed
 		} else {
 			detectedMIME = "application/octet-stream"
 		}
 	}
-	storedFile, err := s.storage.PutFile(ctx, userID, fileName, detectedMIME, uploadBody, contentLength)
+	presigned, err := s.storage.PresignFileUpload(ctx, userID, fileName, detectedMIME, probe.size)
 	if err != nil {
 		return "", nil, err
 	}
+	if err := uploadWorkspaceFileToR2(ctx, instance, targetPath, presigned.UploadURL, presigned.UploadHeaders); err != nil {
+		return "", nil, err
+	}
+	storedFile := presigned.Attachment
 	storedFile.URL = ""
 	partsJSON, err := json.Marshal([]map[string]any{{"type": "file", "file": storedFile}})
 	if err != nil {
