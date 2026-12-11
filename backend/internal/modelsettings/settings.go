@@ -13,7 +13,7 @@ import (
 
 // 新账号创建时写入 user_model_settings 的默认主对话模型与备用模型。
 const (
-	DefaultMainModel   = "gemini:gemini-4-neon"
+	DefaultMainModel   = "minimax/minimax-m4"
 	DefaultBackupModel = "openrouter/free"
 )
 
