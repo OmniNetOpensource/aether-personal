@@ -4,6 +4,7 @@ import { Effect, Layer, SubscriptionRef } from 'effect';
 import { AsyncResult, Atom } from 'effect/reactivity';
 import { flushAndResetAnalytics, trackEvent } from './analytics.js';
 import { ApiClientLive } from './api.js';
+import { transcribeAudioEffect } from './chatApi.js';
 import type { ChatSharedFileKind } from './chatApi.js';
 import { initialChatState, makeChatSession } from './ChatController.js';
 import type { ChatSession, ChatState } from './ChatController.js';
@@ -335,6 +336,12 @@ export const seekMessageSpeechAtom = appRuntime.fn<number>()((seconds, get) =>
 export const cycleSpeechSpeedAtom = appRuntime.fn((_arg: void, get) =>
   withSpeechPlayer(get, (player) => player.cycleSpeed),
 );
+
+// transcribeAudioAtom 调用后端 OpenRouter ASR 转写单段 WAV 语音，供输入框实时听写使用。
+export const transcribeAudioAtom = appRuntime.fn<{
+  readonly token: string;
+  readonly wav: Uint8Array;
+}>()((args) => transcribeAudioEffect(args.token, args.wav));
 
 // ---- 已保存站点账号与凭据抽屉 Atom ----
 

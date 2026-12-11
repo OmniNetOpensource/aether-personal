@@ -1,10 +1,16 @@
-// 本文件组合上方统一附件与引用托盘、自增高纯文本输入区和发送工具栏：支持先占位后校验的并发上传队列、长粘贴文本自动转 .md 附件、批注引用编辑与可靠发送。
+// 本文件组合上方统一附件与引用托盘、自增高纯文本输入区和发送工具栏：支持并发上传队列、长粘贴文本转 .md 附件、批注引用编辑、底部实时语音听写与可靠发送。
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
-import { Exit } from 'effect';
-import { formatCauseError } from '../../../lib/errors.js';
+import { Cause, Exit, Option } from 'effect';
+import { AuthError, HttpApiError, formatCauseError } from '../../../lib/errors.js';
+import {
+  formatDictationError,
+  maxDictationDurationMs,
+  startLiveDictation,
+} from '../../../lib/liveDictation.js';
+import type { LiveDictationController } from '../../../lib/liveDictation.js';
 import { formatFileSize, nextTrayOrder } from '../../../lib/messageAttachments.js';
 import type {
   ComposerAttachment,
@@ -20,6 +26,8 @@ import {
   removeAttachmentAtom,
   retryAttachmentAtom,
   sendMessageAtom,
+  stopMessageSpeechAtom,
+  transcribeAudioAtom,
 } from '../../../lib/runtime.js';
 import { requestDefaultPushPermission } from '../../../lib/push.js';
 import { FileTypeBadge } from '../attachments/FileAttachmentCard.js';
@@ -33,6 +41,52 @@ const maxMessageCharacters = 64000;
 const mainTextareaMaxHeight = 240;
 const pasteToMarkdownMaxChars = 4000;
 const pasteToMarkdownMaxLines = 100;
+const dictationWaveBarCount = 36;
+const initialDictationLevels: readonly number[] = Array.from(
+  { length: dictationWaveBarCount },
+  () => 0,
+);
+
+type DictationStatus = 'idle' | 'requesting' | 'listening' | 'finishing';
+
+interface DictationSpan {
+  prefix: string;
+  committed: string;
+  suffix: string;
+  userEdited: boolean;
+  nextSeq: number;
+  nextFlushSeq: number;
+  readonly results: Map<number, string>;
+}
+
+// formatDictationClock 将听写秒数格式化为 m:ss，配合 tabular-nums 防止计时宽度跳动。
+function formatDictationClock(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(safe / 60);
+  const secs = String(safe % 60).padStart(2, '0');
+  return `${mins}:${secs}`;
+}
+
+// joinDictationSegment 将新识别出的分句平滑拼到已有文本后：仅在前后均为 ASCII 词字符时补单空格，避免中文间出现多余空格或英文单词粘连。
+function joinDictationSegment(existing: string, addition: string): string {
+  const trimmed = addition.trim();
+  if (!trimmed) return existing;
+  if (!existing) return trimmed;
+  const lastChar = existing[existing.length - 1] ?? '';
+  const firstChar = trimmed[0] ?? '';
+  if (/[A-Za-z0-9]/.test(lastChar) && /[A-Za-z0-9]/.test(firstChar)) {
+    return `${existing} ${trimmed}`;
+  }
+  return existing + trimmed;
+}
+
+// isFatalDictationCause 判断转写失败是否属于登录失效或后端未配置凭证，命中时应立即中止本次听写。
+function isFatalDictationCause(cause: Cause.Cause<unknown>): boolean {
+  const failure = Cause.findErrorOption(cause);
+  if (Option.isNone(failure)) return false;
+  if (failure.value instanceof AuthError) return true;
+  return failure.value instanceof HttpApiError && failure.value.status === 503;
+}
 
 // shouldConvertPastedTextToMarkdown 判断单次粘贴的纯文本是否超过字符或行数阈值，决定是否转为 .md 附件。
 function shouldConvertPastedTextToMarkdown(text: string): boolean {
@@ -346,6 +400,8 @@ export function MessageComposer({
   const clearAttachments = useAtomSet(clearAttachmentsAtom);
   const sendMessage = useAtomSet(sendMessageAtom, { mode: 'promiseExit' });
   const completeDefaultPush = useAtomSet(completeDefaultPushAtom);
+  const stopMessageSpeech = useAtomSet(stopMessageSpeechAtom);
+  const transcribeAudio = useAtomSet(transcribeAudioAtom, { mode: 'promiseExit' });
 
   const draftKey = `aether_draft:${username}`;
   const [text, setText] = useState(() => {
@@ -355,6 +411,7 @@ export function MessageComposer({
       return '';
     }
   });
+  const textRef = useRef(text);
   const [draftQuotes, setDraftQuotes] = useState<readonly DraftQuote[]>([]);
   const draftQuotesRef = useRef(draftQuotes);
   const [editingQuote, setEditingQuote] = useState<EditingQuoteState | null>(null);
@@ -367,6 +424,42 @@ export function MessageComposer({
   const sendingRef = useRef(false);
   // 同一份草稿重发时沿用同一个消息 ID：上次其实已保存、只是确认没送达时，服务器按 ID 去重，不会存成两条。
   const clientMessageID = useRef(crypto.randomUUID());
+
+  // 实时语音听写状态：上方输入框始终保持可见，听写仅在底部工具栏展示胶囊并按分句序号写入光标区间。
+  const [dictationStatus, setDictationStatus] = useState<DictationStatus>('idle');
+  const dictationStatusRef = useRef<DictationStatus>('idle');
+  const [dictationSeconds, setDictationSeconds] = useState(0);
+  const [dictationLevels, setDictationLevels] = useState<readonly number[]>(initialDictationLevels);
+  const dictationGenRef = useRef(0);
+  const dictationCaptureRef = useRef<LiveDictationController | null>(null);
+  const dictationAbortRef = useRef<AbortController | null>(null);
+  const dictationTimerRef = useRef<number | null>(null);
+  const dictationInFlightRef = useRef(0);
+  const dictationSpanRef = useRef<DictationSpan>({
+    prefix: '',
+    committed: '',
+    suffix: '',
+    userEdited: false,
+    nextSeq: 0,
+    nextFlushSeq: 0,
+    results: new Map(),
+  });
+
+  const setDictationMode = (next: DictationStatus) => {
+    dictationStatusRef.current = next;
+    setDictationStatus(next);
+  };
+
+  const clearDictationTimer = () => {
+    if (dictationTimerRef.current !== null) {
+      window.clearInterval(dictationTimerRef.current);
+      dictationTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    textRef.current = text;
+  }, [text]);
 
   const trayItems: TrayItem[] = [
     ...attachments.map((item): TrayItem => ({ kind: 'attachment', order: item.order, item })),
@@ -409,11 +502,267 @@ export function MessageComposer({
     }
   }, [text, draftKey]);
 
-  // 登录会话变更时清空上一会话残留的在途上传、预览 URL 与内存引用草稿。
+  // teardownDictationHardware 立即释放麦克风轨道、中止未完成的授权申请并清除计时器。
+  const teardownDictationHardware = () => {
+    clearDictationTimer();
+    dictationAbortRef.current?.abort();
+    dictationAbortRef.current = null;
+    dictationCaptureRef.current?.cancel();
+    dictationCaptureRef.current = null;
+    dictationInFlightRef.current = 0;
+  };
+
+  // flushOrderedDictation 按分句序号顺序将已返回的转写文本合并进上方输入框，防止并发返回导致语序错乱。
+  const flushOrderedDictation = () => {
+    const span = dictationSpanRef.current;
+    let changed = false;
+    while (span.results.has(span.nextFlushSeq)) {
+      const piece = span.results.get(span.nextFlushSeq) ?? '';
+      span.results.delete(span.nextFlushSeq);
+      span.nextFlushSeq += 1;
+      const merged = joinDictationSegment(span.committed, piece);
+      if (merged !== span.committed) {
+        span.committed = merged;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    const combinedPrefix = joinDictationSegment(span.prefix, span.committed);
+    const nextText = combinedPrefix + span.suffix;
+    textRef.current = nextText;
+    setText(nextText);
+    clientMessageID.current = crypto.randomUUID();
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (textarea && span.suffix === '') {
+        textarea.scrollTop = textarea.scrollHeight;
+      }
+    });
+  };
+
+  // dispatchDictationChunk 将单段 16kHz WAV 发往后端识别；完成时按序上屏，遇 401/503 立即中止听写并保留已识别文本。
+  const dispatchDictationChunk = (wav: Uint8Array, sessionGen: number, activeToken: string) => {
+    const span = dictationSpanRef.current;
+    const seq = span.nextSeq;
+    span.nextSeq += 1;
+    dictationInFlightRef.current += 1;
+
+    void transcribeAudio({ token: activeToken, wav })
+      .then((exit) => {
+        if (sessionGen !== dictationGenRef.current) return;
+        if (Exit.isSuccess(exit)) {
+          span.results.set(seq, exit.value.text);
+          flushOrderedDictation();
+          return;
+        }
+        span.results.set(seq, '');
+        flushOrderedDictation();
+        const message = formatCauseError(exit.cause, '语音识别失败，请稍后重试');
+        setError(message);
+        if (isFatalDictationCause(exit.cause)) {
+          dictationGenRef.current += 1;
+          teardownDictationHardware();
+          setDictationMode('idle');
+          setDictationLevels(initialDictationLevels);
+          setDictationSeconds(0);
+        }
+      })
+      .finally(() => {
+        if (sessionGen !== dictationGenRef.current) return;
+        dictationInFlightRef.current = Math.max(0, dictationInFlightRef.current - 1);
+        if (dictationStatusRef.current === 'finishing' && dictationInFlightRef.current === 0) {
+          setDictationMode('idle');
+          setDictationLevels(initialDictationLevels);
+          setDictationSeconds(0);
+          textareaRef.current?.focus({ preventScroll: true });
+        }
+      });
+  };
+
+  // finishDictation 结束采集并冲刷缓冲区尾音，等全部在途分句写回输入框后切回待机态并聚焦输入框。
+  const finishDictation = () => {
+    if (dictationStatusRef.current !== 'listening') return;
+    const sessionGen = dictationGenRef.current;
+    clearDictationTimer();
+    const trailing = dictationCaptureRef.current?.finish() ?? null;
+    dictationCaptureRef.current = null;
+    if (trailing && token) {
+      dispatchDictationChunk(trailing, sessionGen, token);
+    }
+    if (dictationInFlightRef.current > 0) {
+      setDictationMode('finishing');
+    } else {
+      setDictationMode('idle');
+      setDictationLevels(initialDictationLevels);
+      setDictationSeconds(0);
+      textareaRef.current?.focus({ preventScroll: true });
+    }
+  };
+
+  // cancelDictation 立即中止采集与在途识别；若期间用户未手动编辑输入框，则精确撤回本次听写写入的文字。
+  const cancelDictation = () => {
+    if (dictationStatusRef.current === 'idle') return;
+    dictationGenRef.current += 1;
+    teardownDictationHardware();
+    const span = dictationSpanRef.current;
+    if (!span.userEdited) {
+      const restored = span.prefix + span.suffix;
+      textRef.current = restored;
+      setText(restored);
+      clientMessageID.current = crypto.randomUUID();
+    }
+    setDictationMode('idle');
+    setDictationLevels(initialDictationLevels);
+    setDictationSeconds(0);
+    setError('');
+    textareaRef.current?.focus({ preventScroll: true });
+  };
+
+  // startDictation 停掉全局朗读、记录当前光标区间并打开麦克风，实时将 VAD 分句转写写入上方输入框。
+  const startDictation = async () => {
+    if (sendingRef.current || dictationStatusRef.current !== 'idle' || !token) return;
+    if (!connected) {
+      setError('当前处于离线状态，恢复网络后才能使用语音输入');
+      return;
+    }
+
+    stopMessageSpeech(undefined);
+    setError('');
+
+    const currentText = textRef.current;
+    const textarea = textareaRef.current;
+    const start =
+      textarea && document.activeElement === textarea
+        ? (textarea.selectionStart ?? currentText.length)
+        : currentText.length;
+    const end =
+      textarea && document.activeElement === textarea
+        ? (textarea.selectionEnd ?? start)
+        : currentText.length;
+
+    dictationSpanRef.current = {
+      prefix: currentText.slice(0, start),
+      committed: '',
+      suffix: currentText.slice(end),
+      userEdited: false,
+      nextSeq: 0,
+      nextFlushSeq: 0,
+      results: new Map(),
+    };
+
+    const sessionGen = dictationGenRef.current + 1;
+    dictationGenRef.current = sessionGen;
+    dictationInFlightRef.current = 0;
+    const abortController = new AbortController();
+    dictationAbortRef.current = abortController;
+    setDictationLevels(initialDictationLevels);
+    setDictationSeconds(0);
+    setDictationMode('requesting');
+
+    try {
+      const capture = await startLiveDictation(
+        {
+          onLevel: (level) => {
+            if (sessionGen !== dictationGenRef.current) return;
+            setDictationLevels((prev) => [...prev.slice(1), level]);
+          },
+          onUtterance: (wav) => {
+            if (sessionGen !== dictationGenRef.current) return;
+            dispatchDictationChunk(wav, sessionGen, token);
+          },
+          onInterrupted: () => {
+            if (sessionGen !== dictationGenRef.current) return;
+            clearDictationTimer();
+            dictationCaptureRef.current = null;
+            setError('麦克风录音已中断，已保留之前识别的文字');
+            if (dictationInFlightRef.current > 0) {
+              setDictationMode('finishing');
+            } else {
+              setDictationMode('idle');
+              setDictationLevels(initialDictationLevels);
+              setDictationSeconds(0);
+            }
+          },
+        },
+        abortController.signal,
+      );
+
+      if (sessionGen !== dictationGenRef.current) {
+        capture.cancel();
+        return;
+      }
+      dictationAbortRef.current = null;
+      dictationCaptureRef.current = capture;
+      setDictationMode('listening');
+
+      const startedAt = Date.now();
+      dictationTimerRef.current = window.setInterval(() => {
+        if (sessionGen !== dictationGenRef.current) return;
+        const elapsedMs = Date.now() - startedAt;
+        setDictationSeconds(Math.floor(elapsedMs / 1000));
+        if (elapsedMs >= maxDictationDurationMs) {
+          finishDictation();
+        }
+      }, 250);
+    } catch (err) {
+      if (sessionGen !== dictationGenRef.current) return;
+      dictationAbortRef.current = null;
+      setDictationMode('idle');
+      setDictationLevels(initialDictationLevels);
+      setDictationSeconds(0);
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setError(formatDictationError(err));
+    }
+  };
+
+  const dictationActionsRef = useRef({ finish: finishDictation, cancel: cancelDictation });
+  useEffect(() => {
+    dictationActionsRef.current = { finish: finishDictation, cancel: cancelDictation };
+  });
+
+  // 听写中按 Esc 取消、页面切后台自动收尾冲刷，防止移动端锁屏或切出后残留麦克风占用。
+  useEffect(() => {
+    if (dictationStatus !== 'requesting' && dictationStatus !== 'listening') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        dictationActionsRef.current.cancel();
+      }
+    };
+    const onVisibilityChange = () => {
+      if (!document.hidden) return;
+      if (dictationStatusRef.current === 'listening') {
+        dictationActionsRef.current.finish();
+      } else if (dictationStatusRef.current === 'requesting') {
+        dictationActionsRef.current.cancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [dictationStatus]);
+
+  // 组件卸载时彻底释放麦克风轨道与定时器，避免离开页面后浏览器仍显示录音状态。
+  useEffect(() => {
+    return () => {
+      dictationGenRef.current += 1;
+      teardownDictationHardware();
+    };
+  }, []);
+
+  // 登录会话变更时清空上一会话残留的在途上传、预览 URL、内存引用草稿与在途语音听写。
   const prevToken = useRef(token);
   useEffect(() => {
     if (prevToken.current !== token) {
       prevToken.current = token;
+      dictationGenRef.current += 1;
+      teardownDictationHardware();
+      setDictationMode('idle');
+      setDictationLevels(initialDictationLevels);
+      setDictationSeconds(0);
       clearAttachments();
       setDraftQuotes([]);
       setEditingQuote(null);
@@ -508,7 +857,14 @@ export function MessageComposer({
 
   // send 在提交边界检查总长度与附件就绪状态，等服务器保存后才清空正文与托盘，失败时保留内容并显示错误。
   const send = async () => {
-    if (sendingRef.current || hasPendingOrFailedAttachments || !hasContent) return;
+    if (
+      sendingRef.current ||
+      dictationStatusRef.current !== 'idle' ||
+      hasPendingOrFailedAttachments ||
+      !hasContent
+    ) {
+      return;
+    }
     if (draftQuotes.length > maxQuotesPerMessage) {
       setError(`每条消息最多添加 ${maxQuotesPerMessage} 段引用`);
       return;
@@ -656,9 +1012,11 @@ export function MessageComposer({
           </div>
         )}
         <form
-          className={`flex flex-col items-stretch gap-2 p-2.5 bg-surface border border-line-strong rounded-[26px] shadow-composer pointer-events-auto transition-[box-shadow,border-color] duration-160 ease-out focus-within:border-forest-border focus-within:shadow-composer-focus motion-reduce:transition-none${
-            hasTopDrawer ? ' relative z-[2] -mt-3.5' : ''
-          }`}
+          className={`flex flex-col items-stretch gap-2 p-2.5 bg-surface border rounded-[26px] pointer-events-auto transition-[box-shadow,border-color] duration-160 ease-out focus-within:border-forest-border focus-within:shadow-composer-focus motion-reduce:transition-none ${
+            dictationStatus === 'listening'
+              ? 'border-forest-border shadow-composer-focus'
+              : 'border-line-strong shadow-composer'
+          }${hasTopDrawer ? ' relative z-[2] -mt-3.5' : ''}`}
           onSubmit={(event) => {
             event.preventDefault();
             void send();
@@ -729,9 +1087,18 @@ export function MessageComposer({
             aria-keyshortcuts="Control+Enter"
             disabled={sending}
             onChange={(event) => {
-              setText(event.currentTarget.value);
+              const nextValue = event.currentTarget.value;
+              setText(nextValue);
               setError('');
               clientMessageID.current = crypto.randomUUID();
+              if (dictationStatusRef.current !== 'idle') {
+                // 听写中途手动改字时把当前文本固化为新前缀，后续语音无缝续写，不覆盖手改内容。
+                const span = dictationSpanRef.current;
+                span.prefix = nextValue;
+                span.committed = '';
+                span.suffix = '';
+                span.userEdited = true;
+              }
             }}
             onKeyDown={(event) => {
               if (
@@ -743,7 +1110,9 @@ export function MessageComposer({
                 event.keyCode !== 229
               ) {
                 event.preventDefault();
-                void send();
+                if (dictationStatusRef.current === 'idle') {
+                  void send();
+                }
               }
             }}
             onPaste={(event) => {
@@ -761,72 +1130,200 @@ export function MessageComposer({
               }
             }}
           />
-          <div className="flex items-center gap-2 px-0.5">
-            <button
-              type="button"
-              className="grid place-items-center shrink-0 size-8 pointer-coarse:size-10 rounded-full border border-line bg-transparent text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:outline-offset-2"
-              aria-label={sandboxAvailable ? '添加图片或文件' : '添加图片'}
-              title={
-                sandboxAvailable
-                  ? '添加图片或文件（上限 50 MB），也可粘贴或拖入'
-                  : '添加图片，也可粘贴或拖入'
-              }
-              disabled={sending}
-              onClick={() => fileInput.current?.click()}
-            >
-              <svg
-                className="size-4"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                aria-hidden="true"
-              >
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-            </button>
-            <span
-              className="inline-flex items-center gap-1 ms-auto me-1 text-ink-muted text-[12px] leading-4 select-none pointer-coarse:invisible"
-              aria-hidden="true"
-            >
-              <kbd className="px-1 border border-line-strong rounded-[4px] font-mono text-[11px]">
-                Ctrl
-              </kbd>
-              <span>↵</span>
-              <span>发送</span>
-            </span>
-            <button
-              type="submit"
-              className={`group/send flex items-center justify-center shrink-0 size-8 pointer-coarse:size-10 rounded-full shadow-row transition-[background-color,transform] duration-150 ease-out focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:outline-offset-2 motion-reduce:transition-none ${
-                sending
-                  ? 'bg-primary-action disabled:opacity-100 disabled:cursor-progress'
-                  : 'bg-primary-action hover:enabled:bg-primary-action-hover active:enabled:scale-[0.94] disabled:bg-surface-muted disabled:shadow-none disabled:opacity-100'
-              }`}
-              aria-label={sending ? '发送中' : '发送消息'}
-              aria-busy={sending}
-              disabled={sending || hasPendingOrFailedAttachments || !hasContent}
-            >
-              {sending ? (
+          <div className="flex items-center gap-2 px-0.5 min-h-8 pointer-coarse:min-h-10">
+            {dictationStatus === 'idle' ? (
+              <>
+                <button
+                  type="button"
+                  className="grid place-items-center shrink-0 size-8 pointer-coarse:size-10 rounded-full border border-line bg-transparent text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:outline-offset-2"
+                  aria-label={sandboxAvailable ? '添加图片或文件' : '添加图片'}
+                  title={
+                    sandboxAvailable
+                      ? '添加图片或文件（上限 50 MB），也可粘贴或拖入'
+                      : '添加图片，也可粘贴或拖入'
+                  }
+                  disabled={sending}
+                  onClick={() => fileInput.current?.click()}
+                >
+                  <svg
+                    className="size-4"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                </button>
                 <span
-                  className="size-4 shrink-0 rounded-full border-2 border-primary-action-fg/28 border-t-primary-action-fg animate-spin [animation-duration:700ms] motion-reduce:animate-none"
-                  aria-hidden="true"
-                />
-              ) : (
-                <svg
-                  className="block size-4 text-primary-action-fg group-disabled/send:text-ink-muted"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                  className="inline-flex items-center gap-1 ms-auto me-1 text-ink-muted text-[12px] leading-4 select-none pointer-coarse:invisible"
                   aria-hidden="true"
                 >
-                  <path d="M12 19V5m-6 6 6-6 6 6" />
-                </svg>
-              )}
-            </button>
+                  <kbd className="px-1 border border-line-strong rounded-[4px] font-mono text-[11px]">
+                    Ctrl
+                  </kbd>
+                  <span>↵</span>
+                  <span>发送</span>
+                </span>
+                <button
+                  type="button"
+                  className="grid place-items-center shrink-0 size-8 pointer-coarse:size-10 rounded-full border border-line bg-transparent text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:outline-offset-2 disabled:opacity-45"
+                  aria-label="语音输入"
+                  title="语音输入（边说边实时转文字）"
+                  disabled={sending || !token}
+                  onClick={() => void startDictation()}
+                >
+                  <svg
+                    className="size-4"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="9" y="3.5" width="6" height="11" rx="3" />
+                    <path d="M6 11.5a6 6 0 0 0 12 0M12 17.5v3M9 20.5h6" />
+                  </svg>
+                </button>
+                <button
+                  type="submit"
+                  className={`group/send flex items-center justify-center shrink-0 size-8 pointer-coarse:size-10 rounded-full shadow-row transition-[background-color,transform] duration-150 ease-out focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:outline-offset-2 motion-reduce:transition-none ${
+                    sending
+                      ? 'bg-primary-action disabled:opacity-100 disabled:cursor-progress'
+                      : 'bg-primary-action hover:enabled:bg-primary-action-hover active:enabled:scale-[0.94] disabled:bg-surface-muted disabled:shadow-none disabled:opacity-100'
+                  }`}
+                  aria-label={sending ? '发送中' : '发送消息'}
+                  aria-busy={sending}
+                  disabled={sending || hasPendingOrFailedAttachments || !hasContent}
+                >
+                  {sending ? (
+                    <span
+                      className="size-4 shrink-0 rounded-full border-2 border-primary-action-fg/28 border-t-primary-action-fg animate-spin [animation-duration:700ms] motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <svg
+                      className="block size-4 text-primary-action-fg group-disabled/send:text-ink-muted"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 19V5m-6 6 6-6 6 6" />
+                    </svg>
+                  )}
+                </button>
+              </>
+            ) : (
+              <>
+                <div
+                  className="flex flex-1 min-w-0 h-8 pointer-coarse:h-10 items-center gap-2.5 pl-1 pr-2.5 rounded-full bg-surface-muted"
+                  role="status"
+                  aria-live="polite"
+                >
+                  {dictationStatus !== 'finishing' ? (
+                    <button
+                      type="button"
+                      className="grid place-items-center shrink-0 size-6 pointer-coarse:size-8 rounded-full bg-transparent text-ink-muted transition-colors hover:bg-line hover:text-ink focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:outline-offset-2"
+                      aria-label="取消语音输入"
+                      title="取消（Esc）"
+                      onClick={cancelDictation}
+                    >
+                      <svg
+                        className="size-3.5"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M6 6l12 12M18 6 6 18" />
+                      </svg>
+                    </button>
+                  ) : (
+                    <span className="w-1.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span
+                    className={`size-[7px] shrink-0 rounded-full bg-gold ${
+                      dictationStatus === 'listening'
+                        ? 'animate-status-pulse motion-reduce:animate-none'
+                        : 'opacity-70'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  {dictationStatus === 'listening' ? (
+                    <div
+                      className="flex flex-1 min-w-0 h-5 items-center justify-between gap-[2.5px] overflow-hidden max-[699px]:[&>span:nth-child(even)]:hidden"
+                      aria-hidden="true"
+                    >
+                      {dictationLevels.map((level, index) => {
+                        const height = Math.max(3, Math.round(3 + level * 16));
+                        const isActive = level > 0.08;
+                        return (
+                          <span
+                            key={index}
+                            className={`w-[2.5px] rounded-full transition-[height,background-color] duration-100 ease-out motion-reduce:transition-none ${
+                              isActive ? 'bg-gold opacity-90' : 'bg-speech-wave-idle opacity-65'
+                            }`}
+                            style={{ height: `${height}px` }}
+                          />
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <span className="flex-1 min-w-0 truncate text-[13.5px] leading-5 text-ink-secondary">
+                      {dictationStatus === 'requesting' ? '正在打开麦克风…' : '正在整理尾音…'}
+                    </span>
+                  )}
+                  {dictationStatus !== 'requesting' && (
+                    <span
+                      className={`shrink-0 min-w-[34px] text-right text-[13px] font-medium tabular-nums ${
+                        dictationStatus === 'finishing' ? 'text-ink-muted' : 'text-ink'
+                      }`}
+                    >
+                      {formatDictationClock(dictationSeconds)}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="flex items-center justify-center shrink-0 size-8 pointer-coarse:size-10 rounded-full bg-primary-action text-primary-action-fg shadow-row transition-[background-color,transform] duration-150 ease-out hover:enabled:bg-primary-action-hover active:enabled:scale-[0.94] disabled:opacity-75 disabled:cursor-progress focus-visible:outline-2 focus-visible:outline-forest-border focus-visible:outline-offset-2 motion-reduce:transition-none"
+                  aria-label={dictationStatus === 'listening' ? '完成语音输入' : '语音处理中'}
+                  title={dictationStatus === 'listening' ? '完成语音输入' : undefined}
+                  aria-busy={dictationStatus !== 'listening'}
+                  disabled={dictationStatus !== 'listening'}
+                  onClick={finishDictation}
+                >
+                  {dictationStatus === 'listening' ? (
+                    <svg
+                      className="size-4"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M5 12.5 10 17.5 19 7" />
+                    </svg>
+                  ) : (
+                    <span
+                      className="size-4 shrink-0 rounded-full border-2 border-primary-action-fg/28 border-t-primary-action-fg animate-spin [animation-duration:700ms] motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              </>
+            )}
           </div>
         </form>
       </div>

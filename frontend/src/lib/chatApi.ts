@@ -114,6 +114,12 @@ export const MessageSpeechSchema = Schema.Struct({
 });
 export type MessageSpeechResult = typeof MessageSpeechSchema.Type;
 
+// TranscribeAudioSchema 描述后端语音转写接口返回的单段识别纯文本。
+export const TranscribeAudioSchema = Schema.Struct({
+  text: Schema.String,
+});
+export type TranscribeAudioResult = typeof TranscribeAudioSchema.Type;
+
 type PublicJsonError = HttpApiError | NetworkError | DecodeError;
 
 // getAuthConfigEffect 获取当前环境的登录方式配置，无需登录态。
@@ -384,5 +390,22 @@ export function fetchMessageSpeechEffect(
         fallbackError: '朗读语音生成失败，请稍后重试',
       },
     );
+  });
+}
+
+// transcribeAudioEffect 将前端 VAD 切出的 16kHz 单声道 WAV 音频段发往后端识别为纯文本。
+export function transcribeAudioEffect(
+  token: string,
+  wav: Uint8Array,
+): Effect.Effect<TranscribeAudioResult, ApiError, ApiClient> {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    return yield* api.requestJson('/api/audio/transcribe', token, TranscribeAudioSchema, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: HttpBody.uint8Array(wav, 'audio/wav'),
+      timeout: '35 seconds',
+      fallbackError: '语音识别失败，请稍后重试',
+    });
   });
 }
