@@ -39,9 +39,8 @@ colors:
     user-bubble: "#f4f4f5"
     user-text: "#0a0a0a"
     error: "#b91c1c"
-    error-surface: "#fef2f2"
+    error-soft: "#fef2f2"
     warning: "#b45309"
-    warning-surface: "#fffbeb"
   dark:
     primary: "#111114"
     on-primary: "#fafafa"
@@ -55,9 +54,8 @@ colors:
     user-bubble: "#202026"
     user-text: "#fafafa"
     error: "#f87171"
-    error-surface: "#3b1c1c"
+    error-soft: "#3b1c1c"
     warning: "#fbbf24"
-    warning-surface: "#332515"
 ```
 
 - **Obsidian Primary & Zinc Floating Island (`{colors.primary}`, `{colors.light.canvas}`, `{colors.light.surface}`)**: In light mode, a soft `#F5F5F5` frame wraps a pure `#FFFFFF` `20px` island, with high-contrast `#171717` primary actions. In dark mode, the chat stream flattens onto `#111114` (`{colors.dark.canvas}`) to avoid muddy stacked gray washes, while elevated cards and popovers step cleanly to `#18181D` / `#222227` and primary actions invert to `#F4F4F5` with `#18181B` ink.
@@ -296,29 +294,41 @@ components:
     rounded: "{rounded.xs}"
     padding: 16px
   banner-error-light:
-    backgroundColor: "{colors.light.error-surface}"
+    backgroundColor: "{colors.light.error-soft}"
     textColor: "{colors.light.error}"
     typography: "{typography.body-ui}"
-    rounded: "{rounded.sm}"
+    rounded: "{rounded.md}"
     padding: 12px
   banner-error-dark:
-    backgroundColor: "{colors.dark.error-surface}"
+    backgroundColor: "{colors.dark.error-soft}"
     textColor: "{colors.dark.error}"
     typography: "{typography.body-ui}"
-    rounded: "{rounded.sm}"
+    rounded: "{rounded.md}"
     padding: 12px
-  banner-warning-light:
-    backgroundColor: "{colors.light.warning-surface}"
+  notice-neutral-light:
+    backgroundColor: "{colors.light.surface-muted}"
+    textColor: "{colors.light.text-secondary}"
+    typography: "{typography.body-ui}"
+    rounded: "{rounded.md}"
+    padding: 10px
+  notice-neutral-dark:
+    backgroundColor: "{colors.dark.surface-muted}"
+    textColor: "{colors.dark.text-secondary}"
+    typography: "{typography.body-ui}"
+    rounded: "{rounded.md}"
+    padding: 10px
+  badge-warning-light:
+    backgroundColor: "{colors.light.surface-muted}"
     textColor: "{colors.light.warning}"
-    typography: "{typography.body-ui}"
-    rounded: "{rounded.sm}"
-    padding: 12px
-  banner-warning-dark:
-    backgroundColor: "{colors.dark.warning-surface}"
+    typography: "{typography.label-sm}"
+    rounded: "{rounded.full}"
+    padding: 4px
+  badge-warning-dark:
+    backgroundColor: "{colors.dark.surface-muted}"
     textColor: "{colors.dark.warning}"
-    typography: "{typography.body-ui}"
-    rounded: "{rounded.sm}"
-    padding: 12px
+    typography: "{typography.label-sm}"
+    rounded: "{rounded.full}"
+    padding: 4px
   loading-stage:
     backgroundColor: "{colors.light.canvas}"
     textColor: "{colors.light.text-muted}"
@@ -329,7 +339,7 @@ components:
 
 - **Top-Left Brand Lockup & Top-Right Frosted Utility Dock**: Top-left floats the `24px` `aether` brand icon (`/app-icon.png`) + lowercase wordmark. Top-right houses Shared Files, History Search, Schedules (clean clock icon), **In-App Light/Dark Theme Toggle**, divider, and Account popover (`p-1`, `36px` items, synced appearance toggle).
 - **Messages & Quote Keycap**: Assistant prose renders borderless on the island canvas (`16px / 26px`) with loose-top/tight-bottom headings, progressive WebSocket streaming, and on-demand ```` ```openui ```` generative UI blocks (`@openuidev/react-lang`) styled natively with Neutral Zinc cards, metrics, charts, tables, steps, and segmented tabs. Bottom actions use uniform `28×28px` (`rounded-[6px]`) icon-only ghost buttons for Read Aloud, Copy, and Share as Image (`14px` line icons, `stroke-width: 1.6`, in-place `Copy → Check` feedback), separated by a `1px × 12px` hairline divider from borderless `13.5px` `500`-weight `展开全文 / 收起` text and a `12px / 16px` muted `tabular-nums` timestamp (`HH:mm` today, `昨天 HH:mm`, `M月D日 HH:mm`, or full `YYYY年M月D日 HH:mm`, hidden while streaming; pure-media/file assistant cards place the flush-left timestamp directly below the card); Read Aloud expands into a `10px`-rounded inline waveform bar, and Share as Image opens a frameless frosted-backdrop preview with a `20px`-rounded floating export card (independent light/dark card toggle, `2px × 24px` amber accent rule, and wrapped code blocks) paired with a floating frosted pill dock (`复制图片` / `保存 PNG` / mobile system share). User messages use soft neutral `18px` bubbles (`#F4F4F5` light / `#202026` dark) with flush-left borderless `13.5px` `展开全文 / 收起` inside the bubble and a right-aligned `12px / 16px` muted `tabular-nums` timestamp directly below the bubble (replacing centered top time separators). The floating quote keycap uses dedicated paired contrast tokens (`--quote-keycap-fg`: `#FAFAFA` on dark obsidian in light mode, `#18181B` on pearl white in dark mode), and dark media scrims always use fixed `--on-scrim` (`#FAFAFA`).
-- **Floating Composer & Docked Drawers**: `26px`-rounded container (`p-2.5`) aligned to `800px` max width with OKLCH ambient focus glow, `32px` circular attach/microphone/send controls, `Ctrl ↵` keycap hint, an inline bottom-bar dictation pill (cancel, pulsing amber dot, live scrolling waveform, `tabular-nums` timer, and circular finish check button — keeping the text input unobstructed above), and docked status/credential/form drawers above.
+- **Floating Composer & Docked Drawers**: `26px`-rounded container (`p-2.5`) aligned to `800px` max width with OKLCH ambient focus glow, `32px` circular attach/microphone/send controls, `Ctrl ↵` keycap hint, an inline bottom-bar dictation pill (cancel, pulsing amber dot, live scrolling waveform, `tabular-nums` timer, and circular finish check button — keeping the text input unobstructed above), and docked status/credential/form drawers above. Inline notices in the chat feed or above the composer use borderless, icon-free soft strips (`bg-surface-muted` with `text-ink-secondary`, or `bg-error-soft` with `text-error`, `rounded-md`, `px-3 py-2.5`, `14px / 20px`) rather than boxed alert banners.
 - **Auth Card**: Centered `380px` `20px`-rounded card (`p-6`), `56px` `AetherBrandIcon`, `40px` `16px`-font inputs & primary button, and an in-app top-right `34px` theme toggle button.
 
 ## Do's and Don'ts
@@ -349,3 +359,4 @@ components:
 - **Don't** use `font-bold (700)` across routine UI copy or wrap assistant prose in heavy bordered cards.
 - **Don't** stack two complex shapes inside a `16px` icon or copy external reference brand marks.
 - **Don't** double-wrap pure media/file attachments or add decorative streaming text animations.
+- **Don't** introduce colored alert boxes, tokens absent from `token.css` (such as warm yellow warning surfaces), or ops-style exclamation icons inside the chat stream, and don't mix English and Chinese copy in the same notice.
