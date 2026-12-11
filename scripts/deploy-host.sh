@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 本文件运行在生产主机上：从 GHCR 拉取目标提交镜像，完成在线热备、数据库迁移、双后端无损滚动切换与旧备份/旧镜像清理。
+# 本文件运行在生产主机上：从 GHCR 拉取目标提交镜像，完成在线热备、数据库迁移、双后端无损滚动切换、记录发布事件与旧备份/旧镜像清理。
 set -euo pipefail
 umask 077
 
@@ -115,6 +115,18 @@ database_version=$(compose exec -T postgres psql -U aether -d aether -Atc 'SELEC
 latest_migration=$(compose exec -T api-1 sh -c 'ls /app/db/migrations/[0-9]*_*.sql | sort | tail -n 1')
 latest_migration=$(basename "$latest_migration")
 [[ $database_version -eq $((10#${latest_migration%%_*})) ]] || { echo "数据库版本（$database_version）与镜像迁移（$latest_migration）不一致" >&2; exit 1; }
+
+# 全部验收通过后写入一条生产发布记录，供管理看板运行过程展示重新发布标记；使用 psql stdin 变量转义防提交标题含引号。
+release_summary=''
+if [[ -f $staging_dir/release-summary.txt ]]; then
+    IFS= read -r release_summary < "$staging_dir/release-summary.txt" || true
+fi
+compose exec -T postgres psql -v ON_ERROR_STOP=1 -U aether -d aether \
+    -v revision="$revision" \
+    -v summary="$release_summary" <<'SQL'
+INSERT INTO deployments (revision, summary)
+VALUES (:'revision', :'summary');
+SQL
 
 # 全部验收通过后再自动保留最近 3 份数据库备份并清理未被容器引用的旧镜像，防止磁盘写满。
 find "$backup_dir" -maxdepth 1 -type f -name 'pre-*.dump' -printf '%T@ %p\n' |

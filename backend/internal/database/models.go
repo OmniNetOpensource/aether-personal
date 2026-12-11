@@ -91,6 +91,13 @@ type CredentialRequest struct {
 	ResolvedAt *time.Time
 }
 
+type Deployment struct {
+	ID         uuid.UUID
+	Revision   string
+	Summary    string
+	DeployedAt time.Time
+}
+
 type FormRequest struct {
 	ID          uuid.UUID
 	UserID      uuid.UUID

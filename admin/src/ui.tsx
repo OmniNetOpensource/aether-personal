@@ -24,19 +24,21 @@ export function Empty({ title, description }: { title: string; description: stri
   );
 }
 
-// CopyButton 将原始 ID 或代码文本收进角落轻量按钮，点击直接写入剪贴板。
+// CopyButton 将原始 ID、提交哈希或代码文本收进轻量按钮，点击直接写入剪贴板。
 export function CopyButton({
   label,
   value,
   notify,
   title = value,
   ariaLabel = `复制${label}`,
+  className = 'rounded-[5px] bg-transparent px-[6px] py-[2px] text-[12px] text-ink-muted transition-[background-color,color] duration-[120ms] hover:bg-source-chip-bg hover:text-ink motion-reduce:transition-none',
 }: {
   label: string;
   value: string;
   notify: (message: string) => void;
   title?: string;
   ariaLabel?: string;
+  className?: string;
 }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -75,13 +77,7 @@ export function CopyButton({
   }
 
   return (
-    <button
-      type="button"
-      className="rounded-[5px] bg-transparent px-[6px] py-[2px] text-[12px] text-ink-muted transition-[background-color,color] duration-[120ms] hover:bg-source-chip-bg hover:text-ink motion-reduce:transition-none"
-      title={title}
-      aria-label={ariaLabel}
-      onClick={copy}
-    >
+    <button type="button" className={className} title={title} aria-label={ariaLabel} onClick={copy}>
       {copied ? '已复制' : label}
     </button>
   );

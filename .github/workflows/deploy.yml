@@ -157,8 +157,9 @@ jobs:
           )
           target="$SSH_USER@$SSH_HOST"
           staging="/tmp/aether-deploy-${REVISION:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git log -1 --format='%s' "$REVISION" > "$ssh_dir/release-summary.txt"
           ssh "${ssh_opts[@]}" "$target" "mkdir -p -m 700 '$staging'"
-          scp "${ssh_opts[@]}" infra/prod/compose.yaml infra/prod/Caddyfile scripts/deploy-host.sh scripts/check-migrations.py "$target:$staging/"
+          scp "${ssh_opts[@]}" infra/prod/compose.yaml infra/prod/Caddyfile scripts/deploy-host.sh scripts/check-migrations.py "$ssh_dir/release-summary.txt" "$target:$staging/"
           ssh "${ssh_opts[@]}" "$target" "sudo -n bash '$staging/deploy-host.sh' '$staging' '$REVISION'"
 
       # 后端健康后才原子发布 Cloudflare Worker 与前端静态产物，随后核验 100% 流量切换与公网端点。

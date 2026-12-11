@@ -112,6 +112,46 @@ func (q *Queries) GetAdminTimelineMessage(ctx context.Context, id uuid.UUID) (Ge
 	return i, err
 }
 
+const listAdminDeployments = `-- name: ListAdminDeployments :many
+SELECT id, revision, summary, deployed_at
+FROM deployments
+WHERE deployed_at >= $1::timestamptz
+	AND deployed_at < $2::timestamptz
+ORDER BY deployed_at ASC, id ASC
+LIMIT 200
+`
+
+type ListAdminDeploymentsParams struct {
+	FromAt time.Time
+	ToAt   time.Time
+}
+
+// 读取指定时间窗口内已完成的生产发布记录，按发布时间升序返回供运行时间线插入标记。
+func (q *Queries) ListAdminDeployments(ctx context.Context, arg ListAdminDeploymentsParams) ([]Deployment, error) {
+	rows, err := q.db.Query(ctx, listAdminDeployments, arg.FromAt, arg.ToAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Deployment
+	for rows.Next() {
+		var i Deployment
+		if err := rows.Scan(
+			&i.ID,
+			&i.Revision,
+			&i.Summary,
+			&i.DeployedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAdminTimeline = `-- name: ListAdminTimeline :many
 WITH user_messages AS MATERIALIZED (
 	SELECT m.id, m.user_id, m.sequence, m.role, m.content, m.sender, m.step_id, m.is_summary, m.created_at, m.client_message_id, m.summary_through_sequence, m.visible, m.generating, m.chat_updated_sequence, max(m.created_at) OVER (ORDER BY m.sequence) AS order_at

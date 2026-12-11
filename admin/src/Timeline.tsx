@@ -1,4 +1,4 @@
-// 本文件是管理看板的轮次降序 Trace 阅读流：轮次之间最新在上，单轮内多步模型输出横向并列，默认直展、仅超长内容截断展开。
+// 本文件是管理看板的轮次降序 Trace 阅读流：轮次之间最新在上并穿插生产重新发布标记，单轮内多步模型输出横向并列，默认直展、仅超长内容截断展开。
 
 import {
   formatCacheRate,
@@ -9,6 +9,7 @@ import {
   formatTime,
   shortModel,
   type Timeline,
+  type TimelineDeployment,
   type TimelineFile,
   type TimelineItem,
   type TimelineUsage,
@@ -134,7 +135,7 @@ interface TurnStep {
   readonly stepNumber: number | null;
 }
 
-// TimelineBlock 表示按轮次切分后的顶层展示单元：一轮对话（锚点输入与横向步骤）或独立压缩摘要。
+// TimelineBlock 表示按轮次切分后的顶层展示单元：一轮对话（锚点输入与横向步骤）、独立压缩摘要，或穿插在轮次间的连续重新发布标记。
 type TimelineBlock =
   | { readonly kind: 'summary'; readonly key: string; readonly item: TimelineItem }
   | {
@@ -142,11 +143,71 @@ type TimelineBlock =
       readonly key: string;
       readonly anchor: TimelineItem | null;
       readonly steps: TurnStep[];
+    }
+  | {
+      readonly kind: 'deployments';
+      readonly key: string;
+      readonly items: readonly TimelineDeployment[];
     };
 
+// blockAnchorMillis 返回对话轮次或摘要块的锚定时间戳，用于将重新发布标记按时间插入对应位置。
+function blockAnchorMillis(
+  block: Exclude<TimelineBlock, { readonly kind: 'deployments' }>,
+): number {
+  const at =
+    block.kind === 'summary' ? block.item.at : (block.anchor?.at ?? block.steps[0]?.item.at);
+  return at ? Date.parse(at) : 0;
+}
+
+// weaveDeployments 将同时间段内的生产发布记录按降序时间织入轮次列表，相邻发布合并为紧凑分组。
+function weaveDeployments(
+  blocks: readonly Exclude<TimelineBlock, { readonly kind: 'deployments' }>[],
+  deployments: readonly TimelineDeployment[] | undefined,
+): TimelineBlock[] {
+  if (!blocks.length || !deployments?.length) return [...blocks];
+  const sorted = [...deployments].sort((left, right) => {
+    const diff = Date.parse(right.deployed_at) - Date.parse(left.deployed_at);
+    return diff !== 0 ? diff : right.id.localeCompare(left.id);
+  });
+
+  const merged: TimelineBlock[] = [];
+  let cursor = 0;
+
+  for (const block of blocks) {
+    const blockTime = blockAnchorMillis(block);
+    const pending: TimelineDeployment[] = [];
+    while (cursor < sorted.length && Date.parse(sorted[cursor]!.deployed_at) >= blockTime) {
+      pending.push(sorted[cursor]!);
+      cursor += 1;
+    }
+    if (pending.length) {
+      merged.push({
+        kind: 'deployments',
+        key: `deployments:${pending[0]!.id}`,
+        items: pending,
+      });
+    }
+    merged.push(block);
+  }
+
+  if (cursor < sorted.length) {
+    const trailing = sorted.slice(cursor);
+    merged.push({
+      kind: 'deployments',
+      key: `deployments:${trailing[0]!.id}`,
+      items: trailing,
+    });
+  }
+
+  return merged;
+}
+
 // groupTurns 在原始时间升序列表上按输入锚点切分轮次，摘要独立成块，最终倒序输出使最新轮次在上、轮内步骤从左到右。
-function groupTurns(items: readonly TimelineItem[], paired: ReadonlySet<string>): TimelineBlock[] {
-  const blocks: TimelineBlock[] = [];
+function groupTurns(
+  items: readonly TimelineItem[],
+  paired: ReadonlySet<string>,
+): Exclude<TimelineBlock, { readonly kind: 'deployments' }>[] {
+  const blocks: Exclude<TimelineBlock, { readonly kind: 'deployments' }>[] = [];
   let currentTurn: Extract<TimelineBlock, { kind: 'turn' }> | null = null;
   let assistantStepNumber = 0;
 
@@ -233,11 +294,20 @@ export function TimelinePage(props: TimelineViewProps) {
   }
 
   const { results, paired } = pairToolResults(timeline.items);
-  const blocks = groupTurns(timeline.items, paired);
+  const blocks = weaveDeployments(groupTurns(timeline.items, paired), timeline.deployments);
 
   return (
     <section className="flex flex-col gap-6" aria-label="运行过程">
       {blocks.map((block) => {
+        if (block.kind === 'deployments') {
+          return (
+            <DeploymentMarkerGroup
+              key={block.key}
+              deployments={block.items}
+              notify={props.notify}
+            />
+          );
+        }
         if (block.kind === 'summary') {
           return <InputNode key={block.key} item={block.item} {...props} />;
         }
@@ -266,6 +336,74 @@ export function TimelinePage(props: TimelineViewProps) {
         </div>
       ) : null}
     </section>
+  );
+}
+
+// DeploymentMarkerGroup 在轮次之间以轻量横向分割线展示一次或连续多次生产重新发布，窄屏自动切为两行紧凑卡片。
+function DeploymentMarkerGroup({
+  deployments,
+  notify,
+}: {
+  deployments: readonly TimelineDeployment[];
+  notify: (message: string) => void;
+}) {
+  return (
+    <div className="flex w-full max-w-[780px] flex-col gap-2">
+      {deployments.map((deployment) => {
+        const shortSha = deployment.revision.slice(0, 7);
+        const summary = deployment.summary?.trim() ?? '';
+        return (
+          <div
+            key={deployment.id}
+            className="flex w-full max-w-[780px] items-center gap-[10px]"
+            role="separator"
+            aria-label="重新发布"
+          >
+            <span className="h-px w-4 flex-none bg-line max-[640px]:hidden" aria-hidden="true" />
+            <div className="inline-flex min-w-0 max-w-[calc(100%-52px)] items-center gap-2 rounded-full border border-card-border bg-surface px-3 py-[5px] shadow-card max-[640px]:flex max-[640px]:w-full max-[640px]:max-w-full max-[640px]:flex-col max-[640px]:items-start max-[640px]:gap-1 max-[640px]:rounded-[10px] max-[640px]:px-3 max-[640px]:py-2">
+              <div className="inline-flex flex-none items-center gap-2 max-[640px]:gap-[6px]">
+                <span className="size-[6px] flex-none rounded-full bg-gold" aria-hidden="true" />
+                <span className="flex-none whitespace-nowrap text-[12px] font-medium leading-[1.4] text-ink">
+                  重新发布
+                </span>
+                <span
+                  className="flex-none select-none text-[12px] leading-[1.4] text-ink-muted opacity-45"
+                  aria-hidden="true"
+                >
+                  ·
+                </span>
+                <time className="flex-none whitespace-nowrap font-mono text-[11.5px] leading-[1.4] tabular-nums text-ink-muted">
+                  {formatTime(deployment.deployed_at)}
+                </time>
+                <span
+                  className="flex-none select-none text-[12px] leading-[1.4] text-ink-muted opacity-45"
+                  aria-hidden="true"
+                >
+                  ·
+                </span>
+                <CopyButton
+                  label={shortSha}
+                  value={deployment.revision}
+                  title={`点击复制完整提交 ${deployment.revision}`}
+                  ariaLabel={`复制提交 ${shortSha}`}
+                  notify={notify}
+                  className="flex-none whitespace-nowrap rounded-[5px] bg-source-chip-bg px-[6px] py-[1px] font-mono text-[11.5px] leading-[1.4] text-source-chip-fg transition-[background-color,color] duration-[120ms] hover:bg-source-chip-hover-bg hover:text-source-chip-hover-fg motion-reduce:transition-none"
+                />
+              </div>
+              {summary ? (
+                <span
+                  className="min-w-0 truncate text-[12px] leading-[1.4] text-ink-secondary max-[640px]:w-full max-[640px]:pl-3"
+                  title={summary}
+                >
+                  {summary}
+                </span>
+              ) : null}
+            </div>
+            <span className="h-px min-w-4 flex-1 bg-line max-[640px]:hidden" aria-hidden="true" />
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -531,11 +669,7 @@ function InputNode({
               <span className={`${itemTimeBaseClass} ${metaToneClass}`}>{turnSummary}</span>
             ) : null}
             {copyTarget ? (
-              <CopyButton
-                label={copyTarget.label}
-                value={copyTarget.value}
-                notify={props.notify}
-              />
+              <CopyButton label={copyTarget.label} value={copyTarget.value} notify={props.notify} />
             ) : null}
           </div>
         ) : null}

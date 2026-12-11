@@ -136,8 +136,18 @@ export const TimelineItemSchema = Schema.Struct({
 });
 export type TimelineItem = typeof TimelineItemSchema.Type;
 
+// TimelineDeploymentSchema 描述同时间窗口内验收通过的一次生产发布记录，供运行过程展示重新发布标记。
+export const TimelineDeploymentSchema = Schema.Struct({
+  id: Schema.String,
+  revision: Schema.String,
+  summary: Schema.optional(Schema.String),
+  deployed_at: Schema.String,
+});
+export type TimelineDeployment = typeof TimelineDeploymentSchema.Type;
+
 export const TimelineSchema = Schema.Struct({
   items: Schema.Array(TimelineItemSchema),
+  deployments: Schema.optional(Schema.Array(TimelineDeploymentSchema)),
   next_cursor: Schema.NullOr(Schema.String),
   system_prompt: Schema.NullOr(Schema.Struct({ text: Schema.String })),
 });
