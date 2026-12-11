@@ -5,6 +5,7 @@ import { Atom } from 'effect/reactivity';
 import {
   AdminApi,
   AdminApiLive,
+  AdminCollectorSchema,
   AdminSkillListSchema,
   AnalyticsSchema,
   MemoryFileSchema,
@@ -15,6 +16,7 @@ import {
   TimelineSchema,
 } from './api.js';
 import type {
+  AdminCollectorReport,
   AdminSkillList,
   AnalyticsReport,
   MemoryFile,
@@ -25,9 +27,10 @@ import type {
   TimelineItem,
 } from './api.js';
 
-// AdminTab 与 AnalyticsRange 分别表示管理看板的顶层视图与使用统计的时间窗口。
-export type AdminTab = 'trace' | 'analytics' | 'memory' | 'skills';
+// AdminTab、AnalyticsRange 与 CollectorStatusFilter 分别表示顶层视图、统计窗口与采集事件状态筛选。
+export type AdminTab = 'trace' | 'analytics' | 'memory' | 'skills' | 'collector';
 export type AnalyticsRange = '24h' | '7d' | '30d';
+export type CollectorStatusFilter = 'all' | 'untriaged' | 'deferred' | 'delivered';
 
 const analyticsRangeHours: Readonly<Record<AnalyticsRange, number>> = {
   '24h': 24,
@@ -66,6 +69,14 @@ export const skillListLoadErrorAtom = Atom.make('');
 export const selectedSkillSlugAtom = Atom.make('');
 export const skillDetailDataAtom = Atom.make<SkillDetail | null>(null);
 export const skillDetailLoadErrorAtom = Atom.make('');
+export const collectorStatusAtom = Atom.make<CollectorStatusFilter>('all');
+export const collectorSourceAtom = Atom.make('');
+export const collectorQueryAtom = Atom.make('');
+export const collectorDataAtom = Atom.make<
+  (AdminCollectorReport & { readonly key: string }) | null
+>(null);
+export const collectorLoadErrorAtom = Atom.make('');
+export const selectedCollectorEventIDAtom = Atom.make('');
 export const authExpiredAtom = Atom.make(false);
 export const browsingPagesAtom = Atom.make(false);
 export const toastMessageAtom = Atom.make('');
@@ -409,6 +420,126 @@ export const selectSkillAtom = adminRuntime.fn<string>()((slug, get) =>
     get.set(authExpiredAtom, false);
     get.set(skillDetailDataAtom, loadedDetail);
     get.set(skillDetailLoadErrorAtom, '');
+  }),
+);
+
+// buildCollectorQuery 为 Collector 首屏刷新与游标翻页组装一致的筛选参数与状态键。
+function buildCollectorQuery(
+  userID: string,
+  status: CollectorStatusFilter,
+  source: string,
+  keyword: string,
+  before: string | null = null,
+): { readonly query: string; readonly key: string } {
+  const params = new URLSearchParams();
+  if (userID) params.set('user_id', userID);
+  if (status !== 'all') params.set('status', status);
+  if (source) params.set('source', source);
+  const trimmed = keyword.trim();
+  if (trimmed) params.set('q', trimmed);
+  const key = params.toString();
+  if (before) params.set('before', before);
+  return { query: params.toString(), key };
+}
+
+// ---- Collector 只读看板（队列概览 + 令牌活跃度 + 决策审计事件流） ----
+
+// refreshCollectorAtom 拉取账号列表（若尚未加载）与 Collector 观测快照，并自动保持或选中首条事件。
+export const refreshCollectorAtom = adminRuntime.fn((_arg: void, get) =>
+  Effect.gen(function* () {
+    const api = yield* AdminApi;
+    const userID = get(selectedUserAtom);
+    const status = get(collectorStatusAtom);
+    const source = get(collectorSourceAtom);
+    const keyword = get(collectorQueryAtom);
+    const needUsers = get(knownUsersAtom).size === 0;
+
+    const now = new Date();
+    const snapshotParams = new URLSearchParams({
+      from: new Date(now.getTime() - defaultWindowHours * 3600000).toISOString(),
+      to: now.toISOString(),
+    });
+    const { query, key } = buildCollectorQuery(userID, status, source, keyword);
+
+    const [loadedCollector, loadedSnapshot] = yield* Effect.all(
+      [
+        api.getJson(query ? `/admin/collector?${query}` : '/admin/collector', AdminCollectorSchema),
+        needUsers
+          ? api.getJson(`/admin/snapshot?${snapshotParams}`, SnapshotSchema)
+          : Effect.succeed(null),
+      ],
+      { concurrency: 'unbounded' },
+    ).pipe(
+      Effect.tapError((error) => {
+        if (error._tag === 'AdminAuthError') {
+          get.set(authExpiredAtom, true);
+        }
+        get.set(collectorLoadErrorAtom, error.message);
+        return Effect.void;
+      }),
+    );
+
+    get.set(authExpiredAtom, false);
+    if (loadedSnapshot) {
+      get.set(snapshotDataAtom, loadedSnapshot);
+      const nextUsers = new Map(get(knownUsersAtom));
+      for (const item of loadedSnapshot.users.items) {
+        nextUsers.set(item.id, item.username);
+      }
+      get.set(knownUsersAtom, nextUsers);
+    }
+
+    get.set(collectorDataAtom, { ...loadedCollector, key });
+    get.set(collectorLoadErrorAtom, '');
+
+    const currentID = get(selectedCollectorEventIDAtom);
+    const stillVisible = loadedCollector.items.some((item) => item.id === currentID);
+    if (!stillVisible) {
+      get.set(selectedCollectorEventIDAtom, loadedCollector.items[0]?.id ?? '');
+    }
+  }),
+);
+
+// loadEarlierCollectorAtom 按 next_cursor 向后追加一页更早的采集事件。
+export const loadEarlierCollectorAtom = adminRuntime.fn((_arg: void, get) =>
+  Effect.gen(function* () {
+    const api = yield* AdminApi;
+    const current = get(collectorDataAtom);
+    if (!current?.next_cursor) return;
+
+    const userID = get(selectedUserAtom);
+    const status = get(collectorStatusAtom);
+    const source = get(collectorSourceAtom);
+    const keyword = get(collectorQueryAtom);
+    const { query, key } = buildCollectorQuery(
+      userID,
+      status,
+      source,
+      keyword,
+      current.next_cursor,
+    );
+    if (key !== current.key) return;
+
+    const pageData = yield* api
+      .getJson(query ? `/admin/collector?${query}` : '/admin/collector', AdminCollectorSchema)
+      .pipe(
+        Effect.tapError((error) => {
+          if (error._tag === 'AdminAuthError') {
+            get.set(authExpiredAtom, true);
+          }
+          return Effect.void;
+        }),
+      );
+
+    const latest = get(collectorDataAtom);
+    if (!latest || latest.key !== current.key) return;
+    const seen = new Set(latest.items.map((item) => item.id));
+    const appended = pageData.items.filter((item) => !seen.has(item.id));
+    get.set(collectorDataAtom, {
+      ...latest,
+      items: [...latest.items, ...appended],
+      next_cursor: pageData.next_cursor,
+    });
   }),
 );
 

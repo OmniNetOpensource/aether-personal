@@ -75,6 +75,7 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.Handle("GET /admin/memories/file", s.requireAdmin(http.HandlerFunc(s.adminMemoryFile)))
 	mux.Handle("GET /admin/skills", s.requireAdmin(http.HandlerFunc(s.adminSkills)))
 	mux.Handle("GET /admin/skills/detail", s.requireAdmin(http.HandlerFunc(s.adminSkillDetail)))
+	mux.Handle("GET /admin/collector", s.requireAdmin(http.HandlerFunc(s.adminCollector)))
 	mux.HandleFunc("GET /api/schedules", s.requireChatUser(s.listSchedules))
 	mux.HandleFunc("POST /api/collector/events", s.ingestCollectorEvents)
 	mux.HandleFunc("GET /api/credentials", s.requireChatUser(s.listUserCredentials))

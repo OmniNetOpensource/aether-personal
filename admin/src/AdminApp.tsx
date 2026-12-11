@@ -1,4 +1,4 @@
-// 本文件是管理看板根组件：身份认证完全由 Cloudflare Access 托管，顶部提供「使用统计」「运行过程」「记忆」与「Skills」四视图切换及账号/时间筛选。
+// 本文件是管理看板根组件：身份认证完全由 Cloudflare Access 托管，顶部提供「使用统计」「运行过程」「记忆」「Skills」与「Collector」五视图切换及账号/时间筛选。
 
 import { useCallback, useEffect, useState } from 'react';
 import { useAtom, useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -6,6 +6,7 @@ import { Cause, Exit } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { AnalyticsPage } from './Analytics.js';
 import { formatAdminCause } from './api.js';
+import { CollectorPage } from './Collector.js';
 import { MemoriesPage } from './Memories.js';
 import { SkillsPage } from './Skills.js';
 import {
@@ -14,7 +15,13 @@ import {
   analyticsLoadErrorAtom,
   analyticsRangeAtom,
   authExpiredAtom,
+  collectorDataAtom,
+  collectorLoadErrorAtom,
+  collectorQueryAtom,
+  collectorSourceAtom,
+  collectorStatusAtom,
   knownUsersAtom,
+  loadEarlierCollectorAtom,
   loadEarlierTimelineAtom,
   loadTimelineMessageAtom,
   memoryFileDataAtom,
@@ -23,9 +30,11 @@ import {
   memoryListLoadErrorAtom,
   notifyToastAtom,
   refreshAnalyticsAtom,
+  refreshCollectorAtom,
   refreshMemoriesAtom,
   refreshSkillsAtom,
   refreshTimelineAtom,
+  selectedCollectorEventIDAtom,
   selectedMemoryPathAtom,
   selectedSkillSlugAtom,
   selectedUserAtom,
@@ -60,9 +69,10 @@ const tabOptions: readonly { readonly value: AdminTab; readonly label: string }[
   { value: 'trace', label: '运行过程' },
   { value: 'memory', label: '记忆' },
   { value: 'skills', label: 'Skills' },
+  { value: 'collector', label: 'Collector' },
 ];
 
-// AdminApp 承载「使用统计」「运行过程」「记忆」与「Skills」四视图，顶栏控件随当前视图切换。
+// AdminApp 承载「使用统计」「运行过程」「记忆」「Skills」与「Collector」五视图，顶栏控件随当前视图切换。
 export function AdminApp() {
   useAtomMount(timelineAutoRefreshAtom);
 
@@ -87,6 +97,14 @@ export function AdminApp() {
   const selectedSkillSlug = useAtomValue(selectedSkillSlugAtom);
   const skillDetailData = useAtomValue(skillDetailDataAtom);
   const skillDetailLoadError = useAtomValue(skillDetailLoadErrorAtom);
+  const [collectorStatus, setCollectorStatus] = useAtom(collectorStatusAtom);
+  const [collectorSource, setCollectorSource] = useAtom(collectorSourceAtom);
+  const [collectorQuery, setCollectorQuery] = useAtom(collectorQueryAtom);
+  const [selectedCollectorEventID, setSelectedCollectorEventID] = useAtom(
+    selectedCollectorEventIDAtom,
+  );
+  const collectorData = useAtomValue(collectorDataAtom);
+  const collectorLoadError = useAtomValue(collectorLoadErrorAtom);
   const authExpired = useAtomValue(authExpiredAtom);
   const toast = useAtomValue(toastMessageAtom);
 
@@ -102,6 +120,9 @@ export function AdminApp() {
   const triggerRefreshSkills = useAtomSet(refreshSkillsAtom);
   const selectSkillResult = useAtomValue(selectSkillAtom);
   const triggerSelectSkill = useAtomSet(selectSkillAtom);
+  const refreshCollectorResult = useAtomValue(refreshCollectorAtom);
+  const triggerRefreshCollector = useAtomSet(refreshCollectorAtom);
+  const loadEarlierCollector = useAtomSet(loadEarlierCollectorAtom, { mode: 'promiseExit' });
   const loadEarlier = useAtomSet(loadEarlierTimelineAtom, { mode: 'promiseExit' });
   const loadFullMessage = useAtomSet(loadTimelineMessageAtom, { mode: 'promiseExit' });
   const notify = useAtomSet(notifyToastAtom);
@@ -109,7 +130,7 @@ export function AdminApp() {
   // 超长内容展开状态属于纯界面记忆，跨 15 秒自动刷新保留。
   const [timelineOpen] = useState(() => new Map<string, boolean>());
 
-  // 切入对应视图或调整账号/时间筛选时立即拉取最新数据。
+  // 切入对应视图或调整账号/时间/采集筛选时立即拉取最新数据。
   useEffect(() => {
     if (activeTab === 'trace') {
       triggerRefreshTimeline(undefined);
@@ -117,6 +138,8 @@ export function AdminApp() {
       triggerRefreshMemories(undefined);
     } else if (activeTab === 'skills') {
       triggerRefreshSkills(undefined);
+    } else if (activeTab === 'collector') {
+      triggerRefreshCollector(undefined);
     } else {
       triggerRefreshAnalytics(undefined);
     }
@@ -124,9 +147,13 @@ export function AdminApp() {
     activeTab,
     selectedUser,
     analyticsRange,
+    collectorStatus,
+    collectorSource,
+    collectorQuery,
     triggerRefreshTimeline,
     triggerRefreshMemories,
     triggerRefreshSkills,
+    triggerRefreshCollector,
     triggerRefreshAnalytics,
   ]);
 
@@ -156,37 +183,59 @@ export function AdminApp() {
     [loadEarlier, notify],
   );
 
+  // handleLoadEarlierCollector 向后追加一页更早的采集事件，失败时提示并恢复按钮。
+  const handleLoadEarlierCollector = useCallback(
+    async (button: HTMLButtonElement) => {
+      button.disabled = true;
+      const exit = await loadEarlierCollector(undefined);
+      if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
+        notify(formatAdminCause(exit.cause));
+      }
+      button.disabled = false;
+    },
+    [loadEarlierCollector, notify],
+  );
+
   const isAnalytics = activeTab === 'analytics';
   const isMemory = activeTab === 'memory';
   const isSkills = activeTab === 'skills';
+  const isCollector = activeTab === 'collector';
   const busy = isAnalytics
     ? AsyncResult.isWaiting(refreshAnalyticsResult)
     : isMemory
       ? AsyncResult.isWaiting(refreshMemoriesResult)
       : isSkills
         ? AsyncResult.isWaiting(refreshSkillsResult)
-        : AsyncResult.isWaiting(refreshTimelineResult);
+        : isCollector
+          ? AsyncResult.isWaiting(refreshCollectorResult)
+          : AsyncResult.isWaiting(refreshTimelineResult);
   const loadError = isAnalytics
     ? analyticsLoadError
     : isMemory
       ? memoryListLoadError
       : isSkills
         ? skillListLoadError
-        : timelineLoadError;
+        : isCollector
+          ? collectorLoadError
+          : timelineLoadError;
   const hasPreviousData = isAnalytics
     ? Boolean(analyticsData)
     : isMemory
       ? Boolean(memoryListData)
       : isSkills
         ? Boolean(skillListData)
-        : Boolean(snapshot);
+        : isCollector
+          ? Boolean(collectorData)
+          : Boolean(snapshot);
   const triggerRefresh = isAnalytics
     ? () => triggerRefreshAnalytics(undefined)
     : isMemory
       ? () => triggerRefreshMemories(undefined)
       : isSkills
         ? () => triggerRefreshSkills(undefined)
-        : () => triggerRefreshTimeline(undefined);
+        : isCollector
+          ? () => triggerRefreshCollector(undefined)
+          : () => triggerRefreshTimeline(undefined);
 
   const segmentedShellClass =
     'inline-flex h-[34px] items-center gap-[2px] rounded-[10px] border border-card-border bg-tab-track p-[3px]';
@@ -240,7 +289,7 @@ export function AdminApp() {
                 value={selectedUser}
                 onChange={(event) => setSelectedUser(event.target.value)}
               >
-                <option value="">{isAnalytics ? '全部账号' : '选择账号'}</option>
+                <option value="">{isAnalytics || isCollector ? '全部账号' : '选择账号'}</option>
                 {[...knownUsers].map(([id, username]) => (
                   <option key={id} value={id}>
                     {username}
@@ -428,6 +477,38 @@ export function AdminApp() {
               onSelectSkill={(slug) => triggerSelectSkill(slug)}
               notify={notify}
             />
+          ) : isCollector ? (
+            !collectorData ? (
+              loadError ? (
+                <Empty
+                  title={authExpired ? '需要重新验证身份' : '暂时没有读取到 Collector 数据'}
+                  description={
+                    authExpired
+                      ? '点击上方「刷新页面」通过 Cloudflare Access 重新认证。'
+                      : '恢复连接后点击右上角刷新。'
+                  }
+                />
+              ) : (
+                <div className="grid min-h-[180px] place-items-center rounded-[14px] border border-card-border bg-surface text-[13.5px] text-ink-muted shadow-card">
+                  正在读取 Collector 队列与事件…
+                </div>
+              )
+            ) : (
+              <CollectorPage
+                report={collectorData}
+                selectedUserID={selectedUser}
+                statusFilter={collectorStatus}
+                sourceFilter={collectorSource}
+                searchQuery={collectorQuery}
+                selectedEventID={selectedCollectorEventID}
+                onChangeStatus={setCollectorStatus}
+                onChangeSource={setCollectorSource}
+                onChangeQuery={setCollectorQuery}
+                onSelectEvent={setSelectedCollectorEventID}
+                onLoadEarlier={(button) => void handleLoadEarlierCollector(button)}
+                notify={notify}
+              />
+            )
           ) : !snapshot ? (
             loadError ? (
               <Empty
