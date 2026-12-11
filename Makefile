@@ -47,6 +47,8 @@ admin:
 
 check:
 	@test "$$(find backend/cmd -mindepth 1 -maxdepth 1 ! -name '.DS_Store' | sort)" = "backend/cmd/server" || { echo "backend/cmd must contain only server"; exit 1; }
+	python3 scripts/check-migrations.py
+	python3 scripts/check-design.py
 	cd backend && go build ./... && go vet ./...
 	cd frontend && pnpm run check
 	cd admin && pnpm run check

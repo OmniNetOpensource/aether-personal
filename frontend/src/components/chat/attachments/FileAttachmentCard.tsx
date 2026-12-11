@@ -224,6 +224,7 @@ function FileTypeBadgeView({
           </svg>
         )}
         <span
+          // design-guard-allow: 8px/9px uppercase file-extension micro-badge requires 700 weight for legibility
           className={`font-mono font-bold leading-none tracking-[0.03em] uppercase ${large ? 'text-[9px]' : 'text-[8px]'}`}
         >
           {label}
