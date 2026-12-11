@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/skills"
@@ -168,6 +169,25 @@ func buildMainInstructions(hasCollector, hasArchivedHistory bool) string {
 	)
 }
 
+// PromptSection 描述 Main 系统指令中的一个独立模块分区，供管理看板只读观测与单一真相源拼装复用。
+type PromptSection struct {
+	Key         string
+	Title       string
+	Description string
+	Meta        string
+	Active      bool
+	Text        string
+}
+
+// AuxiliaryPrompt 描述除 Main 系统指令之外的运行时辅助提示词分组，供管理看板只读观测。
+type AuxiliaryPrompt struct {
+	Key         string
+	Title       string
+	Description string
+	Meta        string
+	Text        string
+}
+
 // MainInstructionsFor 按用户功能可见性与当前生效的 Skill 索引返回完整系统指令，供请求前阶段、热压缩与管理看板共用。
 func MainInstructionsFor(hasCollector, hasArchivedHistory bool, skillEntries []skills.IndexEntry) string {
 	collectorIdx, historyIdx := 0, 0
@@ -182,6 +202,135 @@ func MainInstructionsFor(hasCollector, hasArchivedHistory bool, skillEntries []s
 		return base + "\n\n" + indexBlock
 	}
 	return base
+}
+
+// MainPromptSections 返回当前条件下的完整生效系统指令与对应的模块分区清单，保证看板展示与真实请求前缀单一真相源。
+func MainPromptSections(hasCollector, hasArchivedHistory bool, skillEntries []skills.IndexEntry) (string, []PromptSection) {
+	toolsText := strings.TrimSpace(mainTools)
+	toolsMeta := "常驻 · 不含采集"
+	if hasCollector {
+		toolsText = toolsText + "\n" + strings.TrimSpace(mainToolsCollector)
+		toolsMeta = "常驻 · 含外部采集"
+	}
+	historyMeta := "未注入 · 首次压缩前"
+	if hasArchivedHistory {
+		historyMeta = "已注入 · 有归档历史"
+	}
+	indexBlock := skills.FormatPromptIndex(skillEntries)
+	skillsMeta := "无生效项"
+	if len(skillEntries) > 0 {
+		skillsMeta = fmt.Sprintf("%d 项生效", len(skillEntries))
+	}
+	sections := []PromptSection{
+		{
+			Key:         "identity",
+			Title:       "身份与关系",
+			Description: "定义 aether 作为长期连续对话个人助手的核心身份与关系定位。",
+			Meta:        "常驻分区",
+			Active:      true,
+			Text:        strings.TrimSpace(mainIdentity),
+		},
+		{
+			Key:         "workflow",
+			Title:       "工作流与边界",
+			Description: "并行查询、工具输出落盘、用户可见文本约束、引用格式与实证边界。",
+			Meta:        "常驻分区",
+			Active:      true,
+			Text:        strings.TrimSpace(mainWorkflow),
+		},
+		{
+			Key:         "memory",
+			Title:       "记忆使用规范",
+			Description: "只读 /memories 的读取时机与优先级边界（当前明确要求优先）。",
+			Meta:        "常驻分区",
+			Active:      true,
+			Text:        strings.TrimSpace(mainMemory),
+		},
+		{
+			Key:         "skills",
+			Title:       "Skills 规范",
+			Description: "匹配 Skill 时先调用 skill(command=\"read\") 的约束与凭据安全红线。",
+			Meta:        "常驻分区",
+			Active:      true,
+			Text:        strings.TrimSpace(mainSkills),
+		},
+		{
+			Key:         "tools",
+			Title:       "工具调度",
+			Description: "并行工具、run_code、沙箱/浏览器启动及按需加载的延迟工具说明。",
+			Meta:        toolsMeta,
+			Active:      true,
+			Text:        toolsText,
+		},
+		{
+			Key:         "history",
+			Title:       "归档历史检索",
+			Description: "用户首次触发上下文压缩并产生归档消息后才注入，避免早期无谓调用搜索工具。",
+			Meta:        historyMeta,
+			Active:      hasArchivedHistory,
+			Text:        strings.TrimSpace(mainHistory),
+		},
+		{
+			Key:         "openui",
+			Title:       "结构化界面 OpenUI",
+			Description: "OpenUI Lang 适用场景、正文分工与位置参数语法规则。",
+			Meta:        "常驻分区",
+			Active:      true,
+			Text:        strings.TrimSpace(mainOpenUI),
+		},
+		{
+			Key:         "style",
+			Title:       "表达与回复风格",
+			Description: "三步走思考流程、平实中文语感、反套路化与展开条件。",
+			Meta:        "常驻分区",
+			Active:      true,
+			Text:        strings.TrimSpace(mainStyle),
+		},
+		{
+			Key:         "available_skills",
+			Title:       "生效 Skills 索引",
+			Description: "由当前账号启用的内置与个人 Skill 实时生成，停用项不会写入此处。",
+			Meta:        skillsMeta,
+			Active:      indexBlock != "",
+			Text:        indexBlock,
+		},
+	}
+	return MainInstructionsFor(hasCollector, hasArchivedHistory, skillEntries), sections
+}
+
+// AuxiliaryPrompts 返回上下文压缩与外部事件触发的运行时辅助提示词，供管理看板只读展示。
+func AuxiliaryPrompts() []AuxiliaryPrompt {
+	compactText := joinSections(
+		"[compactInstructions]\n"+strings.TrimSpace(compactInstructions),
+		"[hotCompactPrompt]\n"+strings.TrimSpace(hotCompactPrompt),
+		"[runtimeCompactPrompt]\n"+strings.TrimSpace(runtimeCompactPrompt),
+		"[hotContextSummaryPrompt]\n"+strings.TrimSpace(hotContextSummaryPrompt),
+		"[runtimeContextSummaryPrompt]\n"+strings.TrimSpace(runtimeContextSummaryPrompt),
+	)
+	eventText := joinSections(
+		"[schedule_event]\n"+strings.TrimSpace(ScheduleEventPrompt),
+		"[collector_digest]\n"+strings.TrimSpace(CollectorDigestPrompt),
+		"[credential_event · submitted]\n"+strings.TrimSpace(CredentialSubmittedPrompt),
+		"[credential_event · cancelled]\n"+strings.TrimSpace(CredentialCancelledPrompt),
+		"[form_event · submitted]\n"+strings.TrimSpace(FormSubmittedPrompt),
+		"[form_event · cancelled]\n"+strings.TrimSpace(FormCancelledPrompt),
+	)
+	return []AuxiliaryPrompt{
+		{
+			Key:         "compact_prompts",
+			Title:       "上下文压缩",
+			Description: "压缩请求复用 Main 系统提示词以命中前缀缓存，并在末尾注入压缩指令与两段式摘要模板。",
+			Meta:        "热压缩 35k / 运行中 200k",
+			Text:        compactText,
+		},
+		{
+			Key:         "event_prompts",
+			Title:       "外部事件触发前缀",
+			Description: "系统投递不可见触发消息时拼在 JSON 快照之前的行为引导前缀。",
+			Meta:        "定时 / 采集 / 凭据 / 表单",
+			Text:        eventText,
+		},
+	}
 }
 
 // joinSections 去除每个分区首尾空白后以空行拼装，避免各段常量首尾换行差异影响最终正文。

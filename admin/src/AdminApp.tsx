@@ -1,4 +1,4 @@
-// 本文件是管理看板根组件：身份认证完全由 Cloudflare Access 托管，顶部提供「使用统计」「运行过程」「记忆」「Skills」与「Collector」五视图切换及账号/时间筛选。
+// 本文件是管理看板根组件：身份认证完全由 Cloudflare Access 托管，顶部提供「使用统计」「运行过程」「记忆」「Skills」「系统提示词」与「Collector」六视图切换及账号/时间筛选。
 
 import { useCallback, useEffect, useState } from 'react';
 import { useAtom, useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -9,6 +9,7 @@ import { formatAdminCause } from './api.js';
 import { CollectorPage } from './Collector.js';
 import { MemoriesPage } from './Memories.js';
 import { SkillsPage } from './Skills.js';
+import { SystemPromptPage } from './SystemPrompt.js';
 import {
   activeTabAtom,
   analyticsDataAtom,
@@ -33,6 +34,7 @@ import {
   refreshCollectorAtom,
   refreshMemoriesAtom,
   refreshSkillsAtom,
+  refreshSystemPromptAtom,
   refreshTimelineAtom,
   selectedCollectorEventIDAtom,
   selectedMemoryPathAtom,
@@ -45,6 +47,8 @@ import {
   skillListDataAtom,
   skillListLoadErrorAtom,
   snapshotDataAtom,
+  systemPromptDataAtom,
+  systemPromptLoadErrorAtom,
   timelineAutoRefreshAtom,
   timelineDataAtom,
   timelineFullItemsAtom,
@@ -69,10 +73,11 @@ const tabOptions: readonly { readonly value: AdminTab; readonly label: string }[
   { value: 'trace', label: '运行过程' },
   { value: 'memory', label: '记忆' },
   { value: 'skills', label: 'Skills' },
+  { value: 'prompt', label: '系统提示词' },
   { value: 'collector', label: 'Collector' },
 ];
 
-// AdminApp 承载「使用统计」「运行过程」「记忆」「Skills」与「Collector」五视图，顶栏控件随当前视图切换。
+// AdminApp 承载「使用统计」「运行过程」「记忆」「Skills」「系统提示词」与「Collector」六视图，顶栏控件随当前视图切换。
 export function AdminApp() {
   useAtomMount(timelineAutoRefreshAtom);
 
@@ -97,6 +102,8 @@ export function AdminApp() {
   const selectedSkillSlug = useAtomValue(selectedSkillSlugAtom);
   const skillDetailData = useAtomValue(skillDetailDataAtom);
   const skillDetailLoadError = useAtomValue(skillDetailLoadErrorAtom);
+  const systemPromptData = useAtomValue(systemPromptDataAtom);
+  const systemPromptLoadError = useAtomValue(systemPromptLoadErrorAtom);
   const [collectorStatus, setCollectorStatus] = useAtom(collectorStatusAtom);
   const [collectorSource, setCollectorSource] = useAtom(collectorSourceAtom);
   const [collectorQuery, setCollectorQuery] = useAtom(collectorQueryAtom);
@@ -120,6 +127,8 @@ export function AdminApp() {
   const triggerRefreshSkills = useAtomSet(refreshSkillsAtom);
   const selectSkillResult = useAtomValue(selectSkillAtom);
   const triggerSelectSkill = useAtomSet(selectSkillAtom);
+  const refreshSystemPromptResult = useAtomValue(refreshSystemPromptAtom);
+  const triggerRefreshSystemPrompt = useAtomSet(refreshSystemPromptAtom);
   const refreshCollectorResult = useAtomValue(refreshCollectorAtom);
   const triggerRefreshCollector = useAtomSet(refreshCollectorAtom);
   const loadEarlierCollector = useAtomSet(loadEarlierCollectorAtom, { mode: 'promiseExit' });
@@ -138,6 +147,8 @@ export function AdminApp() {
       triggerRefreshMemories(undefined);
     } else if (activeTab === 'skills') {
       triggerRefreshSkills(undefined);
+    } else if (activeTab === 'prompt') {
+      triggerRefreshSystemPrompt(undefined);
     } else if (activeTab === 'collector') {
       triggerRefreshCollector(undefined);
     } else {
@@ -153,6 +164,7 @@ export function AdminApp() {
     triggerRefreshTimeline,
     triggerRefreshMemories,
     triggerRefreshSkills,
+    triggerRefreshSystemPrompt,
     triggerRefreshCollector,
     triggerRefreshAnalytics,
   ]);
@@ -199,6 +211,7 @@ export function AdminApp() {
   const isAnalytics = activeTab === 'analytics';
   const isMemory = activeTab === 'memory';
   const isSkills = activeTab === 'skills';
+  const isPrompt = activeTab === 'prompt';
   const isCollector = activeTab === 'collector';
   const busy = isAnalytics
     ? AsyncResult.isWaiting(refreshAnalyticsResult)
@@ -206,36 +219,44 @@ export function AdminApp() {
       ? AsyncResult.isWaiting(refreshMemoriesResult)
       : isSkills
         ? AsyncResult.isWaiting(refreshSkillsResult)
-        : isCollector
-          ? AsyncResult.isWaiting(refreshCollectorResult)
-          : AsyncResult.isWaiting(refreshTimelineResult);
+        : isPrompt
+          ? AsyncResult.isWaiting(refreshSystemPromptResult)
+          : isCollector
+            ? AsyncResult.isWaiting(refreshCollectorResult)
+            : AsyncResult.isWaiting(refreshTimelineResult);
   const loadError = isAnalytics
     ? analyticsLoadError
     : isMemory
       ? memoryListLoadError
       : isSkills
         ? skillListLoadError
-        : isCollector
-          ? collectorLoadError
-          : timelineLoadError;
+        : isPrompt
+          ? systemPromptLoadError
+          : isCollector
+            ? collectorLoadError
+            : timelineLoadError;
   const hasPreviousData = isAnalytics
     ? Boolean(analyticsData)
     : isMemory
       ? Boolean(memoryListData)
       : isSkills
         ? Boolean(skillListData)
-        : isCollector
-          ? Boolean(collectorData)
-          : Boolean(snapshot);
+        : isPrompt
+          ? Boolean(systemPromptData)
+          : isCollector
+            ? Boolean(collectorData)
+            : Boolean(snapshot);
   const triggerRefresh = isAnalytics
     ? () => triggerRefreshAnalytics(undefined)
     : isMemory
       ? () => triggerRefreshMemories(undefined)
       : isSkills
         ? () => triggerRefreshSkills(undefined)
-        : isCollector
-          ? () => triggerRefreshCollector(undefined)
-          : () => triggerRefreshTimeline(undefined);
+        : isPrompt
+          ? () => triggerRefreshSystemPrompt(undefined)
+          : isCollector
+            ? () => triggerRefreshCollector(undefined)
+            : () => triggerRefreshTimeline(undefined);
 
   const segmentedShellClass =
     'inline-flex h-[34px] items-center gap-[2px] rounded-[10px] border border-card-border bg-tab-track p-[3px]';
@@ -289,7 +310,13 @@ export function AdminApp() {
                 value={selectedUser}
                 onChange={(event) => setSelectedUser(event.target.value)}
               >
-                <option value="">{isAnalytics || isCollector ? '全部账号' : '选择账号'}</option>
+                <option value="">
+                  {isAnalytics || isCollector
+                    ? '全部账号'
+                    : isPrompt
+                      ? '默认（不限账号）'
+                      : '选择账号'}
+                </option>
                 {[...knownUsers].map(([id, username]) => (
                   <option key={id} value={id}>
                     {username}
@@ -477,6 +504,25 @@ export function AdminApp() {
               onSelectSkill={(slug) => triggerSelectSkill(slug)}
               notify={notify}
             />
+          ) : isPrompt ? (
+            !systemPromptData ? (
+              loadError ? (
+                <Empty
+                  title={authExpired ? '需要重新验证身份' : '暂时没有读取到系统提示词'}
+                  description={
+                    authExpired
+                      ? '点击上方「刷新页面」通过 Cloudflare Access 重新认证。'
+                      : '恢复连接后点击右上角刷新。'
+                  }
+                />
+              ) : (
+                <div className="grid min-h-[180px] place-items-center rounded-[14px] border border-card-border bg-surface text-[13.5px] text-ink-muted shadow-card">
+                  正在读取系统提示词…
+                </div>
+              )
+            ) : (
+              <SystemPromptPage data={systemPromptData} notify={notify} />
+            )
           ) : isCollector ? (
             !collectorData ? (
               loadError ? (

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -88,6 +89,35 @@ func CollectorPolicy() CollectorPolicyInfo {
 		MaxPendingRunes: collectorMaxPendingRunes,
 		MaxPendingCount: collectorMaxPendingCount,
 	}
+}
+
+// CollectorTriagePrompt 将当前生效的采集分流决策问题集格式化为稳定顺序的只读文本，供管理看板展示。
+func CollectorTriagePrompt() string {
+	keys := make([]string, 0, len(collectorTriageQuestions))
+	for key := range collectorTriageQuestions {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+
+	var builder strings.Builder
+	for index, key := range keys {
+		question := collectorTriageQuestions[key]
+		if index > 0 {
+			builder.WriteString("\n\n")
+		}
+		fmt.Fprintf(&builder, "[%s · %s]\n%s", key, question.Type, strings.TrimSpace(question.Instructions))
+		if len(question.Criteria) > 0 {
+			criteriaKeys := make([]string, 0, len(question.Criteria))
+			for name := range question.Criteria {
+				criteriaKeys = append(criteriaKeys, name)
+			}
+			slices.Sort(criteriaKeys)
+			for _, name := range criteriaKeys {
+				fmt.Fprintf(&builder, "\n- %s: %s", name, strings.TrimSpace(question.Criteria[name]))
+			}
+		}
+	}
+	return builder.String()
 }
 
 // collectorTriageQuestions 定义提交给 OpenRouter Decisions API 的并行问题集：单次前向评估同时产出紧急唤醒概率与事件类别。

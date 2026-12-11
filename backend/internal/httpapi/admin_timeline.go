@@ -12,9 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/skills"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
@@ -280,7 +278,7 @@ func timelineMessage(role string, content []byte, limit int) timelineItem {
 	return item
 }
 
-// adminTimeline 读取选中用户的 Main 时间线，按游标翻页并附带首页系统提示词原文。
+// adminTimeline 读取选中用户的 Main 时间线并按游标翻页。
 func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 	filter, err := parseAdminFilters(r)
 	if err != nil {
@@ -367,26 +365,6 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// 固定指令由代码注入，首页展示该用户当前实际生效的系统指令原文。
-	var systemPrompt any
-	if r.URL.Query().Get("before") == "" {
-		hasCollector, err := queries.HasCollectorAccess(ctx, *filter.UserID)
-		if err != nil {
-			internalError(w, r, "check user collector access failed", err)
-			return
-		}
-		hasArchivedHistory, err := queries.HasArchivedHistory(ctx, *filter.UserID)
-		if err != nil {
-			internalError(w, r, "check user archived history failed", err)
-			return
-		}
-		skillIndex, err := skills.ListEffectiveIndex(ctx, queries, *filter.UserID)
-		if err != nil {
-			internalError(w, r, "list user skills for admin timeline failed", err)
-			return
-		}
-		systemPrompt = map[string]any{"text": agent.MainInstructionsFor(hasCollector, hasArchivedHistory, skillIndex)}
-	}
 	if err := tx.Commit(ctx); err != nil {
 		internalError(w, r, "commit admin timeline failed", err)
 		return
@@ -396,10 +374,9 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 		s.signTimelineFiles(ctx, items[index].Files)
 	}
 	writeAdminJSON(w, map[string]any{
-		"items":         items,
-		"deployments":   deployments,
-		"next_cursor":   nextCursor,
-		"system_prompt": systemPrompt,
+		"items":       items,
+		"deployments": deployments,
+		"next_cursor": nextCursor,
 	})
 }
 

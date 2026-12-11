@@ -149,7 +149,6 @@ export const TimelineSchema = Schema.Struct({
   items: Schema.Array(TimelineItemSchema),
   deployments: Schema.optional(Schema.Array(TimelineDeploymentSchema)),
   next_cursor: Schema.NullOr(Schema.String),
-  system_prompt: Schema.NullOr(Schema.Struct({ text: Schema.String })),
 });
 export type Timeline = typeof TimelineSchema.Type;
 
@@ -308,6 +307,38 @@ export const SkillDetailSchema = Schema.Struct({
   content: Schema.String,
 });
 export type SkillDetail = typeof SkillDetailSchema.Type;
+
+// AdminPromptSectionSchema 描述系统提示词单个模块分区或运行时辅助提示词的正文与体量指标。
+export const AdminPromptSectionSchema = Schema.Struct({
+  key: Schema.String,
+  group: Schema.Literals(['main', 'aux']),
+  title: Schema.String,
+  description: Schema.String,
+  meta: Schema.String,
+  active: Schema.Boolean,
+  text: Schema.String,
+  chars: Schema.Number,
+  bytes: Schema.Number,
+  lines: Schema.Number,
+});
+export type AdminPromptSection = typeof AdminPromptSectionSchema.Type;
+
+// AdminSystemPromptSchema 对应 GET /admin/system-prompt 返回的系统提示词完整观测快照。
+export const AdminSystemPromptSchema = Schema.Struct({
+  user_id: Schema.NullOr(Schema.String),
+  username: Schema.String,
+  has_collector: Schema.Boolean,
+  has_archived_history: Schema.Boolean,
+  builtin_skills_count: Schema.Number,
+  personal_skills_count: Schema.Number,
+  full_text: Schema.String,
+  full_chars: Schema.Number,
+  full_bytes: Schema.Number,
+  full_lines: Schema.Number,
+  sections: Schema.Array(AdminPromptSectionSchema),
+  auxiliary: Schema.Array(AdminPromptSectionSchema),
+});
+export type AdminSystemPrompt = typeof AdminSystemPromptSchema.Type;
 
 // CollectorPolicySchema 描述当前后端生效的采集决策模型与累积唤醒阈值。
 export const CollectorPolicySchema = Schema.Struct({
