@@ -170,6 +170,8 @@ func Load() (Config, error) {
 		ParallelAPIKey:   strings.TrimSpace(os.Getenv("PARALLEL_API_KEY")),
 		EveryInfraAPIKey: strings.TrimSpace(os.Getenv("EVERYINFRA_API_KEY")),
 		AliyunFCAPIKey:   strings.TrimSpace(os.Getenv("ALIYUN_FC_API_KEY")),
+		AmapAPIKey:       strings.TrimSpace(os.Getenv("AMAP_API_KEY")),
+		FlyAIAPIKey:      strings.TrimSpace(os.Getenv("FLYAI_API_KEY")),
 	}
 	if err := services.ValidateStaticConfig(serviceConfig); err != nil {
 		return Config{}, err

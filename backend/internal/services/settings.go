@@ -30,6 +30,8 @@ const (
 	Parallel          = "parallel"
 	EveryInfra        = "everyinfra"
 	AliyunFC          = "aliyun_fc"
+	Amap              = "amap"
+	FlyAI             = "flyai"
 )
 
 // 固定错误让调用者区分未配置、解密失败、参数非法与上游请求失败，不把秘密带入日志或 HTTP 响应。
@@ -48,6 +50,8 @@ type StaticConfig struct {
 	ParallelAPIKey   string
 	EveryInfraAPIKey string
 	AliyunFCAPIKey   string
+	AmapAPIKey       string
+	FlyAIAPIKey      string
 }
 
 // ValidateStaticConfig 在后端启动时校验已填写的服务密钥格式，避免带空格或非法格式的配置留到运行时才报错。
@@ -62,6 +66,8 @@ func ValidateStaticConfig(cfg StaticConfig) error {
 		{"PARALLEL_API_KEY", cfg.ParallelAPIKey},
 		{"EVERYINFRA_API_KEY", cfg.EveryInfraAPIKey},
 		{"ALIYUN_FC_API_KEY", cfg.AliyunFCAPIKey},
+		{"AMAP_API_KEY", cfg.AmapAPIKey},
+		{"FLYAI_API_KEY", cfg.FlyAIAPIKey},
 	}
 	for _, item := range keys {
 		if item.value == "" {
@@ -125,6 +131,12 @@ func New(pool *pgxpool.Pool, key []byte, cfg StaticConfig) (*Store, error) {
 	}
 	if cfg.AliyunFCAPIKey != "" {
 		static[AliyunFC] = Settings{APIKey: cfg.AliyunFCAPIKey}
+	}
+	if cfg.AmapAPIKey != "" {
+		static[Amap] = Settings{APIKey: cfg.AmapAPIKey}
+	}
+	if cfg.FlyAIAPIKey != "" {
+		static[FlyAI] = Settings{APIKey: cfg.FlyAIAPIKey}
 	}
 	return &Store{
 		static:     static,

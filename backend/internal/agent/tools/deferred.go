@@ -31,12 +31,12 @@ const scheduleGuidelines = `Schedule rules:
 var (
 	toolSearchDefinitionWithCollector = functionDefinition(
 		ToolSearchName,
-		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), collected external notifications/messages search (search_collector_events), saved website login credentials (credentials), and structured user input forms / SMS verification codes (request_form). For Linux sandbox tools call launch_sandbox directly; for persistent Chrome browsing call launch_browser directly. Pass space-separated keywords (e.g. 'schedule', 'collector', 'credentials', 'form', 'otp') or '*' to list all searchable deferred tools.",
+		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), collected external notifications/messages search (search_collector_events), saved website login credentials (credentials), structured user input forms / SMS verification codes (request_form), China maps/POI & route planning (amap), and travel search for flights, trains, hotels & attractions (fliggy). For Linux sandbox tools call launch_sandbox directly; for persistent Chrome browsing call launch_browser directly. Pass space-separated keywords (e.g. 'schedule', 'collector', 'credentials', 'form', 'amap', 'route', 'flight', 'train', 'hotel', 'attraction') or '*' to list all searchable deferred tools.",
 		toolParams{
 			Properties: map[string]toolParam{
 				"query": {
 					Type:        "string",
-					Description: "Keywords, exact tool name, category ('schedule', 'collector', 'credentials', 'request_form'), or '*' for a compact catalog of searchable deferred tools.",
+					Description: "Keywords, exact tool name, category ('schedule', 'collector', 'credentials', 'request_form', 'amap', 'fliggy', 'travel'), or '*' for a compact catalog of searchable deferred tools.",
 				},
 			},
 			Required: []string{"query"},
@@ -44,12 +44,12 @@ var (
 	)
 	toolSearchDefinitionWithoutCollector = functionDefinition(
 		ToolSearchName,
-		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), saved website login credentials (credentials), and structured user input forms / SMS verification codes (request_form). For Linux sandbox tools call launch_sandbox directly; for persistent Chrome browsing call launch_browser directly. Pass space-separated keywords (e.g. 'schedule', 'credentials', 'form', 'otp') or '*' to list all searchable deferred tools.",
+		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), saved website login credentials (credentials), structured user input forms / SMS verification codes (request_form), China maps/POI & route planning (amap), and travel search for flights, trains, hotels & attractions (fliggy). For Linux sandbox tools call launch_sandbox directly; for persistent Chrome browsing call launch_browser directly. Pass space-separated keywords (e.g. 'schedule', 'credentials', 'form', 'amap', 'route', 'flight', 'train', 'hotel', 'attraction') or '*' to list all searchable deferred tools.",
 		toolParams{
 			Properties: map[string]toolParam{
 				"query": {
 					Type:        "string",
-					Description: "Keywords, exact tool name, category ('schedule', 'credentials', 'request_form'), or '*' for a compact catalog of searchable deferred tools.",
+					Description: "Keywords, exact tool name, category ('schedule', 'credentials', 'request_form', 'amap', 'fliggy', 'travel'), or '*' for a compact catalog of searchable deferred tools.",
 				},
 			},
 			Required: []string{"query"},
@@ -178,6 +178,18 @@ func deferredKeywords(name string) string {
 		return "credential login password account sign in vault saved auth website"
 	case name == "request_form":
 		return "form input otp sms verification code 2fa captcha passcode prompt user fields survey confirm drawer"
+	case name == "search_amap":
+		return "amap gaode map place poi nearby restaurant cafe shop address location china 高德 地图 地点 周边 餐厅 美食 咖啡"
+	case name == "plan_amap_route":
+		return "amap gaode route navigation direction driving transit subway bus walking bicycling taxi distance eta 高德 路线 导航 公交 地铁 驾车 打车"
+	case name == "search_fliggy_flights":
+		return "fliggy flyai flight airfare airline ticket airport travel 飞猪 机票 航班"
+	case name == "search_fliggy_trains":
+		return "fliggy flyai train rail high-speed 12306 ticket station travel 飞猪 火车票 高铁 动车"
+	case name == "search_fliggy_hotels":
+		return "fliggy flyai hotel homestay inn stay accommodation lodging travel 飞猪 酒店 民宿 住宿"
+	case name == "search_fliggy_attractions":
+		return "fliggy flyai attraction scenic park museum ticket poi sightseeing travel 飞猪 景点 景区 门票 游玩"
 	default:
 		return ""
 	}
