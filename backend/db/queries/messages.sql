@@ -141,3 +141,36 @@ SELECT model FROM steps WHERE id = $1;
 -- name: InsertContextSummary :exec
 INSERT INTO messages (user_id, role, content, step_id, is_summary, summary_through_sequence)
 VALUES ($1, 'user', $2, $3, true, $4);
+
+-- name: UpsertPendingHotCompaction :exec
+-- 记录或顺延最终回复后的延迟热压缩待办，单用户只保留最新一条。
+INSERT INTO pending_hot_compactions (user_id, step_id, reply_id, due_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (user_id) DO UPDATE SET
+    step_id = EXCLUDED.step_id,
+    reply_id = EXCLUDED.reply_id,
+    due_at = EXCLUDED.due_at;
+
+-- name: DeletePendingHotCompaction :exec
+-- 取消或清理指定用户当前挂起的延迟热压缩待办。
+DELETE FROM pending_hot_compactions WHERE user_id = $1;
+
+-- name: DeletePendingHotCompactionByReply :exec
+-- 仅按目标回复删除延迟热压缩待办，防止失败清理误删后续轮次的新待办。
+DELETE FROM pending_hot_compactions WHERE user_id = $1 AND reply_id = $2;
+
+-- name: ListDueHotCompactions :many
+-- 周期补查读取已到执行时间点的延迟热压缩用户。
+SELECT user_id FROM pending_hot_compactions WHERE due_at <= now() ORDER BY due_at, user_id;
+
+-- name: HasDueHotCompaction :one
+-- 判断指定用户是否有已到期的延迟热压缩待办。
+SELECT EXISTS (SELECT 1 FROM pending_hot_compactions WHERE user_id = sqlc.arg(user_id)::uuid AND due_at <= now());
+
+-- name: GetDueHotCompaction :one
+-- 读取指定用户已到期的延迟热压缩记录（含原步骤模型），供热压缩复用同模型前缀。
+SELECT p.user_id, p.step_id, p.reply_id, p.due_at, s.model
+FROM pending_hot_compactions AS p
+JOIN steps AS s ON s.id = p.step_id
+WHERE p.user_id = sqlc.arg(user_id)::uuid
+  AND p.due_at <= now();
