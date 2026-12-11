@@ -7,6 +7,7 @@ import {
   AdminApiLive,
   AdminCollectorSchema,
   AdminSkillListSchema,
+  AdminSystemPromptSchema,
   AnalyticsSchema,
   MemoryFileSchema,
   MemoryListSchema,
@@ -18,6 +19,7 @@ import {
 import type {
   AdminCollectorReport,
   AdminSkillList,
+  AdminSystemPrompt,
   AnalyticsReport,
   MemoryFile,
   MemoryList,
@@ -28,7 +30,7 @@ import type {
 } from './api.js';
 
 // AdminTab、AnalyticsRange 与 CollectorStatusFilter 分别表示顶层视图、统计窗口与采集事件状态筛选。
-export type AdminTab = 'trace' | 'analytics' | 'memory' | 'skills' | 'collector';
+export type AdminTab = 'trace' | 'analytics' | 'memory' | 'skills' | 'prompt' | 'collector';
 export type AnalyticsRange = '24h' | '7d' | '30d';
 export type CollectorStatusFilter = 'all' | 'untriaged' | 'deferred' | 'delivered';
 
@@ -69,6 +71,8 @@ export const skillListLoadErrorAtom = Atom.make('');
 export const selectedSkillSlugAtom = Atom.make('');
 export const skillDetailDataAtom = Atom.make<SkillDetail | null>(null);
 export const skillDetailLoadErrorAtom = Atom.make('');
+export const systemPromptDataAtom = Atom.make<AdminSystemPrompt | null>(null);
+export const systemPromptLoadErrorAtom = Atom.make('');
 export const collectorStatusAtom = Atom.make<CollectorStatusFilter>('all');
 export const collectorSourceAtom = Atom.make('');
 export const collectorQueryAtom = Atom.make('');
@@ -420,6 +424,57 @@ export const selectSkillAtom = adminRuntime.fn<string>()((slug, get) =>
     get.set(authExpiredAtom, false);
     get.set(skillDetailDataAtom, loadedDetail);
     get.set(skillDetailLoadErrorAtom, '');
+  }),
+);
+
+// ---- 系统提示词只读看板（账号实时生效版或默认基础版 + 分区与辅助提示词） ----
+
+// refreshSystemPromptAtom 拉取账号列表（若尚未加载）与当前视角的系统提示词快照；切换账号或手动刷新自动中断旧请求。
+export const refreshSystemPromptAtom = adminRuntime.fn((_arg: void, get) =>
+  Effect.gen(function* () {
+    const api = yield* AdminApi;
+    const userID = get(selectedUserAtom);
+    const needUsers = get(knownUsersAtom).size === 0;
+
+    const now = new Date();
+    const snapshotParams = new URLSearchParams({
+      from: new Date(now.getTime() - defaultWindowHours * 3600000).toISOString(),
+      to: now.toISOString(),
+    });
+    const promptPath = userID
+      ? `/admin/system-prompt?${new URLSearchParams({ user_id: userID })}`
+      : '/admin/system-prompt';
+
+    const [loadedPrompt, loadedSnapshot] = yield* Effect.all(
+      [
+        api.getJson(promptPath, AdminSystemPromptSchema),
+        needUsers
+          ? api.getJson(`/admin/snapshot?${snapshotParams}`, SnapshotSchema)
+          : Effect.succeed(null),
+      ],
+      { concurrency: 'unbounded' },
+    ).pipe(
+      Effect.tapError((error) => {
+        if (error._tag === 'AdminAuthError') {
+          get.set(authExpiredAtom, true);
+        }
+        get.set(systemPromptLoadErrorAtom, error.message);
+        return Effect.void;
+      }),
+    );
+
+    if (get(selectedUserAtom) !== userID) return;
+    get.set(authExpiredAtom, false);
+    if (loadedSnapshot) {
+      get.set(snapshotDataAtom, loadedSnapshot);
+      const nextUsers = new Map(get(knownUsersAtom));
+      for (const item of loadedSnapshot.users.items) {
+        nextUsers.set(item.id, item.username);
+      }
+      get.set(knownUsersAtom, nextUsers);
+    }
+    get.set(systemPromptDataAtom, loadedPrompt);
+    get.set(systemPromptLoadErrorAtom, '');
   }),
 );
 
