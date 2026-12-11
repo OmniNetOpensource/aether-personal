@@ -256,6 +256,7 @@ export function FormRequestDrawer({
             />
             <span className="min-w-0 flex-1 leading-5">
               {field.label}
+              {/* design-guard-allow: required field asterisk marker */}
               {field.required && <span className="ml-1 text-error font-bold">*</span>}
             </span>
           </label>
@@ -278,6 +279,7 @@ export function FormRequestDrawer({
           }
         >
           <span>{field.label}</span>
+          {/* design-guard-allow: required field asterisk marker */}
           {field.required && <span className="text-error font-bold">*</span>}
         </label>
         {secret && (

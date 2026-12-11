@@ -56,6 +56,9 @@ jobs:
           python3 scripts/check-migrations.py
           (cd backend && go build ./... && go vet ./...)
 
+      - name: Check design tokens and frontend guard
+        run: python3 scripts/check-design.py
+
       - name: Check frontend and Cloudflare edge bundle
         run: make edge-dry-run
 

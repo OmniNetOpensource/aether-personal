@@ -89,6 +89,7 @@ export function ShareMessageModal({
         const blob = await domToBlob(node, {
           type: 'image/png',
           scale: 2,
+          // design-guard-allow: modern-screenshot requires explicit canvas hex matching data-share-theme
           backgroundColor: cardTheme === 'dark' ? '#0f0f12' : '#f3f3f4',
           style: {
             borderRadius: '0',
@@ -183,6 +184,7 @@ export function ShareMessageModal({
             {/* 右上角悬浮关闭圆钮 */}
             <button
               type="button"
+              // design-guard-allow: fixed dark overlay control over lightbox scrim
               className="fixed top-[max(14px,env(safe-area-inset-top))] right-[max(14px,env(safe-area-inset-right))] z-10 grid size-8 place-items-center rounded-full border border-white/14 bg-[#18181d]/70 text-on-scrim/80 backdrop-blur-[12px] transition-[background-color,color] duration-150 ease-out hover:bg-[#27272e]/90 hover:text-on-scrim motion-reduce:transition-none [&_svg]:size-[15px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.7] [&_svg]:[stroke-linecap:round]"
               aria-label="关闭分享预览"
               title="关闭（Esc）"
@@ -245,6 +247,7 @@ export function ShareMessageModal({
               {feedback?.kind === 'error' ? (
                 <p
                   role="alert"
+                  // design-guard-allow: fixed dark overlay feedback pill over lightbox scrim
                   className="m-0 rounded-full bg-[#18181d]/85 px-3 py-1 text-[12.5px] leading-[18px] text-error backdrop-blur-[12px]"
                 >
                   {feedback.message}
@@ -254,10 +257,12 @@ export function ShareMessageModal({
               <div
                 role="toolbar"
                 aria-label="分享图片操作"
+                // design-guard-allow: fixed dark floating toolbar over lightbox scrim
                 className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-[#18181d]/82 p-1.5 text-on-scrim shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[16px]"
               >
                 <button
                   type="button"
+                  // design-guard-allow: fixed dark toolbar icon button over lightbox scrim
                   className="grid size-[34px] place-items-center rounded-full bg-transparent p-0 text-[#d4d4d8] transition-[background-color,color] duration-150 ease-out hover:bg-white/10 hover:text-on-scrim motion-reduce:transition-none [&_svg]:size-4 [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.7] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]"
                   title={cardTheme === 'dark' ? '切换为浅色卡片' : '切换为深色卡片'}
                   aria-label={cardTheme === 'dark' ? '切换为浅色卡片' : '切换为深色卡片'}
@@ -274,6 +279,7 @@ export function ShareMessageModal({
                 {renderState.status === 'error' ? (
                   <button
                     type="button"
+                    // design-guard-allow: fixed light primary pill on dark scrim toolbar
                     className="inline-flex h-[34px] items-center justify-center gap-1.5 rounded-full bg-[#fafafa] px-3.5 text-[13.5px] leading-[18px] font-medium whitespace-nowrap text-[#18181b] transition-[background-color,transform] duration-150 ease-out hover:bg-[#e4e4e7] active:scale-[0.97] motion-reduce:transition-none"
                     onClick={() => {
                       setFeedback(null);
@@ -287,6 +293,7 @@ export function ShareMessageModal({
                     <button
                       type="button"
                       disabled={renderState.status !== 'ready'}
+                      // design-guard-allow: fixed light text action on dark scrim toolbar
                       className="inline-flex h-[34px] items-center justify-center gap-1.5 rounded-full bg-transparent px-3.5 text-[13.5px] leading-[18px] font-medium whitespace-nowrap text-[#f4f4f5] transition-[background-color,transform] duration-150 ease-out hover:enabled:bg-white/10 active:enabled:scale-[0.97] motion-reduce:transition-none [&_svg]:size-[14.5px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.75] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]"
                       onClick={() => void copyImage()}
                     >
@@ -312,6 +319,7 @@ export function ShareMessageModal({
                     {canSystemShare ? (
                       <button
                         type="button"
+                        // design-guard-allow: fixed light text action on dark scrim toolbar
                         className="inline-flex h-[34px] items-center justify-center gap-1.5 rounded-full bg-transparent px-3.5 text-[13.5px] leading-[18px] font-medium whitespace-nowrap text-[#f4f4f5] transition-[background-color,transform] duration-150 ease-out hover:bg-white/10 active:scale-[0.97] motion-reduce:transition-none [&_svg]:size-[14.5px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.75] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]"
                         onClick={() => void nativeShare()}
                       >
@@ -327,6 +335,7 @@ export function ShareMessageModal({
                     <button
                       type="button"
                       disabled={renderState.status !== 'ready'}
+                      // design-guard-allow: fixed light primary pill on dark scrim toolbar
                       className="inline-flex h-[34px] items-center justify-center gap-1.5 rounded-full bg-[#fafafa] px-3.5 text-[13.5px] leading-[18px] font-medium whitespace-nowrap text-[#18181b] transition-[background-color,transform] duration-150 ease-out hover:enabled:bg-[#e4e4e7] active:enabled:scale-[0.97] motion-reduce:transition-none [&_svg]:size-[14.5px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.75] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]"
                       onClick={saveImage}
                     >
