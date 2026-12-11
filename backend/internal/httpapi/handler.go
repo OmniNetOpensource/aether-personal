@@ -1,4 +1,4 @@
-// 本文件是 httpapi 包的总入口：创建 server 并注册健康检查、公开消息分享、聊天业务接口、管理与 WebSocket 等全部 HTTP 路由。
+// 本文件是 httpapi 包的总入口：创建 server 并注册健康检查、聊天业务接口、管理与 WebSocket 等全部 HTTP 路由。
 
 package httpapi
 
@@ -6,8 +6,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
@@ -107,36 +105,15 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("GET /api/messages/{id}/context", s.requireChatUser(s.messageContextHandler))
 	mux.HandleFunc("POST /api/messages/{id}/speech", s.requireChatUser(s.messageSpeechHandler))
 	mux.HandleFunc("POST /api/audio/transcribe", s.requireChatUser(s.transcribeAudioHandler))
-	mux.HandleFunc("GET /api/shares", s.requireChatUser(s.listShares))
-	mux.HandleFunc("POST /api/shares", s.requireChatUser(s.createShare))
-	mux.HandleFunc("DELETE /api/shares/{id}", s.requireChatUser(s.deleteShare))
-	mux.HandleFunc("GET /api/shares/{token}", s.getPublicShare)
 	mux.HandleFunc("GET /api/ws", s.chatWebSocket)
 	mux.HandleFunc("POST /api/uploads/presign", s.requireChatUser(s.presignUpload))
 	mux.HandleFunc("POST /api/analytics/events", s.requireChatUser(s.ingestAnalyticsEvents))
 	// 兜底拦截未注册的 /api/* 路径，防止本地启用 FrontendDir 时落入下方静态文件服务器。
 	mux.Handle("/api/", http.NotFoundHandler())
 	if appConfig.FrontendDir != "" {
-		mux.HandleFunc("GET /s/{token}", s.serveFrontendShell)
 		mux.Handle("GET /", http.FileServer(http.Dir(appConfig.FrontendDir)))
 	}
 	return mux
-}
-
-// serveFrontendShell 为公开分享等前端子路由直接返回 SPA 的 index.html 外壳，避免 http.ServeFile 对特定后缀产生重定向。
-func (s *server) serveFrontendShell(w http.ResponseWriter, r *http.Request) {
-	file, err := os.Open(filepath.Join(s.appConfig.FrontendDir, "index.html"))
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	http.ServeContent(w, r, "index.html", info.ModTime(), file)
 }
 
 // healthz 在排空时提前返回 503 让网关摘流，平时同时探测 PostgreSQL 与 Redis 连通性。
