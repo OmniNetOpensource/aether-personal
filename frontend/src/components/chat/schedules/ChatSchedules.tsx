@@ -339,6 +339,11 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                           {item.title}
                         </span>
                         <div className="flex-none flex items-center gap-1">
+                          {item.system_key !== null && (
+                            <span className="px-1.5 py-0.5 rounded-xs border border-line bg-canvas text-ink-secondary text-[12px] font-medium leading-4 whitespace-nowrap">
+                              系统
+                            </span>
+                          )}
                           {item.paused && (
                             <span className="px-1.5 py-0.5 rounded-xs border border-line bg-canvas text-ink-muted text-[12px] font-semibold leading-4 whitespace-nowrap">
                               已暂停
@@ -410,6 +415,11 @@ export function ChatSchedules({ token, onClose }: { token: string; onClose: () =
                     >
                       {activeSchedule.cron !== null ? '周期安排' : '一次性安排'}
                     </span>
+                    {activeSchedule.system_key !== null && (
+                      <span className="flex-none px-2 py-0.5 rounded-xs border border-line bg-canvas text-ink-secondary text-xs font-medium whitespace-nowrap">
+                        系统内置
+                      </span>
+                    )}
                     {activeSchedule.paused && (
                       <span className="flex-none px-2 py-0.5 rounded-xs border border-line bg-canvas text-ink-muted text-xs font-semibold whitespace-nowrap">
                         已暂停

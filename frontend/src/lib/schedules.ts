@@ -4,9 +4,10 @@ import { Effect, Schema } from 'effect';
 import { ApiClient } from './api.js';
 import type { ApiError } from './api.js';
 
-// ScheduleItemSchema 描述单条定时安排；一次性安排的 cron 与 timezone 为空，paused 标识是否已暂停。
+// ScheduleItemSchema 描述单条定时安排；一次性安排的 cron 与 timezone 为空，paused 标识是否已暂停，system_key 标识内置系统安排。
 export const ScheduleItemSchema = Schema.Struct({
   id: Schema.String,
+  system_key: Schema.NullOr(Schema.String),
   title: Schema.String,
   context: Schema.String,
   cron: Schema.NullOr(Schema.String),
