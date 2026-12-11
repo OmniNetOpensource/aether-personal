@@ -94,15 +94,20 @@ ORDER BY count(*) DESC, max(occurred_at) DESC
 LIMIT 20;
 
 -- name: MarkCollectorEventsTriaged :exec
--- 将本批判定非紧急或放弃决策的事件标记为已决策；仅作用于仍处于 pending 的行，避免覆盖并发投递结果。
+-- 将本批事件的决策审计结果写入库并标记为已决策；仅作用于仍处于 pending 的行，避免覆盖并发投递结果。
 UPDATE collector_events
 SET triaged_at = now(),
-    triage_retry_at = NULL
+    triage_retry_at = NULL,
+    triage_model = sqlc.narg(triage_model)::text,
+    triage_decision = sqlc.narg(triage_decision)::text,
+    triage_category = sqlc.narg(triage_category)::text,
+    triage_score = sqlc.narg(triage_score)::double precision,
+    triage_confidence = sqlc.narg(triage_confidence)::double precision
 WHERE id = ANY(sqlc.arg(ids)::uuid[])
   AND status = 'pending';
 
 -- name: RecordCollectorTriageFailure :exec
--- 决策模型临时失败时递增尝试次数并按次数设置退避（第 1 次 1 分钟、第 2 次 5 分钟）；达到上限后标记已决策降级走累积投递。
+-- 决策模型临时失败时递增尝试次数并按次数设置退避（第 1 次 1 分钟、第 2 次 5 分钟）；达到上限后标记已决策并记为降级走累积投递。
 UPDATE collector_events
 SET triage_attempts = triage_attempts + 1,
     triaged_at = CASE
@@ -113,6 +118,14 @@ SET triage_attempts = triage_attempts + 1,
         WHEN triage_attempts + 1 >= sqlc.arg(max_attempts)::smallint THEN NULL
         WHEN triage_attempts = 0 THEN now() + interval '1 minute'
         ELSE now() + interval '5 minutes'
+    END,
+    triage_model = CASE
+        WHEN triage_attempts + 1 >= sqlc.arg(max_attempts)::smallint THEN sqlc.arg(triage_model)::text
+        ELSE triage_model
+    END,
+    triage_decision = CASE
+        WHEN triage_attempts + 1 >= sqlc.arg(max_attempts)::smallint THEN 'fallback'
+        ELSE triage_decision
     END
 WHERE id = ANY(sqlc.arg(ids)::uuid[])
   AND status = 'pending'
@@ -131,6 +144,7 @@ UPDATE collector_events
 SET status = 'delivered',
     delivered_at = now(),
     trigger_sequence = sqlc.arg(trigger_sequence),
+    delivery_reason = sqlc.arg(delivery_reason)::text,
     triaged_at = coalesce(triaged_at, now()),
     triage_retry_at = NULL
 WHERE id = ANY(sqlc.arg(ids)::uuid[]);

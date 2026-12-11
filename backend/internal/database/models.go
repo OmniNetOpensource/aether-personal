@@ -46,23 +46,29 @@ type ChatgptOauthFlow struct {
 }
 
 type CollectorEvent struct {
-	ID              uuid.UUID
-	UserID          uuid.UUID
-	Source          string
-	App             string
-	Channel         string
-	Sender          string
-	Body            string
-	Metadata        []byte
-	ExternalID      string
-	OccurredAt      time.Time
-	ReceivedAt      time.Time
-	Status          string
-	DeliveredAt     *time.Time
-	TriggerSequence *int64
-	TriagedAt       *time.Time
-	TriageAttempts  int16
-	TriageRetryAt   *time.Time
+	ID               uuid.UUID
+	UserID           uuid.UUID
+	Source           string
+	App              string
+	Channel          string
+	Sender           string
+	Body             string
+	Metadata         []byte
+	ExternalID       string
+	OccurredAt       time.Time
+	ReceivedAt       time.Time
+	Status           string
+	DeliveredAt      *time.Time
+	TriggerSequence  *int64
+	TriagedAt        *time.Time
+	TriageAttempts   int16
+	TriageRetryAt    *time.Time
+	TriageModel      *string
+	TriageDecision   *string
+	TriageCategory   *string
+	TriageScore      *float64
+	TriageConfidence *float64
+	DeliveryReason   *string
 }
 
 type CollectorToken struct {

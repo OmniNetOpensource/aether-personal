@@ -1,6 +1,6 @@
 # aether 本机消息采集器（macOS）
 
-独立于 `backend/` 的本机只读采集端：通过读取 macOS 通知中心数据库（`~/Library/Group Containers/group.com.apple.usernoted/db2/db`），将配置范围内的新通知按批次幂等上报到 `aether-personal` 的 `POST /api/collector/events`。后端按 1 分钟窗口调用 Gemini 决策模型判断是否需要立刻唤醒 Main；非紧急消息继续暂存，并在达到累积上限（最早待处理消息满 4 小时、累计正文满 8,000 字或累计满 50 条）时一次性打包唤醒 Main。
+独立于 `backend/` 的本机只读采集端：通过读取 macOS 通知中心数据库（`~/Library/Group Containers/group.com.apple.usernoted/db2/db`），将配置范围内的新通知按批次幂等上报到 `aether-personal` 的 `POST /api/collector/events`。后端按 1 分钟窗口调用 OpenRouter 专属决策模型（`liquid/d1.3-ultra`）判断是否需要立刻唤醒 Main；非紧急消息继续暂存，并在达到累积上限（最早待处理消息满 4 小时、累计正文满 8,000 字或累计满 50 条）时一次性打包唤醒 Main。
 
 ## 快速接入
 

@@ -378,32 +378,55 @@ UPDATE collector_events
 SET status = 'delivered',
     delivered_at = now(),
     trigger_sequence = $1,
+    delivery_reason = $2::text,
     triaged_at = coalesce(triaged_at, now()),
     triage_retry_at = NULL
-WHERE id = ANY($2::uuid[])
+WHERE id = ANY($3::uuid[])
 `
 
 type MarkCollectorEventsDeliveredParams struct {
 	TriggerSequence *int64
+	DeliveryReason  string
 	Ids             []uuid.UUID
 }
 
 func (q *Queries) MarkCollectorEventsDelivered(ctx context.Context, arg MarkCollectorEventsDeliveredParams) error {
-	_, err := q.db.Exec(ctx, markCollectorEventsDelivered, arg.TriggerSequence, arg.Ids)
+	_, err := q.db.Exec(ctx, markCollectorEventsDelivered, arg.TriggerSequence, arg.DeliveryReason, arg.Ids)
 	return err
 }
 
 const markCollectorEventsTriaged = `-- name: MarkCollectorEventsTriaged :exec
 UPDATE collector_events
 SET triaged_at = now(),
-    triage_retry_at = NULL
-WHERE id = ANY($1::uuid[])
+    triage_retry_at = NULL,
+    triage_model = $1::text,
+    triage_decision = $2::text,
+    triage_category = $3::text,
+    triage_score = $4::double precision,
+    triage_confidence = $5::double precision
+WHERE id = ANY($6::uuid[])
   AND status = 'pending'
 `
 
-// 将本批判定非紧急或放弃决策的事件标记为已决策；仅作用于仍处于 pending 的行，避免覆盖并发投递结果。
-func (q *Queries) MarkCollectorEventsTriaged(ctx context.Context, ids []uuid.UUID) error {
-	_, err := q.db.Exec(ctx, markCollectorEventsTriaged, ids)
+type MarkCollectorEventsTriagedParams struct {
+	TriageModel      *string
+	TriageDecision   *string
+	TriageCategory   *string
+	TriageScore      *float64
+	TriageConfidence *float64
+	Ids              []uuid.UUID
+}
+
+// 将本批事件的决策审计结果写入库并标记为已决策；仅作用于仍处于 pending 的行，避免覆盖并发投递结果。
+func (q *Queries) MarkCollectorEventsTriaged(ctx context.Context, arg MarkCollectorEventsTriagedParams) error {
+	_, err := q.db.Exec(ctx, markCollectorEventsTriaged,
+		arg.TriageModel,
+		arg.TriageDecision,
+		arg.TriageCategory,
+		arg.TriageScore,
+		arg.TriageConfidence,
+		arg.Ids,
+	)
 	return err
 }
 
@@ -418,20 +441,29 @@ SET triage_attempts = triage_attempts + 1,
         WHEN triage_attempts + 1 >= $1::smallint THEN NULL
         WHEN triage_attempts = 0 THEN now() + interval '1 minute'
         ELSE now() + interval '5 minutes'
+    END,
+    triage_model = CASE
+        WHEN triage_attempts + 1 >= $1::smallint THEN $2::text
+        ELSE triage_model
+    END,
+    triage_decision = CASE
+        WHEN triage_attempts + 1 >= $1::smallint THEN 'fallback'
+        ELSE triage_decision
     END
-WHERE id = ANY($2::uuid[])
+WHERE id = ANY($3::uuid[])
   AND status = 'pending'
   AND triaged_at IS NULL
 `
 
 type RecordCollectorTriageFailureParams struct {
 	MaxAttempts int16
+	TriageModel string
 	Ids         []uuid.UUID
 }
 
-// 决策模型临时失败时递增尝试次数并按次数设置退避（第 1 次 1 分钟、第 2 次 5 分钟）；达到上限后标记已决策降级走累积投递。
+// 决策模型临时失败时递增尝试次数并按次数设置退避（第 1 次 1 分钟、第 2 次 5 分钟）；达到上限后标记已决策并记为降级走累积投递。
 func (q *Queries) RecordCollectorTriageFailure(ctx context.Context, arg RecordCollectorTriageFailureParams) error {
-	_, err := q.db.Exec(ctx, recordCollectorTriageFailure, arg.MaxAttempts, arg.Ids)
+	_, err := q.db.Exec(ctx, recordCollectorTriageFailure, arg.MaxAttempts, arg.TriageModel, arg.Ids)
 	return err
 }
 

@@ -299,6 +299,92 @@ export const SkillDetailSchema = Schema.Struct({
 });
 export type SkillDetail = typeof SkillDetailSchema.Type;
 
+// CollectorPolicySchema 描述当前后端生效的采集决策模型与累积唤醒阈值。
+export const CollectorPolicySchema = Schema.Struct({
+  decision_model: Schema.String,
+  triage_threshold: Schema.Number,
+  max_wait_seconds: Schema.Number,
+  max_pending_runes: Schema.Number,
+  max_pending_count: Schema.Number,
+});
+export type CollectorPolicy = typeof CollectorPolicySchema.Type;
+
+// CollectorSummarySchema 汇总当前待处理队列与近 24 小时分流投递统计。
+export const CollectorSummarySchema = Schema.Struct({
+  pending_count: Schema.Number,
+  untriaged_count: Schema.Number,
+  deferred_count: Schema.Number,
+  retrying_count: Schema.Number,
+  pending_runes: Schema.Number,
+  oldest_pending_at: Schema.NullOr(Schema.String),
+  events_24h: Schema.Number,
+  delivered_24h: Schema.Number,
+  urgent_24h: Schema.Number,
+  fallback_24h: Schema.Number,
+});
+export type CollectorSummary = typeof CollectorSummarySchema.Type;
+
+// CollectorSourceSchema 描述近 30 天内单个采集来源的总量与待处理数。
+export const CollectorSourceSchema = Schema.Struct({
+  source: Schema.String,
+  total_count: Schema.Number,
+  pending_count: Schema.Number,
+  last_occurred_at: Schema.String,
+});
+export type CollectorSource = typeof CollectorSourceSchema.Type;
+
+// CollectorTokenSchema 只读描述一枚采集令牌的归属账号与最近上报时间。
+export const CollectorTokenSchema = Schema.Struct({
+  id: Schema.String,
+  user_id: Schema.String,
+  username: Schema.String,
+  name: Schema.String,
+  last_used_at: Schema.NullOr(Schema.String),
+  created_at: Schema.String,
+});
+export type CollectorToken = typeof CollectorTokenSchema.Type;
+
+// CollectorEventSchema 对应管理看板中单条外部采集事件及其决策与投递审计字段。
+export const CollectorEventSchema = Schema.Struct({
+  id: Schema.String,
+  user_id: Schema.String,
+  username: Schema.String,
+  source: Schema.String,
+  app: Schema.String,
+  channel: Schema.String,
+  sender: Schema.String,
+  body: Schema.String,
+  metadata: Schema.Record(Schema.String, Schema.Unknown),
+  external_id: Schema.String,
+  occurred_at: Schema.String,
+  received_at: Schema.String,
+  status: Schema.String,
+  triaged_at: Schema.NullOr(Schema.String),
+  triage_attempts: Schema.Number,
+  triage_retry_at: Schema.NullOr(Schema.String),
+  triage_model: Schema.NullOr(Schema.String),
+  triage_decision: Schema.NullOr(Schema.String),
+  triage_category: Schema.NullOr(Schema.String),
+  triage_score: Schema.NullOr(Schema.Number),
+  triage_confidence: Schema.NullOr(Schema.Number),
+  delivered_at: Schema.NullOr(Schema.String),
+  trigger_sequence: Schema.NullOr(Schema.Number),
+  delivery_reason: Schema.NullOr(Schema.String),
+});
+export type CollectorEvent = typeof CollectorEventSchema.Type;
+
+// AdminCollectorSchema 对应 GET /admin/collector 返回的完整只读观测响应。
+export const AdminCollectorSchema = Schema.Struct({
+  generated_at: Schema.String,
+  policy: CollectorPolicySchema,
+  summary: CollectorSummarySchema,
+  sources: Schema.Array(CollectorSourceSchema),
+  tokens: Schema.Array(CollectorTokenSchema),
+  items: Schema.Array(CollectorEventSchema),
+  next_cursor: Schema.NullOr(Schema.String),
+});
+export type AdminCollectorReport = typeof AdminCollectorSchema.Type;
+
 // ---- 同源 /api 请求服务（由 Cloudflare Access 统一鉴权，浏览器自动携带会话 Cookie） ----
 
 export type AdminJsonDecoder<A = unknown> = Schema.Decoder<A, never>;
