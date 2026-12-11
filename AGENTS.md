@@ -37,7 +37,7 @@
 
 - 请求前 `before_request.go`：整理状态并产出请求——清理上次进程退出的残留、补跑缺回执的工具、读个人模型设置、开步骤、组装请求。
 - 请求 `request.go`：发出请求并收回完整回复——发前在用户消息锁内校验租约与新输入并占位，发出后不再中断。
-- 请求后 `after_request.go`：处理本轮结局——保存回复、必要时在当前租约内执行回复后热压缩（35k）或工具回执后的运行中自动压缩（200k）、执行工具、被新输入取代、临时故障重试、失败收尾；前两个阶段的错误也交给它。
+- 请求后 `after_request.go`：处理本轮结局——保存回复、必要时在同事务登记 15 分钟延迟热压缩（35k，到期后在 Main 租约内执行）或工具回执后的运行中自动压缩（200k）、执行工具、被新输入取代、临时故障重试、失败收尾；前两个阶段的错误也交给它。
 - 循环主体 `runner.go` 只判断还有没有活（含收尾任务提醒），按顺序调用三个阶段，不放业务逻辑。
 
 修改 agent loop 前，先说明改动属于哪个阶段；业务改动只落在三个阶段内。阶段之间只通过 `modelRequest` 与 `chatResponse` 交接，不互相调用阶段入口（共用的函数除外，如压缩复用 `sendModelRequest`、请求前补跑工具复用 `executeToolCalls`）。修改循环主体本身须单独取得用户确认。
@@ -91,7 +91,7 @@ SQL
 
 ## 约定
 
-- 基础设施与第三方服务凭证（`OPENROUTER_API_KEY`、`GEMINI_API_KEY`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY`、`AMAP_API_KEY`、`FLYAI_API_KEY`、`R2_*`、`SANDBOX_*`）统一来自环境变量；上下文压缩阈值（`hotCompactAtTokens = 35000`、`runtimeCompactAtTokens = 200000`）作为 Agent 运行时策略常量维护在 `after_request.go`。每用户模型配置保存在 PostgreSQL `user_model_settings`（新用户创建时写入主模型 `gemini:gemini-4-neon` 与备用模型 `openrouter/free`，按需直接改库，App 不暴露模型选择器）；管理看板仅提供运行过程观测，不再承担配置职责；部署级 ChatGPT 订阅由维护者本机运行 `scripts/chatgpt-auth.py` 授权并加密存库。`SERVICE_ENCRYPTION_KEY` 由部署端提供并单独备份（用于加密 ChatGPT OAuth 与沙箱令牌）；`APP_ENV` 必须为 `dev` 或 `prod`，无默认值。缺少业务服务 Key 不阻止启动，调用该服务时报未配置。
+- 基础设施与第三方服务凭证（`OPENROUTER_API_KEY`、`GEMINI_API_KEY`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY`、`AMAP_API_KEY`、`FLYAI_API_KEY`、`R2_*`、`SANDBOX_*`）统一来自环境变量；上下文压缩策略（`hotCompactAtTokens = 35000`、`hotCompactDelay = 15m`、`hotCompactMaxOverrun = 10m`、`runtimeCompactAtTokens = 200000`）作为 Agent 运行时常量维护在 `after_request.go`。每用户模型配置保存在 PostgreSQL `user_model_settings`（新用户创建时写入主模型 `gemini:gemini-4-neon` 与备用模型 `openrouter/free`，按需直接改库，App 不暴露模型选择器）；管理看板仅提供运行过程观测，不再承担配置职责；部署级 ChatGPT 订阅由维护者本机运行 `scripts/chatgpt-auth.py` 授权并加密存库。`SERVICE_ENCRYPTION_KEY` 由部署端提供并单独备份（用于加密 ChatGPT OAuth 与沙箱令牌）；`APP_ENV` 必须为 `dev` 或 `prod`，无默认值。缺少业务服务 Key 不阻止启动，调用该服务时报未配置。
 - 迁移文件按 `00001_...sql` 顺序编号，包含 Up 与 Down；新增迁移后不在本地执行、回滚或再执行来验证。自 `00097` 起永远禁止在迁移或运维 SQL 中执行任何 `DROP` 或 `TRUNCATE` 操作（由 `scripts/check-migrations.py`、CI/部署流水线与 PostgreSQL `forbid_sql_drop` 事件触发器共同强制拦截）。
 - 表结构：固定取值的字段用 `text` + `CHECK`，不用 enum；外键一律 `ON DELETE CASCADE`。
 - sqlc 生成类型：不能为空的列用普通类型，能为空的列加 `*`（`nil` 表示空）；UUID 用 `google/uuid`，时间用 `time.Time`，`numeric` 用 `shopspring/decimal`。

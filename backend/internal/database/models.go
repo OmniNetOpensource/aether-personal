@@ -158,6 +158,13 @@ type MessageShareItem struct {
 	MessageID uuid.UUID
 }
 
+type PendingHotCompaction struct {
+	UserID  uuid.UUID
+	StepID  uuid.UUID
+	ReplyID uuid.UUID
+	DueAt   time.Time
+}
+
 type PushSubscription struct {
 	ID        uuid.UUID
 	UserID    uuid.UUID

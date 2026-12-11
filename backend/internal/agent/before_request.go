@@ -36,6 +36,10 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 		if err := txQueries.FailUnfinishedSteps(ctx, database.FailUnfinishedStepsParams{UserID: r.userID, Error: &interrupted}); err != nil {
 			return fmt.Errorf("recover unfinished steps: %w", err)
 		}
+		// 新一轮请求即将展开，取消先前挂起的延迟热压缩待办，避免追问期间被旧待办截断上下文。
+		if err := txQueries.DeletePendingHotCompaction(ctx, r.userID); err != nil {
+			return fmt.Errorf("cancel pending hot compaction: %w", err)
+		}
 		return nil
 	})
 	if err != nil {
