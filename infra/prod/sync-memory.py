@@ -13,9 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT_FILTER = "label=com.docker.compose.project=aether-personal-prod"
-MAX_FILE_CHARS = 4000
-MAX_TOTAL_CHARS = 10000
-MAX_FILES_PER_USER = 6
+MAX_FILE_CHARS = 12000
 FORBIDDEN_NAME_RE = re.compile(r"(^|[-_/])(log|part-\d+|\d{4}-\d{2}-\d{2})([-_./]|$)", re.IGNORECASE)
 
 
@@ -279,14 +277,12 @@ def cmd_export(ssh, container, user_identifier, hours, since, memory_only, out_p
         print(encoded)
 
 
-# 校验待写入的目标记忆集合，确保路径合法且不退化为日期流水账或超大堆砌。
-def validate_memory_bundle(files_map, max_file_chars, max_total_chars):
+# 校验待写入的目标记忆集合，确保路径合法、单文件不超限且不退化为日期流水账或分卷。
+def validate_memory_bundle(files_map, max_file_chars):
     if not isinstance(files_map, dict) or not files_map:
         raise ValueError("输入 JSON 必须包含非空的 files 对象")
     if "/memories/memory.md" not in files_map:
         raise ValueError("files 必须包含根索引 /memories/memory.md")
-    if len(files_map) > MAX_FILES_PER_USER:
-        raise ValueError(f"单用户记忆文件数 ({len(files_map)}) 超过上限 {MAX_FILES_PER_USER}")
 
     total_chars = 0
     normalized = {}
@@ -307,8 +303,6 @@ def validate_memory_bundle(files_map, max_file_chars, max_total_chars):
         total_chars += chars
         normalized[file_path] = body
 
-    if total_chars > max_total_chars:
-        raise ValueError(f"总字数 {total_chars} 超过单用户上限 {max_total_chars}")
     return normalized, total_chars
 
 
@@ -343,10 +337,10 @@ def backup_existing_memory(ssh, container, user, backup_dir):
 
 
 # 在单个 PostgreSQL 事务内原子同步用户记忆：删除废弃文件，仅在正文变化时更新内容与时间戳。
-def cmd_apply(ssh, container, user_identifier, input_path, max_file_chars, max_total_chars, dry_run, backup_dir):
+def cmd_apply(ssh, container, user_identifier, input_path, max_file_chars, dry_run, backup_dir):
     raw = json.loads(Path(input_path).read_text(encoding="utf-8"))
     files_map = raw["files"] if isinstance(raw, dict) and "files" in raw else raw
-    normalized, total_chars = validate_memory_bundle(files_map, max_file_chars, max_total_chars)
+    normalized, total_chars = validate_memory_bundle(files_map, max_file_chars)
     user = resolve_user(ssh, container, user_identifier)
     user_id = user["id"]
 
@@ -419,7 +413,6 @@ def main():
     p_apply.add_argument("--user", required=True, help="用户名或 UUID")
     p_apply.add_argument("--input", required=True, help="包含 files 映射的 JSON 文件路径")
     p_apply.add_argument("--max-file-chars", type=int, default=MAX_FILE_CHARS)
-    p_apply.add_argument("--max-total-chars", type=int, default=MAX_TOTAL_CHARS)
     p_apply.add_argument("--dry-run", action="store_true", help="仅校验不写库")
 
     args = parser.parse_args()
@@ -435,7 +428,7 @@ def main():
         cmd_export(ssh, container, args.user, args.hours, args.since, args.memory_only, args.out)
     elif args.command == "apply":
         backup_dir = args.config.resolve().parent / "memory-backups"
-        cmd_apply(ssh, container, args.user, args.input, args.max_file_chars, args.max_total_chars, args.dry_run, backup_dir)
+        cmd_apply(ssh, container, args.user, args.input, args.max_file_chars, args.dry_run, backup_dir)
 
 
 if __name__ == "__main__":
