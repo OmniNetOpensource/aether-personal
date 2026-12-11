@@ -564,9 +564,19 @@ export const loadEarlierTimelineAtom = adminRuntime.fn((_arg: void, get) =>
 
     const latestTimeline = get(timelineDataAtom);
     if (!latestTimeline || latestTimeline.key !== currentTimeline.key) return;
+    const seenDeployments = new Set<string>();
+    const mergedDeployments = [
+      ...(pageData.deployments ?? []),
+      ...(latestTimeline.deployments ?? []),
+    ].filter((deployment) => {
+      if (seenDeployments.has(deployment.id)) return false;
+      seenDeployments.add(deployment.id);
+      return true;
+    });
     get.set(timelineDataAtom, {
       ...latestTimeline,
       items: [...pageData.items, ...latestTimeline.items],
+      deployments: mergedDeployments,
       next_cursor: pageData.next_cursor,
     });
     get.set(browsingPagesAtom, true);
