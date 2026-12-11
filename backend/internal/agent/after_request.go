@@ -295,8 +295,14 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 	if err != nil {
 		return err
 	}
+	prompt := runtimeCompactPrompt
+	summaryPrefix := runtimeContextSummaryPrompt
+	if purpose == "hot_compact" {
+		prompt = hotCompactPrompt
+		summaryPrefix = hotContextSummaryPrompt
+	}
 	request := r.buildAgentRequest(rows, model, hasCollector, skillIndex)
-	request.Messages = append(request.Messages, runtimeMessage("compaction", compactInstructions+"\n\n"+compactPrompt))
+	request.Messages = append(request.Messages, runtimeMessage("compaction", compactInstructions+"\n\n"+prompt))
 	var compactStepID uuid.UUID
 	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		txQueries := database.New(tx)
@@ -333,7 +339,7 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 	if summary == "" || len(parseContextMessage(message).ToolCalls) > 0 {
 		return errors.New("compact response must contain summary text without tool calls")
 	}
-	summaryJSON, _ := json.Marshal(map[string]any{"role": "user", "name": "context_summary", "content": contextSummaryPrompt + "\n\n" + summary})
+	summaryJSON, _ := json.Marshal(map[string]any{"role": "user", "name": "context_summary", "content": summaryPrefix + "\n\n" + summary})
 	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		q := database.New(tx)
 		if err := r.lockAndVerifyLease(ctx, q); err != nil {
