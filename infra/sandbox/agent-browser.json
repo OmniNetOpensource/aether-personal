@@ -1,0 +1,6 @@
+{
+  "cdp": "9222",
+  "downloadPath": "/mnt/workspace/Downloads",
+  "contentBoundaries": true,
+  "maxOutput": 50000
+}
