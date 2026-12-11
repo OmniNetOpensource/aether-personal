@@ -1,4 +1,4 @@
-// 本文件实现管理看板的运行时间线：读取选中用户的 Main 消息时间线与单步用量，并支持按条展开截断全文与签名截图、文件附件。
+// 本文件实现管理看板的运行时间线：读取选中用户的 Main 消息时间线、单步用量与同时间段内的生产发布标记，并支持按条展开截断全文与签名截图、文件附件。
 
 package httpapi
 
@@ -85,6 +85,14 @@ type timelineToolCall struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
+}
+
+// timelineDeployment 描述同时间窗口内验收通过的一次生产发布记录，供看板在轮次之间渲染重新发布标记。
+type timelineDeployment struct {
+	ID         uuid.UUID `json:"id"`
+	Revision   string    `json:"revision"`
+	Summary    string    `json:"summary,omitempty"`
+	DeployedAt time.Time `json:"deployed_at"`
 }
 
 // buildTimelineStepUsage 将消息关联的步骤用量转为时间线节点字段；没有关联步骤模型时返回 nil。
@@ -332,6 +340,33 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 		item.Usage = buildTimelineStepUsage(row.StepModel, row.StepPurpose, row.StepInputTokens, row.StepCachedInputTokens, row.StepOutputTokens, row.StepCost)
 		items = append(items, item)
 	}
+	// 仅在当前页存在消息时按半开区间 [最旧消息 order_at, 游标或窗口上界) 拉取发布标记，保证跨页无间隙无重叠且不在空态铺线。
+	deployments := []timelineDeployment{}
+	if len(rows) > 0 {
+		deployTo := filter.To
+		if params.CursorAt != nil {
+			deployTo = *params.CursorAt
+		}
+		if rows[0].OrderAt.Before(deployTo) {
+			deployRows, err := queries.ListAdminDeployments(ctx, database.ListAdminDeploymentsParams{
+				FromAt: rows[0].OrderAt,
+				ToAt:   deployTo,
+			})
+			if err != nil {
+				internalError(w, r, "read admin timeline deployments failed", err)
+				return
+			}
+			deployments = make([]timelineDeployment, 0, len(deployRows))
+			for _, row := range deployRows {
+				deployments = append(deployments, timelineDeployment{
+					ID:         row.ID,
+					Revision:   row.Revision,
+					Summary:    row.Summary,
+					DeployedAt: row.DeployedAt,
+				})
+			}
+		}
+	}
 	// 固定指令由代码注入，首页展示该用户当前实际生效的系统指令原文。
 	var systemPrompt any
 	if r.URL.Query().Get("before") == "" {
@@ -362,6 +397,7 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 	writeAdminJSON(w, map[string]any{
 		"items":         items,
+		"deployments":   deployments,
 		"next_cursor":   nextCursor,
 		"system_prompt": systemPrompt,
 	})

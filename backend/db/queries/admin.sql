@@ -59,3 +59,12 @@ ORDER BY m.order_at DESC, m.sequence DESC, m.id DESC LIMIT sqlc.arg(page_limit):
 
 -- name: GetAdminTimelineMessage :one
 SELECT role, content FROM messages WHERE id = $1;
+
+-- name: ListAdminDeployments :many
+-- 读取指定时间窗口内已完成的生产发布记录，按发布时间升序返回供运行时间线插入标记。
+SELECT id, revision, summary, deployed_at
+FROM deployments
+WHERE deployed_at >= sqlc.arg(from_at)::timestamptz
+	AND deployed_at < sqlc.arg(to_at)::timestamptz
+ORDER BY deployed_at ASC, id ASC
+LIMIT 200;
