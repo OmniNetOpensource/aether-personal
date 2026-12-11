@@ -14,6 +14,7 @@ Use this workflow when the user specifically wants an **editable `.pptx`** file 
 - **Creating a new `.pptx`**:
   1. Use widescreen 16:9 canvas: `prs.slide_width = Inches(13.333)`, `prs.slide_height = Inches(7.5)`.
   2. Outline the full story slide by slide first—one concrete takeaway per slide, action-oriented titles, and varied layouts across consecutive slides (cover, asymmetric two-column, KPI strip, comparison table, process steps, chart spotlight, closing).
+  3. Keep generator scripts modular for multi-slide decks: separate slide content/copy (e.g. a `slides_data.json` file or small per-slide builder functions) from shared styling and rendering helpers so later revisions only touch the affected data or functions via targeted `sandbox_edit_file(command="str_replace")` rather than regenerating a long script from scratch.
 
 ## 2. Layout & Typography Rules (`python-pptx`)
 - **Margins & grid**: Keep at least `0.6 in` outer padding (`left/right >= 0.6"`, `top >= 0.5"`, `bottom >= 0.45"`). Reserve generous whitespace (`25–35%` open canvas) and avoid wall-of-text bullet lists (`<= 4–5` concise points per content area).
@@ -43,7 +44,7 @@ Never deliver a `.pptx` blindly from Python coordinates—always render and insp
    `python3 /opt/aether/skills/slides/thumbnail.py /mnt/workspace/preview/deck.pdf /mnt/workspace/preview/slides`
 3. Inspect `/mnt/workspace/preview/slides/thumbnails.png` (and individual `slide-XX.png` for dense/chart slides) using `read_image`.
    - Look specifically for text overflowing cards, overlapping boxes, misaligned columns, cramped tables, tiny fonts, or broken CJK characters.
-4. Fix every visual issue with targeted edits in the Python script, re-export `.pptx` → PDF → PNG, and **re-verify only the affected slides (or updated contact-sheet tiles)** with `read_image` instead of re-reading unchanged slides.
+4. Fix every visual or copy issue with targeted edits to the affected data file or slide builder via `sandbox_edit_file(command="str_replace")` (never rewrite an entire multi-hundred-line generator script from scratch), re-export `.pptx` → PDF → PNG, and **re-verify only the affected slides (or updated contact-sheet tiles)** with `read_image` instead of re-reading unchanged slides.
 
 ## 4. Delivery
 - Call `sandbox_send_file` **only on the final `.pptx`** (unless the user also asked for a PDF copy).

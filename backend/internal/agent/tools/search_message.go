@@ -40,10 +40,11 @@ var searchMessageTool = Tool{
 					Description: "Optional inclusive RFC3339 end timestamp.",
 				},
 				"limit": {
-					Type:    "integer",
-					Minimum: 1,
-					Maximum: 20,
-					Default: 10,
+					Type:        "integer",
+					Minimum:     1,
+					Maximum:     20,
+					Default:     10,
+					Description: "Maximum results to return (default 10, capped at 20).",
 				},
 			},
 		},
@@ -127,8 +128,11 @@ func parseSearchMessageInput(arguments string) (searchMessageInput, string) {
 	if input.Limit == 0 {
 		input.Limit = 10
 	}
-	if input.Limit < 1 || input.Limit > 20 {
-		return searchMessageInput{}, "Error: limit must be between 1 and 20"
+	if input.Limit < 1 {
+		return searchMessageInput{}, "Error: limit must be at least 1"
+	}
+	if input.Limit > 20 {
+		input.Limit = 20
 	}
 	return input, ""
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ var (
 	errCodeModeCPULimit   = errors.New("JavaScript CPU time limit (5s) exceeded")
 	errCodeModePrintLimit = errors.New("print output exceeded the 1 MiB limit")
 	errCodeModeTimeout    = errors.New("run_code timed out after 4 minutes")
+	gojaPromiseType       = reflect.TypeOf((*goja.Promise)(nil))
 )
 
 // CodeModeToolRunner 由 agent 请求后阶段注入，按目标工具的事务属性执行单次子调用；
@@ -46,12 +48,12 @@ var runCodeTool = Tool{
 	Name: RunCodeName,
 	Definition: functionDefinition(
 		RunCodeName,
-		"Run a short synchronous JavaScript (ES6+) script in an isolated in-process sandbox to orchestrate multiple tool calls with explicit ordering, bounded parallelism, loops, regex, try/catch, and filtering before returning concise results. Synchronous builtins available inside the script: call(name, arguments={}) runs one tool and returns a string; parallel(calls) runs up to 16 calls concurrently (max 8 in flight), where each item is [name, arguments] or {name, arguments}, and returns a string array in input order; print(...args) and console.log(...args) append output returned to you (or the final expression value is returned if nothing was printed). Standard JS globals (JSON, RegExp, Date, Math, Array, Map, Set, template literals, optional chaining ?., nullish coalescing ??) are available; there is no require, fs, fetch, setTimeout, or async I/O. Any tool available directly or via call_tool (including sandbox_* and deferred tools) can be called by exact name (never call run_code or call_tool recursively). Images from read_image/screenshot and chat cards from sandbox_send_file are forwarded automatically. Prefer run_code when combining dependent steps, loops, conditional branches, or filtering large intermediate outputs; use normal direct calls for a single tool or step-by-step GUI exploration.",
+		"Run a short JavaScript (ES6+) script in an isolated in-process sandbox to orchestrate multiple tool calls with explicit ordering, bounded parallelism, loops, regex, try/catch, and filtering before returning concise results. Builtins available inside the script: call(name, arguments={}) runs one tool and returns a string synchronously; parallel(calls) runs up to 16 calls concurrently (max 8 in flight), where each item is [name, arguments] or {name, arguments}, and returns a string array in input order; print(...args) and console.log(...args) append output returned to you (or the final expression / top-level return value is returned if nothing was printed). Top-level await and async/await are supported (await on call()/parallel() works though optional; use parallel() rather than Promise.all() for true concurrency). Standard JS globals (JSON, RegExp, Date, Math, Array, Map, Set, Promise, template literals, optional chaining ?., nullish coalescing ??) are available; there is no require, fs, fetch, setTimeout, or external event loop. Any tool available directly or via call_tool (including sandbox_* and deferred tools) can be called by exact name (never call run_code or call_tool recursively). Images from read_image/screenshot and chat cards from sandbox_send_file are forwarded automatically. Prefer run_code when combining dependent steps, loops, conditional branches, or filtering large intermediate outputs; use normal direct calls for a single tool or step-by-step GUI exploration.",
 		toolParams{
 			Properties: map[string]toolParam{
 				"code": {
 					Type:        "string",
-					Description: "Synchronous JavaScript script using call(), parallel(), and print()/console.log().",
+					Description: "JavaScript script using call(), parallel(), and print()/console.log() (top-level await and return are supported).",
 				},
 			},
 			Required: []string{"code"},
@@ -221,9 +223,21 @@ func ExecuteCodeMode(parentCtx context.Context, rawArguments string, runner Code
 		return "", fmt.Errorf("bind run_code builtins: %w", err)
 	}
 
-	state.watchdog.resume()
-	resultVal, execErr := vm.RunScript("run_code.js", parsed.Code)
-	state.watchdog.stop()
+	// 先按普通 Script 编译以保留末行表达式返回值与原始行号；若含顶层 await/return 导致语法报错，再包成 async IIFE 编译。
+	program, execErr := goja.Compile("run_code.js", parsed.Code, false)
+	if execErr != nil {
+		if asyncProgram, asyncErr := goja.Compile("run_code.js", "(async () => {\n"+parsed.Code+"\n})()", false); asyncErr == nil {
+			program = asyncProgram
+			execErr = nil
+		}
+	}
+
+	var resultVal goja.Value
+	if execErr == nil {
+		state.watchdog.resume()
+		resultVal, execErr = vm.RunProgram(program)
+		state.watchdog.stop()
+	}
 
 	// 租约丢失或父上下文被用户新输入/关机取消属于控制流中止，向上返回让 Runner 处理，不写半截回执。
 	if fatal := state.getFatalErr(); fatal != nil {
@@ -231,6 +245,22 @@ func ExecuteCodeMode(parentCtx context.Context, rawArguments string, runner Code
 	}
 	if parentCtx.Err() != nil {
 		return "", context.Cause(parentCtx)
+	}
+
+	// Goja 在 RunProgram 退出前已排空微任务队列，这里统一解包 async IIFE 或脚本显式返回的 Promise。
+	if execErr == nil && resultVal != nil && resultVal.ExportType() == gojaPromiseType {
+		if promise, ok := resultVal.Export().(*goja.Promise); ok {
+			switch promise.State() {
+			case goja.PromiseStateFulfilled:
+				resultVal = promise.Result()
+			case goja.PromiseStateRejected:
+				resultVal = nil
+				execErr = errors.New(formatJSValue(promise.Result()))
+			case goja.PromiseStatePending:
+				resultVal = nil
+				execErr = errors.New("script returned an unresolved Promise (run_code has no async timers or external event loop)")
+			}
+		}
 	}
 
 	text := state.formatOutput(resultVal, execErr, runCtx.Err() != nil)
@@ -541,6 +571,14 @@ func formatJSValue(val goja.Value) string {
 		return "null"
 	}
 	if obj, ok := val.(*goja.Object); ok {
+		if obj.ClassName() == "Error" {
+			if stack := obj.Get("stack"); stack != nil && !goja.IsUndefined(stack) && !goja.IsNull(stack) {
+				if text := strings.TrimSpace(stack.String()); text != "" {
+					return text
+				}
+			}
+			return obj.String()
+		}
 		if encoded, err := obj.MarshalJSON(); err == nil && len(encoded) > 0 {
 			return string(encoded)
 		}
