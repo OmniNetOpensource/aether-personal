@@ -26,11 +26,71 @@ func (q *Queries) AdvanceSchedule(ctx context.Context, arg AdvanceScheduleParams
 	return err
 }
 
+const checkDailyMorningBriefActivity = `-- name: CheckDailyMorningBriefActivity :one
+SELECT
+    EXISTS (
+        SELECT 1
+        FROM messages
+        WHERE user_id = $1::uuid
+          AND role = 'user'
+          AND sender = 'user'
+          AND visible
+          AND created_at >= $2::timestamptz
+          AND created_at < $3::timestamptz
+    )::boolean AS has_recent_messages,
+    EXISTS (
+        SELECT 1
+        FROM collector_events
+        WHERE user_id = $1::uuid
+          AND occurred_at >= $2::timestamptz
+          AND occurred_at < $3::timestamptz
+    )::boolean AS has_recent_collector_events,
+    EXISTS (
+        SELECT 1
+        FROM schedules
+        WHERE user_id = $1::uuid
+          AND id <> $4::uuid
+          AND NOT paused
+          AND next_run_at >= $5::timestamptz
+          AND next_run_at < $6::timestamptz
+    )::boolean AS has_today_schedules
+`
+
+type CheckDailyMorningBriefActivityParams struct {
+	UserID         uuid.UUID
+	YesterdayStart time.Time
+	DeliveredAt    time.Time
+	ScheduleID     uuid.UUID
+	TodayStart     time.Time
+	TomorrowStart  time.Time
+}
+
+type CheckDailyMorningBriefActivityRow struct {
+	HasRecentMessages        bool
+	HasRecentCollectorEvents bool
+	HasTodaySchedules        bool
+}
+
+// 每日晨报触发前的活跃度判定：单次查询合并三项索引 EXISTS，确认昨日有发言、昨日有外部采集或今日有其他未暂停安排。
+func (q *Queries) CheckDailyMorningBriefActivity(ctx context.Context, arg CheckDailyMorningBriefActivityParams) (CheckDailyMorningBriefActivityRow, error) {
+	row := q.db.QueryRow(ctx, checkDailyMorningBriefActivity,
+		arg.UserID,
+		arg.YesterdayStart,
+		arg.DeliveredAt,
+		arg.ScheduleID,
+		arg.TodayStart,
+		arg.TomorrowStart,
+	)
+	var i CheckDailyMorningBriefActivityRow
+	err := row.Scan(&i.HasRecentMessages, &i.HasRecentCollectorEvents, &i.HasTodaySchedules)
+	return i, err
+}
+
 const createSchedule = `-- name: CreateSchedule :one
 
 INSERT INTO schedules (user_id, title, context, cron, timezone, next_run_at)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused
+RETURNING id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused, system_key
 `
 
 type CreateScheduleParams struct {
@@ -42,7 +102,7 @@ type CreateScheduleParams struct {
 	NextRunAt time.Time
 }
 
-// 本文件是定时触发的查询集合：schedule 工具的增删改查、调度器扫描到期安排并推进下一次时间，以及定时触发消息写入（sqlc 据此生成代码）。
+// 本文件是定时触发的查询集合：schedule 工具的增删改查、系统级安排幂等初始化、调度器扫描与活跃度判定、推进下次时间及触发消息写入（sqlc 据此生成代码）。
 func (q *Queries) CreateSchedule(ctx context.Context, arg CreateScheduleParams) (Schedule, error) {
 	row := q.db.QueryRow(ctx, createSchedule,
 		arg.UserID,
@@ -64,6 +124,7 @@ func (q *Queries) CreateSchedule(ctx context.Context, arg CreateScheduleParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Paused,
+		&i.SystemKey,
 	)
 	return i, err
 }
@@ -83,6 +144,36 @@ func (q *Queries) DeleteSchedule(ctx context.Context, arg DeleteScheduleParams) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const initSystemSchedule = `-- name: InitSystemSchedule :exec
+INSERT INTO schedules (user_id, system_key, title, context, cron, timezone, next_run_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (user_id, system_key) WHERE system_key IS NOT NULL DO NOTHING
+`
+
+type InitSystemScheduleParams struct {
+	UserID    uuid.UUID
+	SystemKey *string
+	Title     string
+	Context   string
+	Cron      *string
+	Timezone  *string
+	NextRunAt time.Time
+}
+
+// 为新用户或首次开发登录账号幂等预置系统级周期安排，已存在时不覆盖用户的修改或暂停状态。
+func (q *Queries) InitSystemSchedule(ctx context.Context, arg InitSystemScheduleParams) error {
+	_, err := q.db.Exec(ctx, initSystemSchedule,
+		arg.UserID,
+		arg.SystemKey,
+		arg.Title,
+		arg.Context,
+		arg.Cron,
+		arg.Timezone,
+		arg.NextRunAt,
+	)
+	return err
 }
 
 const insertTriggerMessage = `-- name: InsertTriggerMessage :one
@@ -134,7 +225,7 @@ func (q *Queries) ListDueSchedules(ctx context.Context) ([]ListDueSchedulesRow, 
 }
 
 const listSchedules = `-- name: ListSchedules :many
-SELECT id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused FROM schedules WHERE user_id = $1 ORDER BY paused, next_run_at, id
+SELECT id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused, system_key FROM schedules WHERE user_id = $1 ORDER BY paused, next_run_at, id
 `
 
 func (q *Queries) ListSchedules(ctx context.Context, userID uuid.UUID) ([]Schedule, error) {
@@ -157,6 +248,7 @@ func (q *Queries) ListSchedules(ctx context.Context, userID uuid.UUID) ([]Schedu
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Paused,
+			&i.SystemKey,
 		); err != nil {
 			return nil, err
 		}
@@ -169,7 +261,7 @@ func (q *Queries) ListSchedules(ctx context.Context, userID uuid.UUID) ([]Schedu
 }
 
 const lockDueSchedule = `-- name: LockDueSchedule :one
-SELECT id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused FROM schedules WHERE id = $1 AND NOT paused AND next_run_at <= now() FOR UPDATE SKIP LOCKED
+SELECT id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused, system_key FROM schedules WHERE id = $1 AND NOT paused AND next_run_at <= now() FOR UPDATE SKIP LOCKED
 `
 
 // 投递事务先取用户消息锁再锁这一行，与工具修改安排的加锁顺序一致；扫描后已被暂停、修改到未来或删除的安排不再返回。
@@ -187,12 +279,13 @@ func (q *Queries) LockDueSchedule(ctx context.Context, id uuid.UUID) (Schedule, 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Paused,
+		&i.SystemKey,
 	)
 	return i, err
 }
 
 const lockSchedule = `-- name: LockSchedule :one
-SELECT id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused FROM schedules WHERE user_id = $1 AND id = $2 FOR UPDATE
+SELECT id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused, system_key FROM schedules WHERE user_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockScheduleParams struct {
@@ -214,6 +307,7 @@ func (q *Queries) LockSchedule(ctx context.Context, arg LockScheduleParams) (Sch
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Paused,
+		&i.SystemKey,
 	)
 	return i, err
 }
@@ -221,7 +315,7 @@ func (q *Queries) LockSchedule(ctx context.Context, arg LockScheduleParams) (Sch
 const updateSchedule = `-- name: UpdateSchedule :one
 UPDATE schedules SET title = $3, context = $4, cron = $5, timezone = $6, next_run_at = $7, paused = $8, updated_at = now()
 WHERE user_id = $1 AND id = $2
-RETURNING id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused
+RETURNING id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused, system_key
 `
 
 type UpdateScheduleParams struct {
@@ -258,6 +352,7 @@ func (q *Queries) UpdateSchedule(ctx context.Context, arg UpdateScheduleParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Paused,
+		&i.SystemKey,
 	)
 	return i, err
 }
