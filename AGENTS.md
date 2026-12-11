@@ -91,7 +91,7 @@ SQL
 
 ## 约定
 
-- 基础设施与第三方服务凭证（`OPENROUTER_API_KEY`、`GEMINI_API_KEY`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY`、`R2_*`、`SANDBOX_*`）统一来自环境变量；上下文压缩阈值（`hotCompactAtTokens = 35000`、`runtimeCompactAtTokens = 200000`）作为 Agent 运行时策略常量维护在 `after_request.go`。每用户模型配置保存在 PostgreSQL `user_model_settings`（新用户创建时写入主模型 `gemini:gemini-4-neon` 与备用模型 `openrouter/free`，按需直接改库，App 不暴露模型选择器）；管理看板仅提供运行过程观测，不再承担配置职责；部署级 ChatGPT 订阅由维护者本机运行 `scripts/chatgpt-auth.py` 授权并加密存库。`SERVICE_ENCRYPTION_KEY` 由部署端提供并单独备份（用于加密 ChatGPT OAuth 与沙箱令牌）；`APP_ENV` 必须为 `dev` 或 `prod`，无默认值。缺少业务服务 Key 不阻止启动，调用该服务时报未配置。
+- 基础设施与第三方服务凭证（`OPENROUTER_API_KEY`、`GEMINI_API_KEY`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY`、`AMAP_API_KEY`、`FLYAI_API_KEY`、`R2_*`、`SANDBOX_*`）统一来自环境变量；上下文压缩阈值（`hotCompactAtTokens = 35000`、`runtimeCompactAtTokens = 200000`）作为 Agent 运行时策略常量维护在 `after_request.go`。每用户模型配置保存在 PostgreSQL `user_model_settings`（新用户创建时写入主模型 `gemini:gemini-4-neon` 与备用模型 `openrouter/free`，按需直接改库，App 不暴露模型选择器）；管理看板仅提供运行过程观测，不再承担配置职责；部署级 ChatGPT 订阅由维护者本机运行 `scripts/chatgpt-auth.py` 授权并加密存库。`SERVICE_ENCRYPTION_KEY` 由部署端提供并单独备份（用于加密 ChatGPT OAuth 与沙箱令牌）；`APP_ENV` 必须为 `dev` 或 `prod`，无默认值。缺少业务服务 Key 不阻止启动，调用该服务时报未配置。
 - 迁移文件按 `00001_...sql` 顺序编号，包含 Up 与 Down；新增迁移后不在本地执行、回滚或再执行来验证。自 `00097` 起永远禁止在迁移或运维 SQL 中执行任何 `DROP` 或 `TRUNCATE` 操作（由 `scripts/check-migrations.py`、CI/部署流水线与 PostgreSQL `forbid_sql_drop` 事件触发器共同强制拦截）。
 - 表结构：固定取值的字段用 `text` + `CHECK`，不用 enum；外键一律 `ON DELETE CASCADE`。
 - sqlc 生成类型：不能为空的列用普通类型，能为空的列加 `*`（`nil` 表示空）；UUID 用 `google/uuid`，时间用 `time.Time`，`numeric` 用 `shopspring/decimal`。
