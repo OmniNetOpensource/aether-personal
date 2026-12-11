@@ -11,13 +11,6 @@ export default {
     const isApiRoute = url.pathname.startsWith('/api/');
     const protocolMethod = isApiRoute ? undefined : protocolMethods.get(url.pathname);
     if (!isApiRoute && !protocolMethod) {
-      // 公开分享阅读页 /s/<token> 复用 SPA 根外壳，缺失的静态资源路径仍原样返回 404。
-      if (
-        /^\/s\/[^/]+$/.test(url.pathname) &&
-        (request.method === 'GET' || request.method === 'HEAD')
-      ) {
-        return env.ASSETS.fetch(new Request(new URL('/', url.origin), request));
-      }
       if (/^\/(api|admin)(\/|$)/.test(url.pathname)) {
         return new Response('Not found', { status: 404 });
       }

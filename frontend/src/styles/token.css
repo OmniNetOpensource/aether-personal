@@ -913,3 +913,94 @@
     outline-offset: 2px;
   }
 }
+
+/* 分享图片卡片的独立深浅色令牌作用域与静态排版微调，支持预览内自由切换卡片外观并防止代码块截断。 */
+[data-share-theme='light'] {
+  color-scheme: light;
+  --canvas: #f3f3f4;
+  --surface: #ffffff;
+  --surface-muted: oklch(0.9702 0 0);
+  --text: #141416;
+  --text-secondary: #27272a;
+  --text-muted: #71717a;
+  --line: rgba(24, 24, 27, 0.07);
+  --line-strong: rgba(24, 24, 27, 0.12);
+  --gold: #ff8400;
+  --accent-text: #18181b;
+  --code-surface: #f8f8f9;
+  --code-header: #f8f8f9;
+  --source-chip-bg: oklch(0.92 0.004 286.32 / 0.45);
+  --source-chip-fg: oklch(0.48 0 0);
+  --syntax-comment: #64748b;
+  --syntax-string: #15803d;
+  --syntax-number: #db2777;
+  --syntax-keyword: #7c3aed;
+  --syntax-type: #0369a1;
+  --syntax-function: #ea580c;
+  --syntax-constant: #0369a1;
+  --syntax-operator: #dc2626;
+}
+
+[data-share-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #0f0f12;
+  --surface: #18181d;
+  --surface-muted: #222227;
+  --text: #fafafa;
+  --text-secondary: #e4e4e7;
+  --text-muted: #9898a3;
+  --line: rgba(255, 255, 255, 0.075);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --gold: #ffa13d;
+  --accent-text: #fafafa;
+  --code-surface: #131317;
+  --code-header: #131317;
+  --source-chip-bg: oklch(0.3703 0.0119 285.81 / 0.36);
+  --source-chip-fg: oklch(0.75 0.01 286);
+  --syntax-comment: #94a3b8;
+  --syntax-string: #86efac;
+  --syntax-number: #f9a8d4;
+  --syntax-keyword: #c4b5fd;
+  --syntax-type: #7dd3fc;
+  --syntax-function: #fdba74;
+  --syntax-constant: #7dd3fc;
+  --syntax-operator: #fca5a5;
+}
+
+.share-card-markdown section[data-language] {
+  position: relative;
+  border-radius: 12px;
+}
+
+.share-card-markdown section[data-language] > header {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 10.5px;
+  line-height: 14px;
+  letter-spacing: 0.05em;
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.share-card-markdown section[data-language] > header > button {
+  display: none;
+}
+
+.share-card-markdown section[data-language] > pre {
+  overflow-x: hidden;
+  padding: 14px 40px 14px 16px;
+  font-size: 13px;
+  line-height: 21px;
+}
+
+.share-card-markdown section[data-language] > pre > code {
+  width: 100%;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

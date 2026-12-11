@@ -1,4 +1,4 @@
-// 本文件是助手消息气泡组件：渲染可折叠的 Markdown 正文、底部朗读/复制/时间栏，以及 aether 从工作区发回的独立图片与可下载文件气泡。
+// 本文件是助手消息气泡组件：渲染可折叠的 Markdown 正文、底部朗读/复制/分享/时间栏，以及 aether 从工作区发回的独立图片与可下载文件气泡。
 
 import { useEffect, useRef, useState } from 'react';
 import { trackEvent } from '../../../lib/analytics.js';
@@ -9,6 +9,11 @@ import { FileAttachmentCard } from '../attachments/FileAttachmentCard.js';
 import { ImagePreview } from '../attachments/ImagePreview.js';
 import { InlineSpeechPlayer } from './InlineSpeechPlayer.js';
 import { MessageTimestamp } from './MessageTimestamp.js';
+import { ShareMessageModal } from './ShareMessageModal.js';
+
+// ACTION_ICON_BUTTON_CLASS 统一助手消息底部 28x28px（触屏 32x32px）线稿幽灵按钮尺寸与过渡。
+const ACTION_ICON_BUTTON_CLASS =
+  'inline-grid size-7 shrink-0 place-items-center rounded-[6px] border-0 bg-transparent p-0 transition-[background-color,color] duration-[140ms] ease-out first:-ml-1.5 [[data-speech-dock]+&]:-ml-1.5 pointer-coarse:size-8 motion-reduce:transition-none [&_svg]:size-[14px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
 
 // CopyMessageButton 独立维护复制反馈状态，点击时只更新按钮本身而不触发整条 Markdown 正文重渲染。
 function CopyMessageButton({ text }: { text: string }) {
@@ -51,7 +56,7 @@ function CopyMessageButton({ text }: { text: string }) {
   return (
     <button
       type="button"
-      className={`inline-grid size-7 shrink-0 place-items-center rounded-[6px] border-0 bg-transparent p-0 transition-[background-color,color] duration-[140ms] ease-out first:-ml-1.5 [[data-speech-dock]+&]:-ml-1.5 pointer-coarse:size-8 motion-reduce:transition-none [&_svg]:size-[14px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round] ${copyToneClass}`}
+      className={`${ACTION_ICON_BUTTON_CLASS} ${copyToneClass}`}
       aria-label={copyLabel}
       title={copyLabel}
       onClick={() => void copyText()}
@@ -70,6 +75,30 @@ function CopyMessageButton({ text }: { text: string }) {
         {copyLabel}
       </span>
     </button>
+  );
+}
+
+// ShareMessageButton 独立维护分享预览弹窗开关，关闭时不挂载截图卡片与弹窗节点，避免影响消息列表虚拟滚动性能。
+function ShareMessageButton({ message }: { message: ChatMessage }) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      <button
+        type="button"
+        className={`${ACTION_ICON_BUTTON_CLASS} text-ink-muted hover:bg-surface-muted hover:text-ink`}
+        aria-label="分享为图片"
+        title="分享为图片"
+        onClick={() => setOpen(true)}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 15V4" />
+          <path d="m7.5 8.5 4.5-4.5 4.5 4.5" />
+          <path d="M5 14.5v3.5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3.5" />
+        </svg>
+      </button>
+      {open ? <ShareMessageModal message={message} onClose={() => setOpen(false)} /> : null}
+    </>
   );
 }
 
@@ -122,6 +151,7 @@ export function AssistantMessageBubble({
                 <>
                   {enableSpeech ? <InlineSpeechPlayer messageID={message.id} /> : null}
                   <CopyMessageButton text={message.text} />
+                  <ShareMessageButton message={message} />
                 </>
               ) : undefined
             }
