@@ -558,8 +558,11 @@ export function ChatMessageList({
         </div>
         <div data-chat-list-footer className={`${listTrackClass} pb-chat-footer`}>
           {mainFailed ? (
-            <p className="text-[16px] text-on-forest-error" role="alert">
-              回复失败，请再发一条消息重试。
+            <p
+              className="mt-4 rounded-md bg-surface-muted px-3 py-2.5 text-sm leading-5 font-normal text-ink-secondary"
+              role="alert"
+            >
+              System overload, please wait.
             </p>
           ) : null}
         </div>
