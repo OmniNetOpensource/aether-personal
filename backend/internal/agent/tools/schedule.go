@@ -1,4 +1,4 @@
-// 本文件实现 schedule 工具：让 Main 创建、查看、修改、暂停/恢复与删除一次性或周期定时安排，并提供工具与调度器共用的 cron 下次时间计算。
+// 本文件实现 schedule 工具：让 Main 创建、查看、修改、暂停/恢复与删除一次性或周期定时安排，并集中维护系统级定时安排定义、新用户初始化与 cron 下次时间计算。
 
 package tools
 
@@ -18,13 +18,57 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
+// 系统级定时安排的默认定义：由迁移 00099 为存量用户回填，并由 InitSystemSchedules 为新用户幂等创建。
+const (
+	// SystemScheduleDailyMorningBrief 标识面向所有用户的每日早 8 点主动晨报系统级定时安排。
+	SystemScheduleDailyMorningBrief = "daily_morning_brief"
+	dailyMorningBriefTitle          = "每日晨报：昨日复盘与今日三件事"
+	dailyMorningBriefCron           = "0 8 * * *"
+	dailyMorningBriefTimezone       = "Asia/Shanghai"
+	dailyMorningBriefContext        = `每日早间主动晨报，请在一条简洁、易读、可直接行动的消息中完成以下两部分：
+
+1. 昨日复盘：
+- 结合当前对话上下文中的昨日记录；若存在已归档历史且触发事件标明昨日有消息（has_recent_messages=true），按事件提供的 yesterday_start 与 today_start 调用 search_message（必要时 read_message）补全昨日讨论。
+- 若触发事件标明有外部采集动态（has_recent_collector_events=true），调用 search_collector_events（since=yesterday_start, until=delivered_at）查看昨日消息。
+- 按需读取 /memories/memory.md 及相关主题文件，把握用户在手项目与长期目标。
+- 提炼昨日真正推进的事、未收尾的卡点或遗留事项；只写有据可查的事实，不编造、不流水账。
+
+2. 今日最重要的三件事：
+- 若触发事件标明今天有其他定时安排（has_today_schedules=true），先调用 schedule(action="list") 核对今日日程与提醒。
+- 综合昨日遗留事项、今日安排、外部待响应消息与长期目标，排出今天最值得优先推进的三件事，逐项写明具体下一步动作与关键节点；若实际高优事项不足三件，如实列出即可，不凑数。
+
+表达要求：
+- 开头先用一两句纯文本直给核心判断或昨日结论（便于锁屏通知直接可读），像熟人早间简短同步，不要客套或鸡汤结尾。
+- 今日三件事适合结构化展示时可配合 openui（如 Steps / Card），不要在正文与卡片里重复写两遍。`
+)
+
+// InitSystemSchedules 在用户创建事务内幂等预置全部内置系统级定时安排，不覆盖用户后续修改或暂停状态。
+func InitSystemSchedules(ctx context.Context, queries *database.Queries, userID uuid.UUID) error {
+	nextRunAt, err := NextCronTime(dailyMorningBriefCron, dailyMorningBriefTimezone, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	systemKey := SystemScheduleDailyMorningBrief
+	cronRule := dailyMorningBriefCron
+	timezone := dailyMorningBriefTimezone
+	return queries.InitSystemSchedule(ctx, database.InitSystemScheduleParams{
+		UserID:    userID,
+		SystemKey: &systemKey,
+		Title:     dailyMorningBriefTitle,
+		Context:   dailyMorningBriefContext,
+		Cron:      &cronRule,
+		Timezone:  &timezone,
+		NextRunAt: nextRunAt,
+	})
+}
+
 // scheduleTool 登记 schedule：安排的读写与回执同一事务提交，所以不设 OutsideTransaction。
 var scheduleTool = Tool{
 	Name:       "schedule",
 	StatusText: "正在管理定时任务",
 	Definition: functionDefinition(
 		"schedule",
-		"Arrange for saved context to be delivered back to you later, once or on a recurring basis, for example a reminder or a periodic check. When due, the context arrives as a schedule_event message and you act on it then. create needs title, context and exactly one of at (one-time) or cron with timezone (recurring). list returns all of this user's schedules with their paused status and next run time. update needs id plus only the fields to change; giving at turns a schedule into one-time, giving cron turns it into recurring, and setting paused to true or false pauses or resumes delivery. Resuming a recurring schedule recalculates next_run_at from now (skipping runs missed while paused); resuming a one-time schedule whose next_run_at has already passed requires giving a new future at. delete needs id. A one-time schedule is removed once delivered. Recurring runs missed during downtime are combined into one delivery.",
+		"Arrange for saved context to be delivered back to you later, once or on a recurring basis, for example a reminder or a periodic check. When due, the context arrives as a schedule_event message and you act on it then. create needs title, context and exactly one of at (one-time) or cron with timezone (recurring). list returns all of this user's schedules with their paused status, next run time and optional system_key for built-in system schedules. update needs id plus only the fields to change; giving at turns a schedule into one-time, giving cron turns it into recurring, and setting paused to true or false pauses or resumes delivery. Resuming a recurring schedule recalculates next_run_at from now (skipping runs missed while paused); resuming a one-time schedule whose next_run_at has already passed requires giving a new future at. delete needs id. Built-in system schedules (non-empty system_key) cannot be deleted or changed to one-time (at); use update with paused=true to disable them or adjust cron/timezone/title/context. A one-time schedule is removed once delivered. Recurring runs missed during downtime are combined into one delivery.",
 		toolParams{
 			Properties: map[string]toolParam{
 				"action": {
@@ -79,9 +123,10 @@ type scheduleInput struct {
 	Paused   *bool   `json:"paused"`
 }
 
-// scheduleView 是工具返回给模型的安排快照；一次性安排的 cron 与 timezone 为空。
+// scheduleView 是工具返回给模型的安排快照；一次性安排的 cron 与 timezone 为空，内置系统安排带有 system_key。
 type scheduleView struct {
 	ID        uuid.UUID `json:"id"`
+	SystemKey *string   `json:"system_key,omitempty"`
 	Title     string    `json:"title"`
 	Context   string    `json:"context"`
 	Cron      *string   `json:"cron"`
@@ -92,7 +137,7 @@ type scheduleView struct {
 
 // newScheduleView 把数据库行转成工具返回的快照。
 func newScheduleView(item database.Schedule) scheduleView {
-	return scheduleView{ID: item.ID, Title: item.Title, Context: item.Context, Cron: item.Cron, Timezone: item.Timezone, NextRunAt: item.NextRunAt, Paused: item.Paused}
+	return scheduleView{ID: item.ID, SystemKey: item.SystemKey, Title: item.Title, Context: item.Context, Cron: item.Cron, Timezone: item.Timezone, NextRunAt: item.NextRunAt, Paused: item.Paused}
 }
 
 // executeSchedule 按 action 读写当前用户的安排；参数错误以工具错误回执返回，让模型自己修正。
@@ -118,23 +163,12 @@ func executeSchedule(ctx context.Context, _ Dependencies, queries *database.Quer
 	if input.Action != "create" && input.Action != "update" && input.Action != "delete" {
 		return "Error: action must be create, list, update or delete", nil
 	}
-	// update 与 delete 先按 ID 找到这位用户自己的安排；update 锁住这一行，避免与调度器同时投递它。
+	// update 与 delete 先锁住这位用户自己的目标行，既与调度器保持一致加锁顺序，也能在删除前准确拦截内置系统安排。
 	var item database.Schedule
 	if input.Action != "create" {
 		id, err := uuid.Parse(input.ID)
 		if err != nil {
 			return "Error: id must be a schedule ID from create or list", nil
-		}
-		if input.Action == "delete" {
-			affected, err := queries.DeleteSchedule(ctx, database.DeleteScheduleParams{UserID: userID, ID: id})
-			if err != nil {
-				return "", err
-			}
-			if affected == 0 {
-				return "Error: schedule not found for this user", nil
-			}
-			result, err := json.Marshal(map[string]any{"id": id, "deleted": true})
-			return string(result), err
 		}
 		item, err = queries.LockSchedule(ctx, database.LockScheduleParams{UserID: userID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -142,6 +176,19 @@ func executeSchedule(ctx context.Context, _ Dependencies, queries *database.Quer
 		}
 		if err != nil {
 			return "", err
+		}
+		if input.Action == "delete" {
+			if item.SystemKey != nil {
+				return "Error: built-in system schedules cannot be deleted; use update with paused=true to pause it instead", nil
+			}
+			if _, err := queries.DeleteSchedule(ctx, database.DeleteScheduleParams{UserID: userID, ID: id}); err != nil {
+				return "", err
+			}
+			result, err := json.Marshal(map[string]any{"id": id, "deleted": true})
+			return string(result), err
+		}
+		if item.SystemKey != nil && input.At != nil {
+			return "Error: built-in system schedules must remain recurring and cannot be changed to one-time (at)", nil
 		}
 	}
 	// 把给出的字段叠加到原安排上（新建时原安排为空），再整体检查标题与上下文。

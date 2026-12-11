@@ -1,9 +1,15 @@
--- 本文件是定时触发的查询集合：schedule 工具的增删改查、调度器扫描到期安排并推进下一次时间，以及定时触发消息写入（sqlc 据此生成代码）。
+-- 本文件是定时触发的查询集合：schedule 工具的增删改查、系统级安排幂等初始化、调度器扫描与活跃度判定、推进下次时间及触发消息写入（sqlc 据此生成代码）。
 
 -- name: CreateSchedule :one
 INSERT INTO schedules (user_id, title, context, cron, timezone, next_run_at)
 VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING *;
+
+-- name: InitSystemSchedule :exec
+-- 为新用户或首次开发登录账号幂等预置系统级周期安排，已存在时不覆盖用户的修改或暂停状态。
+INSERT INTO schedules (user_id, system_key, title, context, cron, timezone, next_run_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (user_id, system_key) WHERE system_key IS NOT NULL DO NOTHING;
 
 -- name: ListSchedules :many
 SELECT * FROM schedules WHERE user_id = $1 ORDER BY paused, next_run_at, id;
@@ -28,6 +34,36 @@ SELECT * FROM schedules WHERE id = $1 AND NOT paused AND next_run_at <= now() FO
 
 -- name: AdvanceSchedule :exec
 UPDATE schedules SET next_run_at = $2, updated_at = now() WHERE id = $1;
+
+-- name: CheckDailyMorningBriefActivity :one
+-- 每日晨报触发前的活跃度判定：单次查询合并三项索引 EXISTS，确认昨日有发言、昨日有外部采集或今日有其他未暂停安排。
+SELECT
+    EXISTS (
+        SELECT 1
+        FROM messages
+        WHERE user_id = sqlc.arg(user_id)::uuid
+          AND role = 'user'
+          AND sender = 'user'
+          AND visible
+          AND created_at >= sqlc.arg(yesterday_start)::timestamptz
+          AND created_at < sqlc.arg(delivered_at)::timestamptz
+    )::boolean AS has_recent_messages,
+    EXISTS (
+        SELECT 1
+        FROM collector_events
+        WHERE user_id = sqlc.arg(user_id)::uuid
+          AND occurred_at >= sqlc.arg(yesterday_start)::timestamptz
+          AND occurred_at < sqlc.arg(delivered_at)::timestamptz
+    )::boolean AS has_recent_collector_events,
+    EXISTS (
+        SELECT 1
+        FROM schedules
+        WHERE user_id = sqlc.arg(user_id)::uuid
+          AND id <> sqlc.arg(schedule_id)::uuid
+          AND NOT paused
+          AND next_run_at >= sqlc.arg(today_start)::timestamptz
+          AND next_run_at < sqlc.arg(tomorrow_start)::timestamptz
+    )::boolean AS has_today_schedules;
 
 -- name: InsertTriggerMessage :one
 -- 定时投递使用：不可见的 user 消息，由系统发出，入库即成为 Main 的新输入。

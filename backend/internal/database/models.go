@@ -178,6 +178,7 @@ type Schedule struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	Paused    bool
+	SystemKey *string
 }
 
 type Session struct {

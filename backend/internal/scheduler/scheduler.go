@@ -70,8 +70,58 @@ func deliverSchedule(ctx context.Context, pool *pgxpool.Pool, manager *agent.Man
 			return err
 		}
 		deliveredAt := time.Now().UTC()
-		event, err := json.Marshal(map[string]any{"schedule_id": item.ID, "title": item.Title, "scheduled_for": item.NextRunAt,
-			"delivered_at": deliveredAt, "cron": item.Cron, "timezone": item.Timezone, "context": item.Context})
+		eventPayload := map[string]any{
+			"schedule_id":   item.ID,
+			"title":         item.Title,
+			"scheduled_for": item.NextRunAt,
+			"delivered_at":  deliveredAt,
+			"cron":          item.Cron,
+			"timezone":      item.Timezone,
+			"context":       item.Context,
+		}
+		if item.SystemKey != nil {
+			eventPayload["system_key"] = *item.SystemKey
+		}
+		// 每日晨报触发前检查昨日消息、昨日外部采集与今日其他安排；三项全无时静默跳过并仅推进下一次触发时间。
+		if item.SystemKey != nil && *item.SystemKey == tools.SystemScheduleDailyMorningBrief {
+			loc, err := time.LoadLocation(*item.Timezone)
+			if err != nil {
+				return err
+			}
+			localNow := deliveredAt.In(loc)
+			todayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
+			yesterdayStart := todayStart.AddDate(0, 0, -1)
+			tomorrowStart := todayStart.AddDate(0, 0, 1)
+			activity, err := queries.CheckDailyMorningBriefActivity(ctx, database.CheckDailyMorningBriefActivityParams{
+				UserID:         userID,
+				YesterdayStart: yesterdayStart.UTC(),
+				DeliveredAt:    deliveredAt,
+				ScheduleID:     item.ID,
+				TodayStart:     todayStart.UTC(),
+				TomorrowStart:  tomorrowStart.UTC(),
+			})
+			if err != nil {
+				return err
+			}
+			if !activity.HasRecentMessages && !activity.HasRecentCollectorEvents && !activity.HasTodaySchedules {
+				next, err := tools.NextCronTime(*item.Cron, *item.Timezone, deliveredAt)
+				if err != nil {
+					return err
+				}
+				if err := queries.AdvanceSchedule(ctx, database.AdvanceScheduleParams{ID: item.ID, NextRunAt: next}); err != nil {
+					return err
+				}
+				slog.Info("skip inactive daily morning brief", "user_id", userID, "schedule_id", item.ID, "next_run_at", next)
+				return nil
+			}
+			eventPayload["yesterday_start"] = yesterdayStart.Format(time.RFC3339)
+			eventPayload["today_start"] = todayStart.Format(time.RFC3339)
+			eventPayload["tomorrow_start"] = tomorrowStart.Format(time.RFC3339)
+			eventPayload["has_recent_messages"] = activity.HasRecentMessages
+			eventPayload["has_recent_collector_events"] = activity.HasRecentCollectorEvents
+			eventPayload["has_today_schedules"] = activity.HasTodaySchedules
+		}
+		event, err := json.Marshal(eventPayload)
 		if err != nil {
 			return err
 		}

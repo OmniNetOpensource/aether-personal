@@ -10,9 +10,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// scheduleItem 是返回给前端定时安排看板的单条记录快照。
+// scheduleItem 是返回给前端定时安排看板的单条记录快照；内置系统安排带有非空的 system_key。
 type scheduleItem struct {
 	ID        uuid.UUID `json:"id"`
+	SystemKey *string   `json:"system_key"`
 	Title     string    `json:"title"`
 	Context   string    `json:"context"`
 	Cron      *string   `json:"cron"`
@@ -27,6 +28,7 @@ type scheduleItem struct {
 func newScheduleItem(row database.Schedule) scheduleItem {
 	return scheduleItem{
 		ID:        row.ID,
+		SystemKey: row.SystemKey,
 		Title:     row.Title,
 		Context:   row.Context,
 		Cron:      row.Cron,
