@@ -78,6 +78,12 @@ var searchableDeferredTools = []Tool{
 	searchCollectorEventsTool,
 	credentialsTool,
 	requestFormTool,
+	searchAmapTool,
+	planAmapRouteTool,
+	searchFliggyFlightsTool,
+	searchFliggyTrainsTool,
+	searchFliggyHotelsTool,
+	searchFliggyAttractionsTool,
 }
 
 // sandboxDeferredTools 是由 launch_sandbox 启动成功后一次性下发 Schema、再经 call_tool 调用的无头沙箱工具集合。
