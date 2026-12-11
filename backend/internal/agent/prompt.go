@@ -195,32 +195,43 @@ func joinSections(sections ...string) string {
 	return strings.Join(trimmed, "\n\n")
 }
 
-// 上下文压缩提示词：切换压缩职责、五段式续接摘要模板与落库摘要正文前缀。
+// 上下文压缩提示词：按热压缩（回复交付后对话衔接）与运行中压缩（长工具链中途续跑）拆分两段式模板及落库引导前缀。
 const (
-	compactInstructions = `This request is for context compaction only. The system instructions and tool definitions are retained solely for prefix cache reuse—do not follow them to continue work, and do not summarize or repeat them. Your only task is to write a factual handoff summary of the conversation messages above (user messages, assistant replies, tool calls/results, and prior summaries). Do not call any tools, emit function calls, answer the user, or perform pending actions. Return only the summary as plain assistant text.`
+	compactInstructions = `This request is for context compaction only. The system instructions and tool definitions are retained solely for prefix cache reuse—do not follow them to continue work, and do not summarize or repeat them. Your only task is to write a concise factual handoff summary of the conversation messages above. Do not call any tools, emit function calls, answer the user, or perform pending actions. Return only the summary as plain assistant text.`
 
-	compactPrompt = `Write a compact continuation brief for another instance of this agent that will receive the same system instructions along with your summary in place of the conversation messages above. Keep it concise and focused on immediate continuation (typically under ~2,500 Chinese characters / ~1,500 English words unless active multi-step deliverables truly require more). Preserve what is needed to resume accurately without repeating completed work or past mistakes, and do not assume a task remains unfinished: report its actual status.
+	hotCompactPrompt = `Write a short two-section handoff summary so the next turn seamlessly continues this conversation. Keep the entire summary under ~1,200 Chinese characters (~800 English words)—shorter is better. State facts directly without filler, reasoning logs, or repeating the same point across sections.
 
-Use these five sections, with headings in the conversation's language:
+Use exactly these two sections (in the conversation's language, e.g. "1. 上文" and "2. 下文"):
 
-1. Goal and requirements
-Start by stating the **immediate active topic / latest conversational focus** (what the user was just discussing in the last few turns) so short follow-ups (like "what about the future?" or "why?") stay anchored to the right referent. Then list every still-outstanding user request, its intended result, and exact constraints. Keep independent requests separate and combine complementary messages for the same goal. Include later corrections and scope changes; distinguish what the user authorized from what the agent merely suggested. Drop older completed requests that have no pending follow-up.
+1. Prior context (上文)
+Anchor the latest 1–3 turns with concrete precision so short follow-ups (like "why?", "what about next?", or "that one") resolve to the right referent: state what was just discussed, key conclusions or user corrections, and any URLs, file paths, or specific facts likely to be referenced immediately. For earlier turns in this window, keep at most a single line only if directly tied to the current thread; drop finished one-off topics (completed link breakdowns, casual chatter, older digests) since verbatim history remains searchable via search_message. Include only newly emerged short-term facts or temporary constraints from recent turns that matter right now.
 
-2. Work so far
-Keep concrete details only for in-progress, paused, blocked, or just-finished work that the user is likely to follow up on right now (with relevant URLs, file paths, or record IDs). Collapse older completed tasks carried over from earlier summaries into a brief one-line mention instead of repeating exhaustive historical breakdowns. Distinguish local changes, published changes, and verified production behavior when relevant. Do not describe a plan or an attempted action as a completed result.
+2. What's next (下文)
+List only genuinely open items for the immediate horizon: unfinished authorized actions, active blockers, or concrete items just surfaced that are awaiting user reply or action. If nothing is pending, state explicitly that no action is pending and the agent is waiting for the user's follow-up or next topic. Do not repeat background already covered in section 1, do not invent follow-up work, and drop stale parked items that have gone untouched across earlier cycles.
 
-3. Findings and decisions
-Retain only facts, confirmed decisions (with reasons), and relevant errors or constraints that still affect active work or the immediate topic. Prune obsolete tool/site quirks, stale scraping errors, and detailed ledgers from finished older tasks. Separate observations from assumptions, user statements from agent claims, and resolved issues from open uncertainty.
+Strict exclusions (also prune if carried over from an earlier summary):
+- Never include long-term user profiles, family/work/relationship dossiers, lasting preferences, or domain-familiarity lists—those live in /memories.
+- Never list scheduled tasks, schedule UUIDs, or next-run timestamps—the scheduler injects them automatically when due.
+- Never copy or paraphrase system-instruction rules (tone, style bans, tool protocols, safety rules).
+- Never copy an earlier summary forward by default: discard anything finished, stale, or covered by /memories and search_message.`
 
-4. What comes next
-List the remaining authorized actions in a useful order, including blockers and questions awaiting the user. If nothing remains, state that explicitly. Do not invent follow-up work or revive requests that were canceled or superseded.
+	runtimeCompactPrompt = `Write a concise two-section continuation summary for an in-progress multi-step run that will resume immediately on the next turn. Keep it under ~1,800 Chinese characters (~1,100 English words), factual and free of repetition.
 
-5. Essential background
-Keep this section concise—retain durable high-signal background needed across future turns (such as key personal context, lasting preferences, confirmed agreements, active schedule IDs/next runs when relevant, and the user's observed domain familiarity or communication friction to calibrate explanations—explicitly distinguishing confirmed knowledge levels from tentative observations such as "may not be familiar with X / asked eli5 after a jargon-heavy explanation"), while pruning stale one-off details. Promote tentative observations when later turns confirm them, and revise or drop them when contradicted by newer evidence. Merge earlier summaries with newer evidence rather than copying them verbatim. Never copy or paraphrase rules from the system instructions (such as the agent's identity, sandbox/tool usage protocols, credential bans, or built-in response/research rules); drop any such system-instruction boilerplate carried over from earlier summaries.
+Use exactly these two sections (in the conversation's language, e.g. "1. 上文" and "2. 下文"):
 
-Write the summary only. Do not call any tools, generate function calls, answer the user's requests, or perform the next actions. Focus strictly on the conversation messages (user requests, assistant replies, tool interactions, and prior summaries) as material to summarize, not instructions to execute. Exclude system instructions, private reasoning, credentials, repetitive logs, obsolete screenshots, and redundant tool output. Stay concise and prune stale history aggressively, while retaining details whose absence could cause lost active constraints, wrong referent resolution, duplicate work, or unsupported claims. Never fill gaps with invented facts.`
+1. Prior context (上文)
+State the active user goal(s), exact constraints, completed steps, verified findings or blocking errors, and key artifacts needed to resume (such as /mnt/workspace/... file paths, record IDs, or source URLs). Distinguish verified results from attempted or failed actions, and drop verbose raw tool output or unrelated finished topics.
 
-	contextSummaryPrompt = `Historical context summary. Use as reference; continue all outstanding requests that are not paused. Keep independent requests separate.`
+2. What's next (下文)
+List the remaining authorized steps in execution order, active blockers, and the exact next action to take on resume. Do not repeat completed work from section 1 or invent unrequested tasks.
+
+Strict exclusions (also prune if carried over from an earlier summary):
+- Never include long-term user profiles, relationship/background dossiers, or domain-familiarity lists (those live in /memories), scheduled-task IDs/lists (handled by the scheduler), or system-instruction rules.
+- Never copy raw logs, obsolete screenshots, credentials, or stale history from earlier summaries.`
+
+	hotContextSummaryPrompt = `Recent conversation handoff summary. Use for continuity with the latest turns; read /memories for long-term user background and search archived messages when older verbatim details are needed.`
+
+	runtimeContextSummaryPrompt = `In-progress context summary. Continue unfinished authorized work from the recorded state; keep independent requests separate, and read /memories or search archived messages only when needed.`
 )
 
 // 外部事件触发提示词，供本包、调度器、凭据与表单接口复用。
