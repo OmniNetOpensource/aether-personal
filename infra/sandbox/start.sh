@@ -99,17 +99,31 @@ PY
     wait -n "$chrome_pid" "$xvfb_pid"
 }
 
+# wait_ready 在墙钟上限内轮询服务就绪，超时退出前输出日志尾部以便后端留存诊断信息。
+wait_ready() {
+    local check_fn="$1"
+    local timeout="$2"
+    local log_file="$3"
+    local label="$4"
+    local deadline=$((SECONDS + timeout))
+    while ((SECONDS < deadline)); do
+        if "$check_fn" >/dev/null 2>&1; then return 0; fi
+        sleep 0.5
+    done
+    echo "$label did not become ready within ${timeout}s." >&2
+    if [[ -s "$log_file" ]]; then
+        echo "--- tail $log_file ---" >&2
+        tail -n 40 "$log_file" >&2
+    fi
+    return 1
+}
+
 case "${1:-}" in
     sandbox)
         : "${AIO_API_KEY:?AIO_API_KEY is required}"
         if ready_sandbox >/dev/null 2>&1; then exit 0; fi
         nohup setsid "$0" --serve-sandbox </dev/null >/tmp/aether-sandbox.log 2>&1 &
-        for ((attempt=0; attempt<60; attempt++)); do
-            if ready_sandbox >/dev/null 2>&1; then exit 0; fi
-            sleep 0.5
-        done
-        echo 'Sandbox did not become ready; inspect /tmp/aether-sandbox.log inside the sandbox.' >&2
-        exit 1
+        wait_ready ready_sandbox 30 /tmp/aether-sandbox.log Sandbox
         ;;
     --serve-sandbox)
         serve_sandbox
@@ -117,12 +131,7 @@ case "${1:-}" in
     browser)
         if ready_browser >/dev/null 2>&1; then exit 0; fi
         nohup setsid "$0" --serve-browser </dev/null >/tmp/aether-browser.log 2>&1 &
-        for ((attempt=0; attempt<60; attempt++)); do
-            if ready_browser >/dev/null 2>&1; then exit 0; fi
-            sleep 0.5
-        done
-        echo 'Browser did not become ready; inspect /tmp/aether-browser.log inside the sandbox.' >&2
-        exit 1
+        wait_ready ready_browser 35 /tmp/aether-browser.log Browser
         ;;
     --serve-browser)
         serve_browser

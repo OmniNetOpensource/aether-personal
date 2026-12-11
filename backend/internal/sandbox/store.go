@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -24,8 +24,13 @@ import (
 )
 
 const (
-	ensureLockTTL           = 3 * time.Minute
-	ensureLockRetryInterval = 500 * time.Millisecond
+	ensureLockTTL              = 4 * time.Minute
+	ensureLockRetryInterval    = 500 * time.Millisecond
+	sandboxStartCommandTimeout = 45 * time.Second
+	sandboxStartRequestTimeout = 50 * time.Second
+	browserStartCommandTimeout = 55 * time.Second
+	browserStartRequestTimeout = 60 * time.Second
+	evictSandboxKillTimeout    = 15 * time.Second
 )
 
 // releaseRedisLockLua 仅在值仍与本方持锁令牌一致时删键，避免误删后来者的锁。
@@ -130,66 +135,80 @@ func (s *Store) ensureSandboxLocked(ctx context.Context, userID uuid.UUID) (*e2b
 	}
 	// 工具可能持续四分钟，执行期间不能按空闲策略销毁；调用结束后再交回配置的空闲时长。
 	seconds := int(max(s.config.Timeout, 5*time.Minute).Seconds())
-	var instance *e2b.Sandbox
-	var token string
 	if workspace.SandboxID != nil {
-		instance, err = client.ConnectSandbox(ctx, *workspace.SandboxID, seconds)
+		instance, err := client.ConnectSandbox(ctx, *workspace.SandboxID, seconds)
 		// ConnectSandbox 把控制面 404 返回为 NotFoundError；这里只将实例不存在视为重建条件。
 		var missing *e2b.NotFoundError
 		if err != nil && !errors.As(err, &missing) {
 			return nil, "", err
 		}
 		if err == nil {
-			token, err = s.services.DecryptSecret("sandbox:"+userID.String(), workspace.TokenCiphertext)
+			token, err := s.services.DecryptSecret("sandbox:"+userID.String(), workspace.TokenCiphertext)
 			if err != nil {
 				return nil, "", err
 			}
+			id := instance.SandboxID()
+			if err := s.queries.SaveSandboxInstance(ctx, database.SaveSandboxInstanceParams{
+				UserID: userID, SandboxID: &id, TokenCiphertext: s.services.EncryptSecret("sandbox:"+userID.String(), token),
+				TrafficTokenCiphertext: s.services.EncryptSecret("sandbox-traffic:"+userID.String(), instance.TrafficAccessToken()),
+			}); err != nil {
+				return nil, "", err
+			}
+			if err := runStartService(ctx, instance, "sandbox", token); err == nil {
+				return instance, token, nil
+			} else if ctx.Err() != nil {
+				return nil, "", err
+			} else {
+				// 复用实例在控制面仍存活但数据面失联或启动失败时，淘汰旧机并原地重建一次，避免重试反复给僵尸实例续命。
+				slog.Warn("evicting unresponsive reused sandbox", "user_id", userID, "sandbox_id", id, "error", err)
+				killCtx, cancel := context.WithTimeout(ctx, evictSandboxKillTimeout)
+				if _, killErr := client.KillSandbox(killCtx, id); killErr != nil {
+					slog.Warn("kill unresponsive sandbox failed", "user_id", userID, "sandbox_id", id, "error", killErr)
+				}
+				cancel()
+			}
 		}
 	}
+
 	// 计算实例可以丢弃，AP 与角色绑定保持不变；新实例仍使用 UID 1000 读写同一个挂载。
-	created := instance == nil
-	if created {
-		token = rand.Text()
-		storage, err := json.Marshal(map[string]any{"userID": 1000, "groupID": 1000, "mountPoints": []map[string]string{{"serverAddr": workspace.ServerAddr, "mountDir": "/mnt/workspace"}}})
-		if err != nil {
-			return nil, "", err
-		}
-		network, err := json.Marshal(map[string]any{"vpcId": s.config.VPCID, "securityGroupId": s.config.SecurityGroupID, "vSwitchIds": s.config.VSwitchIDs})
-		if err != nil {
-			return nil, "", err
-		}
-		public := false
-		// 首次自动开通后，新建的 RAM 角色与挂载策略在云端存在数秒最终一致性传播窗口，遇到错误短退避重试。
-		retryDelays := []time.Duration{0}
-		if provisioned {
-			retryDelays = []time.Duration{0, 2 * time.Second, 3 * time.Second, 5 * time.Second}
-		}
-		for _, delay := range retryDelays {
-			if delay > 0 {
-				if waitErr := sleepWithContext(ctx, delay); waitErr != nil {
-					return nil, "", waitErr
-				}
-			}
-			instance, err = client.CreateSandbox(ctx, e2b.WithTemplate(s.config.Template), e2b.WithTimeout(seconds), e2b.WithSecure(true),
-				e2b.WithLifecycle(e2b.SandboxLifecycle{OnTimeout: "kill", AutoResume: false}),
-				e2b.WithNetwork(e2b.SandboxNetworkOpts{AllowPublicTraffic: &public}),
-				e2b.WithMetadata(map[string]string{"aether.user_id": userID.String(), "fc.sandbox.storage.agenticfs": string(storage), "fc.sandbox.network.vpc": string(network), "fc.sandbox.auth.role": workspace.RoleArn}))
-			if err == nil {
-				break
+	token := rand.Text()
+	storage, err := json.Marshal(map[string]any{"userID": 1000, "groupID": 1000, "mountPoints": []map[string]string{{"serverAddr": workspace.ServerAddr, "mountDir": "/mnt/workspace"}}})
+	if err != nil {
+		return nil, "", err
+	}
+	network, err := json.Marshal(map[string]any{"vpcId": s.config.VPCID, "securityGroupId": s.config.SecurityGroupID, "vSwitchIds": s.config.VSwitchIDs})
+	if err != nil {
+		return nil, "", err
+	}
+	public := false
+	// 首次自动开通后，新建的 RAM 角色与挂载策略在云端存在数秒最终一致性传播窗口，遇到错误短退避重试。
+	retryDelays := []time.Duration{0}
+	if provisioned {
+		retryDelays = []time.Duration{0, 2 * time.Second, 3 * time.Second, 5 * time.Second}
+	}
+	var instance *e2b.Sandbox
+	for _, delay := range retryDelays {
+		if delay > 0 {
+			if waitErr := sleepWithContext(ctx, delay); waitErr != nil {
+				return nil, "", waitErr
 			}
 		}
-		if err != nil {
-			return nil, "", err
+		instance, err = client.CreateSandbox(ctx, e2b.WithTemplate(s.config.Template), e2b.WithTimeout(seconds), e2b.WithSecure(true),
+			e2b.WithLifecycle(e2b.SandboxLifecycle{OnTimeout: "kill", AutoResume: false}),
+			e2b.WithNetwork(e2b.SandboxNetworkOpts{AllowPublicTraffic: &public}),
+			e2b.WithMetadata(map[string]string{"aether.user_id": userID.String(), "fc.sandbox.storage.agenticfs": string(storage), "fc.sandbox.network.vpc": string(network), "fc.sandbox.auth.role": workspace.RoleArn}))
+		if err == nil {
+			break
 		}
+	}
+	if err != nil {
+		return nil, "", err
 	}
 	id := instance.SandboxID()
 	if err := s.queries.SaveSandboxInstance(ctx, database.SaveSandboxInstanceParams{
 		UserID: userID, SandboxID: &id, TokenCiphertext: s.services.EncryptSecret("sandbox:"+userID.String(), token),
 		TrafficTokenCiphertext: s.services.EncryptSecret("sandbox-traffic:"+userID.String(), instance.TrafficAccessToken()),
 	}); err != nil {
-		if !created {
-			return nil, "", err
-		}
 		// 尚未登记的实例不能被下一次调用找到，保存失败时立即释放，清理错误一并向上传递。
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
@@ -204,11 +223,17 @@ func (s *Store) ensureSandboxLocked(ctx context.Context, userID uuid.UUID) (*e2b
 
 // runStartService 在沙箱内以 UID 1000 执行 start.sh 的指定子命令（sandbox 或 browser），整理非零退出诊断。
 func runStartService(ctx context.Context, instance *e2b.Sandbox, service, aioToken string) error {
+	commandTimeout := sandboxStartCommandTimeout
+	requestTimeout := sandboxStartRequestTimeout
+	if service == "browser" {
+		commandTimeout = browserStartCommandTimeout
+		requestTimeout = browserStartRequestTimeout
+	}
 	opts := []e2b.CommandOption{
 		e2b.WithCommandUser("user"),
 		e2b.WithCommandCwd("/mnt/workspace"),
-		e2b.WithCommandTimeout(75 * time.Second),
-		e2b.WithCommandRequestTimeout(80 * time.Second),
+		e2b.WithCommandTimeout(commandTimeout),
+		e2b.WithCommandRequestTimeout(requestTimeout),
 	}
 	if aioToken != "" {
 		opts = append(opts, e2b.WithCommandEnv("AIO_API_KEY", aioToken))
@@ -323,6 +348,7 @@ func (s *Store) LaunchBrowser(ctx context.Context, userID uuid.UUID) (err error)
 }
 
 // client 创建同地域 FC 客户端；凭证由启动环境变量注入。
+// 不设置 http.Client.Timeout，避免标准库整包超时强行截断流式长命令（普通控制面请求由 WithRequestTimeout 约束，流式命令由各自超时与上层 ctx 约束）。
 func (s *Store) client(ctx context.Context) (*e2b.Client, error) {
 	settings, err := s.services.Load(services.AliyunFC)
 	if err != nil {
@@ -335,5 +361,5 @@ func (s *Store) client(ctx context.Context) (*e2b.Client, error) {
 	domain := s.config.Region + ".e2b.fc.aliyuncs.com"
 	return e2b.NewClient(e2b.WithAPIKey(settings.APIKey), e2b.WithValidateAPIKey(true), e2b.WithDomain(domain),
 		e2b.WithAPIURL("https://api."+domain), e2b.WithDebug(false), e2b.WithAccessToken(""),
-		e2b.WithRequestTimeout(90*time.Second), e2b.WithHTTPClient(&http.Client{Timeout: 90 * time.Second}))
+		e2b.WithRequestTimeout(90*time.Second))
 }
