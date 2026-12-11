@@ -88,8 +88,8 @@ export function MemoriesPage({
   const [collapsedDirs, setCollapsedDirs] = useState<ReadonlySet<string>>(() => new Set());
   const [mobileShowReader, setMobileShowReader] = useState(false);
 
-  const maxChars = list?.max_file_chars ?? 8000;
-  const warnChars = list?.warn_file_chars ?? 6400;
+  const maxChars = list?.max_file_chars ?? 12000;
+  const warnChars = list?.warn_file_chars ?? 9600;
 
   const stats = useMemo(() => {
     const files = list?.files ?? [];

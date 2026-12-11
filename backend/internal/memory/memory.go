@@ -21,8 +21,8 @@ import (
 const (
 	memoryDirectory    = "/memories"
 	memoryRootPath     = "/memories/memory.md"
-	MaxFileCharacters  = 4000
-	WarnFileCharacters = 3200
+	MaxFileCharacters  = 12000
+	WarnFileCharacters = 9600
 )
 
 // ToolName 与 ToolDescription 定义只读 memory 工具的协议名称与面向模型的调用说明。
