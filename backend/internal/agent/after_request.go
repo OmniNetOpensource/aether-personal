@@ -1,5 +1,5 @@
 // 本文件是 agent loop 的请求后阶段：处理本轮的结局。成功就保存回复、必要时登记回复后延迟热压缩
-// 或执行工具回执后的运行中自动压缩；到期热压缩也在本文件复用热前缀完成；被新输入取代或遇到临时故障就安排下一轮；其余失败在这里统一收尾。
+// 或执行工具；到期热压缩与共享的上下文压缩提交也位于本文件；被新输入取代或遇到临时故障就安排下一轮；其余失败在这里统一收尾。
 
 package agent
 
@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
-	"slices"
 	"sync"
 	"time"
 
@@ -59,10 +58,6 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 		}
 		if err := r.executeToolCalls(ctx, stepID, message.ToolCalls); err != nil {
 			return r.failRun(ctx, through, err)
-		}
-		// 本轮工具回执全部落库后，若上下文已达运行中压缩线则立刻复用热前缀压缩，避免长工具链持续膨胀。
-		if response.Usage.PromptTokens != nil && r.maybeRuntimeCompact(ctx, stepID, *response.Usage.PromptTokens) {
-			return roundStop, nil
 		}
 		return roundDone, nil
 	}
@@ -194,7 +189,7 @@ const (
 	hotCompactDelay = 15 * time.Minute
 	// hotCompactMaxOverrun 限制到期后仍允许执行热压缩的最大延迟宽限；超过此值说明经历长停机、上游缓存大概率已失效，直接放弃避免冷压缩。
 	hotCompactMaxOverrun = 10 * time.Minute
-	// runtimeCompactAtTokens 是多轮工具执行期间触发自动运行中压缩的输入 Token 阈值，防止长工具链无限膨胀。
+	// runtimeCompactAtTokens 是请求前阶段触发自动运行中压缩的输入 Token 阈值，防止连续对话或长工具链无限膨胀。
 	runtimeCompactAtTokens int32 = 200000
 )
 
@@ -279,65 +274,6 @@ func (r *Runner) runDueHotCompaction(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// maybeRuntimeCompact 在本轮工具回执全部落库后检查是否达到运行中压缩阈值；
-// 若工具并发执行期间没有夹入新用户输入，则在当前租约内复用热前缀生成 purpose="compact" 摘要，
-// 由 main_work 自动驱动下一轮从摘要续跑。返回 true 表示租约已失效或上下文已取消，调用方应立刻停止运行。
-func (r *Runner) maybeRuntimeCompact(ctx context.Context, stepID uuid.UUID, inputTokens int32) bool {
-	if ctx.Err() != nil {
-		return true
-	}
-	if inputTokens < runtimeCompactAtTokens {
-		return false
-	}
-	compactCtx, cancel := context.WithTimeout(ctx, modelRequestTimeout)
-	defer cancel()
-	q := database.New(r.databasePool)
-	model, err := q.GetStepModel(compactCtx, stepID)
-	if err != nil {
-		if ctx.Err() == nil {
-			slog.Error("load step model for runtime compaction failed", "user_id", r.userID, "step_id", stepID, "error", err)
-		}
-		return ctx.Err() != nil
-	}
-	rows, err := q.ListAgentContextRows(compactCtx, r.userID)
-	if err != nil {
-		if ctx.Err() == nil {
-			slog.Error("load context for runtime compaction failed", "user_id", r.userID, "step_id", stepID, "error", err)
-		}
-		return ctx.Err() != nil
-	}
-	// 定位本步 assistant 与最后一条工具回执的区间；若并发写回执期间夹进了其他消息（如用户新输入），
-	// 本轮跳过压缩以免将未读原文或图片吞进摘要，留待下一轮先完整处理新输入。
-	assistantIndex := slices.IndexFunc(rows, func(row database.ListAgentContextRowsRow) bool {
-		return row.StepID != nil && *row.StepID == stepID
-	})
-	if assistantIndex < 0 {
-		return false
-	}
-	lastToolIndex := assistantIndex
-	for i := assistantIndex + 1; i < len(rows); i++ {
-		if rows[i].StepID != nil && *rows[i].StepID == stepID {
-			lastToolIndex = i
-		}
-	}
-	if lastToolIndex == assistantIndex {
-		return false
-	}
-	for i := assistantIndex + 1; i < lastToolIndex; i++ {
-		if rows[i].StepID == nil || *rows[i].StepID != stepID {
-			return false
-		}
-	}
-	rows = rows[:lastToolIndex+1]
-	if err := r.compactContext(compactCtx, rows, rows[lastToolIndex].Sequence, model, "compact"); err != nil {
-		if ctx.Err() != nil || errors.Is(err, errLostLease) {
-			return true
-		}
-		slog.Error("runtime compaction failed", "user_id", r.userID, "step_id", stepID, "error", err)
-	}
-	return false
 }
 
 // compactContext 在当前 Main 租约保护下复用旧世代前缀生成压缩摘要，并按 purpose（hot_compact/compact）与步骤用量原子提交。
