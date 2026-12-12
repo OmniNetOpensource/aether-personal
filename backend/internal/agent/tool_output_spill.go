@@ -14,6 +14,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/google/uuid"
 )
@@ -83,8 +84,7 @@ func (r *Runner) prepareToolResultMessage(ctx context.Context, queries *database
 				}
 				contentValue = spilled
 			} else if resolved.tool.ContentArray {
-				var items []json.RawMessage
-				if json.Unmarshal(visible.Content, &items) == nil {
+				if items, ok := tools.ParseContentBlocks(visible.Content); ok {
 					spilled, err := r.maybeSpillContentArray(ctx, queries, stepID, call.ID, resolved.name, items, string(visible.Content), noSpill, budget)
 					if err != nil {
 						return nil, nil, false, err
@@ -101,9 +101,8 @@ func (r *Runner) prepareToolResultMessage(ctx context.Context, queries *database
 	}
 
 	// 多模态数组工具只统计并按需折叠其中的 text 段，原样保留所有 image_url 等非文本段。
-	if resolved.ok && resolved.tool.ContentArray && strings.HasPrefix(trimmed, "[") {
-		var items []json.RawMessage
-		if json.Unmarshal([]byte(trimmed), &items) == nil {
+	if resolved.ok && resolved.tool.ContentArray {
+		if items, ok := tools.ParseContentBlocks([]byte(trimmed)); ok {
 			arrayContent, err := r.maybeSpillContentArray(ctx, queries, stepID, call.ID, resolved.name, items, trimmed, noSpill, budget)
 			if err != nil {
 				return nil, nil, false, err

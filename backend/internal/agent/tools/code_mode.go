@@ -602,9 +602,8 @@ func extractSideChannel(tool Tool, raw string) (string, codeModeSideChannel) {
 		}
 	}
 
-	if tool.ContentArray && strings.HasPrefix(trimmed, "[") {
-		var items []json.RawMessage
-		if json.Unmarshal([]byte(trimmed), &items) == nil {
+	if tool.ContentArray {
+		if items, ok := ParseContentBlocks([]byte(trimmed)); ok {
 			texts := make([]string, 0, len(items))
 			for _, item := range items {
 				var block struct {
