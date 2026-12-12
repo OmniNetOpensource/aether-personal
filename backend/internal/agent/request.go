@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
@@ -178,6 +180,36 @@ func (r *Runner) sendModelRequestWithStream(ctx context.Context, prepared modelR
 	}
 	if decodeErr != nil {
 		return response, incomplete, decodeErr
+	}
+	// 记录 OpenAI Responses 的缓存命中与路由响应头摘要，用于线上观测粘性路由与上游是否下发 turn-state 等路由头。
+	if llmConfig.Protocol == llm.ProtocolOpenAIResponses {
+		var inputTokens, cachedTokens int32
+		if response.Usage.PromptTokens != nil {
+			inputTokens = *response.Usage.PromptTokens
+		}
+		if response.Usage.CachedTokens != nil {
+			cachedTokens = *response.Usage.CachedTokens
+		}
+		var routingHeaders []string
+		for name := range httpResponse.Header {
+			lower := strings.ToLower(name)
+			if strings.HasPrefix(lower, "x-codex-") || strings.Contains(lower, "session") || strings.Contains(lower, "affinity") || strings.Contains(lower, "cache") {
+				routingHeaders = append(routingHeaders, lower)
+			}
+		}
+		slices.Sort(routingHeaders)
+		slog.Info("openai responses completed",
+			"user_id", r.userID.String(),
+			"model", prepared.Model,
+			"session_id", prepared.SessionID,
+			"response_id", response.ID,
+			"input_tokens", inputTokens,
+			"cached_tokens", cachedTokens,
+			"x_request_id", httpResponse.Header.Get("X-Request-Id"),
+			"openai_processing_ms", httpResponse.Header.Get("Openai-Processing-Ms"),
+			"turn_state_present", httpResponse.Header.Get("X-Codex-Turn-State") != "",
+			"routing_headers", routingHeaders,
+		)
 	}
 	if len(response.Choices) == 0 {
 		return response, false, fmt.Errorf("model provider returned no choices")

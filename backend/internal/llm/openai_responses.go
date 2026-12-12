@@ -154,6 +154,10 @@ func prepareOpenAIResponsesRequest(ctx context.Context, config Config, prepared 
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "text/event-stream")
 	request.Header.Set("User-Agent", "aether")
+	// 同步把会话键写入 session_id 请求头，便于 OpenAI / ChatGPT 订阅上游路由层按会话做粘性选机以提升前缀缓存命中率。
+	if config.SendSessionID && prepared.SessionID != "" {
+		request.Header.Set("session_id", prepared.SessionID)
+	}
 	return OutgoingRequest{Request: request, Body: body, PreventRedirect: true}, nil
 }
 
