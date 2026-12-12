@@ -94,6 +94,15 @@ export function ChatMessageList({
   const [expandedMessages, setExpandedMessages] = useState(() => new Set<string>());
   const [atBottom, setAtBottom] = useState(true);
 
+  // 草稿与正式回复共用 ID。每条流式回复只在开始时记录展开状态，结束后仍可手动收起。
+  const streamingReplyID = streamingDraft?.replyId;
+  useEffect(() => {
+    if (!streamingReplyID) return;
+    setExpandedMessages((current) =>
+      current.has(streamingReplyID) ? current : new Set(current).add(streamingReplyID),
+    );
+  }, [streamingReplyID]);
+
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
   const loadingHistoryRef = useRef(loadingHistory);
