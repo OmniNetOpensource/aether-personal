@@ -13,7 +13,7 @@ import (
 
 // 新账号创建时写入 user_model_settings 的默认主对话模型与备用模型。
 const (
-	DefaultMainModel   = "minimax/minimax-m4"
+	DefaultMainModel   = "chatgpt:gpt-6.3-astra"
 	DefaultBackupModel = "openrouter/free"
 )
 
