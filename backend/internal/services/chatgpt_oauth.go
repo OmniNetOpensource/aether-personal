@@ -372,10 +372,11 @@ func (s *Store) ChatGPTConfig(ctx context.Context) (llm.Config, error) {
 // chatGPTLLMConfig 构造 ChatGPT 订阅渠道指向 OpenAI Responses API 的统一配置。
 func chatGPTLLMConfig(accessToken string) llm.Config {
 	return llm.Config{
-		Protocol:      llm.ProtocolOpenAIResponses,
-		BaseURL:       chatGPTAPIBaseURL,
-		APIKey:        accessToken,
-		SendSessionID: true,
+		Protocol:        llm.ProtocolOpenAIResponses,
+		BaseURL:         chatGPTAPIBaseURL,
+		APIKey:          accessToken,
+		SendSessionID:   true,
+		EnableReasoning: true,
 	}
 }
 
