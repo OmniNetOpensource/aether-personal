@@ -3,6 +3,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -128,6 +129,44 @@ func RecordedName(name string) string {
 		return name
 	}
 	return "other"
+}
+
+// ParseContentBlocks 校验并拆出工具返回的多模态内容块数组；
+// 仅当非空且每一项都是合法的 text 或 image_url 对象时返回 ok=true，避免把普通 JSON 数组文本误判为多模态块。
+func ParseContentBlocks(raw []byte) ([]json.RawMessage, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return nil, false
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(trimmed, &items) != nil || len(items) == 0 {
+		return nil, false
+	}
+	for _, item := range items {
+		var block struct {
+			Type     string  `json:"type"`
+			Text     *string `json:"text"`
+			ImageURL *struct {
+				URL string `json:"url"`
+			} `json:"image_url"`
+		}
+		if json.Unmarshal(item, &block) != nil {
+			return nil, false
+		}
+		switch block.Type {
+		case "text":
+			if block.Text == nil {
+				return nil, false
+			}
+		case "image_url":
+			if block.ImageURL == nil || block.ImageURL.URL == "" {
+				return nil, false
+			}
+		default:
+			return nil, false
+		}
+	}
+	return items, true
 }
 
 // toolParam 描述工具单个参数（含数组元素与嵌套对象）的 JSON Schema 约束；可能取 0 或 false 的字段用 any，防止 omitempty 吞掉有效零值。
