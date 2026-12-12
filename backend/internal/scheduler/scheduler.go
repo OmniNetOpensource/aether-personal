@@ -1,4 +1,4 @@
-// 本文件是后台调度器入口：主循环每 5 秒投递到期的定时安排（schedule），并并行运行独立的采集事件决策与累积投递循环，避免外部网络调用阻塞定时提醒。
+// 本文件是后台调度器入口：主循环每 5 秒投递到期的定时安排（schedule），并并行运行独立的记忆提炼与采集事件决策与累积投递循环，避免外部网络调用阻塞定时提醒。
 
 package scheduler
 
@@ -23,11 +23,14 @@ import (
 // scanInterval 是定时安排扫描间隔，触发精度就在这个量级。
 const scanInterval = 5 * time.Second
 
-// Run 启动定时安排扫描主循环，并拉起独立的采集事件后台循环；收到停机上下文取消后等待子协程安全收敛退出。
+// Run 启动定时安排扫描主循环，并拉起独立的记忆提炼与采集事件后台循环；收到停机上下文取消后等待子协程安全收敛退出。
 func Run(ctx context.Context, pool *pgxpool.Pool, redisClient *redis.Client, serviceSettings *services.Store, manager *agent.Manager) {
 	var workers sync.WaitGroup
 	workers.Go(func() {
 		runCollectorLoop(ctx, pool, redisClient, serviceSettings, manager)
+	})
+	workers.Go(func() {
+		runMemoryLoop(ctx, pool, serviceSettings)
 	})
 	defer workers.Wait()
 

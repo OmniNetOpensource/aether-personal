@@ -12,6 +12,68 @@ import (
 	"github.com/google/uuid"
 )
 
+const claimMemorySchedule = `-- name: ClaimMemorySchedule :one
+UPDATE schedules SET memory_retry_at = now() + interval '30 minutes', updated_at = now()
+WHERE id = (
+    SELECT s.id FROM schedules s
+    WHERE s.memory_cursor IS NOT NULL AND NOT s.paused AND s.next_run_at <= now()
+      AND (s.memory_retry_at IS NULL OR s.memory_retry_at <= now())
+    ORDER BY s.next_run_at, s.id LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+RETURNING id, user_id, title, context, cron, timezone, next_run_at, created_at, updated_at, paused, system_key, memory_cursor, memory_offset, memory_retry_at
+`
+
+// 一次只领取一批，模型请求期间不占用事务。失败或宕机后允许其他实例重新领取。
+func (q *Queries) ClaimMemorySchedule(ctx context.Context) (Schedule, error) {
+	row := q.db.QueryRow(ctx, claimMemorySchedule)
+	var i Schedule
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Title,
+		&i.Context,
+		&i.Cron,
+		&i.Timezone,
+		&i.NextRunAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Paused,
+		&i.SystemKey,
+		&i.MemoryCursor,
+		&i.MemoryOffset,
+		&i.MemoryRetryAt,
+	)
+	return i, err
+}
+
+const finishMemoryBatch = `-- name: FinishMemoryBatch :execrows
+UPDATE schedules SET memory_cursor = $2, memory_offset = $5, next_run_at = $3, memory_retry_at = NULL, updated_at = now()
+WHERE id = $1 AND updated_at = $4 AND NOT paused AND memory_retry_at > now()
+`
+
+type FinishMemoryBatchParams struct {
+	ID           uuid.UUID
+	MemoryCursor *int64
+	NextRunAt    time.Time
+	UpdatedAt    time.Time
+	MemoryOffset int32
+}
+
+// 领取后被改期、暂停或重新领取的旧结果不能提交。
+func (q *Queries) FinishMemoryBatch(ctx context.Context, arg FinishMemoryBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, finishMemoryBatch,
+		arg.ID,
+		arg.MemoryCursor,
+		arg.NextRunAt,
+		arg.UpdatedAt,
+		arg.MemoryOffset,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getAdminMemoryFile = `-- name: GetAdminMemoryFile :one
 SELECT path, content, char_length(content)::bigint AS chars, octet_length(content)::bigint AS bytes, updated_at
 FROM memory_files
@@ -59,6 +121,22 @@ func (q *Queries) GetMemoryFile(ctx context.Context, arg GetMemoryFileParams) (s
 	var content string
 	err := row.Scan(&content)
 	return content, err
+}
+
+const initMemorySchedule = `-- name: InitMemorySchedule :exec
+INSERT INTO schedules (user_id, title, context, cron, timezone, next_run_at, memory_cursor)
+VALUES ($1, '每日记忆整理', '从新增对话中提炼长期偏好、重要背景与持续目标，静默更新记忆。', '0 3 * * *', 'Asia/Shanghai', $2, 0)
+ON CONFLICT (user_id) WHERE memory_cursor IS NOT NULL DO NOTHING
+`
+
+type InitMemoryScheduleParams struct {
+	UserID    uuid.UUID
+	NextRunAt time.Time
+}
+
+func (q *Queries) InitMemorySchedule(ctx context.Context, arg InitMemoryScheduleParams) error {
+	_, err := q.db.Exec(ctx, initMemorySchedule, arg.UserID, arg.NextRunAt)
+	return err
 }
 
 const listAdminMemoryFiles = `-- name: ListAdminMemoryFiles :many
@@ -112,7 +190,7 @@ type ListMemoryFilesRow struct {
 	Bytes int64
 }
 
-// 本文件按用户只读查询虚拟记忆文件，供主代理按需读取、采集分流参考与管理看板观测使用；记忆写入由离线提炼任务维护。
+// 本文件提供用户记忆读取、后台增量提炼及事务写回查询。
 func (q *Queries) ListMemoryFiles(ctx context.Context, userID uuid.UUID) ([]ListMemoryFilesRow, error) {
 	rows, err := q.db.Query(ctx, listMemoryFiles, userID)
 	if err != nil {
@@ -131,4 +209,102 @@ func (q *Queries) ListMemoryFiles(ctx context.Context, userID uuid.UUID) ([]List
 		return nil, err
 	}
 	return items, nil
+}
+
+const listMemoryMessages = `-- name: ListMemoryMessages :many
+SELECT sequence, created_at, role, generating, substr(chat_message_text(content, role),
+    CASE WHEN sequence = $1::bigint THEN $2::integer + 1 ELSE 1 END,
+    48001)::text AS body
+FROM messages
+WHERE user_id = $3 AND sequence >= $1::bigint
+  AND (generating OR (visible AND NOT is_summary
+       AND ((role = 'user' AND sender = 'user') OR role = 'assistant')))
+ORDER BY sequence LIMIT 65
+`
+
+type ListMemoryMessagesParams struct {
+	CursorSequence int64
+	MessageOffset  int32
+	UserID         uuid.UUID
+}
+
+type ListMemoryMessagesRow struct {
+	Sequence   int64
+	CreatedAt  time.Time
+	Role       string
+	Generating bool
+	Body       string
+}
+
+// 只读可见对话，不带工具回执、系统事件、推理或附件正文。
+func (q *Queries) ListMemoryMessages(ctx context.Context, arg ListMemoryMessagesParams) ([]ListMemoryMessagesRow, error) {
+	rows, err := q.db.Query(ctx, listMemoryMessages, arg.CursorSequence, arg.MessageOffset, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMemoryMessagesRow
+	for rows.Next() {
+		var i ListMemoryMessagesRow
+		if err := rows.Scan(
+			&i.Sequence,
+			&i.CreatedAt,
+			&i.Role,
+			&i.Generating,
+			&i.Body,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readMemoryTopics = `-- name: ReadMemoryTopics :many
+SELECT path, content FROM memory_files WHERE user_id = $1 ORDER BY path LIMIT 65
+`
+
+type ReadMemoryTopicsRow struct {
+	Path    string
+	Content string
+}
+
+func (q *Queries) ReadMemoryTopics(ctx context.Context, userID uuid.UUID) ([]ReadMemoryTopicsRow, error) {
+	rows, err := q.db.Query(ctx, readMemoryTopics, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReadMemoryTopicsRow
+	for rows.Next() {
+		var i ReadMemoryTopicsRow
+		if err := rows.Scan(&i.Path, &i.Content); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const saveMemoryTopic = `-- name: SaveMemoryTopic :exec
+INSERT INTO memory_files (user_id, path, content) VALUES ($1, $2, $3)
+ON CONFLICT (user_id, path) DO UPDATE SET content = EXCLUDED.content, updated_at = now()
+WHERE memory_files.content IS DISTINCT FROM EXCLUDED.content
+`
+
+type SaveMemoryTopicParams struct {
+	UserID  uuid.UUID
+	Path    string
+	Content string
+}
+
+func (q *Queries) SaveMemoryTopic(ctx context.Context, arg SaveMemoryTopicParams) error {
+	_, err := q.db.Exec(ctx, saveMemoryTopic, arg.UserID, arg.Path, arg.Content)
+	return err
 }
