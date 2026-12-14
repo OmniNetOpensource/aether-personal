@@ -21,7 +21,7 @@ export const MessageQuoteSchema = Schema.Struct({
 });
 export type MessageQuote = typeof MessageQuoteSchema.Type;
 
-// MessageImageSchema 描述上传至私有 OSS 的视觉图片及其签名预览地址。
+// MessageImageSchema 描述上传至私有 OSS 的视觉图片及其站内预览地址。
 export const MessageImageSchema = Schema.Struct({
   name: Schema.String,
   url: Schema.String,

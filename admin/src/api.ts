@@ -97,13 +97,12 @@ export const TimelineToolCallSchema = Schema.Struct({
 });
 export type TimelineToolCall = typeof TimelineToolCallSchema.Type;
 
-// TimelineFileSchema 描述时间线消息中随 parts 保存的文件或图片附件及其临时 R2 签名链接。
+// TimelineFileSchema 描述时间线消息中随 parts 保存的附件信息和普通文件下载链接。
 export const TimelineFileSchema = Schema.Struct({
   kind: Schema.String,
   name: Schema.String,
   size: Schema.Number,
   mime_type: Schema.String,
-  url: Schema.optional(Schema.String),
   download_url: Schema.optional(Schema.String),
 });
 export type TimelineFile = typeof TimelineFileSchema.Type;
@@ -121,7 +120,6 @@ export const TimelineItemSchema = Schema.Struct({
   name: Schema.optional(Schema.String),
   text: Schema.optional(Schema.String),
   image_count: Schema.optional(Schema.Number),
-  images: Schema.optional(Schema.Array(Schema.String)),
   files: Schema.optional(Schema.Array(TimelineFileSchema)),
   reasoning: Schema.optional(
     Schema.Struct({

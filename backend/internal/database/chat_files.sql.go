@@ -12,6 +12,38 @@ import (
 	"github.com/google/uuid"
 )
 
+const getSessionImage = `-- name: GetSessionImage :one
+SELECT s.user_id,
+       coalesce(m.content -> 'parts' -> $1::int -> 'image' ->> 'storage_url', '')::text AS storage_url,
+       coalesce(m.content -> 'parts' -> $1::int -> 'image' ->> 'mime_type', '')::text AS mime_type
+FROM sessions AS s
+LEFT JOIN messages AS m ON m.id = $2
+    AND m.user_id = s.user_id AND m.visible AND m.role IN ('user', 'tool')
+    AND m.content -> 'parts' -> $1::int ->> 'type' = 'image'
+WHERE s.token_hash = $3 AND s.expires_at > now()
+`
+
+type GetSessionImageParams struct {
+	PartOffset int32
+	MessageID  uuid.UUID
+	TokenHash  []byte
+}
+
+type GetSessionImageRow struct {
+	UserID     uuid.UUID
+	StorageUrl string
+	MimeType   string
+}
+
+// 一次只读查询同时校验会话与可见消息。左连接保留有效会话，便于区分未登录和无权查看。
+// 共享列表的附件序号从 1 开始，JSON 数组下标从 0 开始。
+func (q *Queries) GetSessionImage(ctx context.Context, arg GetSessionImageParams) (GetSessionImageRow, error) {
+	row := q.db.QueryRow(ctx, getSessionImage, arg.PartOffset, arg.MessageID, arg.TokenHash)
+	var i GetSessionImageRow
+	err := row.Scan(&i.UserID, &i.StorageUrl, &i.MimeType)
+	return i, err
+}
+
 const listChatFiles = `-- name: ListChatFiles :many
 
 SELECT
@@ -75,7 +107,7 @@ type ListChatFilesRow struct {
 	MimeType   string
 }
 
-// 本文件提供聊天共享文件与图片列表的分页查询，按消息时间倒序与消息内附件顺序展开，始终限定为当前登录用户的可见主对话消息。
+// 本文件提供聊天共享文件与图片列表分页与单张图片的会话授权查询，按消息时间倒序与消息内附件顺序展开，始终限定为当前登录用户的可见主对话消息。
 // 多取一条判断是否还有下一页；结合 (message_id, part_index) 复合游标确保单条多附件消息截断时不漏项也不重复。
 func (q *Queries) ListChatFiles(ctx context.Context, arg ListChatFilesParams) ([]ListChatFilesRow, error) {
 	rows, err := q.db.Query(ctx, listChatFiles,

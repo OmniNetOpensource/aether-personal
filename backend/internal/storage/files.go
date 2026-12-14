@@ -158,19 +158,6 @@ func (s *Store) DownloadURL(ctx context.Context, reference, fileName string) (st
 	return presignDownload(ctx, client, bucket, key, fileName)
 }
 
-// DownloadImageURL 签发一天有效的私有图片下载链接，强制浏览器按原文件名下载而非跨域预览打开。
-func (s *Store) DownloadImageURL(ctx context.Context, reference, fileName string) (string, error) {
-	client, bucket, err := s.client()
-	if err != nil {
-		return "", err
-	}
-	key, err := objectKey(reference, bucket)
-	if err != nil {
-		return "", err
-	}
-	return presignDownload(ctx, client, bucket, key, fileName)
-}
-
 // InspectFile 向 R2 读取文件真实大小与媒体类型，发消息入口据此校验总体积。
 func (s *Store) InspectFile(ctx context.Context, reference string) (int64, string, error) {
 	client, bucket, err := s.client()
