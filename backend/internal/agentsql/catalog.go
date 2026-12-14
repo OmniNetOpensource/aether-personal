@@ -72,7 +72,7 @@ var views = []ViewSpec{
 			{Name: "id", Type: TypeUUID, Description: "Message UUID.", Filterable: true, Sortable: true, Groupable: false},
 			{Name: "sequence", Type: TypeBigInt, Description: "Monotonic message sequence number for ordering and context windows.", Filterable: true, Sortable: true, Groupable: false},
 			{Name: "speaker", Type: TypeText, Description: "Message speaker: 'user' or 'main'.", Filterable: true, Sortable: true, Groupable: true},
-			{Name: "content", Type: TypeText, Description: "Visible message text (empty for pure-attachment messages). Escape % and _ in ILIKE for literal matches.", Filterable: true, Sortable: true, Groupable: false},
+			{Name: "content", Type: TypeText, Description: "Visible message text including quotes, comments, and attachment filenames. Escape % and _ in ILIKE for literal matches.", Filterable: true, Sortable: true, Groupable: false},
 			{Name: "created_at", Type: TypeTimestamptz, Description: "Message creation timestamp (RFC3339).", Filterable: true, Sortable: true, Groupable: false},
 			{Name: "attachments", Type: TypeJSONB, Description: "Array of attachment metadata objects {source, name, size}.", Filterable: false, Sortable: false, Groupable: false},
 		},

@@ -1,4 +1,4 @@
-// 本文件负责在降权只读事务中执行受限 SQL 查询：控制单用户并发、绑定当前用户身份并切换至 aether_agent_reader 角色、强制行数与字节上限。
+// 本文件负责在降权只读事务中执行受限 SQL 查询：通过进程内信号量限制每容器并发、统一超时保护、绑定当前用户身份并切换至 aether_agent_reader 角色、强制行数与完整响应字节上限。
 
 package agentsql
 
@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
@@ -18,73 +17,66 @@ import (
 )
 
 const (
-	// MaxResultBytes 限制单次 SQL 查询返回的 JSON 行数组总字节数（512 KiB）。
-	MaxResultBytes        = 512 << 10
-	maxConcurrentPerUser  = 2
+	// MaxResultBytes 限制单次 SQL 查询完整 JSON 响应体总字节数（512 KiB）。
+	MaxResultBytes = 512 << 10
+	// maxConcurrentQueries 限制单个 API 容器同时执行的沙箱 SQL 数量（双容器整站最多 4 条），防止占满单台 PostgreSQL 连接池。
+	maxConcurrentQueries  = 2
 	sqlStatementTimeoutMS = 5000
 	sqlLockTimeoutMS      = 2000
+	sqlQueryTimeout       = 6 * time.Second
 	sqlRollbackTimeout    = 3 * time.Second
 )
 
-// QueryResult 保存单次只读 SQL 查询的视图名、列序、行数组与体量统计，供响应输出与脱敏审计共用。
+// QueryResult 保存单次只读 SQL 查询的视图名、列序、预编码行数组与完整 JSON 响应字节数，避免 HTTP 层二次序列化。
 type QueryResult struct {
-	View    string           `json:"view"`
-	Columns []string         `json:"columns"`
-	Rows    []map[string]any `json:"rows"`
-	Bytes   int              `json:"-"`
+	View    string            `json:"view"`
+	Columns []string          `json:"columns"`
+	Rows    []json.RawMessage `json:"rows"`
+	Bytes   int               `json:"-"`
 }
 
-// Executor 持有共享数据库连接池与单用户并发配额表，确保查询不挤占正常聊天业务连接。
+// Executor 持有共享数据库连接池与容器级并发信号量，确保沙箱只读查询不挤占正常聊天连接。
 type Executor struct {
-	pool     *pgxpool.Pool
-	queries  *database.Queries
-	mu       sync.Mutex
-	inFlight map[uuid.UUID]int
+	pool    *pgxpool.Pool
+	queries *database.Queries
+	sem     chan struct{}
 }
 
 // NewExecutor 创建沙箱只读 SQL 执行器。
 func NewExecutor(pool *pgxpool.Pool) *Executor {
 	return &Executor{
-		pool:     pool,
-		queries:  database.New(pool),
-		inFlight: make(map[uuid.UUID]int),
+		pool:    pool,
+		queries: database.New(pool),
+		sem:     make(chan struct{}, maxConcurrentQueries),
 	}
 }
 
-// HasArchivedHistory 查询指定用户是否已存在归档摘要，用于决定是否开放 history 视图。
+// HasArchivedHistory 在统一超时上下文内查询指定用户是否已存在归档摘要，用于决定是否开放 history 视图。
 func (e *Executor) HasArchivedHistory(ctx context.Context, userID uuid.UUID) (bool, error) {
-	return e.queries.HasArchivedHistory(ctx, userID)
-}
-
-// acquireUserSlot 为单用户抢占一个并发查询槽位，超过上限返回 ErrTooManyConcurrent。
-func (e *Executor) acquireUserSlot(userID uuid.UUID) (func(), error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.inFlight[userID] >= maxConcurrentPerUser {
-		return nil, ErrTooManyConcurrent
+	queryCtx, cancel := context.WithTimeout(ctx, sqlQueryTimeout)
+	defer cancel()
+	hasArchived, err := e.queries.HasArchivedHistory(queryCtx, userID)
+	if err != nil {
+		return false, mapPGQueryError(err)
 	}
-	e.inFlight[userID]++
-	return func() {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		e.inFlight[userID]--
-		if e.inFlight[userID] <= 0 {
-			delete(e.inFlight, userID)
-		}
-	}, nil
+	return hasArchived, nil
 }
 
 // Execute 编译受限 SELECT 并在只读降权事务内执行，严禁把超限截断结果伪装成完整结果返回。
-func (e *Executor) Execute(ctx context.Context, userID uuid.UUID, rawSQL string) (QueryResult, error) {
-	release, err := e.acquireUserSlot(userID)
-	if err != nil {
-		return QueryResult{}, err
+func (e *Executor) Execute(ctx context.Context, userID uuid.UUID, rawSQL string) (res QueryResult, retErr error) {
+	select {
+	case e.sem <- struct{}{}:
+		defer func() { <-e.sem }()
+	default:
+		return QueryResult{}, ErrTooManyConcurrent
 	}
-	defer release()
 
-	hasArchived, err := e.queries.HasArchivedHistory(ctx, userID)
+	queryCtx, cancel := context.WithTimeout(ctx, sqlQueryTimeout)
+	defer cancel()
+
+	hasArchived, err := e.queries.HasArchivedHistory(queryCtx, userID)
 	if err != nil {
-		return QueryResult{}, fmt.Errorf("check archived history: %w", err)
+		return QueryResult{}, mapPGQueryError(fmt.Errorf("check archived history: %w", err))
 	}
 
 	compiled, err := Compile(rawSQL, hasArchived)
@@ -92,38 +84,51 @@ func (e *Executor) Execute(ctx context.Context, userID uuid.UUID, rawSQL string)
 		return QueryResult{}, err
 	}
 
-	tx, err := e.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	tx, err := e.pool.BeginTx(queryCtx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return QueryResult{}, fmt.Errorf("begin readonly sql tx: %w", err)
+		return QueryResult{}, mapPGQueryError(fmt.Errorf("begin readonly sql tx: %w", err))
 	}
 	defer func() {
-		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sqlRollbackTimeout)
-		defer cancel()
-		_ = tx.Rollback(rollbackCtx)
+		rollbackCtx, rollbackCancel := context.WithTimeout(context.WithoutCancel(ctx), sqlRollbackTimeout)
+		defer rollbackCancel()
+		if rbErr := tx.Rollback(rollbackCtx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+			res = QueryResult{}
+			retErr = errors.Join(retErr, fmt.Errorf("rollback readonly sql tx: %w", rbErr))
+		}
 	}()
 
 	// 事务级超时、锁等待上限与当前用户上下文全部随事务结束自动复位，不污染连接池复用。
-	if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL statement_timeout = '%dms'", sqlStatementTimeoutMS)); err != nil {
-		return QueryResult{}, fmt.Errorf("set statement_timeout: %w", err)
+	if _, err := tx.Exec(queryCtx, fmt.Sprintf("SET LOCAL statement_timeout = '%dms'", sqlStatementTimeoutMS)); err != nil {
+		return QueryResult{}, mapPGQueryError(fmt.Errorf("set statement_timeout: %w", err))
 	}
-	if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL lock_timeout = '%dms'", sqlLockTimeoutMS)); err != nil {
-		return QueryResult{}, fmt.Errorf("set lock_timeout: %w", err)
+	if _, err := tx.Exec(queryCtx, fmt.Sprintf("SET LOCAL lock_timeout = '%dms'", sqlLockTimeoutMS)); err != nil {
+		return QueryResult{}, mapPGQueryError(fmt.Errorf("set lock_timeout: %w", err))
 	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID.String()); err != nil {
-		return QueryResult{}, fmt.Errorf("set current_user_id: %w", err)
+	if _, err := tx.Exec(queryCtx, "SELECT set_config('app.current_user_id', $1, true)", userID.String()); err != nil {
+		return QueryResult{}, mapPGQueryError(fmt.Errorf("set current_user_id: %w", err))
 	}
-	if _, err := tx.Exec(ctx, "SET LOCAL ROLE aether_agent_reader"); err != nil {
-		return QueryResult{}, fmt.Errorf("switch to aether_agent_reader: %w", err)
+	if _, err := tx.Exec(queryCtx, "SET LOCAL ROLE aether_agent_reader"); err != nil {
+		return QueryResult{}, mapPGQueryError(fmt.Errorf("switch to aether_agent_reader: %w", err))
 	}
 
-	pgRows, err := tx.Query(ctx, compiled.SQL, compiled.Args...)
+	pgRows, err := tx.Query(queryCtx, compiled.SQL, compiled.Args...)
 	if err != nil {
 		return QueryResult{}, mapPGQueryError(err)
 	}
 	defer pgRows.Close()
 
-	rows := make([]map[string]any, 0)
-	totalBytes := 2 // "[]"
+	// 先计量空响应壳字节数，逐行累加预编码 JSON 字节，使 512 KiB 上限精确覆盖完整 JSON 响应体。
+	envelopeStub, err := json.Marshal(QueryResult{
+		View:    compiled.ViewName,
+		Columns: compiled.Columns,
+		Rows:    []json.RawMessage{},
+	})
+	if err != nil {
+		return QueryResult{}, fmt.Errorf("encode sql envelope: %w", err)
+	}
+	totalBytes := len(envelopeStub)
+
+	rows := make([]json.RawMessage, 0)
 	for pgRows.Next() {
 		if !compiled.HasExplicitLimit && len(rows) >= compiled.Limit {
 			return QueryResult{}, fmt.Errorf("%w: matched more than %d rows; narrow your WHERE filter or add LIMIT <= %d", ErrResultTooLarge, compiled.Limit, MaxQueryRows)
@@ -147,7 +152,7 @@ func (e *Executor) Execute(ctx context.Context, userID uuid.UUID, rawSQL string)
 		if totalBytes > MaxResultBytes {
 			return QueryResult{}, fmt.Errorf("%w: result exceeds %d KiB; narrow your filter, add a smaller LIMIT, or select fewer columns", ErrResultTooLarge, MaxResultBytes>>10)
 		}
-		rows = append(rows, record)
+		rows = append(rows, json.RawMessage(encodedRow))
 	}
 	if err := pgRows.Err(); err != nil {
 		return QueryResult{}, mapPGQueryError(err)
@@ -173,8 +178,11 @@ func normalizePGValue(v any) any {
 	}
 }
 
-// mapPGQueryError 将 PostgreSQL 语句超时/锁超时（SQLSTATE 57014 / 55P03）映射为 ErrQueryTimeout。
+// mapPGQueryError 将连接超时及本受限查询下触发的 PostgreSQL query_canceled(57014) / lock_not_available(55P03) 映射为 ErrQueryTimeout。
 func mapPGQueryError(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && (pgErr.Code == "57014" || pgErr.Code == "55P03") {
 		return ErrQueryTimeout

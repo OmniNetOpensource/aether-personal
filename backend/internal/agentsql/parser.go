@@ -15,13 +15,14 @@ const (
 	// MaxRawSQLBytes 限制单次提交的原始 SQL 长度，防止超大载荷消耗解析开销。
 	MaxRawSQLBytes = 8192
 	// MaxQueryRows 限制单次查询返回的最大行数；未显式写 LIMIT 时多取 1 行用于识别截断。
-	MaxQueryRows     = 100
-	maxQueryOffset   = 10000
-	maxSelectItems   = 20
-	maxWhereParams   = 64
-	maxInListItems   = 50
-	maxExprDepth     = 16
-	maxIdentifierLen = 64
+	MaxQueryRows   = 100
+	maxQueryOffset = 10000
+	maxSelectItems = 20
+	maxWhereParams = 64
+	maxInListItems = 50
+	maxExprDepth   = 16
+	// PostgreSQL NAMEDATALEN 为 64，标识符最多保留 63 字节。
+	maxIdentifierLen = 63
 )
 
 // CompiledQuery 是重建后的安全参数化 SQL 及其执行元信息。
@@ -50,16 +51,14 @@ const (
 	tokOp
 )
 
+// token 表示单个词法单元的类型与原始文本。
 type token struct {
 	kind tokenKind
 	text string
 }
 
-// tokenize 将受限 SELECT 语句切分为词法流，显式拒绝注释、美元引号与非法字符以阻断解析歧义。
+// tokenize 将受限 SELECT 语句切分为词法流，显式拒绝注释、NUL 字节、美元引号与非法字符以阻断解析歧义。
 func tokenize(input string) ([]token, error) {
-	if len(input) > MaxRawSQLBytes {
-		return nil, fmt.Errorf("%w: SQL exceeds %d bytes", ErrInvalidQuery, MaxRawSQLBytes)
-	}
 	var tokens []token
 	i := 0
 	n := len(input)
@@ -116,6 +115,9 @@ func tokenize(input string) ([]token, error) {
 			var sb strings.Builder
 			closed := false
 			for i < n {
+				if input[i] == 0 {
+					return nil, fmt.Errorf("%w: NUL byte is not allowed in string literals", ErrInvalidQuery)
+				}
 				if input[i] == '\'' {
 					if i+1 < n && input[i+1] == '\'' {
 						sb.WriteByte('\'')
@@ -176,15 +178,17 @@ func tokenize(input string) ([]token, error) {
 	return tokens, nil
 }
 
+// isIdentStart 判断字节是否可作为 ASCII 标识符开头。
 func isIdentStart(ch byte) bool {
 	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
 }
 
+// isIdentPart 判断字节是否可出现在 ASCII 标识符中。
 func isIdentPart(ch byte) bool {
 	return isIdentStart(ch) || (ch >= '0' && ch <= '9')
 }
 
-// reservedKeywords 阻止将 SQL 保留字用作列别名。
+// reservedKeywords 阻止将核心 SQL 子句关键字误用作列别名。
 var reservedKeywords = map[string]struct{}{
 	"select": {}, "from": {}, "where": {}, "group": {}, "by": {}, "order": {},
 	"limit": {}, "offset": {}, "and": {}, "or": {}, "not": {}, "in": {},
@@ -193,6 +197,7 @@ var reservedKeywords = map[string]struct{}{
 	"true": {}, "false": {}, "for": {}, "with": {},
 }
 
+// selectItem 表示解析阶段收集的单个 SELECT 输出项（通配符、列或白名单聚合）。
 type selectItem struct {
 	isStar  bool
 	aggFunc string // "", "COUNT", "MIN", "MAX"
@@ -201,11 +206,22 @@ type selectItem struct {
 	alias   string
 }
 
+// orderItem 表示单个 ORDER BY 排序项与方向。
 type orderItem struct {
 	target string
 	desc   bool
 }
 
+// resolvedSelect 汇总 SELECT 列表校验结果，供重建 SQL 与校验 ORDER BY 共用。
+type resolvedSelect struct {
+	exprs           []string
+	outCols         []string
+	sortableAliases map[string]bool
+	hasGrouping     bool
+	groupSet        map[string]bool
+}
+
+// parser 维护受限 SELECT 语句的词法游标、当前视图定义与待绑定参数列表。
 type parser struct {
 	tokens []token
 	pos    int
@@ -213,10 +229,12 @@ type parser struct {
 	args   []any
 }
 
+// cur 返回当前游标处的词法单元。
 func (p *parser) cur() token {
 	return p.tokens[p.pos]
 }
 
+// advance 消费并返回当前词法单元。
 func (p *parser) advance() token {
 	t := p.tokens[p.pos]
 	if p.pos < len(p.tokens)-1 {
@@ -225,6 +243,7 @@ func (p *parser) advance() token {
 	return t
 }
 
+// matchKeyword 以大小写不敏感方式匹配并消费指定 SQL 关键字。
 func (p *parser) matchKeyword(kw string) bool {
 	if p.cur().kind == tokIdent && strings.EqualFold(p.cur().text, kw) {
 		p.advance()
@@ -233,6 +252,7 @@ func (p *parser) matchKeyword(kw string) bool {
 	return false
 }
 
+// expectKeyword 要求当前位置必须是指定 SQL 关键字，否则返回语法错误。
 func (p *parser) expectKeyword(kw string) error {
 	if !p.matchKeyword(kw) {
 		return fmt.Errorf("%w: expected %s", ErrInvalidQuery, kw)
@@ -242,6 +262,9 @@ func (p *parser) expectKeyword(kw string) error {
 
 // Compile 解析受限单视图 SELECT 并重建参数化 SQL；不合法的语法、视图、列或表达式全部在触库前拒绝。
 func Compile(rawSQL string, hasArchivedHistory bool) (CompiledQuery, error) {
+	if len(rawSQL) > MaxRawSQLBytes {
+		return CompiledQuery{}, fmt.Errorf("%w: SQL exceeds %d bytes", ErrInvalidQuery, MaxRawSQLBytes)
+	}
 	trimmed := strings.TrimSpace(rawSQL)
 	if trimmed == "" {
 		return CompiledQuery{}, fmt.Errorf("%w: empty SQL query", ErrInvalidQuery)
@@ -337,11 +360,11 @@ func Compile(rawSQL string, hasArchivedHistory bool) (CompiledQuery, error) {
 	}
 
 	// 核对 SELECT 列与聚合语义，展开 SELECT * 并校验 GROUP BY / ORDER BY 引用合法性。
-	selectExprs, outCols, sortableAliases, hasGrouping, groupSet, err := resolveSelectItems(view, rawSelect, groupCols)
+	resolved, err := resolveSelectItems(view, rawSelect, groupCols)
 	if err != nil {
 		return CompiledQuery{}, err
 	}
-	orderSQL, err := resolveOrderBy(view, orderItems, hasGrouping, groupSet, sortableAliases)
+	orderSQL, err := resolveOrderBy(view, orderItems, resolved)
 	if err != nil {
 		return CompiledQuery{}, err
 	}
@@ -354,7 +377,7 @@ func Compile(rawSQL string, hasArchivedHistory bool) (CompiledQuery, error) {
 
 	var sqlBuf strings.Builder
 	sqlBuf.WriteString("SELECT ")
-	sqlBuf.WriteString(strings.Join(selectExprs, ", "))
+	sqlBuf.WriteString(strings.Join(resolved.exprs, ", "))
 	sqlBuf.WriteString(" FROM ")
 	sqlBuf.WriteString(view.SQLView)
 	if whereSQL != "" {
@@ -378,7 +401,7 @@ func Compile(rawSQL string, hasArchivedHistory bool) (CompiledQuery, error) {
 
 	return CompiledQuery{
 		ViewName:         view.Name,
-		Columns:          outCols,
+		Columns:          resolved.outCols,
 		SQL:              sqlBuf.String(),
 		Args:             p.args,
 		Limit:            limit,
@@ -470,6 +493,7 @@ func (p *parser) parseOrExpr(depth int) (string, error) {
 	return "(" + strings.Join(parts, " OR ") + ")", nil
 }
 
+// parseAndExpr 解析以 AND 连接的布尔子表达式。
 func (p *parser) parseAndExpr(depth int) (string, error) {
 	if depth > maxExprDepth {
 		return "", fmt.Errorf("%w: WHERE expression nesting too deep", ErrInvalidQuery)
@@ -492,6 +516,7 @@ func (p *parser) parseAndExpr(depth int) (string, error) {
 	return "(" + strings.Join(parts, " AND ") + ")", nil
 }
 
+// parseUnaryExpr 解析前缀 NOT、括号分组或单个列谓词。
 func (p *parser) parseUnaryExpr(depth int) (string, error) {
 	if depth > maxExprDepth {
 		return "", fmt.Errorf("%w: WHERE expression nesting too deep", ErrInvalidQuery)
@@ -605,6 +630,7 @@ func (p *parser) parsePredicate() (string, error) {
 	return fmt.Sprintf("%s %s %s", col.Name, op, ph), nil
 }
 
+// parseLikePredicate 解析 LIKE / ILIKE 模式并拦截末尾未配对的反斜杠，避免触发 PostgreSQL 22025 转义错误。
 func (p *parser) parseLikePredicate(col ColumnSpec, negated bool, op string) (string, error) {
 	if col.Type != TypeText {
 		return "", fmt.Errorf("%w: %s is only allowed on text columns", ErrInvalidQuery, op)
@@ -612,7 +638,11 @@ func (p *parser) parseLikePredicate(col ColumnSpec, negated bool, op string) (st
 	if p.cur().kind != tokString {
 		return "", fmt.Errorf("%w: expected string pattern after %s", ErrInvalidQuery, op)
 	}
-	ph, err := p.bindParam(p.advance().text, "text")
+	pattern := p.advance().text
+	if hasTrailingOddBackslashes(pattern) {
+		return "", fmt.Errorf("%w: %s pattern cannot end with an unescaped backslash", ErrInvalidQuery, op)
+	}
+	ph, err := p.bindParam(pattern, "text")
 	if err != nil {
 		return "", err
 	}
@@ -620,6 +650,15 @@ func (p *parser) parseLikePredicate(col ColumnSpec, negated bool, op string) (st
 		return fmt.Sprintf("%s NOT %s %s", col.Name, op, ph), nil
 	}
 	return fmt.Sprintf("%s %s %s", col.Name, op, ph), nil
+}
+
+// hasTrailingOddBackslashes 判断模式串末尾连续反斜杠数量是否为奇数。
+func hasTrailingOddBackslashes(pattern string) bool {
+	count := 0
+	for i := len(pattern) - 1; i >= 0 && pattern[i] == '\\'; i-- {
+		count++
+	}
+	return count%2 == 1
 }
 
 // parseTypedLiteral 按目标列类型校验字面量并绑定为参数占位符，杜绝隐式类型混淆。
@@ -647,7 +686,12 @@ func (p *parser) parseTypedLiteral(col ColumnSpec) (string, error) {
 			return "", fmt.Errorf("%w: column %q expects a UUID string literal", ErrInvalidQuery, col.Name)
 		}
 		p.advance()
-		parsed, err := uuid.Parse(strings.TrimSpace(tok.text))
+		trimmed := strings.TrimSpace(tok.text)
+		// 严格要求标准 36 字符 UUID，避免 google/uuid 对 38 字符任意首尾字符的宽松解析。
+		if len(trimmed) != 36 {
+			return "", fmt.Errorf("%w: invalid UUID literal %q", ErrInvalidQuery, tok.text)
+		}
+		parsed, err := uuid.Parse(trimmed)
 		if err != nil {
 			return "", fmt.Errorf("%w: invalid UUID literal %q", ErrInvalidQuery, tok.text)
 		}
@@ -667,9 +711,13 @@ func (p *parser) parseTypedLiteral(col ColumnSpec) (string, error) {
 	}
 }
 
+// parseTimestampLiteral 解析 RFC3339 或 YYYY-MM-DD 时间字面量，并拒绝亚微秒精度以与 PostgreSQL 微秒精度一致。
 func parseTimestampLiteral(raw string) (time.Time, error) {
 	trimmed := strings.TrimSpace(raw)
 	if parsed, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+		if parsed.Nanosecond()%1000 != 0 {
+			return time.Time{}, fmt.Errorf("%w: timestamp %q exceeds microsecond precision", ErrInvalidQuery, raw)
+		}
 		return parsed, nil
 	}
 	if parsed, err := time.Parse("2006-01-02", trimmed); err == nil {
@@ -678,6 +726,7 @@ func parseTimestampLiteral(raw string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("%w: timestamp %q must be RFC3339 or YYYY-MM-DD", ErrInvalidQuery, raw)
 }
 
+// bindParam 将校验后的字面量追加到参数表并返回带显式 PostgreSQL 类型转换的占位符。
 func (p *parser) bindParam(value any, pgType string) (string, error) {
 	if len(p.args) >= maxWhereParams {
 		return "", fmt.Errorf("%w: too many filter parameters (max %d)", ErrInvalidQuery, maxWhereParams)
@@ -686,6 +735,7 @@ func (p *parser) bindParam(value any, pgType string) (string, error) {
 	return fmt.Sprintf("$%d::%s", len(p.args), pgType), nil
 }
 
+// parseGroupBy 解析 GROUP BY 列并校验每列均允许分组。
 func (p *parser) parseGroupBy() ([]string, error) {
 	var cols []string
 	seen := make(map[string]bool)
@@ -713,6 +763,7 @@ func (p *parser) parseGroupBy() ([]string, error) {
 	return cols, nil
 }
 
+// parseOrderBy 解析 ORDER BY 项列表及其升降序方向。
 func (p *parser) parseOrderBy() ([]orderItem, error) {
 	var items []orderItem
 	for {
@@ -738,6 +789,7 @@ func (p *parser) parseOrderBy() ([]orderItem, error) {
 	return items, nil
 }
 
+// parseNonNegativeInt 解析 LIMIT / OFFSET 子句的非负整数参数。
 func (p *parser) parseNonNegativeInt(clause string) (int, error) {
 	if p.cur().kind != tokNumber {
 		return 0, fmt.Errorf("%w: %s expects an integer", ErrInvalidQuery, clause)
@@ -750,11 +802,11 @@ func (p *parser) parseNonNegativeInt(clause string) (int, error) {
 	return val, nil
 }
 
-// resolveSelectItems 校验 SELECT 列表与 GROUP BY 一致性，返回重建后的 SQL 表达式、输出列名与可供 ORDER BY 引用的安全别名。
-func resolveSelectItems(view ViewSpec, rawItems []selectItem, groupCols []string) ([]string, []string, map[string]bool, bool, map[string]bool, error) {
+// resolveSelectItems 校验 SELECT 列表与 GROUP BY 一致性，对所有输出别名统一双引号包裹以消除 PostgreSQL 保留字歧义。
+func resolveSelectItems(view ViewSpec, rawItems []selectItem, groupCols []string) (resolvedSelect, error) {
 	if len(rawItems) == 1 && rawItems[0].isStar {
 		if len(groupCols) > 0 {
-			return nil, nil, nil, false, nil, fmt.Errorf("%w: SELECT * cannot be combined with GROUP BY", ErrInvalidQuery)
+			return resolvedSelect{}, fmt.Errorf("%w: SELECT * cannot be combined with GROUP BY", ErrInvalidQuery)
 		}
 		exprs := make([]string, 0, len(view.Columns))
 		outCols := make([]string, 0, len(view.Columns))
@@ -762,7 +814,12 @@ func resolveSelectItems(view ViewSpec, rawItems []selectItem, groupCols []string
 			exprs = append(exprs, col.Name)
 			outCols = append(outCols, col.Name)
 		}
-		return exprs, outCols, map[string]bool{}, false, map[string]bool{}, nil
+		return resolvedSelect{
+			exprs:           exprs,
+			outCols:         outCols,
+			sortableAliases: map[string]bool{},
+			groupSet:        map[string]bool{},
+		}, nil
 	}
 
 	groupSet := make(map[string]bool, len(groupCols))
@@ -794,10 +851,10 @@ func resolveSelectItems(view ViewSpec, rawItems []selectItem, groupCols []string
 			} else {
 				col, ok := view.findColumn(item.colName)
 				if !ok {
-					return nil, nil, nil, false, nil, fmt.Errorf("%w: unknown column %q in %s", ErrInvalidQuery, item.colName, item.aggFunc)
+					return resolvedSelect{}, fmt.Errorf("%w: unknown column %q in %s", ErrInvalidQuery, item.colName, item.aggFunc)
 				}
 				if (item.aggFunc == "MIN" || item.aggFunc == "MAX") && (!col.Sortable || col.Type == TypeUUID) {
-					return nil, nil, nil, false, nil, fmt.Errorf("%w: %s(%s) is not allowed on type %s", ErrInvalidQuery, item.aggFunc, col.Name, col.Type)
+					return resolvedSelect{}, fmt.Errorf("%w: %s(%s) is not allowed on type %s", ErrInvalidQuery, item.aggFunc, col.Name, col.Type)
 				}
 				expr = fmt.Sprintf("%s(%s)", item.aggFunc, col.Name)
 				defaultLabel = strings.ToLower(item.aggFunc) + "_" + col.Name
@@ -805,75 +862,83 @@ func resolveSelectItems(view ViewSpec, rawItems []selectItem, groupCols []string
 			label := defaultLabel
 			if item.alias != "" {
 				if _, collides := view.findColumn(item.alias); collides {
-					return nil, nil, nil, false, nil, fmt.Errorf("%w: alias %q conflicts with view column name", ErrInvalidQuery, item.alias)
+					return resolvedSelect{}, fmt.Errorf("%w: alias %q conflicts with view column name", ErrInvalidQuery, item.alias)
 				}
 				label = item.alias
 			}
 			if seenOut[label] {
-				return nil, nil, nil, false, nil, fmt.Errorf("%w: duplicate output column %q; use AS to assign unique aliases", ErrInvalidQuery, label)
+				return resolvedSelect{}, fmt.Errorf("%w: duplicate output column %q; use AS to assign unique aliases", ErrInvalidQuery, label)
 			}
 			seenOut[label] = true
 			sortableAliases[label] = true
-			exprs = append(exprs, fmt.Sprintf("%s AS %s", expr, label))
+			exprs = append(exprs, fmt.Sprintf(`%s AS "%s"`, expr, label))
 			outCols = append(outCols, label)
 			continue
 		}
 
 		col, ok := view.findColumn(item.colName)
 		if !ok {
-			return nil, nil, nil, false, nil, fmt.Errorf("%w: unknown column %q in view %q", ErrInvalidQuery, item.colName, view.Name)
+			return resolvedSelect{}, fmt.Errorf("%w: unknown column %q in view %q", ErrInvalidQuery, item.colName, view.Name)
 		}
 		if hasGrouping && !groupSet[col.Name] {
-			return nil, nil, nil, false, nil, fmt.Errorf("%w: column %q must appear in GROUP BY when using aggregates or GROUP BY", ErrInvalidQuery, col.Name)
+			return resolvedSelect{}, fmt.Errorf("%w: column %q must appear in GROUP BY when using aggregates or GROUP BY", ErrInvalidQuery, col.Name)
 		}
 		label := col.Name
 		expr := col.Name
 		if item.alias != "" {
 			if item.alias != col.Name {
 				if _, collides := view.findColumn(item.alias); collides {
-					return nil, nil, nil, false, nil, fmt.Errorf("%w: alias %q conflicts with view column name", ErrInvalidQuery, item.alias)
+					return resolvedSelect{}, fmt.Errorf("%w: alias %q conflicts with view column name", ErrInvalidQuery, item.alias)
 				}
 			}
 			label = item.alias
-			expr = fmt.Sprintf("%s AS %s", col.Name, label)
+			expr = fmt.Sprintf(`%s AS "%s"`, col.Name, label)
 			if col.Sortable {
 				sortableAliases[label] = true
 			}
 		}
 		if seenOut[label] {
-			return nil, nil, nil, false, nil, fmt.Errorf("%w: duplicate output column %q", ErrInvalidQuery, label)
+			return resolvedSelect{}, fmt.Errorf("%w: duplicate output column %q", ErrInvalidQuery, label)
 		}
 		seenOut[label] = true
 		exprs = append(exprs, expr)
 		outCols = append(outCols, label)
 	}
-	return exprs, outCols, sortableAliases, hasGrouping, groupSet, nil
+	return resolvedSelect{
+		exprs:           exprs,
+		outCols:         outCols,
+		sortableAliases: sortableAliases,
+		hasGrouping:     hasGrouping,
+		groupSet:        groupSet,
+	}, nil
 }
 
-// resolveOrderBy 仅允许按视图可排序列或 SELECT 中声明的可排序别名排序，并在聚合/分组查询中拦截未分组列。
-func resolveOrderBy(view ViewSpec, items []orderItem, hasGrouping bool, groupSet, sortableAliases map[string]bool) (string, error) {
+// resolveOrderBy 仅允许按视图可排序列或 SELECT 中声明的可排序别名排序，别名统一双引号包裹，并在聚合/分组查询中拦截未分组列。
+func resolveOrderBy(view ViewSpec, items []orderItem, resolved resolvedSelect) (string, error) {
 	if len(items) == 0 {
 		return "", nil
 	}
 	parts := make([]string, 0, len(items))
 	for _, item := range items {
-		if !sortableAliases[item.target] {
-			col, ok := view.findColumn(item.target)
-			if !ok {
-				return "", fmt.Errorf("%w: unknown ORDER BY target %q", ErrInvalidQuery, item.target)
-			}
-			if !col.Sortable {
-				return "", fmt.Errorf("%w: column %q cannot be used in ORDER BY", ErrInvalidQuery, col.Name)
-			}
-			if hasGrouping && !groupSet[col.Name] {
-				return "", fmt.Errorf("%w: ORDER BY column %q must appear in GROUP BY when using aggregates or GROUP BY", ErrInvalidQuery, col.Name)
-			}
-		}
 		dir := "ASC"
 		if item.desc {
 			dir = "DESC"
 		}
-		parts = append(parts, item.target+" "+dir)
+		if resolved.sortableAliases[item.target] {
+			parts = append(parts, fmt.Sprintf(`"%s" %s`, item.target, dir))
+			continue
+		}
+		col, ok := view.findColumn(item.target)
+		if !ok {
+			return "", fmt.Errorf("%w: unknown ORDER BY target %q", ErrInvalidQuery, item.target)
+		}
+		if !col.Sortable {
+			return "", fmt.Errorf("%w: column %q cannot be used in ORDER BY", ErrInvalidQuery, col.Name)
+		}
+		if resolved.hasGrouping && !resolved.groupSet[col.Name] {
+			return "", fmt.Errorf("%w: ORDER BY column %q must appear in GROUP BY when using aggregates or GROUP BY", ErrInvalidQuery, col.Name)
+		}
+		parts = append(parts, col.Name+" "+dir)
 	}
 	return strings.Join(parts, ", "), nil
 }
