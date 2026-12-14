@@ -28,7 +28,7 @@ const (
 // ToolName 与 ToolDescription 定义只读 memory 工具的协议名称与面向模型的调用说明。
 const (
 	ToolName        = "memory"
-	ToolDescription = "Read this user's private read-only /memories files (long-term distilled user context, preferences, relationships, recurring patterns, and active multi-week threads maintained offline from past conversations). Pass path to read a file in full or list a directory up to two levels deep; omit path to read /memories/memory.md. No memory is loaded automatically—read /memories/memory.md first when stored background or prior agreements would help, then read only the relevant linked files. Skip unnecessary reads. All paths must stay under /memories."
+	ToolDescription = "Read this user's private read-only /memories files (long-term distilled user context, preferences, relationships, recurring patterns, and active multi-week threads maintained by the daily_memory schedule from past conversations). Pass path to read a file in full or list a directory up to two levels deep; omit path to read /memories/memory.md. No memory is loaded automatically—read /memories/memory.md first when stored background or prior agreements would help, then read only the relevant linked files. Skip unnecessary reads. All paths must stay under /memories."
 )
 
 // readInput 描述一次只读记忆查询参数；同时显式捕获模型可能误传的写命令与写字段，以便直接返回清晰的只读拒绝提示。
@@ -93,7 +93,7 @@ func parseReadPath(arguments string) (string, string) {
 		}
 	}
 	if input.isWriteAttempt() {
-		return "", "Error: /memories is read-only and distilled offline automatically; write commands are not supported. Do not retry writing."
+		return "", "Error: /memories is read-only and distilled by the daily_memory schedule; write commands are not supported. Do not retry writing."
 	}
 	rawPath := strings.TrimSpace(input.Path)
 	if rawPath == "" {

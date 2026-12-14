@@ -188,17 +188,20 @@ type SandboxWorkspace struct {
 }
 
 type Schedule struct {
-	ID        uuid.UUID
-	UserID    uuid.UUID
-	Title     string
-	Context   string
-	Cron      *string
-	Timezone  *string
-	NextRunAt time.Time
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	Paused    bool
-	SystemKey *string
+	ID            uuid.UUID
+	UserID        uuid.UUID
+	Title         string
+	Context       string
+	Cron          *string
+	Timezone      *string
+	NextRunAt     time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	Paused        bool
+	SystemKey     *string
+	MemoryCursor  *int64
+	MemoryOffset  int32
+	MemoryRetryAt *time.Time
 }
 
 type Session struct {

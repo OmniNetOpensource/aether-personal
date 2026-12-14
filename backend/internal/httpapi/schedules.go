@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/google/uuid"
 )
@@ -28,7 +29,7 @@ type scheduleItem struct {
 func newScheduleItem(row database.Schedule) scheduleItem {
 	return scheduleItem{
 		ID:        row.ID,
-		SystemKey: row.SystemKey,
+		SystemKey: tools.ScheduleSystemKey(row),
 		Title:     row.Title,
 		Context:   row.Context,
 		Cron:      row.Cron,

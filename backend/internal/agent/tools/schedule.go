@@ -18,7 +18,7 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-// 系统级定时安排的默认定义：由迁移 00099 为存量用户回填，并由 InitSystemSchedules 为新用户幂等创建。
+// 系统级定时安排的默认定义：由迁移 00099、00104 为存量用户回填，并由 InitSystemSchedules 为新用户幂等创建。
 const (
 	// SystemScheduleDailyMorningBrief 标识面向所有用户的每日早 8 点主动晨报系统级定时安排。
 	SystemScheduleDailyMorningBrief = "daily_morning_brief"
@@ -51,7 +51,7 @@ func InitSystemSchedules(ctx context.Context, queries *database.Queries, userID 
 	systemKey := SystemScheduleDailyMorningBrief
 	cronRule := dailyMorningBriefCron
 	timezone := dailyMorningBriefTimezone
-	return queries.InitSystemSchedule(ctx, database.InitSystemScheduleParams{
+	if err := queries.InitSystemSchedule(ctx, database.InitSystemScheduleParams{
 		UserID:    userID,
 		SystemKey: &systemKey,
 		Title:     dailyMorningBriefTitle,
@@ -59,7 +59,22 @@ func InitSystemSchedules(ctx context.Context, queries *database.Queries, userID 
 		Cron:      &cronRule,
 		Timezone:  &timezone,
 		NextRunAt: nextRunAt,
-	})
+	}); err != nil {
+		return err
+	}
+	nextMemory, err := NextCronTime("0 3 * * *", "Asia/Shanghai", time.Now())
+	if err != nil {
+		return err
+	}
+	return queries.InitMemorySchedule(ctx, database.InitMemoryScheduleParams{UserID: userID, NextRunAt: nextMemory})
+}
+
+// ScheduleSystemKey 将独立游标标识的静默记忆安排与晨报统一呈现给模型和前端。
+func ScheduleSystemKey(item database.Schedule) *string {
+	if item.MemoryCursor != nil {
+		return new("daily_memory")
+	}
+	return item.SystemKey
 }
 
 // scheduleTool 登记 schedule：安排的读写与回执同一事务提交，所以不设 OutsideTransaction。
@@ -68,7 +83,7 @@ var scheduleTool = Tool{
 	StatusText: "正在管理定时任务",
 	Definition: functionDefinition(
 		"schedule",
-		"Arrange for saved context to be delivered back to you later, once or on a recurring basis, for example a reminder or a periodic check. When due, the context arrives as a schedule_event message and you act on it then. create needs title, context and exactly one of at (one-time) or cron with timezone (recurring). list returns all of this user's schedules with their paused status, next run time and optional system_key for built-in system schedules. update needs id plus only the fields to change; giving at turns a schedule into one-time, giving cron turns it into recurring, and setting paused to true or false pauses or resumes delivery. Resuming a recurring schedule recalculates next_run_at from now (skipping runs missed while paused); resuming a one-time schedule whose next_run_at has already passed requires giving a new future at. delete needs id. Built-in system schedules (non-empty system_key) cannot be deleted or changed to one-time (at); use update with paused=true to disable them or adjust cron/timezone/title/context. A one-time schedule is removed once delivered. Recurring runs missed during downtime are combined into one delivery.",
+		"Arrange for saved context to be delivered back to you later, once or on a recurring basis, for example a reminder or a periodic check. The built-in daily_memory runs silently in the background with a fixed context. For other schedules, the context arrives as a schedule_event message and you act on it then. create needs title, context and exactly one of at (one-time) or cron with timezone (recurring). list returns all of this user's schedules with their paused status, next run time and optional system_key for built-in system schedules. update needs id plus only the fields to change; giving at turns a schedule into one-time, giving cron turns it into recurring, and setting paused to true or false pauses or resumes delivery. Resuming a recurring schedule recalculates next_run_at from now (skipping runs missed while paused); resuming a one-time schedule whose next_run_at has already passed requires giving a new future at. delete needs id. Built-in system schedules (non-empty system_key) cannot be deleted or changed to one-time (at); use update with paused=true to disable them or adjust cron/timezone/title/context. A one-time schedule is removed once delivered. Recurring runs missed during downtime are combined into one delivery.",
 		toolParams{
 			Properties: map[string]toolParam{
 				"action": {
@@ -137,7 +152,7 @@ type scheduleView struct {
 
 // newScheduleView 把数据库行转成工具返回的快照。
 func newScheduleView(item database.Schedule) scheduleView {
-	return scheduleView{ID: item.ID, SystemKey: item.SystemKey, Title: item.Title, Context: item.Context, Cron: item.Cron, Timezone: item.Timezone, NextRunAt: item.NextRunAt, Paused: item.Paused}
+	return scheduleView{ID: item.ID, SystemKey: ScheduleSystemKey(item), Title: item.Title, Context: item.Context, Cron: item.Cron, Timezone: item.Timezone, NextRunAt: item.NextRunAt, Paused: item.Paused}
 }
 
 // executeSchedule 按 action 读写当前用户的安排；参数错误以工具错误回执返回，让模型自己修正。
@@ -178,7 +193,7 @@ func executeSchedule(ctx context.Context, _ Dependencies, queries *database.Quer
 			return "", err
 		}
 		if input.Action == "delete" {
-			if item.SystemKey != nil {
+			if ScheduleSystemKey(item) != nil {
 				return "Error: built-in system schedules cannot be deleted; use update with paused=true to pause it instead", nil
 			}
 			if _, err := queries.DeleteSchedule(ctx, database.DeleteScheduleParams{UserID: userID, ID: id}); err != nil {
@@ -187,7 +202,7 @@ func executeSchedule(ctx context.Context, _ Dependencies, queries *database.Quer
 			result, err := json.Marshal(map[string]any{"id": id, "deleted": true})
 			return string(result), err
 		}
-		if item.SystemKey != nil && input.At != nil {
+		if ScheduleSystemKey(item) != nil && input.At != nil {
 			return "Error: built-in system schedules must remain recurring and cannot be changed to one-time (at)", nil
 		}
 	}
@@ -196,6 +211,9 @@ func executeSchedule(ctx context.Context, _ Dependencies, queries *database.Quer
 		item.Title = strings.TrimSpace(*input.Title)
 	}
 	if input.Context != nil {
+		if item.MemoryCursor != nil && strings.TrimSpace(*input.Context) != item.Context {
+			return "Error: daily_memory has a fixed context", nil
+		}
 		item.Context = strings.TrimSpace(*input.Context)
 	}
 	if length := utf8.RuneCountInString(item.Title); length < 1 || length > 160 {
