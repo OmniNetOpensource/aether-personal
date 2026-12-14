@@ -181,6 +181,10 @@ func (s *Store) ensureSandboxLocked(ctx context.Context, userID uuid.UUID) (*e2b
 		return nil, "", err
 	}
 	public := false
+	networkOpts := e2b.SandboxNetworkOpts{
+		AllowPublicTraffic: &public,
+		Rules:              egressCredentialRules(s.services),
+	}
 	// 首次自动开通后，新建的 RAM 角色与挂载策略在云端存在数秒最终一致性传播窗口，遇到错误短退避重试。
 	retryDelays := []time.Duration{0}
 	if provisioned {
@@ -195,7 +199,7 @@ func (s *Store) ensureSandboxLocked(ctx context.Context, userID uuid.UUID) (*e2b
 		}
 		instance, err = client.CreateSandbox(ctx, e2b.WithTemplate(s.config.Template), e2b.WithTimeout(seconds), e2b.WithSecure(true),
 			e2b.WithLifecycle(e2b.SandboxLifecycle{OnTimeout: "kill", AutoResume: false}),
-			e2b.WithNetwork(e2b.SandboxNetworkOpts{AllowPublicTraffic: &public}),
+			e2b.WithNetwork(networkOpts),
 			e2b.WithMetadata(map[string]string{"aether.user_id": userID.String(), "fc.sandbox.storage.agenticfs": string(storage), "fc.sandbox.network.vpc": string(network), "fc.sandbox.auth.role": workspace.RoleArn}))
 		if err == nil {
 			break
