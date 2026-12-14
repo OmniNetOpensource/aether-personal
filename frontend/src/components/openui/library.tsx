@@ -107,7 +107,7 @@ const Metric = defineComponent({
             ? 'text-gold'
             : 'text-ink-muted';
     return (
-      <div className="min-w-0 rounded-[12px] border border-line bg-surface px-3.5 py-3 shadow-bubble">
+      <div className="min-w-0 rounded-[12px] border border-line bg-surface px-3.5 py-3 shadow-card">
         <div className="truncate text-[13px] leading-[18px] font-medium text-ink-muted">
           {props.label}
         </div>
@@ -163,7 +163,7 @@ const BarChart = defineComponent({
       ...items.map((item) => (Number.isFinite(item.value) ? item.value : 0)),
     );
     return (
-      <div className="rounded-[12px] border border-line bg-surface px-3.5 py-3 shadow-bubble">
+      <div className="rounded-[12px] border border-line bg-surface px-3.5 py-3 shadow-card">
         {props.title ? (
           <div className="mb-2.5 text-[14.5px] leading-[20px] font-semibold text-ink">
             {props.title}
@@ -184,7 +184,7 @@ const BarChart = defineComponent({
                 <div className="h-[6px] w-full overflow-hidden rounded-full bg-surface-muted">
                   <div
                     className={`h-full rounded-full transition-[width] duration-[180ms] motion-reduce:transition-none ${
-                      item.highlight ? 'bg-gold' : 'bg-primary-action-bg'
+                      item.highlight ? 'bg-gold' : 'bg-primary-action'
                     }`}
                     style={{ width: `${pct}%` }}
                   />
@@ -210,7 +210,7 @@ const Table = defineComponent({
     const columns = props.columns ?? [];
     const rows = props.rows ?? [];
     return (
-      <div className="max-w-full overflow-x-auto rounded-[12px] border border-line bg-surface shadow-bubble">
+      <div className="max-w-full overflow-x-auto rounded-[12px] border border-line bg-surface shadow-card">
         {props.caption ? (
           <div className="border-b border-line px-3 py-2 text-[13.5px] font-medium text-ink-muted">
             {props.caption}
@@ -279,7 +279,7 @@ const KeyValueList = defineComponent({
     items: z.array(KeyValueItem.ref),
   }),
   component: ({ props, renderNode }) => (
-    <div className="rounded-[12px] border border-line bg-surface px-3.5 py-2.5 shadow-bubble">
+    <div className="rounded-[12px] border border-line bg-surface px-3.5 py-2.5 shadow-card">
       {renderNode(props.items ?? [])}
     </div>
   ),
@@ -298,7 +298,7 @@ const StepItem = defineComponent({
       props.status === 'active'
         ? 'bg-gold ring-4 ring-gold-soft'
         : props.status === 'done'
-          ? 'bg-primary-action-bg'
+          ? 'bg-primary-action'
           : 'bg-line-strong';
     return (
       <div className="relative flex gap-3 pb-3 last:pb-0">
@@ -325,7 +325,7 @@ const Steps = defineComponent({
     items: z.array(StepItem.ref),
   }),
   component: ({ props, renderNode }) => (
-    <div className="rounded-[12px] border border-line bg-surface px-3.5 py-3 shadow-bubble">
+    <div className="rounded-[12px] border border-line bg-surface px-3.5 py-3 shadow-card">
       {renderNode(props.items ?? [])}
     </div>
   ),
@@ -352,7 +352,7 @@ const Card = defineComponent({
     subtitle: z.string().optional(),
   }),
   component: ({ props, renderNode }) => (
-    <section className="rounded-[14px] border border-line bg-surface p-4 shadow-bubble">
+    <section className="rounded-[14px] border border-line bg-surface p-4 shadow-card">
       <header className="mb-3">
         <h3 className="m-0 text-[16px] leading-[22px] font-semibold tracking-[-0.01em] text-ink">
           {props.title}
@@ -414,7 +414,7 @@ function InteractiveTabs({
               aria-selected={selected}
               className={`h-[28px] rounded-[7px] px-2.5 text-[13.5px] font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-[140ms] motion-reduce:transition-none ${
                 selected
-                  ? 'bg-surface text-ink shadow-bubble'
+                  ? 'bg-surface text-ink shadow-card'
                   : 'bg-transparent text-ink-muted hover:text-ink'
               }`}
               onClick={() => setActiveIndex(index)}
