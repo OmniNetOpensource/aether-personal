@@ -42,13 +42,23 @@ var amapAllowedPaths = map[string]struct{}{
 	"/v3/geocode/regeo":                {},
 }
 
-// amapRateLimitLua 原子递增固定时间窗口计数并在首次写入时设置过期，避免崩溃留下永不过期的限流键。
+// amapRateLimitLua 在单次原子调用中同时检查单用户与全局固定窗口额度，均未超限时再一起递增并设置过期时间。
 const amapRateLimitLua = `
-local count = redis.call("INCR", KEYS[1])
-if count == 1 then
-	redis.call("PEXPIRE", KEYS[1], ARGV[1])
+local userCount = tonumber(redis.call("GET", KEYS[1]) or "0")
+if userCount >= tonumber(ARGV[1]) then
+	return 0
 end
-return count
+local globalCount = tonumber(redis.call("GET", KEYS[2]) or "0")
+if globalCount >= tonumber(ARGV[2]) then
+	return 0
+end
+if redis.call("INCR", KEYS[1]) == 1 then
+	redis.call("PEXPIRE", KEYS[1], ARGV[3])
+end
+if redis.call("INCR", KEYS[2]) == 1 then
+	redis.call("PEXPIRE", KEYS[2], ARGV[3])
+end
+return 1
 `
 
 // proxyAmapRequest 校验仅限地图的短期执行令牌、路径与参数后，向高德固定上游转发 GET 请求并原样返回 JSON。
@@ -96,13 +106,8 @@ func (s *server) proxyAmapRequest(w http.ResponseWriter, r *http.Request) {
 
 	// 4. 加载部署级高德密钥并执行单用户与全局限流，防止沙箱脚本死循环刷爆额度。
 	creds, err := s.services.Load(services.Amap)
-	if errors.Is(err, services.ErrNotConfigured) {
-		http.Error(w, "amap service is not configured", http.StatusServiceUnavailable)
-		return
-	}
 	if err != nil {
-		slog.Error("load amap credentials failed", "user_id", grant.UserID, "path", amapPath, "error", err)
-		http.Error(w, "amap service unavailable", http.StatusServiceUnavailable)
+		http.Error(w, "amap service is not configured", http.StatusServiceUnavailable)
 		return
 	}
 	allowed, err := s.allowAmapRate(r.Context(), grant.UserID)
@@ -130,13 +135,18 @@ func (s *server) proxyAmapRequest(w http.ResponseWriter, r *http.Request) {
 
 	upstreamResp, err := s.amapHTTPClient.Do(upstreamReq)
 	if err != nil {
-		// Go 的 *url.Error 默认包含带 ?key= 的完整 URL，必须剥离 URL 后再打日志。
-		cause := stripURLError(err)
-		slog.Warn("amap upstream request failed", "user_id", grant.UserID, "path", amapPath, "error", cause)
-		if errors.Is(cause, context.DeadlineExceeded) {
+		// 上游网络与重定向解析错误本身都可能携带含 ?key= 的原始 URL，日志仅记录固定分类而不输出原始错误文本。
+		if errors.Is(err, context.DeadlineExceeded) {
+			slog.Warn("amap upstream request failed", "user_id", grant.UserID, "path", amapPath, "reason", "timeout")
 			http.Error(w, "amap upstream timeout", http.StatusGatewayTimeout)
 			return
 		}
+		if errors.Is(err, context.Canceled) {
+			slog.Warn("amap upstream request failed", "user_id", grant.UserID, "path", amapPath, "reason", "canceled")
+			http.Error(w, "amap upstream request canceled", http.StatusBadGateway)
+			return
+		}
+		slog.Warn("amap upstream request failed", "user_id", grant.UserID, "path", amapPath, "reason", "request_failed")
 		http.Error(w, "amap upstream request failed", http.StatusBadGateway)
 		return
 	}
@@ -152,7 +162,7 @@ func (s *server) proxyAmapRequest(w http.ResponseWriter, r *http.Request) {
 	// Go http.Transport 默认自动透明解压 gzip，LimitReader 同时限制解压后体积不超过 8 MiB。
 	body, err := io.ReadAll(io.LimitReader(upstreamResp.Body, amapMaxResponseBytes+1))
 	if err != nil {
-		slog.Warn("read amap upstream response failed", "user_id", grant.UserID, "path", amapPath, "error", err)
+		slog.Warn("read amap upstream response failed", "user_id", grant.UserID, "path", amapPath, "reason", "read_body_failed")
 		http.Error(w, "read amap response failed", http.StatusBadGateway)
 		return
 	}
@@ -193,28 +203,12 @@ func sanitizeAmapQuery(rawQuery string) (url.Values, error) {
 	return clean, nil
 }
 
-// allowAmapRate 按单用户与全局两个固定 1 分钟窗口检查高德转发配额。
+// allowAmapRate 通过单次 Lua 原子检查单用户与全局两个固定 1 分钟窗口配额，避免全局限流误扣用户额度。
 func (s *server) allowAmapRate(ctx context.Context, userID uuid.UUID) (bool, error) {
-	windowMS := amapRateWindow.Milliseconds()
-	userCount, err := s.redisClient.Eval(ctx, amapRateLimitLua, []string{amapUserRateKeyStart + userID.String()}, windowMS).Int64()
+	keys := []string{amapUserRateKeyStart + userID.String(), amapGlobalRateKey}
+	allowed, err := s.redisClient.Eval(ctx, amapRateLimitLua, keys, amapUserRateLimit, amapGlobalRateLimit, amapRateWindow.Milliseconds()).Int64()
 	if err != nil {
 		return false, err
 	}
-	if userCount > amapUserRateLimit {
-		return false, nil
-	}
-	globalCount, err := s.redisClient.Eval(ctx, amapRateLimitLua, []string{amapGlobalRateKey}, windowMS).Int64()
-	if err != nil {
-		return false, err
-	}
-	return globalCount <= amapGlobalRateLimit, nil
-}
-
-// stripURLError 剥离 Go *url.Error 中包含完整请求地址的包装层，防止上游查询参数中的密钥进入日志。
-func stripURLError(err error) error {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) && urlErr.Err != nil {
-		return urlErr.Err
-	}
-	return err
+	return allowed == 1, nil
 }

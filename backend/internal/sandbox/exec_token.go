@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,14 +55,12 @@ func execTokenKey(rawToken string) string {
 }
 
 // Issue 为单次 Bash 调用签发带 TTL 的随机令牌，并返回命令结束时调用的即时撤销函数。
-func (s *ExecTokenStore) Issue(ctx context.Context, grant ExecGrant, ttl time.Duration) (string, func(), error) {
+func (s *ExecTokenStore) Issue(ctx context.Context, grant ExecGrant, ttl time.Duration) (string, func() error, error) {
 	if grant.Scope == "" || grant.UserID == uuid.Nil || ttl <= 0 {
 		return "", nil, errors.New("invalid execution token grant or ttl")
 	}
 	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return "", nil, fmt.Errorf("generate execution token: %w", err)
-	}
+	rand.Read(raw)
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	payload, err := json.Marshal(grant)
 	if err != nil {
@@ -75,13 +72,11 @@ func (s *ExecTokenStore) Issue(ctx context.Context, grant ExecGrant, ttl time.Du
 		return "", nil, fmt.Errorf("store execution token: %w", err)
 	}
 
-	// revoke 脱离外层取消上下文，防止命令超时或中断时漏删 Redis 键；偶发删除失败仍有 TTL 兜底过期。
-	revoke := func() {
+	// revoke 脱离外层取消上下文，防止命令超时或中断时漏删 Redis 键；删除失败直接返回给调用方处理。
+	revoke := func() error {
 		revokeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), execTokenRevokeTimeout)
 		defer cancel()
-		if err := s.redisClient.Del(revokeCtx, key).Err(); err != nil {
-			slog.Warn("revoke execution token failed", "scope", grant.Scope, "user_id", grant.UserID, "error", err)
-		}
+		return s.redisClient.Del(revokeCtx, key).Err()
 	}
 	return token, revoke, nil
 }
