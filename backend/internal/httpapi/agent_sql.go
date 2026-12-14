@@ -1,4 +1,4 @@
-// 本文件提供沙箱 aether sql 的只读个人数据查询接口：支持视图清单、字段说明与受限 SELECT 执行，并输出不含敏感字面量的脱敏审计日志。
+// 本文件提供沙箱 aether sql 的只读个人数据查询接口：支持视图清单、字段说明与受限 SELECT 执行，并输出不含原始驱动错误与敏感字面量的脱敏审计日志。
 
 package httpapi
 
@@ -13,6 +13,7 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agentsql"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -32,12 +33,12 @@ func (s *server) handleAgentSQL(w http.ResponseWriter, r *http.Request, grant sa
 		return
 	}
 
+	startedAt := time.Now()
 	switch strings.TrimSpace(input.Action) {
 	case "tables":
 		hasArchived, err := s.agentSQL.HasArchivedHistory(r.Context(), grant.UserID)
 		if err != nil {
-			slog.Error("agent sql list tables failed", "user_id", grant.UserID, "error", err)
-			writeAgentError(w, http.StatusInternalServerError, "internal server error")
+			s.writeAgentSQLSystemError(w, "tables", grant.UserID, time.Since(startedAt).Milliseconds(), err)
 			return
 		}
 		writeAgentJSON(w, http.StatusOK, map[string]any{
@@ -47,8 +48,7 @@ func (s *server) handleAgentSQL(w http.ResponseWriter, r *http.Request, grant sa
 	case "describe":
 		hasArchived, err := s.agentSQL.HasArchivedHistory(r.Context(), grant.UserID)
 		if err != nil {
-			slog.Error("agent sql describe view failed", "user_id", grant.UserID, "error", err)
-			writeAgentError(w, http.StatusInternalServerError, "internal server error")
+			s.writeAgentSQLSystemError(w, "describe", grant.UserID, time.Since(startedAt).Milliseconds(), err)
 			return
 		}
 		view, err := agentsql.DescribeView(input.View, hasArchived)
@@ -59,11 +59,10 @@ func (s *server) handleAgentSQL(w http.ResponseWriter, r *http.Request, grant sa
 		writeAgentJSON(w, http.StatusOK, view)
 
 	case "query":
-		startedAt := time.Now()
 		res, err := s.agentSQL.Execute(r.Context(), grant.UserID, input.SQL)
 		durationMS := time.Since(startedAt).Milliseconds()
 		if err != nil {
-			// 审计日志只记录用户、耗时、状态与错误分类，严禁打印 SQL 原文、过滤字面量或行内容。
+			// 应用审计日志只输出受控元信息与错误分类，绝不记录 SQL 原文、参数、行内容或原始驱动错误文本。
 			switch {
 			case errors.Is(err, agentsql.ErrInvalidQuery), errors.Is(err, agentsql.ErrResultTooLarge):
 				slog.Info("agent sql query rejected", "user_id", grant.UserID, "duration_ms", durationMS, "status", http.StatusBadRequest)
@@ -71,19 +70,8 @@ func (s *server) handleAgentSQL(w http.ResponseWriter, r *http.Request, grant sa
 			case errors.Is(err, agentsql.ErrTooManyConcurrent):
 				slog.Warn("agent sql query rate limited", "user_id", grant.UserID, "duration_ms", durationMS, "status", http.StatusTooManyRequests)
 				writeAgentError(w, http.StatusTooManyRequests, err.Error())
-			case errors.Is(err, agentsql.ErrQueryTimeout):
-				slog.Warn("agent sql query timed out", "user_id", grant.UserID, "duration_ms", durationMS, "status", http.StatusGatewayTimeout)
-				writeAgentError(w, http.StatusGatewayTimeout, err.Error())
-			case errors.Is(err, context.Canceled):
-				return
 			default:
-				var pgErr *pgconn.PgError
-				if errors.As(err, &pgErr) {
-					slog.Error("agent sql query failed", "user_id", grant.UserID, "duration_ms", durationMS, "pg_code", pgErr.Code)
-				} else {
-					slog.Error("agent sql query failed", "user_id", grant.UserID, "duration_ms", durationMS, "error", err)
-				}
-				writeAgentError(w, http.StatusInternalServerError, "internal server error")
+				s.writeAgentSQLSystemError(w, "query", grant.UserID, durationMS, err)
 			}
 			return
 		}
@@ -100,4 +88,23 @@ func (s *server) handleAgentSQL(w http.ResponseWriter, r *http.Request, grant sa
 	default:
 		writeAgentError(w, http.StatusBadRequest, "action must be tables, describe, or query")
 	}
+}
+
+// writeAgentSQLSystemError 统一映射取消、超时与其他后端故障，日志仅输出受控分类和 SQLSTATE，不输出原始驱动错误文本。
+func (s *server) writeAgentSQLSystemError(w http.ResponseWriter, action string, userID uuid.UUID, durationMS int64, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	if errors.Is(err, agentsql.ErrQueryTimeout) {
+		slog.Warn("agent sql timed out", "action", action, "user_id", userID, "duration_ms", durationMS, "status", http.StatusGatewayTimeout)
+		writeAgentError(w, http.StatusGatewayTimeout, err.Error())
+		return
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		slog.Error("agent sql failed", "action", action, "user_id", userID, "duration_ms", durationMS, "status", http.StatusInternalServerError, "pg_code", pgErr.Code)
+	} else {
+		slog.Error("agent sql failed", "action", action, "user_id", userID, "duration_ms", durationMS, "status", http.StatusInternalServerError, "error_kind", "internal")
+	}
+	writeAgentError(w, http.StatusInternalServerError, "internal server error")
 }

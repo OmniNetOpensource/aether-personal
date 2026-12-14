@@ -17,6 +17,7 @@ import urllib.request
 import uuid
 
 MAX_FILE_BYTES = 50 << 20
+MAX_SQL_STDIN_BYTES = 16 << 10
 HEAD_SNIFF_BYTES = 512
 API_TIMEOUT_SECONDS = 30
 BROWSER_FILL_TIMEOUT_SECONDS = 250
@@ -339,11 +340,18 @@ def cmd_sql(args: argparse.Namespace) -> None:
         print_result(post_json("/api/agent/v1/sql", {"action": "describe", "view": args.describe}))
         return
 
-    sql_text = sys.stdin.read() if args.query == "-" else args.query
+    if args.query == "-":
+        sql_text = sys.stdin.read(MAX_SQL_STDIN_BYTES + 1)
+        if len(sql_text.encode("utf-8")) > MAX_SQL_STDIN_BYTES:
+            raise CLIError(f"SQL input exceeds {MAX_SQL_STDIN_BYTES} bytes limit")
+    else:
+        sql_text = args.query
     if not sql_text.strip():
         raise CLIError("SQL query is empty")
     res = post_json("/api/agent/v1/sql", {"action": "query", "sql": sql_text})
-    print_result(res.get("rows", []))
+    if not isinstance(res, dict) or not isinstance(res.get("rows"), list):
+        raise CLIError("invalid SQL response from backend")
+    print_result(res["rows"])
 
 
 def build_parser() -> argparse.ArgumentParser:
