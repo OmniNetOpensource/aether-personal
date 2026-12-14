@@ -18,8 +18,10 @@ import (
 )
 
 const (
-	// ScopeAmap 仅授权访问高德地图透明转发接口，与未来的通用 aether 业务令牌严格隔离。
+	// ScopeAmap 仅授权访问高德地图透明转发接口，与通用 aether 业务令牌严格隔离。
 	ScopeAmap = "amap"
+	// ScopeAgent 授权沙箱内的 aether CLI 调用后端自有业务接口（文件直传、日程、表单、凭据与只读 SQL）。
+	ScopeAgent = "agent"
 
 	execTokenKeyPrefix     = "exec_token:"
 	execTokenRevokeTimeout = 5 * time.Second

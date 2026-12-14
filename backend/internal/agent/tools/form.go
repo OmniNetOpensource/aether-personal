@@ -116,6 +116,11 @@ var requestFormTool = Tool{
 	},
 }
 
+// ExecuteRequestForm 供后端 Agent HTTP 接口复用通用表单抽屉创建、参数校验与推送通知逻辑。
+func ExecuteRequestForm(ctx context.Context, deps Dependencies, userID uuid.UUID, arguments string) (string, error) {
+	return requestFormTool.Execute(ctx, deps, nil, userID, arguments)
+}
+
 // createFormRequestForAgent 在用户消息锁内写入新的 pending 表单取代旧表单，提交后再推送聊天刷新与高优先级系统通知。
 func createFormRequestForAgent(ctx context.Context, deps Dependencies, userID uuid.UUID, rawTitle, rawDescription, rawSubmitLabel string, rawFields []forms.Field) (string, error) {
 	title := strings.TrimSpace(rawTitle)

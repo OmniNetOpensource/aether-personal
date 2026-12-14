@@ -210,6 +210,26 @@ func (s *Store) PresignObjectRead(ctx context.Context, reference string, ttl tim
 	return result.URL, nil
 }
 
+// HeadObjectSize 向 R2 查询当前 Bucket 下指定图片或文件对象的真实字节长度，供直传完成后登记元数据前核验。
+func (s *Store) HeadObjectSize(ctx context.Context, reference string) (int64, error) {
+	client, bucket, err := s.client()
+	if err != nil {
+		return 0, err
+	}
+	key, err := fileObjectKey(reference, bucket)
+	if err != nil {
+		key, err = objectKey(reference, bucket)
+		if err != nil {
+			return 0, err
+		}
+	}
+	result, err := client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+	if err != nil {
+		return 0, fmt.Errorf("R2 对象核验失败: %w", err)
+	}
+	return aws.ToInt64(result.ContentLength), nil
+}
+
 // isBinaryPrefix 快速判断头部字节是否属于明显二进制或 PDF 载荷，用于提前中止下载大文件。
 func isBinaryPrefix(prefix []byte) bool {
 	if bytes.IndexByte(prefix, 0) >= 0 {
