@@ -1,5 +1,5 @@
 // 本文件实现请求后阶段的全工具渐进式披露：在单条或同轮聚合字符预算超限时，将完整输出落库 tool_outputs，
-// 并生成写库即冻结的正向预览信封（含可选结构目录与头尾片段），护住前缀缓存且完整保留多模态图片与气泡。
+// 并生成写库即冻结的正向预览信封（含可选结构目录与头尾片段），护住前缀缓存且完整保留多模态图片。
 
 package agent
 
@@ -63,61 +63,29 @@ func (b *turnOutputBudget) decide(textRunes int, noSpill bool) (spill, compact b
 }
 
 // prepareToolResultMessage 在当前租约事务内组装 tool 消息载荷：超限时先把完整原文写入 tool_outputs，
-// 再把冻结预览与 output_id 写入消息；多模态数组保留全部图片段，可见气泡工具保留 parts。
-func (r *Runner) prepareToolResultMessage(ctx context.Context, queries *database.Queries, stepID uuid.UUID, call toolCall, resolved resolvedToolCall, result string, budget *turnOutputBudget) ([]byte, *string, bool, error) {
+// 再把冻结预览与 output_id 写入消息；多模态数组保留全部图片段。
+func (r *Runner) prepareToolResultMessage(ctx context.Context, queries *database.Queries, stepID uuid.UUID, call toolCall, resolved resolvedToolCall, result string, budget *turnOutputBudget) ([]byte, error) {
 	noSpill := resolved.ok && resolved.tool.NoSpill
 	trimmed := strings.TrimSpace(result)
-
-	// 可见气泡工具（如 sandbox_send_file 或包含发文件的 run_code）同时兼容纯文本与多模态内容数组，不改动展示给用户的 parts。
-	if resolved.ok && resolved.tool.UserVisibleParts && strings.HasPrefix(trimmed, "{") {
-		var visible struct {
-			Content json.RawMessage `json:"content"`
-			Parts   json.RawMessage `json:"parts"`
-		}
-		if json.Unmarshal([]byte(trimmed), &visible) == nil && len(visible.Parts) > 0 && len(visible.Content) > 0 {
-			var contentValue any
-			var textContent string
-			if json.Unmarshal(visible.Content, &textContent) == nil {
-				spilled, err := r.maybeSpillText(ctx, queries, stepID, call.ID, resolved.name, textContent, noSpill, budget)
-				if err != nil {
-					return nil, nil, false, err
-				}
-				contentValue = spilled
-			} else if resolved.tool.ContentArray {
-				if items, ok := tools.ParseContentBlocks(visible.Content); ok {
-					spilled, err := r.maybeSpillContentArray(ctx, queries, stepID, call.ID, resolved.name, items, string(visible.Content), noSpill, budget)
-					if err != nil {
-						return nil, nil, false, err
-					}
-					contentValue = spilled
-				}
-			}
-			if contentValue != nil {
-				sender := "main"
-				encoded, err := json.Marshal(map[string]any{"role": "tool", "tool_call_id": call.ID, "content": contentValue, "parts": visible.Parts})
-				return encoded, &sender, true, err
-			}
-		}
-	}
 
 	// 多模态数组工具只统计并按需折叠其中的 text 段，原样保留所有 image_url 等非文本段。
 	if resolved.ok && resolved.tool.ContentArray {
 		if items, ok := tools.ParseContentBlocks([]byte(trimmed)); ok {
 			arrayContent, err := r.maybeSpillContentArray(ctx, queries, stepID, call.ID, resolved.name, items, trimmed, noSpill, budget)
 			if err != nil {
-				return nil, nil, false, err
+				return nil, err
 			}
 			encoded, err := json.Marshal(map[string]any{"role": "tool", "tool_call_id": call.ID, "content": arrayContent})
-			return encoded, nil, false, err
+			return encoded, err
 		}
 	}
 
 	contentText, err := r.maybeSpillText(ctx, queries, stepID, call.ID, resolved.name, result, noSpill, budget)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, err
 	}
 	encoded, err := json.Marshal(map[string]any{"role": "tool", "tool_call_id": call.ID, "content": contentText})
-	return encoded, nil, false, err
+	return encoded, err
 }
 
 // maybeSpillContentArray 检查多模态工具回执里的全部文本块总长度；超限时仅替换文本块，完整保留图片等非文本段。

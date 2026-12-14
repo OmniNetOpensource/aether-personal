@@ -1,9 +1,10 @@
-// 本文件负责聊天共享文件与图片列表 HTTP 接口：支持按类型筛选、文件名搜索与复合游标分页，并现场签发 24 小时 R2 预览和下载链接。
+// 本文件负责聊天共享文件与图片列表 HTTP 接口：支持按类型筛选、文件名搜索与复合游标分页，并生成站内预览与下载地址。
 
 package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
 	"github.com/google/uuid"
 )
 
@@ -109,12 +111,16 @@ func (s *server) listChatFilesHandler(w http.ResponseWriter, r *http.Request, us
 	}
 
 	response := chatSharedFilesPage(rows, func(itemKind, storageURL, name string) (string, string) {
-		return s.signSharedFileURLs(ctx, itemKind, storageURL, name)
+		preview := ""
+		if itemKind == "image" {
+			preview = mediaURL(storageURL, "")
+		}
+		return preview, mediaURL(storageURL, name)
 	})
 	writeAdminJSON(w, response)
 }
 
-// signSharedFileURLs 为单条附件现场签发 R2 预览和下载链接；单条签名失败时置空链接而不阻断整页展示。
+// signSharedFileURLs 仅为独立鉴权的管理看板附件签发 R2 预览和下载链接；单条签名失败时置空链接而不阻断整页展示。
 func (s *server) signSharedFileURLs(ctx context.Context, kind, storageURL, name string) (previewURL string, downloadURL string) {
 	if s.storage == nil || storageURL == "" {
 		return "", ""
@@ -164,4 +170,25 @@ func chatSharedFilesPage(rows []database.ListChatFilesRow, sign func(kind, stora
 		})
 	}
 	return response
+}
+
+// resolveFiles 批量解析当前用户的工作区上传记录，名称、大小和下载地址均由服务端提供。
+func (s *server) resolveFiles(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
+	var input struct {
+		Sources []string `json:"sources"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&input); err != nil || len(input.Sources) == 0 {
+		http.Error(w, "文件引用无效", http.StatusBadRequest)
+		return
+	}
+	rows, err := s.queries.ResolveWorkspaceFiles(r.Context(), database.ResolveWorkspaceFilesParams{UserID: userID, Sources: input.Sources})
+	if err != nil {
+		internalError(w, r, "resolve workspace files", err)
+		return
+	}
+	files := make([]storage.File, 0, len(rows))
+	for _, row := range rows {
+		files = append(files, storage.File{Name: row.Name, StorageURL: row.Source, Size: row.Size, MIMEType: row.MimeType, URL: mediaURL(row.Source, row.Name)})
+	}
+	writeAdminJSON(w, files)
 }

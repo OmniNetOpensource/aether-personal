@@ -216,7 +216,7 @@ func isSandboxQuery(tokens []string) bool {
 			return true
 		}
 		switch token {
-		case "linux", "desktop", "workspace", "terminal", "bash", "code", "file", "pdf", "slides":
+		case "upload_file", "linux", "desktop", "workspace", "terminal", "bash", "code", "file", "pdf", "slides":
 			return true
 		}
 	}
@@ -296,7 +296,7 @@ func searchDeferredTools(query string, hasCollector bool) string {
 			return "Browser tools (agent-browser CLI + browser_fill_credential) are unlocked by calling launch_browser directly (not tool_search). Call launch_browser first."
 		}
 		if isSandboxQuery(tokens) {
-			return "Sandbox tools (sandbox_*) are unlocked by calling launch_sandbox directly (not tool_search). Call launch_sandbox first, then invoke the returned sandbox_* tools via call_tool."
+			return "Sandbox tools (upload_file, sandbox_*) are unlocked by calling launch_sandbox directly (not tool_search). Call launch_sandbox first, then invoke the returned sandbox_* tools via call_tool."
 		}
 		names := make([]string, 0, len(candidates))
 		for _, tool := range candidates {

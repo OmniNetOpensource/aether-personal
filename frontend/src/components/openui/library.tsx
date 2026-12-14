@@ -3,7 +3,11 @@
 import { useState } from 'react';
 import { createLibrary, defineComponent } from '@openuidev/react-lang';
 import { z } from 'zod/v4';
+import { LineChart, AreaChart, PieChart, Progress } from './charts.js';
+import { File, FileList } from './files.js';
+import { Image, ImageGallery, EntityList, Carousel, VisualCard, LinkCard } from './media.js';
 
+// 给卡片中的引导语、正文与备注提供不同阅读层级。
 const TextBlock = defineComponent({
   name: 'TextBlock',
   description: 'A short text paragraph or caption inside a structured UI block.',
@@ -22,6 +26,7 @@ const TextBlock = defineComponent({
   },
 });
 
+// 状态标签可独立使用，也可放在卡片标题旁。
 const Badge = defineComponent({
   name: 'Badge',
   description: 'Compact status or category pill.',
@@ -30,19 +35,17 @@ const Badge = defineComponent({
     tone: z.enum(['neutral', 'accent', 'positive', 'warning', 'error']).optional(),
   }),
   component: ({ props }) => {
-    const toneClass =
-      props.tone === 'accent'
-        ? 'bg-gold-soft text-gold'
-        : props.tone === 'positive'
-          ? 'bg-ft-sheet-bg text-ft-sheet-fg'
-          : props.tone === 'warning'
-            ? 'bg-gold-soft text-warning'
-            : props.tone === 'error'
-              ? 'bg-error-soft text-error'
-              : 'bg-surface-muted text-ink-secondary';
+    // 状态只改变文字颜色，保持标签底色中性。
+    const color = {
+      neutral: 'text-ink-secondary',
+      accent: 'text-ink',
+      positive: 'text-status-success',
+      warning: 'text-warning',
+      error: 'text-error',
+    }[props.tone ?? 'neutral'];
     return (
       <span
-        className={`inline-flex items-center rounded-full px-2 py-[2px] text-[12px] leading-4 font-medium whitespace-nowrap ${toneClass}`}
+        className={`inline-flex max-w-full self-start rounded-full bg-surface-muted px-[9px] py-[3px] text-[12px] leading-[18px] font-medium ${color}`}
       >
         {props.label}
       </span>
@@ -50,47 +53,29 @@ const Badge = defineComponent({
   },
 });
 
+// 提示条沿用聊天流的中性底色，只有错误使用专用错误色。
 const Callout = defineComponent({
   name: 'Callout',
-  description: 'Highlighted summary, tip, warning, or takeaway box.',
+  description: 'Short inline note or error.',
   props: z.object({
     title: z.string(),
     body: z.string(),
     tone: z.enum(['neutral', 'accent', 'warning', 'error']).optional(),
   }),
-  component: ({ props }) => {
-    const boxClass =
-      props.tone === 'error'
-        ? 'border-error/25 bg-error-soft/70 text-ink'
-        : props.tone === 'warning'
-          ? 'border-warning/30 bg-gold-soft/70 text-ink'
-          : props.tone === 'accent'
-            ? 'border-gold/30 bg-gold-soft/60 text-ink'
-            : 'border-line bg-surface-muted/70 text-ink';
-    const titleClass =
-      props.tone === 'error'
-        ? 'text-error'
-        : props.tone === 'warning'
-          ? 'text-warning'
-          : props.tone === 'accent'
-            ? 'text-gold'
-            : 'text-ink';
-    return (
-      <div className={`rounded-[12px] border px-3.5 py-3 ${boxClass}`}>
-        <div className={`text-[14.5px] leading-[20px] font-semibold ${titleClass}`}>
-          {props.title}
-        </div>
-        <p className="mt-1 mb-0 text-[14.5px] leading-[22px] text-ink-secondary whitespace-pre-wrap">
-          {props.body}
-        </p>
-      </div>
-    );
-  },
+  component: ({ props }) => (
+    <div
+      className={`rounded-md px-3 py-2.5 text-[14px] leading-5 whitespace-pre-wrap ${props.tone === 'error' ? 'bg-error-soft text-error' : 'bg-surface-muted text-ink-secondary'}`}
+    >
+      <span className="mr-2.5 font-medium">{props.title}</span>
+      {props.body}
+    </div>
+  ),
 });
 
+// 单项指标只负责数值层级，分栏和外框交给指标组。
 const Metric = defineComponent({
   name: 'Metric',
-  description: 'Single KPI metric tile displaying a label, value, and optional delta or note.',
+  description: 'Label and value with an optional change.',
   props: z.object({
     label: z.string(),
     value: z.string(),
@@ -98,50 +83,37 @@ const Metric = defineComponent({
     tone: z.enum(['neutral', 'positive', 'negative', 'accent']).optional(),
   }),
   component: ({ props }) => {
-    const deltaClass =
-      props.tone === 'positive'
-        ? 'text-ft-sheet-fg'
-        : props.tone === 'negative'
-          ? 'text-error'
-          : props.tone === 'accent'
-            ? 'text-gold'
-            : 'text-ink-muted';
+    const color = {
+      neutral: 'text-ink-muted',
+      positive: 'text-status-success',
+      negative: 'text-error',
+      accent: 'text-ink',
+    }[props.tone ?? 'neutral'];
     return (
-      <div className="min-w-0 rounded-[12px] border border-line bg-surface px-3.5 py-3 shadow-card">
-        <div className="truncate text-[13px] leading-[18px] font-medium text-ink-muted">
-          {props.label}
-        </div>
-        <div className="mt-1.5 font-mono text-[21px] leading-[26px] font-semibold tracking-[-0.02em] tabular-nums text-ink">
+      <div className="min-w-0">
+        <div className="text-[13px] leading-5 text-ink-muted">{props.label}</div>
+        <div className="mt-[3px] text-[clamp(19px,4cqi,24px)] leading-8 font-semibold tracking-[-0.03em] tabular-nums">
           {props.value}
         </div>
-        {props.delta ? (
-          <div className={`mt-1 truncate text-[13px] leading-[18px] font-medium ${deltaClass}`}>
-            {props.delta}
-          </div>
-        ) : null}
+        {props.delta && <div className={`text-[13px] leading-5 ${color}`}>{props.delta}</div>}
       </div>
     );
   },
 });
 
+// 按实际可用宽度排布，长数值可以换行。
 const MetricGrid = defineComponent({
   name: 'MetricGrid',
-  description: 'Responsive 2-to-4 column grid of Metric KPI tiles.',
-  props: z.object({
-    items: z.array(Metric.ref),
-  }),
-  component: ({ props, renderNode }) => {
-    const items = props.items ?? [];
-    const colsClass =
-      items.length <= 2
-        ? 'grid-cols-2 max-[480px]:grid-cols-1'
-        : items.length === 3
-          ? 'grid-cols-3 max-[560px]:grid-cols-1'
-          : 'grid-cols-2 sm:grid-cols-4';
-    return <div className={`grid gap-2.5 ${colsClass}`}>{renderNode(items)}</div>;
-  },
+  description: 'A shared row of metrics.',
+  props: z.object({ items: z.array(Metric.ref) }),
+  component: ({ props, renderNode }) => (
+    <div className="openui-panel @container">
+      <div className="openui-metrics">{renderNode(props.items ?? [])}</div>
+    </div>
+  ),
 });
 
+// 图表保留原始数值计算比例，显示值可以另带单位。
 const BarItemSchema = z.object({
   label: z.string(),
   value: z.number(),
@@ -149,6 +121,7 @@ const BarItemSchema = z.object({
   highlight: z.boolean().optional(),
 });
 
+// 类目、柱条与数值按列对齐。
 const BarChart = defineComponent({
   name: 'BarChart',
   description: 'Clean horizontal bar chart comparing numeric values across labeled items.',
@@ -158,87 +131,78 @@ const BarChart = defineComponent({
   }),
   component: ({ props }) => {
     const items = props.items ?? [];
-    const maxVal = Math.max(
-      1,
-      ...items.map((item) => (Number.isFinite(item.value) ? item.value : 0)),
-    );
+    // 统一比例尺，零值不绘制虚假的最小柱长。
+    const max = items.reduce((largest, item) => (item.value > largest ? item.value : largest), 0);
     return (
-      <div className="rounded-[12px] border border-line bg-surface px-3.5 py-3 shadow-card">
-        {props.title ? (
-          <div className="mb-2.5 text-[14.5px] leading-[20px] font-semibold text-ink">
-            {props.title}
-          </div>
-        ) : null}
-        <div className="flex flex-col gap-2">
-          {items.map((item, index) => {
-            const safeVal = Number.isFinite(item.value) ? Math.max(0, item.value) : 0;
-            const pct = Math.max(4, Math.round((safeVal / maxVal) * 100));
-            return (
-              <div key={`${item.label}:${index}`} className="flex flex-col gap-1">
-                <div className="flex items-baseline justify-between gap-2 text-[13.5px] leading-5">
-                  <span className="truncate font-medium text-ink">{item.label}</span>
-                  <span className="shrink-0 font-mono text-[13px] font-medium tabular-nums text-ink-secondary">
-                    {item.display ?? String(item.value)}
-                  </span>
-                </div>
-                <div className="h-[6px] w-full overflow-hidden rounded-full bg-surface-muted">
-                  <div
-                    className={`h-full rounded-full transition-[width] duration-[180ms] motion-reduce:transition-none ${
-                      item.highlight ? 'bg-gold' : 'bg-primary-action'
-                    }`}
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
+      <div className="openui-panel">
+        {props.title && (
+          <h3 className="mb-4 text-[15px] leading-[22px] font-semibold">{props.title}</h3>
+        )}
+        <div className="grid grid-cols-[fit-content(30%)_minmax(0,1fr)_fit-content(32%)] items-center gap-x-3.5 gap-y-3 text-[14px] leading-[21px]">
+          {items.map((item, index) => (
+            <div className="contents" key={index}>
+              <span>{item.label}</span>
+              <div className="h-[7px] overflow-hidden rounded-full bg-surface-muted">
+                <div
+                  className={`h-full rounded-full motion-safe:transition-[width] ${item.highlight ? 'bg-gold' : 'bg-primary-action'}`}
+                  style={{ width: max && item.value > 0 ? `${(item.value / max) * 100}%` : '0%' }}
+                />
               </div>
-            );
-          })}
+              <span className="text-right font-mono text-[13px] text-ink-secondary tabular-nums">
+                {item.display ?? item.value}
+              </span>
+            </div>
+          ))}
         </div>
       </div>
     );
   },
 });
 
+// 表格仅在自身区域滚动；推荐行用首列旁的小圆点标识。
 const Table = defineComponent({
   name: 'Table',
-  description: 'Structured comparison or data table with header columns and string rows.',
+  description: 'Comparison table with an optional one-based highlighted row.',
   props: z.object({
     columns: z.array(z.string()),
     rows: z.array(z.array(z.string())),
     caption: z.string().optional(),
+    highlightRow: z.number().int().positive().optional(),
   }),
-  component: ({ props }) => {
-    const columns = props.columns ?? [];
-    const rows = props.rows ?? [];
-    return (
-      <div className="max-w-full overflow-x-auto rounded-[12px] border border-line bg-surface shadow-card">
-        {props.caption ? (
-          <div className="border-b border-line px-3 py-2 text-[13.5px] font-medium text-ink-muted">
-            {props.caption}
-          </div>
-        ) : null}
-        <table className="w-full border-collapse text-[14px] leading-5">
+  component: ({ props }) => (
+    <div className="openui-panel">
+      {props.caption && (
+        <h3 className="text-[15px] leading-[22px] font-semibold">{props.caption}</h3>
+      )}
+      <div className="overflow-x-auto rounded-md">
+        <table className="w-full border-collapse text-right text-[14px] leading-5 text-ink-secondary tabular-nums">
           <thead>
-            <tr className="bg-surface-muted/70">
-              {columns.map((col, idx) => (
+            <tr>
+              {(props.columns ?? []).map((column, index) => (
                 <th
-                  key={`${col}:${idx}`}
-                  className="border-b border-line px-3 py-2 text-left text-[13px] font-medium whitespace-nowrap text-ink-muted"
+                  key={index}
+                  className="px-1.5 py-3 text-[13px] font-normal whitespace-nowrap text-ink-muted first:pl-3.5 first:text-left last:pr-0"
                 >
-                  {col}
+                  {column}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {rows.map((row, rowIdx) => (
-              <tr key={rowIdx} className="[&:last-child>td]:border-b-0">
-                {row.map((cell, cellIdx) => (
+            {(props.rows ?? []).map((row, index) => (
+              <tr key={index} className="border-t border-line">
+                {row.map((cell, col) => (
                   <td
-                    key={cellIdx}
-                    className={`border-b border-line px-3 py-2 align-top text-ink-secondary ${
-                      cellIdx === 0 ? 'font-medium text-ink' : 'tabular-nums'
-                    }`}
+                    key={col}
+                    className="relative px-1.5 py-3 align-top [overflow-wrap:normal] first:pl-3.5 first:text-left first:font-medium first:text-ink last:pr-0"
                   >
+                    {col === 0 && props.highlightRow === index + 1 && (
+                      <span
+                        role="img"
+                        aria-label="重点行"
+                        className="absolute top-[19px] left-0 size-1.5 rounded-full bg-gold"
+                      />
+                    )}
                     {cell}
                   </td>
                 ))}
@@ -247,92 +211,179 @@ const Table = defineComponent({
           </tbody>
         </table>
       </div>
+    </div>
+  ),
+});
+
+// 同一组属性在窄容器内允许标签与值换行。
+const KeyValueItem = defineComponent({
+  name: 'KeyValueItem',
+  description: 'Label, value and optional note.',
+  props: z.object({ label: z.string(), value: z.string(), note: z.string().optional() }),
+  component: ({ props }) => (
+    <div className="openui-fact">
+      <dt className="text-[13px] leading-5 text-ink-muted">{props.label}</dt>
+      <dd>
+        {props.value}
+        {props.note && (
+          <span className="ml-1.5 text-[13px] font-normal text-ink-muted">{props.note}</span>
+        )}
+      </dd>
+    </div>
+  ),
+});
+
+// 详细参数逐行排版，短属性可以横向并排。
+const KeyValueList = defineComponent({
+  name: 'KeyValueList',
+  description: 'Vertical specifications or horizontal short facts.',
+  props: z.object({
+    items: z.array(KeyValueItem.ref),
+    direction: z.enum(['vertical', 'horizontal']).optional(),
+    connector: z.string().optional(),
+  }),
+  component: ({ props, renderNode }) => {
+    const items = props.items ?? [];
+    // 两端有关系说明时，将说明放在两个属性之间，例如行程时长。
+    if (props.direction === 'horizontal' && props.connector && items.length === 2) {
+      return (
+        <div className="openui-panel openui-pair">
+          <dl>{renderNode(items[0])}</dl>
+          <span className="text-center text-[13px] leading-5 text-ink-muted">
+            {props.connector}
+          </span>
+          <dl>{renderNode(items[1])}</dl>
+        </div>
+      );
+    }
+    return (
+      <dl
+        className={`openui-panel ${props.direction === 'horizontal' ? 'openui-facts flex flex-wrap justify-between gap-3' : 'divide-y divide-line [&>div]:py-2 [&>div:first-child]:pt-0 [&>div:last-child]:pb-0'}`}
+      >
+        {renderNode(items)}
+      </dl>
     );
   },
 });
 
-const KeyValueItem = defineComponent({
-  name: 'KeyValueItem',
-  description: 'Single label-value row inside KeyValueList.',
-  props: z.object({
-    label: z.string(),
-    value: z.string(),
-    note: z.string().optional(),
-  }),
-  component: ({ props }) => (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 border-b border-line py-2 last:border-b-0 first:pt-0 last:pb-0">
-      <span className="text-[14px] font-medium text-ink-muted">{props.label}</span>
-      <div className="text-right">
-        <span className="text-[14.5px] font-medium tabular-nums text-ink">{props.value}</span>
-        {props.note ? (
-          <span className="ml-1.5 text-[13px] text-ink-muted">{props.note}</span>
-        ) : null}
-      </div>
-    </div>
-  ),
-});
-
-const KeyValueList = defineComponent({
-  name: 'KeyValueList',
-  description: 'Clean key-value specification or summary list.',
-  props: z.object({
-    items: z.array(KeyValueItem.ref),
-  }),
-  component: ({ props, renderNode }) => (
-    <div className="rounded-[12px] border border-line bg-surface px-3.5 py-2.5 shadow-card">
-      {renderNode(props.items ?? [])}
-    </div>
-  ),
-});
-
+// 可选时间独立成列，状态点与标题首行对齐。
 const StepItem = defineComponent({
   name: 'StepItem',
-  description: 'Single step in a timeline, plan, or itinerary.',
+  description: 'Timeline entry with an optional time.',
   props: z.object({
     title: z.string(),
     detail: z.string().optional(),
     status: z.enum(['done', 'active', 'pending']).optional(),
+    time: z.string().optional(),
   }),
   component: ({ props }) => {
-    const dotClass =
-      props.status === 'active'
-        ? 'bg-gold ring-4 ring-gold-soft'
-        : props.status === 'done'
-          ? 'bg-primary-action'
-          : 'bg-line-strong';
+    const dot = {
+      active: 'bg-gold ring-4 ring-gold-soft',
+      done: 'bg-primary-action',
+      pending: 'border border-line-strong',
+    }[props.status ?? 'pending'];
     return (
-      <div className="relative flex gap-3 pb-3 last:pb-0">
-        <span className="relative mt-[6px] flex size-2 shrink-0 items-center justify-center">
-          <span className={`size-2 rounded-full ${dotClass}`} />
+      <li className="openui-step">
+        {props.time && (
+          <span className="font-mono text-[14px] leading-[22px] text-ink-secondary tabular-nums">
+            {props.time}
+          </span>
+        )}
+        <span className="relative flex justify-center pt-[7px]">
+          <span className={`size-2 rounded-full ${dot}`} />
         </span>
-        <div className="min-w-0 flex-1">
-          <div className="text-[14.5px] leading-[21px] font-medium text-ink">{props.title}</div>
-          {props.detail ? (
-            <div className="mt-0.5 text-[14px] leading-[20px] text-ink-muted whitespace-pre-wrap">
+        <div className="min-w-0">
+          <div className="text-[15px] leading-[22px] font-medium">{props.title}</div>
+          {props.detail && (
+            <div className="mt-[3px] text-[14px] leading-[21px] whitespace-pre-wrap text-ink-muted">
               {props.detail}
             </div>
-          ) : null}
+          )}
         </div>
-      </div>
+      </li>
     );
   },
 });
 
+// 关联步骤共用一条时间轴，不带时间的旧消息省去时间列。
 const Steps = defineComponent({
   name: 'Steps',
-  description: 'Ordered sequence of steps, milestones, or itinerary items.',
-  props: z.object({
-    items: z.array(StepItem.ref),
-  }),
+  description: 'Ordered timeline.',
+  props: z.object({ items: z.array(StepItem.ref) }),
   component: ({ props, renderNode }) => (
-    <div className="rounded-[12px] border border-line bg-surface px-3.5 py-3 shadow-card">
-      {renderNode(props.items ?? [])}
+    <ol className="openui-panel openui-steps">{renderNode(props.items ?? [])}</ol>
+  ),
+});
+
+// 原生折叠区域将展开状态保留在各条目中，流式更新无需同步额外状态。
+const Accordion = defineComponent({
+  name: 'Accordion',
+  description: 'Independently expandable explanations.',
+  props: z.object({ items: z.array(z.object({ title: z.string(), body: z.string() })) }),
+  component: ({ props }) => (
+    <div className="openui-panel divide-y divide-line">
+      {(props.items ?? []).map((item, i) => (
+        <details key={i} className="group py-3 first:pt-0 last:pb-0">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[15px] leading-[22px] font-medium [&::-webkit-details-marker]:hidden">
+            {item.title}
+            <svg
+              className="size-4 shrink-0 fill-none stroke-current stroke-[1.6] group-open:rotate-180"
+              viewBox="0 0 16 16"
+            >
+              <path d="m3 6 5 5 5-5" />
+            </svg>
+          </summary>
+          <p className="mt-2 pr-5 text-[14px] leading-[21px] whitespace-pre-wrap text-ink-secondary">
+            {item.body}
+          </p>
+        </details>
+      ))}
+    </div>
+  ),
+});
+
+// 将来自前文的原话与当前判断分开，方便用户核对推荐依据。
+const ContextCard = defineComponent({
+  name: 'ContextCard',
+  description: 'A prior quote and the current reasoning.',
+  props: z.object({
+    title: z.string(),
+    quote: z.string(),
+    explanation: z.string(),
+    source: z.string().optional(),
+  }),
+  component: ({ props }) => (
+    <div className="openui-panel flex flex-col gap-[18px]">
+      <h3 className="text-[17px] leading-6 font-semibold">{props.title}</h3>
+      <blockquote className="border-l-2 border-gold pl-3 text-[14px] leading-[21px] text-ink-secondary">
+        {props.source && (
+          <p className="mb-1 text-[13px] leading-5 text-ink-muted">{props.source}</p>
+        )}
+        {props.quote}
+      </blockquote>
+      <p className="border-t border-line pt-3 text-[14px] leading-[21px] text-ink-secondary">
+        {props.explanation}
+      </p>
     </div>
   ),
 });
 
 // 预声明顶层容器之间允许嵌套的联合引用集合，保持 OpenUI 组合灵活而有边界。
 const LeafUnion = z.union([
+  LineChart.ref,
+  AreaChart.ref,
+  PieChart.ref,
+  Progress.ref,
+  File.ref,
+  FileList.ref,
+  Image.ref,
+  ImageGallery.ref,
+  Carousel.ref,
+  Accordion.ref,
+  EntityList.ref,
+  VisualCard.ref,
+  LinkCard.ref,
+  ContextCard.ref,
   TextBlock.ref,
   Badge.ref,
   Callout.ref,
@@ -343,38 +394,41 @@ const LeafUnion = z.union([
   Steps.ref,
 ]);
 
+// 标题区与内容区分开，单卡片标签页可将切换器放在标题旁。
 const Card = defineComponent({
   name: 'Card',
-  description: 'Elevated Neutral Zinc card with title, optional subtitle, and structured children.',
+  description: 'One surface for a title and related content.',
   props: z.object({
     title: z.string(),
     children: z.array(LeafUnion),
     subtitle: z.string().optional(),
+    badge: z.optional(Badge.ref),
   }),
   component: ({ props, renderNode }) => (
-    <section className="rounded-[14px] border border-line bg-surface p-4 shadow-card">
-      <header className="mb-3">
-        <h3 className="m-0 text-[16px] leading-[22px] font-semibold tracking-[-0.01em] text-ink">
-          {props.title}
-        </h3>
-        {props.subtitle ? (
-          <p className="mt-0.5 mb-0 text-[13.5px] leading-5 text-ink-muted">{props.subtitle}</p>
-        ) : null}
+    <section className="openui-panel openui-card">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-[17px] leading-6 font-semibold tracking-[-0.02em]">{props.title}</h3>
+          {props.subtitle && (
+            <p className="mt-1 text-[13px] leading-5 text-ink-muted">{props.subtitle}</p>
+          )}
+        </div>
+        {props.badge && renderNode(props.badge)}
       </header>
-      <div className="flex flex-col gap-2.5">{renderNode(props.children ?? [])}</div>
+      <div className="openui-body flex min-w-0 flex-col items-stretch gap-[18px]">
+        {renderNode(props.children ?? [])}
+      </div>
     </section>
   ),
 });
 
+// 一个标签页也可承载多个独立内容块。
 const TabItem = defineComponent({
   name: 'TabItem',
-  description: 'Single tab panel with label and child blocks inside Tabs.',
-  props: z.object({
-    label: z.string(),
-    children: z.array(z.union([Card.ref, LeafUnion])),
-  }),
+  description: 'One tab panel.',
+  props: z.object({ label: z.string(), children: z.array(z.union([Card.ref, LeafUnion])) }),
   component: ({ props, renderNode }) => (
-    <div className="flex flex-col gap-2.5">{renderNode(props.children ?? [])}</div>
+    <div className="openui-tab">{renderNode(props.children ?? [])}</div>
   ),
 });
 
@@ -391,9 +445,9 @@ function InteractiveTabs({
   const activeItem = items[safeIndex];
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="openui-tabs">
       <div
-        className="inline-flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-[10px] border border-line bg-surface-muted p-[3px]"
+        className="inline-flex w-fit max-w-full flex-wrap items-center rounded-[10px] bg-surface-muted p-[3px]"
         role="tablist"
       >
         {items.map((item, index) => {
@@ -412,7 +466,7 @@ function InteractiveTabs({
               type="button"
               role="tab"
               aria-selected={selected}
-              className={`h-[28px] rounded-[7px] px-2.5 text-[13.5px] font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-[140ms] motion-reduce:transition-none ${
+              className={`h-[28px] rounded-[7px] px-3 text-[13px] leading-5 font-medium transition-[background-color,color,box-shadow] duration-[140ms] motion-reduce:transition-none ${
                 selected
                   ? 'bg-surface text-ink shadow-card'
                   : 'bg-transparent text-ink-muted hover:text-ink'
@@ -424,11 +478,12 @@ function InteractiveTabs({
           );
         })}
       </div>
-      {activeItem !== undefined ? <div>{renderNode(activeItem)}</div> : null}
+      {activeItem !== undefined ? renderNode(activeItem) : null}
     </div>
   );
 }
 
+// 标签组承载可切换的面板。
 const Tabs = defineComponent({
   name: 'Tabs',
   description: 'Interactive segmented tabs switching between multiple TabItem panels.',
@@ -440,6 +495,7 @@ const Tabs = defineComponent({
   ),
 });
 
+// 根容器安排独立内容块，横排空间不足时换行。
 const Stack = defineComponent({
   name: 'Stack',
   description: 'Root layout container arranging structured UI blocks vertically or horizontally.',
@@ -451,10 +507,14 @@ const Stack = defineComponent({
   component: ({ props, renderNode }) => {
     const dirClass =
       props.direction === 'horizontal'
-        ? 'flex-row flex-wrap items-stretch [&>*]:min-w-[200px] [&>*]:flex-1'
+        ? 'flex-row flex-wrap items-stretch [&>*]:min-w-[min(200px,100%)] [&>*]:flex-1'
         : 'flex-col';
-    const gapClass = props.gap === 'sm' ? 'gap-2' : props.gap === 'lg' ? 'gap-4' : 'gap-2.5';
-    return <div className={`flex ${dirClass} ${gapClass}`}>{renderNode(props.children ?? [])}</div>;
+    const gapClass = props.gap === 'sm' ? 'gap-2' : props.gap === 'lg' ? 'gap-5' : 'gap-3';
+    return (
+      <div className={`flex min-w-0 tabular-nums ${dirClass} ${gapClass}`}>
+        {renderNode(props.children ?? [])}
+      </div>
+    );
   },
 });
 
@@ -476,6 +536,20 @@ export const aetherOpenUILibrary = createLibrary({
     StepItem,
     Callout,
     Badge,
+    LineChart,
+    AreaChart,
+    PieChart,
+    Progress,
+    File,
+    FileList,
+    Image,
+    ImageGallery,
+    Carousel,
+    Accordion,
+    EntityList,
+    VisualCard,
+    LinkCard,
+    ContextCard,
     TextBlock,
   ],
 });

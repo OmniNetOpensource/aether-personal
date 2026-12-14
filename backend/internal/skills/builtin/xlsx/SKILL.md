@@ -53,4 +53,4 @@ Use this workflow whenever building, updating, or auditing an Excel workbook (`.
 3. Fix any formula or visual issue with targeted `str_replace` edits in the generator script (deliver the clean generated `.xlsx`, or the recalculated `.xlsx` if it preserves all styling cleanly), re-run the checks, and **re-inspect only the affected pages (or their updated contact-sheet tile)** instead of re-reading unchanged pages from scratch.
 
 ## 5. Delivery
-- Deliver **only the final `.xlsx`** via `sandbox_send_file`, accompanied by a concise summary in chat highlighting key findings, sheet structure, and any assumptions used.
+- Deliver **only the final `.xlsx`** via `upload_file`, accompanied by a concise summary in chat highlighting key findings, sheet structure, and any assumptions used. Embed the returned file source in OpenUI File or FileList. Upload alone does not display it.

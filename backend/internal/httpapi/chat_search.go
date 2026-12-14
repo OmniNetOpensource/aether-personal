@@ -147,6 +147,6 @@ func (s *server) messageContext(ctx context.Context, userID, messageID uuid.UUID
 			rows = append(rows, database.ListChatRowsAfterRow(row))
 		}
 	}
-	result.Messages = s.chatMessagesWithPreviews(ctx, rows)
+	result.Messages = chatMessagesWithPreviews(rows)
 	return result, nil
 }

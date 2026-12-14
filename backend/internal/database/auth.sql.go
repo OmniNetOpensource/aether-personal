@@ -11,6 +11,22 @@ import (
 	"github.com/google/uuid"
 )
 
+const bindMediaSession = `-- name: BindMediaSession :exec
+UPDATE sessions SET media_token_hash = $2::bytea
+WHERE id = $1 AND media_token_hash IS DISTINCT FROM $2::bytea
+`
+
+type BindMediaSessionParams struct {
+	ID   uuid.UUID
+	Hash []byte
+}
+
+// 同一登录的多个标签页使用同一附件凭证，重复启动无需改写。
+func (q *Queries) BindMediaSession(ctx context.Context, arg BindMediaSessionParams) error {
+	_, err := q.db.Exec(ctx, bindMediaSession, arg.ID, arg.Hash)
+	return err
+}
+
 const createSession = `-- name: CreateSession :exec
 INSERT INTO sessions (user_id, token_hash, expires_at)
 VALUES ($1, $2, now() + interval '30 days')
@@ -134,6 +150,17 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (GetUs
 	var i GetUserByUsernameRow
 	err := row.Scan(&i.ID, &i.Username, &i.PasswordHash)
 	return i, err
+}
+
+const mediaSessionUser = `-- name: MediaSessionUser :one
+SELECT user_id FROM sessions WHERE media_token_hash = $1::bytea AND expires_at > now()
+`
+
+func (q *Queries) MediaSessionUser(ctx context.Context, hash []byte) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, mediaSessionUser, hash)
+	var user_id uuid.UUID
+	err := row.Scan(&user_id)
+	return user_id, err
 }
 
 const updateUserCredentials = `-- name: UpdateUserCredentials :exec

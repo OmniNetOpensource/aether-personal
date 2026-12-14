@@ -75,7 +75,7 @@ func cleanMIMEType(raw string) string {
 	return mediaType
 }
 
-// PresignFileUpload 为已登录用户签发工作区文件直传 R2 的预签名 PUT 地址，同时本地签发带原文件名的 24 小时下载链接。
+// PresignFileUpload 为已登录用户签发工作区文件直传 R2 的预签名 PUT 地址。
 func (s *Store) PresignFileUpload(ctx context.Context, userID uuid.UUID, name, mimeType string, size int64) (PresignedUpload, error) {
 	if size <= 0 {
 		return PresignedUpload{}, fmt.Errorf("文件不能为空")
@@ -94,16 +94,11 @@ func (s *Store) PresignFileUpload(ctx context.Context, userID uuid.UUID, name, m
 	if err != nil {
 		return PresignedUpload{}, err
 	}
-	downloadURL, err := presignDownload(ctx, client, bucket, key, cleanName)
-	if err != nil {
-		return PresignedUpload{}, err
-	}
 	return PresignedUpload{
 		UploadURL:     uploadURL,
 		UploadHeaders: uploadHeaders,
 		Attachment: File{
 			Name:       cleanName,
-			URL:        downloadURL,
 			StorageURL: "oss://" + bucket + "/" + key,
 			Size:       size,
 			MIMEType:   cleanMIME,
@@ -272,4 +267,17 @@ func (s *Store) ReadTextFile(ctx context.Context, reference string, maxBytes int
 		return size, "", false, nil
 	}
 	return size, string(bytes.TrimPrefix(data, utf8BOM)), true, nil
+}
+
+// OpenMedia 为开发模式下直连 Go 的浏览器流式读取已通过归属检查的附件。
+func (s *Store) OpenMedia(ctx context.Context, key string) (io.ReadCloser, error) {
+	client, bucket, err := s.client()
+	if err != nil {
+		return nil, err
+	}
+	obj, err := client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+	if err != nil {
+		return nil, err
+	}
+	return obj.Body, nil
 }

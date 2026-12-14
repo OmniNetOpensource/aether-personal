@@ -81,5 +81,5 @@ html, body {
 4. Fix every visual flaw with targeted edits in `deck.html`, re-run `render_slides.cjs` and `thumbnail.py`, and **re-verify only the affected slides (or updated contact-sheet tiles)** with `read_image` instead of re-reading unchanged slides.
 
 ## 5. Delivery
-- Call `sandbox_send_file` **only on the final `.pdf`** (e.g. `/mnt/workspace/slides/deck.pdf`).
+- Call `upload_file` **only on the final `.pdf`** (e.g. `/mnt/workspace/slides/deck.pdf`). Embed the returned file source in OpenUI File or FileList. Upload alone does not display it.
 - Keep HTML drafts, preview grids, and single-page PNGs inside `/mnt/workspace`; do not send intermediate files or thumbnails to chat unless the user asks for them.

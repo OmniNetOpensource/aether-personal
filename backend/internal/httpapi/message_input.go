@@ -23,10 +23,10 @@ type messageQuote struct {
 	End       int       `json:"end"`
 }
 
-// messageImage 共用 OSS 存储引用与展示结构，签名 URL 只在发往前端时填入。
+// messageImage 共用 OSS 存储引用与展示结构，站内 URL 只在发往前端时填入。
 type messageImage = storage.Image
 
-// messageFile 共用工作区文件的 OSS 持久引用与展示结构，签名下载 URL 只在发往前端时填入。
+// messageFile 共用工作区文件的 OSS 持久引用与展示结构，站内下载 URL 只在发往前端时填入。
 type messageFile = storage.File
 
 // maxMessageCharacters 是单条用户消息的字符上限，发送接口的校验以此为准。

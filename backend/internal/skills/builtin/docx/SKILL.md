@@ -49,5 +49,5 @@ Never deliver a `.docx` without visually inspecting the rendered pages:
 5. Fix every layout defect with targeted edits in the generator script, re-render, and **re-inspect only the affected pages (or updated contact-sheet tiles)** until clean.
 
 ## 5. Delivery
-- Deliver **only the final `.docx`** via `sandbox_send_file` (unless the user also asked for a PDF copy).
+- Deliver **only the final `.docx`** via `upload_file` (unless the user also asked for a PDF copy). Embed the returned file source in OpenUI File or FileList. Upload alone does not display it.
 - Keep scripts, intermediate PDFs, and preview PNGs inside `/mnt/workspace`.

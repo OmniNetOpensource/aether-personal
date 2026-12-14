@@ -342,6 +342,19 @@ components:
 - **Floating Composer & Docked Drawers**: `26px`-rounded container (`p-2.5`) aligned to `800px` max width with OKLCH ambient focus glow, `32px` circular attach/microphone/send controls, `Ctrl ↵` keycap hint, an inline bottom-bar dictation pill (cancel, pulsing amber dot, live scrolling waveform, `tabular-nums` timer, and circular finish check button — keeping the text input unobstructed above), and docked status/credential/form drawers above. Inline notices in the chat feed or above the composer use borderless, icon-free soft strips (`bg-surface-muted` with `text-ink-secondary`, or `bg-error-soft` with `text-error`, `rounded-md`, `px-3 py-2.5`, `14px / 20px`) rather than boxed alert banners.
 - **Auth Card**: Centered `380px` `20px`-rounded card (`p-6`), `56px` `AetherBrandIcon`, `40px` `16px`-font inputs & primary button, and an in-app top-right `34px` theme toggle button.
 
+### OpenUI in chat
+
+Design the whole reply first. Keep the assistant’s judgment in borderless prose at `16px / 26px`. Give each related group one surface. A card can combine metrics, a chart and a short interpretation without repeating the same numbers in prose.
+
+- **Containment.** Use a single `16px` radius, `1px` line border, surface background and card shadow for a standalone panel. Use `20px` padding (`15px` on narrow screens). Inside a Card, remove child panels’ backgrounds, borders, shadows and padding. Separate related sections by `18px`, independent blocks by `12px` by default, and footer facts by a hairline.
+- **Hierarchy.** Use `17px / 24px` semibold headings, `15px / 22px` step titles, `14px / 21px` details and `13px / 20px` secondary labels. Use tabular figures and keep units with values. Let long values wrap. Keep metric groups together with thin vertical separators and `19–24px` values.
+- **Composition.** Pair a single tabbed card’s heading with its segmented control and allow wrapping. Align timeline times, markers and titles in shared columns. Align bar labels, tracks and values across rows. Keep the first table column left-aligned and the remaining values right-aligned. Scroll wide tables inside their own region. Use horizontal facts for short values and paired endpoints for a route.
+- **Emphasis.** Reserve amber for the active step, highlighted bar or selected row. Keep badges neutral with semantic text. Use borderless, icon-free message strips for notes and the existing error surface for failures.
+- **Charts.** Use equal intervals for ordered series, a zero baseline for area fills and the same category order for donut segments and their selectable legend. Pair marks with readable values and units. Show both the amount and target for progress.
+- **Media.** Preserve the entire image for screenshots and QR codes. Crop only thumbnails and recommendation covers. Give selected thumbnails a thin amber outline. Keep galleries, carousels and expandable details operable with native buttons or disclosure controls. Use a single surface around the carousel.
+- **Rich cards.** Pair a visual with a short recommendation, separate quoted context from interpretation, and identify a link by its destination host. Compose overviews and multi-section answers from existing Card children.
+- **Review.** Render complete replies with production typography and tokens in both themes at phone and desktop widths. Check standalone and embedded content, long labels, narrow layouts, tab changes and older replies that omit optional fields. Keep the same reading order and avoid nested frames.
+
 ## Do's and Don'ts
 
 ### Do

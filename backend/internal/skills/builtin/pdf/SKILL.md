@@ -47,4 +47,4 @@ Before delivering any generated or edited PDF:
 4. Fix any detected defect with targeted edits, re-render, and **re-inspect only the affected pages (or updated contact-sheet tiles)** instead of re-reading unchanged pages.
 
 ## 4. Delivery
-- Deliver **only the final `.pdf`** via `sandbox_send_file`. Keep HTML drafts, scripts, and preview PNGs inside `/mnt/workspace`.
+- Deliver **only the final `.pdf`** via `upload_file`. Keep HTML drafts, scripts, and preview PNGs inside `/mnt/workspace`. Embed the returned file source in OpenUI File or FileList. Upload alone does not display it.

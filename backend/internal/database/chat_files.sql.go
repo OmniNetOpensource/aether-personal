@@ -28,7 +28,7 @@ FROM messages AS m
 CROSS JOIN LATERAL jsonb_array_elements(m.content -> 'parts') WITH ORDINALITY AS p(part, part_index)
 WHERE m.user_id = $1
   AND m.visible
-  AND m.role IN ('user', 'tool')
+  AND m.role IN ('user', 'tool', 'assistant')
   AND (
       (m.content -> 'parts') @> '[{"type":"file"}]'::jsonb
       OR (m.content -> 'parts') @> '[{"type":"image"}]'::jsonb
@@ -111,4 +111,72 @@ func (q *Queries) ListChatFiles(ctx context.Context, arg ListChatFilesParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const resolveWorkspaceFiles = `-- name: ResolveWorkspaceFiles :many
+SELECT u.source, u.name, u.size, u.mime_type FROM workspace_uploads u
+WHERE u.user_id = $1 AND u.source = ANY($2::text[])
+ORDER BY array_position($2::text[], u.source)
+`
+
+type ResolveWorkspaceFilesParams struct {
+	UserID  uuid.UUID
+	Sources []string
+}
+
+type ResolveWorkspaceFilesRow struct {
+	Source   string
+	Name     string
+	Size     int64
+	MimeType string
+}
+
+// 按引用顺序批量读取，跨用户和不存在的引用均不可见。
+func (q *Queries) ResolveWorkspaceFiles(ctx context.Context, arg ResolveWorkspaceFilesParams) ([]ResolveWorkspaceFilesRow, error) {
+	rows, err := q.db.Query(ctx, resolveWorkspaceFiles, arg.UserID, arg.Sources)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ResolveWorkspaceFilesRow
+	for rows.Next() {
+		var i ResolveWorkspaceFilesRow
+		if err := rows.Scan(
+			&i.Source,
+			&i.Name,
+			&i.Size,
+			&i.MimeType,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const saveWorkspaceUpload = `-- name: SaveWorkspaceUpload :exec
+INSERT INTO workspace_uploads (user_id, source, name, size, mime_type) VALUES ($1,$2,$3,$4,$5)
+`
+
+type SaveWorkspaceUploadParams struct {
+	UserID   uuid.UUID
+	Source   string
+	Name     string
+	Size     int64
+	MimeType string
+}
+
+// 上传完成后才登记，名字与大小来自沙箱探查，模型只能引用。
+func (q *Queries) SaveWorkspaceUpload(ctx context.Context, arg SaveWorkspaceUploadParams) error {
+	_, err := q.db.Exec(ctx, saveWorkspaceUpload,
+		arg.UserID,
+		arg.Source,
+		arg.Name,
+		arg.Size,
+		arg.MimeType,
+	)
+	return err
 }

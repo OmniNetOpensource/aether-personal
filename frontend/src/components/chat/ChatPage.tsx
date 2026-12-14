@@ -1,5 +1,6 @@
 // 本文件组合聊天列表、输入框、共享文件、历史搜索、只读定时安排与账号入口；状态通过 Effect Atom 细粒度订阅。
 
+import { Exit } from 'effect';
 import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
 import { bindAnalyticsSession, trackEvent } from '../../lib/analytics.js';
@@ -32,7 +33,7 @@ export function ChatPage() {
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
   const accountButton = useRef<HTMLButtonElement>(null);
-  const [signingOut, setSigningOut] = useState(false);
+  const [signOutStatus, setSignOutStatus] = useState<'idle' | 'pending' | 'failed'>('idle');
   const [latestRequest, setLatestRequest] = useState(0);
   const [speechOffscreen, setSpeechOffscreen] = useState(false);
   const [focusSpeechRequest, setFocusSpeechRequest] = useState(0);
@@ -282,16 +283,23 @@ export function ChatPage() {
                 <button
                   type="button"
                   className={`${accountItemBaseClass} text-error hover:bg-error-soft [&_svg]:stroke-error`}
-                  disabled={signingOut}
+                  disabled={signOutStatus === 'pending'}
                   onClick={async () => {
-                    setSigningOut(true);
-                    await signOut(undefined);
+                    setSignOutStatus('pending');
+                    const exit = await signOut(undefined);
+                    if (Exit.isFailure(exit)) setSignOutStatus('failed');
                   }}
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" />
                   </svg>
-                  <span>{signingOut ? '正在退出…' : '退出登录'}</span>
+                  <span>
+                    {signOutStatus === 'pending'
+                      ? '正在退出…'
+                      : signOutStatus === 'failed'
+                        ? '退出失败，重试'
+                        : '退出登录'}
+                  </span>
                 </button>
               </div>
             )}

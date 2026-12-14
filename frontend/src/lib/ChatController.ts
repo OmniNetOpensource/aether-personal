@@ -223,7 +223,7 @@ export interface ChatSession {
     input: UpdateAccountInput,
   ) => Effect.Effect<AuthAccount, ChatCommandError>;
   readonly devSignIn: Effect.Effect<void, ChatCommandError>;
-  readonly signOut: Effect.Effect<void>;
+  readonly signOut: Effect.Effect<void, ApiError>;
   readonly dismissPendingCredentialRequest: (requestID: string) => Effect.Effect<void>;
   readonly dismissPendingFormRequest: (
     requestID: string,
@@ -271,7 +271,12 @@ function mergeRows(
     const message = chatMessageFromRow(row);
     const index = next.findIndex((existing) => existing.id === row.id);
     if (index < 0) {
-      if (hasSharedAttachment(message.parts)) hasNewAttachment = true;
+      // 内联文件只在正文中渲染，和历史附件一样让共享列表缓存失效。
+      if (
+        hasSharedAttachment(message.parts) ||
+        (!message.isUser && /\bFile(?:List)?\s*\(/.test(message.text))
+      )
+        hasNewAttachment = true;
       next.push(message);
     } else {
       if (!hasSharedAttachment(next[index].parts) && hasSharedAttachment(message.parts)) {
@@ -971,14 +976,17 @@ export const makeChatSession: Effect.Effect<
 
     signOut: Effect.gen(function* () {
       const current = yield* getState;
-      yield* FiberHandle.clear(bootstrapHandle);
-      yield* FiberHandle.clear(connectionHandle);
-      yield* FiberHandle.clear(readyTimeoutHandle);
+      // 附件由 HttpOnly Cookie 授权。只有服务端确认撤销或会话已过期，才能向用户显示已退出。
       yield* FiberHandle.clear(pushSyncHandle);
       yield* provideApi(cleanupPushSubscriptionOnLogoutEffect(current.token));
       if (current.token) {
-        yield* provideApi(logoutAuthSessionEffect(current.token)).pipe(Effect.ignore);
+        const result = yield* Effect.result(provideApi(logoutAuthSessionEffect(current.token)));
+        if (result._tag === 'Failure' && !(result.failure instanceof AuthError))
+          return yield* Effect.fail(result.failure);
       }
+      yield* FiberHandle.clear(bootstrapHandle);
+      yield* FiberHandle.clear(connectionHandle);
+      yield* FiberHandle.clear(readyTimeoutHandle);
       yield* clearLocalSession;
       if (!authConfigLoaded && navigator.onLine) {
         yield* loadAuthConfig(false);

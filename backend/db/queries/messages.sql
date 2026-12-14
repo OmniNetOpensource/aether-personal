@@ -55,8 +55,16 @@ INSERT INTO messages (user_id, role, content, step_id, generating)
 VALUES ($1, 'assistant', '{"role":"assistant"}', $2, true) RETURNING id;
 
 -- name: CompleteMainReply :exec
-UPDATE messages SET content = $2, generating = false, visible = $3
-WHERE id = $1 AND generating;
+-- 仅为实际引用的工作区文件附加可信 parts。界面从正文渲染，parts 只用于共享列表，模型不能自填元数据。
+UPDATE messages m SET content = (sqlc.arg(content)::jsonb - 'parts') ||
+    CASE WHEN cardinality(sqlc.arg(sources)::text[]) > 0 THEN
+        (SELECT jsonb_build_object('parts', coalesce(jsonb_agg(jsonb_build_object(
+            'type','file','file',jsonb_build_object('storage_url',u.source,'name',u.name,'size',u.size,'mime_type',u.mime_type)
+        ) ORDER BY array_position(sqlc.arg(sources)::text[], u.source)), '[]'::jsonb))
+         FROM workspace_uploads u WHERE u.user_id = m.user_id AND u.source = ANY(sqlc.arg(sources)::text[]))
+    ELSE '{}'::jsonb END,
+    generating = false, visible = sqlc.arg(visible)::boolean
+WHERE m.id = $1 AND m.generating;
 
 -- name: DiscardGeneratingReply :exec
 DELETE FROM messages

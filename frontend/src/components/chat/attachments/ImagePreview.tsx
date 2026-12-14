@@ -1,11 +1,19 @@
-// 本文件为草稿与历史消息提供同一个图片预览：缩略图点击后打开原图，支持 Escape 和关闭按钮。
+// 本文件为草稿、历史消息和 OpenUI 提供同一个图片预览：缩略图点击后打开原图，支持 Escape 和关闭按钮。
 
 import { useState } from 'react';
 import type { MessageImage } from '../../../lib/messageAttachments.js';
 import { ModalDialog } from '../../ModalDialog.js';
 
 // ImagePreview 使用受控模态对话框管理焦点，使键盘与触摸用户都能查看附件。
-export function ImagePreview({ image }: { image: MessageImage }) {
+export function ImagePreview({
+  image,
+  layout = 'attachment',
+  onError,
+}: {
+  image: Pick<MessageImage, 'url' | 'name'>;
+  layout?: 'attachment' | 'inline' | 'cover';
+  onError?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   if (!image.url) {
     return (
@@ -16,12 +24,19 @@ export function ImagePreview({ image }: { image: MessageImage }) {
     <>
       <button
         type="button"
-        className="block p-0 rounded-[10px] overflow-hidden bg-transparent"
+        className={`block p-0 rounded-[10px] overflow-hidden bg-transparent ${layout === 'attachment' ? '' : 'w-full'}`}
         aria-label={`查看图片：${image.name}`}
         onClick={() => setOpen(true)}
       >
         <img
-          className="block w-[180px] h-[140px] object-contain"
+          className={
+            layout === 'cover'
+              ? 'block w-full aspect-[3.4] object-cover'
+              : layout === 'inline'
+                ? 'block w-full max-h-[560px] object-contain'
+                : 'block w-[180px] h-[140px] object-contain'
+          }
+          onError={onError}
           src={image.url}
           alt={image.name}
           loading="lazy"

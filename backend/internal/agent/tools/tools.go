@@ -38,8 +38,6 @@ type Tool struct {
 	OutsideTransaction bool
 	// ContentArray 表示成功结果使用文字和图片组成的内容数组。
 	ContentArray bool
-	// UserVisibleParts 表示工具可返回对用户可见的聊天内容气泡（编码为含 content 与 parts 的 JSON）。
-	UserVisibleParts bool
 	// NoSpill 为 true 时豁免全局大输出落盘折叠，用于工具 Schema 下发与只读切片工具自身，防止截断协议或递归套娃。
 	NoSpill bool
 	Execute func(ctx context.Context, deps Dependencies, queries *database.Queries, userID uuid.UUID, arguments string) (string, error)

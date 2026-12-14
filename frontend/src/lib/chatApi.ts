@@ -5,7 +5,7 @@ import { HttpBody } from 'effect/http';
 import { ApiClient } from './api.js';
 import type { ApiError } from './api.js';
 import { AuthError, DecodeError, HttpApiError, NetworkError } from './errors.js';
-import type { MessagePart } from './messageAttachments.js';
+import { MessageFileSchema, type MessagePart } from './messageAttachments.js';
 import {
   ChatMessageRowSchema,
   ChatPageSchema,
@@ -406,6 +406,18 @@ export function transcribeAudioEffect(
       body: HttpBody.uint8Array(wav, 'audio/wav'),
       timeout: '35 seconds',
       fallbackError: '语音识别失败，请稍后重试',
+    });
+  });
+}
+
+// resolveFilesEffect 一次请求整组文件的可信元数据，浏览器下载时再核验会话。
+export function resolveFilesEffect(token: string, sources: readonly string[]) {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    return yield* api.requestJson('/api/files/resolve', token, Schema.Array(MessageFileSchema), {
+      method: 'POST',
+      body: HttpBody.jsonUnsafe({ sources }),
+      fallbackError: '无法读取文件',
     });
   });
 }

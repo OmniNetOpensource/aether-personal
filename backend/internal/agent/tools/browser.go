@@ -36,7 +36,7 @@ const browserGuidelines = `Persistent Chrome browser (agent-browser CLI + browse
   - agent-browser wait --load domcontentloaded     (or: "wait @e1", "wait --text <str>", "wait 1500")
   - agent-browser get url / title / text @e1       (or: "read" for clean rendered page text)
   - For full commands/flags on demand, run: agent-browser skills get core --ref commands (or "agent-browser <cmd> --help").
-- Screenshots & QR codes: run "agent-browser screenshot /mnt/workspace/page.png" (add --annotate to overlay ref boxes). Inspect screenshots yourself with read_image(source="/mnt/workspace/page.png"). There is no live browser preview in the user's UI—for QR code login or anything the user must view/scan, send the saved image via sandbox_send_file.
+- Screenshots & QR codes: run "agent-browser screenshot /mnt/workspace/page.png" (add --annotate to overlay ref boxes). Inspect screenshots yourself with read_image(source="/mnt/workspace/page.png"). There is no live browser preview in the user's UI—for QR code login or anything the user must view/scan, render the returned oss:// reference with OpenUI Image at full aspect ratio.
 - On logged-in or anti-bot/risk-controlled sites (e-commerce, social, finance, etc.), follow natural in-page click/scroll/SSO flows rather than skipping steps with direct URL jumps or injecting custom scripts.
 - Never place plaintext passwords, verification codes, or API keys in bash commands, memory, logs, or chat. When a site requires login:
   1. Load credentials via tool_search("credentials") and call credentials(action="list", site="<domain>").
@@ -51,7 +51,7 @@ var launchBrowserTool = Tool{
 	StatusText: "正在启动浏览器",
 	Definition: functionDefinition(
 		LaunchBrowserName,
-		"Start or reconnect your persistent Chrome browser (1440x900 viewport, persistent /mnt/workspace/browser-profile) driven by the preinstalled agent-browser CLI. On success, returns agent-browser usage rules together with schemas for browser_fill_credential, sandbox_execute_bash, and sandbox_send_file (which you invoke via call_tool). Safe to call again after context compaction to reload schemas.",
+		"Start or reconnect your persistent Chrome browser (1440x900 viewport, persistent /mnt/workspace/browser-profile) driven by the preinstalled agent-browser CLI. On success, returns agent-browser usage rules together with schemas for browser_fill_credential, sandbox_execute_bash, and upload_file (which you invoke via call_tool). Safe to call again after context compaction to reload schemas.",
 		toolParams{},
 	),
 	OutsideTransaction: true,
@@ -132,7 +132,7 @@ var browserFillCredentialTool = Tool{
 func launchBrowserPayload() string {
 	included := []Tool{browserFillCredentialTool}
 	for _, tool := range sandboxDeferredTools {
-		if tool.Name == "sandbox_execute_bash" || tool.Name == "sandbox_send_file" {
+		if tool.Name == "sandbox_execute_bash" || tool.Name == "upload_file" {
 			included = append(included, tool)
 		}
 	}
@@ -143,7 +143,7 @@ func launchBrowserPayload() string {
 	encoded, _ := json.Marshal(map[string]any{
 		"status":     "ready",
 		"workspace":  "/mnt/workspace",
-		"usage":      "Run agent-browser commands via call_tool(\"sandbox_execute_bash\", ...), fill saved passwords via call_tool(\"browser_fill_credential\", ...), and send QR/images to the user via call_tool(\"sandbox_send_file\", ...).",
+		"usage":      "Run agent-browser commands via call_tool(\"sandbox_execute_bash\", ...), fill saved passwords via call_tool(\"browser_fill_credential\", ...), and display QR codes or screenshots via read_image and OpenUI Image.",
 		"tools":      matched,
 		"guidelines": browserGuidelines,
 	})

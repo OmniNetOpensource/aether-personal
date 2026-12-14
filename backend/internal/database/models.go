@@ -202,11 +202,12 @@ type Schedule struct {
 }
 
 type Session struct {
-	ID        uuid.UUID
-	UserID    uuid.UUID
-	TokenHash []byte
-	ExpiresAt time.Time
-	CreatedAt time.Time
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	TokenHash      []byte
+	ExpiresAt      time.Time
+	CreatedAt      time.Time
+	MediaTokenHash []byte
 }
 
 type Step struct {
@@ -275,4 +276,12 @@ type UserSkill struct {
 	Enabled     bool
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+type WorkspaceUpload struct {
+	UserID   uuid.UUID
+	Source   string
+	Name     string
+	Size     int64
+	MimeType string
 }

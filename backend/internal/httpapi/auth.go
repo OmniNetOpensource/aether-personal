@@ -373,6 +373,10 @@ func (s *server) getAuthSession(w http.ResponseWriter, r *http.Request, session 
 		internalError(w, r, "check sandbox availability", err)
 		return
 	}
+	if err := s.bindMediaSession(w, r, session.ID); err != nil {
+		internalError(w, r, "bind media session", err)
+		return
+	}
 	writeAdminJSON(w, authSessionResponse{
 		Username:         session.Username,
 		SandboxAvailable: sandboxAvailable,
@@ -385,6 +389,7 @@ func (s *server) logoutAuthSession(w http.ResponseWriter, r *http.Request, sessi
 		internalError(w, r, "delete session", err)
 		return
 	}
+	s.mediaCookie(w, "", -1)
 	w.WriteHeader(http.StatusNoContent)
 }
 

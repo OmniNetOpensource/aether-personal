@@ -1,5 +1,5 @@
 // 本文件实现常驻工具 run_code：在 Go 进程内嵌无文件/网络权限的 Goja JavaScript 解释器，
-// 让模型通过现代 JS 短脚本显式编排工具的串行、有界并发、循环、正则与条件过滤，并通过侧信道透传多模态图片与聊天可见气泡。
+// 让模型通过现代 JS 短脚本显式编排工具的串行、有界并发、循环、正则与条件过滤，并通过侧信道透传多模态图片。
 
 package tools
 
@@ -48,7 +48,7 @@ var runCodeTool = Tool{
 	Name: RunCodeName,
 	Definition: functionDefinition(
 		RunCodeName,
-		"Run a short JavaScript (ES6+) script in an isolated in-process sandbox to orchestrate multiple tool calls with explicit ordering, bounded parallelism, loops, regex, try/catch, and filtering before returning concise results. Builtins available inside the script: call(name, arguments={}) runs one tool and returns a string synchronously; parallel(calls) runs up to 16 calls concurrently (max 8 in flight), where each item is [name, arguments] or {name, arguments}, and returns a string array in input order; print(...args) and console.log(...args) append output returned to you (or the final expression / top-level return value is returned if nothing was printed). Top-level await and async/await are supported (await on call()/parallel() works though optional; use parallel() rather than Promise.all() for true concurrency). Standard JS globals (JSON, RegExp, Date, Math, Array, Map, Set, Promise, template literals, optional chaining ?., nullish coalescing ??) are available; there is no require, fs, fetch, setTimeout, or external event loop. Any tool available directly or via call_tool (including sandbox_* and deferred tools) can be called by exact name (never call run_code or call_tool recursively). Images from read_image/screenshot and chat cards from sandbox_send_file are forwarded automatically. Prefer run_code when combining dependent steps, loops, conditional branches, or structured filtering (extracting JSON fields, regex matches, or target sections); avoid blindly head-slicing raw webpages with .slice(0, N)—print the full text instead so large outputs spill automatically to output_id for read_tool_output. Use normal direct calls for a single tool or step-by-step GUI exploration.",
+		"Run a short JavaScript (ES6+) script in an isolated in-process sandbox to orchestrate multiple tool calls with explicit ordering, bounded parallelism, loops, regex, try/catch, and filtering before returning concise results. Builtins available inside the script: call(name, arguments={}) runs one tool and returns a string synchronously; parallel(calls) runs up to 16 calls concurrently (max 8 in flight), where each item is [name, arguments] or {name, arguments}, and returns a string array in input order; print(...args) and console.log(...args) append output returned to you (or the final expression / top-level return value is returned if nothing was printed). Top-level await and async/await are supported (await on call()/parallel() works though optional; use parallel() rather than Promise.all() for true concurrency). Standard JS globals (JSON, RegExp, Date, Math, Array, Map, Set, Promise, template literals, optional chaining ?., nullish coalescing ??) are available; there is no require, fs, fetch, setTimeout, or external event loop. Any tool available directly or via call_tool (including sandbox_* and deferred tools) can be called by exact name (never call run_code or call_tool recursively). Images from read_image/screenshot are forwarded to you. Print upload_file receipts and embed their source in OpenUI to deliver files. Prefer run_code when combining dependent steps, loops, conditional branches, or structured filtering (extracting JSON fields, regex matches, or target sections); avoid blindly head-slicing raw webpages with .slice(0, N)—print the full text instead so large outputs spill automatically to output_id for read_tool_output. Use normal direct calls for a single tool or step-by-step GUI exploration.",
 		toolParams{
 			Properties: map[string]toolParam{
 				"code": {
@@ -61,7 +61,6 @@ var runCodeTool = Tool{
 	),
 	OutsideTransaction: true,
 	ContentArray:       true,
-	UserVisibleParts:   true,
 	Execute: func(_ context.Context, _ Dependencies, _ *database.Queries, _ uuid.UUID, _ string) (string, error) {
 		return "Error: run_code must be dispatched through the agent runner", nil
 	},
@@ -73,10 +72,9 @@ type codeModeCallRecord struct {
 	failed bool
 }
 
-// codeModeSideChannel 收集单次子工具返回的非文本多模态块（如 image_url）与用户可见聊天气泡 parts。
+// codeModeSideChannel 收集单次子工具返回的非文本多模态块（如 image_url）。
 type codeModeSideChannel struct {
 	images []json.RawMessage
-	parts  []json.RawMessage
 }
 
 // cpuWatchdog 统计脚本累计消耗的纯 JS 计算时长：进入外部工具等待 I/O 时暂停计时，返回 JS 前恢复，超时即中断 VM 防死循环。
@@ -170,7 +168,6 @@ type codeModeState struct {
 	toolCalls   int
 	trace       []codeModeCallRecord
 	images      []json.RawMessage
-	parts       []json.RawMessage
 	printBuf    strings.Builder
 	printExceed bool
 	cpuExceed   bool
@@ -342,14 +339,13 @@ func (s *codeModeState) getFatalErr() error {
 	return s.fatalErr
 }
 
-// appendBatchOutcome 按确定顺序合并一次或一批子调用的轨迹、图片和可见气泡。
+// appendBatchOutcome 按确定顺序合并一次或一批子调用的轨迹、图片。
 func (s *codeModeState) appendBatchOutcome(records []codeModeCallRecord, channels []codeModeSideChannel) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.trace = append(s.trace, records...)
 	for _, ch := range channels {
 		s.images = append(s.images, ch.images...)
-		s.parts = append(s.parts, ch.parts...)
 	}
 }
 
@@ -464,7 +460,7 @@ func (s *codeModeState) builtinParallel(call goja.FunctionCall) goja.Value {
 	return s.vm.NewArray(jsValues...)
 }
 
-// invokeOne 通过回调执行单个工具，剥离并收集其中的多模态图片与可见气泡，向脚本返回确定性的纯文本字符串。
+// invokeOne 通过回调执行单个工具，剥离并收集其中的多模态图片，向脚本返回确定性的纯文本字符串。
 func (s *codeModeState) invokeOne(tool Tool, arguments string) (string, codeModeSideChannel, codeModeCallRecord, error) {
 	if s.runCtx.Err() != nil {
 		return "", codeModeSideChannel{}, codeModeCallRecord{}, s.runCtx.Err()
@@ -586,21 +582,10 @@ func formatJSValue(val goja.Value) string {
 	return val.String()
 }
 
-// extractSideChannel 按目标工具声明的能力拆分纯文本结果与侧信道载荷（多模态图片块和可见聊天气泡）。
+// extractSideChannel 按目标工具声明的能力拆分纯文本结果与侧信道载荷（多模态图片块）。
 func extractSideChannel(tool Tool, raw string) (string, codeModeSideChannel) {
 	trimmed := strings.TrimSpace(raw)
 	var side codeModeSideChannel
-
-	if tool.UserVisibleParts && strings.HasPrefix(trimmed, "{") {
-		var envelope struct {
-			Content string            `json:"content"`
-			Parts   []json.RawMessage `json:"parts"`
-		}
-		if json.Unmarshal([]byte(trimmed), &envelope) == nil && len(envelope.Parts) > 0 {
-			side.parts = envelope.Parts
-			return envelope.Content, side
-		}
-	}
 
 	if tool.ContentArray {
 		if items, ok := ParseContentBlocks([]byte(trimmed)); ok {
@@ -687,11 +672,10 @@ func formatCallTrace(trace []codeModeCallRecord) string {
 	return strings.Join(entries, ", ")
 }
 
-// encodeToolResult 将最终文本与侧信道图片、可见气泡按 prepareToolResultMessage 约定编码。
+// encodeToolResult 将最终文本与侧信道图片按 prepareToolResultMessage 约定编码。
 func (s *codeModeState) encodeToolResult(text string) (string, error) {
 	s.mu.Lock()
 	images := append([]json.RawMessage(nil), s.images...)
-	parts := append([]json.RawMessage(nil), s.parts...)
 	s.mu.Unlock()
 
 	var contentValue any = text
@@ -704,13 +688,6 @@ func (s *codeModeState) encodeToolResult(text string) (string, error) {
 		contentValue = blocks
 	}
 
-	if len(parts) > 0 {
-		encoded, err := json.Marshal(map[string]any{
-			"content": contentValue,
-			"parts":   parts,
-		})
-		return string(encoded), err
-	}
 	if len(images) > 0 {
 		encoded, err := json.Marshal(contentValue)
 		return string(encoded), err

@@ -1,4 +1,4 @@
-// 本文件提供已登录用户的附件预签名直传入口：签发私有 R2 预签名 PUT 地址、为历史消息签发预览或下载链接，并在入库前校验附件真实大小与图片魔数。
+// 本文件提供已登录用户的附件预签名直传入口：签发私有 R2 预签名 PUT 地址、为 OpenUI 和历史消息生成站内链接，并在入库前校验附件真实大小与图片魔数。
 
 package httpapi
 
@@ -88,33 +88,24 @@ func (s *server) presignUpload(w http.ResponseWriter, r *http.Request, userID uu
 		http.Error(w, "上传签名生成失败，请稍后重试", http.StatusBadGateway)
 		return
 	}
+	name := ""
+	if input.Kind == "file" {
+		name = presigned.Attachment.Name
+	}
+	presigned.Attachment.URL = mediaURL(presigned.Attachment.StorageURL, name)
 	writeAdminJSON(w, presigned)
 }
 
-// chatMessagesWithPreviews 为历史与实时推送本地签发 OSS 图片预览链接与文件下载链接，签名不回写 messages。
-func (s *server) chatMessagesWithPreviews(ctx context.Context, rows []database.ListChatRowsAfterRow) []chatMessage {
+// chatMessagesWithPreviews 为历史与实时推送生成同源地址，原消息只保留持久引用。
+func chatMessagesWithPreviews(rows []database.ListChatRowsAfterRow) []chatMessage {
 	messages := chatMessagesFromRows(rows)
-	for index := range messages {
-		for partIndex, part := range messages[index].Parts {
+	for _, message := range messages {
+		for _, part := range message.Parts {
 			if part.Image != nil {
-				image := *part.Image
-				preview, err := s.storage.Preview(ctx, image.StorageURL)
-				if err == nil {
-					image.URL = preview
-				} else {
-					image.URL = ""
-				}
-				messages[index].Parts[partIndex].Image = &image
+				part.Image.URL = mediaURL(part.Image.StorageURL, "")
 			}
 			if part.File != nil {
-				file := *part.File
-				download, err := s.storage.DownloadURL(ctx, file.StorageURL, file.Name)
-				if err == nil {
-					file.URL = download
-				} else {
-					file.URL = ""
-				}
-				messages[index].Parts[partIndex].File = &file
+				part.File.URL = mediaURL(part.File.StorageURL, part.File.Name)
 			}
 		}
 	}
