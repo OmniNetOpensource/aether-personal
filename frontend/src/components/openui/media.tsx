@@ -1,47 +1,28 @@
-// 本文件为 OpenUI 提供私有图片、图集、实体列表和图文卡片。图片只使用已核对归属的 R2 预览链接。
+// 本文件为 OpenUI 提供私有图片、图集、实体列表和图文卡片。使用附带只读 Cookie 的同源图片地址。
 
-import { useMemo, useRef, useState } from 'react';
-import { useAtomRefresh, useAtomValue } from '@effect/atom-react';
-import { AsyncResult } from 'effect/reactivity';
+import { useRef, useState } from 'react';
 import { defineComponent, useIsStreaming } from '@openuidev/react-lang';
 import { z } from 'zod/v4';
-import { chatStateAtom, imagePreviewAtom } from '../../lib/runtime.js';
 import { safeLink } from '../../lib/platform.js';
 import { ImagePreview } from '../chat/attachments/ImagePreview.js';
 
 // 原图可放大，缩略图由外层卡片或图集处理点击。
 type Picture = { source: string; alt: string; thumbnail?: boolean; cover?: boolean };
 
-// 签名和图片加载失败都允许重新签名，避免把过期链接写进消息或留在重试路径。
-function SignedPicture({ source, alt, thumbnail, cover, token }: Picture & { token: string }) {
-  // Atom.family 使用弱引用，订阅期间保留当前会话的图片索引。
-  const previews = useMemo(() => imagePreviewAtom(token), [token]);
-  const atom = previews(source);
-  const result = useAtomValue(atom);
-  const refresh = useAtomRefresh(atom);
+// 重试时重新挂载图片，每次读取由站内接口重新校验权限。
+function SitePicture({ source, alt, thumbnail, cover }: Picture) {
   const [failed, setFailed] = useState(false);
-  if (AsyncResult.isFailure(result) || failed) {
+  if (failed)
     return (
       <button
         type="button"
         className="relative z-20 text-xs text-ink-muted"
-        onClick={() => {
-          setFailed(false);
-          refresh();
-        }}
+        onClick={() => setFailed(false)}
       >
         重试图片
       </button>
     );
-  }
-  if (!AsyncResult.isSuccess(result) || result.waiting)
-    return (
-      <span
-        className="block min-h-10 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none"
-        aria-label="正在加载图片"
-      />
-    );
-  const url = result.value.url;
+  const url = '/api/media/image?source=' + encodeURIComponent(source);
   if (thumbnail)
     return (
       <img
@@ -61,18 +42,14 @@ function SignedPicture({ source, alt, thumbnail, cover, token }: Picture & { tok
   );
 }
 
-// 流式生成期间只在完整图片对象名出现后申请签名，权限检查始终由服务端完成。
+// 流式生成期间只在完整图片对象名出现后请求图片，权限检查始终由服务端完成。
 function PrivateImage(props: Picture) {
   const streaming = useIsStreaming();
-  const token = useAtomValue(chatStateAtom, (state) => state.token);
-  if (
-    !token ||
-    !props.source?.match(/^oss:\/\/[^/]+\/aether-chat\/[^/]+\/[^/]+\.(png|jpg|gif|webp)$/)
-  )
+  if (!props.source?.match(/^oss:\/\/[^/]+\/aether-chat\/[^/]+\/[^/]+\.(png|jpg|gif|webp)$/))
     return (
       <span className="text-xs text-ink-muted">{streaming ? '等待图片' : '图片引用不可用'}</span>
     );
-  return <SignedPicture key={props.source} {...props} token={token} />;
+  return <SitePicture key={props.source} {...props} />;
 }
 
 // 独立图片保留完整比例，避免截图和二维码被裁切。
@@ -97,7 +74,7 @@ export const Image = defineComponent({
   ),
 });
 
-// 图集缩略图与大图共用签名，选中项跟随流式数组的长度。
+// 图集缩略图与大图共用站内地址，选中项跟随流式数组的长度。
 export const ImageGallery = defineComponent({
   name: 'ImageGallery',
   description: 'Selectable image gallery.',

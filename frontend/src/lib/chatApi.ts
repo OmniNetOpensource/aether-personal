@@ -5,7 +5,7 @@ import { HttpBody } from 'effect/http';
 import { ApiClient } from './api.js';
 import type { ApiError } from './api.js';
 import { AuthError, DecodeError, HttpApiError, NetworkError } from './errors.js';
-import type { MessagePart } from './messageAttachments.js';
+import { MessageFileSchema, type MessagePart } from './messageAttachments.js';
 import {
   ChatMessageRowSchema,
   ChatPageSchema,
@@ -410,19 +410,14 @@ export function transcribeAudioEffect(
   });
 }
 
-// fetchImagePreviewEffect 使用登录会话换取当前用户私有图片的临时直读链接。
-export function fetchImagePreviewEffect(token: string, source: string) {
+// resolveFilesEffect 一次请求整组文件的可信元数据，浏览器下载时再核验会话。
+export function resolveFilesEffect(token: string, sources: readonly string[]) {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
-    return yield* api.requestJson(
-      '/api/images/preview',
-      token,
-      Schema.Struct({ url: Schema.String }),
-      {
-        method: 'POST',
-        body: HttpBody.jsonUnsafe({ source }),
-        fallbackError: '无法获取图片预览',
-      },
-    );
+    return yield* api.requestJson('/api/files/resolve', token, Schema.Array(MessageFileSchema), {
+      method: 'POST',
+      body: HttpBody.jsonUnsafe({ sources }),
+      fallbackError: '无法读取文件',
+    });
   });
 }

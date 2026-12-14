@@ -146,7 +146,7 @@ func (s *server) createMessage(w http.ResponseWriter, r *http.Request, userID uu
 	}
 	cancelNotify()
 
-	rendered := s.chatMessagesWithPreviews(ctx, []database.ListChatRowsAfterRow{database.ListChatRowsAfterRow(saved)})
+	rendered := chatMessagesWithPreviews([]database.ListChatRowsAfterRow{database.ListChatRowsAfterRow(saved)})
 	writeAdminJSON(w, createMessageResponse{
 		Message:      rendered[0],
 		ChangeCursor: saved.ChangeCursor,
@@ -188,7 +188,7 @@ func (s *server) historyPage(ctx context.Context, userID uuid.UUID, before uuid.
 		before = rows[len(rows)-1].ID
 	}
 	slices.Reverse(rowsNewestFirst)
-	return chatMessages{Messages: s.chatMessagesWithPreviews(ctx, rowsNewestFirst)}, nil
+	return chatMessages{Messages: chatMessagesWithPreviews(rowsNewestFirst)}, nil
 }
 
 func chatMessagesFromRows(rows []database.ListChatRowsAfterRow) []chatMessage {

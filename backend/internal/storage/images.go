@@ -25,7 +25,7 @@ import (
 // MaxImageBytes 是单张内联图片的字节上限（20 MiB）；单条消息全部附件合计上限由 MaxFileBytes 控制。
 const MaxImageBytes = 20 << 20
 
-// Image 的 StorageURL 是持久引用，URL 只用于短期预览，不写入数据库。
+// Image 的 StorageURL 是持久引用，URL 只用于界面预览，不写入数据库。
 type Image struct {
 	Name       string `json:"name"`
 	URL        string `json:"url"`
@@ -50,7 +50,7 @@ func ImageExtension(mimeType string) (string, bool) {
 	}
 }
 
-// PresignImageUpload 为已登录用户签发视觉图片直传 R2 的预签名 PUT 地址，同时本地签发 24 小时预览链接。
+// PresignImageUpload 为已登录用户签发视觉图片直传 R2 的预签名 PUT 地址。
 func (s *Store) PresignImageUpload(ctx context.Context, userID uuid.UUID, name, mimeType string, size int64) (PresignedUpload, error) {
 	if size <= 0 || size > MaxImageBytes {
 		return PresignedUpload{}, fmt.Errorf("图片必须非空且不超过 20 MB")
@@ -70,19 +70,11 @@ func (s *Store) PresignImageUpload(ctx context.Context, userID uuid.UUID, name, 
 	if err != nil {
 		return PresignedUpload{}, err
 	}
-	preview, err := s3.NewPresignClient(client).PresignGetObject(ctx, &s3.GetObjectInput{
-		Bucket: aws.String(bucket),
-		Key:    aws.String(key),
-	}, func(o *s3.PresignOptions) { o.Expires = 24 * time.Hour })
-	if err != nil {
-		return PresignedUpload{}, fmt.Errorf("R2 图片链接生成失败")
-	}
 	return PresignedUpload{
 		UploadURL:     uploadURL,
 		UploadHeaders: uploadHeaders,
 		Attachment: File{
 			Name:       cleanName,
-			URL:        preview.URL,
 			StorageURL: "oss://" + bucket + "/" + key,
 			Size:       size,
 			MIMEType:   cleanMIME,
@@ -120,8 +112,7 @@ func (s *Store) Put(ctx context.Context, userID uuid.UUID, name string, data []b
 		return Image{}, fmt.Errorf("R2 图片上传失败")
 	}
 	image := Image{Name: name, StorageURL: "oss://" + bucket + "/" + key, Size: len(data), MIMEType: mime}
-	image.URL, err = s.Preview(ctx, image.StorageURL)
-	return image, err
+	return image, nil
 }
 
 // OwnedReference 在用户消息的入口检查对象归属，禁止把其他用户的图片放入自己的上下文。

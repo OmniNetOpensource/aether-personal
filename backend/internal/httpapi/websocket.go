@@ -394,6 +394,6 @@ func (s *server) pushChatMessages(ctx context.Context, relay *eventRelay, userID
 		Type: "messages", MainThinking: thinking, CurrentStatus: currentStatus, MainFailed: failed, ChangeCursor: *changeCursor,
 		PendingCredentialRequest: pendingCredential,
 		PendingFormRequest:       pendingForm,
-		chatMessages:             chatMessages{Messages: s.chatMessagesWithPreviews(ctx, rows)},
+		chatMessages:             chatMessages{Messages: chatMessagesWithPreviews(rows)},
 	})
 }

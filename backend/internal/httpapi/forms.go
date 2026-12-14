@@ -160,7 +160,7 @@ func (s *server) submitFormRequest(w http.ResponseWriter, r *http.Request, userI
 	}
 
 	s.wakeAndNotifyAfterFormChange(ctx, userID)
-	rendered := s.chatMessagesWithPreviews(ctx, []database.ListChatRowsAfterRow{database.ListChatRowsAfterRow(saved)})
+	rendered := chatMessagesWithPreviews([]database.ListChatRowsAfterRow{database.ListChatRowsAfterRow(saved)})
 	writeAdminJSON(w, createMessageResponse{
 		Message:      rendered[0],
 		ChangeCursor: saved.ChangeCursor,
