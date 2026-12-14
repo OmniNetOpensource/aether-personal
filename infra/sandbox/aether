@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-# 本文件是沙箱内预装的 aether 业务命令行工具：仅使用 Python 3 标准库与 curl，通过短期执行令牌调用后端自有业务接口（R2 文件直传下载、定时任务、表单抽屉、站点凭据与浏览器安全填密）。
+# 本文件是沙箱内预装的 aether 业务命令行工具：仅使用 Python 3 标准库与 curl，通过短期执行令牌调用后端自有业务接口（只读 SQL 查询、R2 文件直传下载、定时任务、表单抽屉、站点凭据与浏览器安全填密）。
+
+from __future__ import annotations
 
 import argparse
 import base64
@@ -15,6 +17,7 @@ import urllib.request
 import uuid
 
 MAX_FILE_BYTES = 50 << 20
+MAX_SQL_STDIN_BYTES = 16 << 10
 HEAD_SNIFF_BYTES = 512
 API_TIMEOUT_SECONDS = 30
 BROWSER_FILL_TIMEOUT_SECONDS = 250
@@ -92,7 +95,7 @@ def validate_transfer_url(url: str) -> str:
     return url
 
 
-def print_result(data: dict) -> None:
+def print_result(data: dict | list) -> None:
     """统一将结构化结果输出到 stdout，保证下游 jq 或脚本可直接解析。"""
     print(json.dumps(data, ensure_ascii=False))
 
@@ -322,11 +325,48 @@ def cmd_browser_fill(args: argparse.Namespace) -> None:
     print_result(post_json("/api/agent/v1/browser/fill", payload, timeout=BROWSER_FILL_TIMEOUT_SECONDS))
 
 
+def cmd_sql(args: argparse.Namespace) -> None:
+    """查询当前用户授权只读视图（memories / history）：支持 --tables、--describe 与单条 SELECT（含 stdin '-'）。"""
+    modes = int(bool(args.tables)) + int(args.describe is not None) + int(args.query is not None)
+    if modes == 0:
+        raise CLIError("provide a SELECT query, '-', --tables, or --describe <view>")
+    if modes > 1:
+        raise CLIError("use only one of --tables, --describe, or a SQL query")
+
+    if args.tables:
+        print_result(post_json("/api/agent/v1/sql", {"action": "tables"}))
+        return
+    if args.describe is not None:
+        print_result(post_json("/api/agent/v1/sql", {"action": "describe", "view": args.describe}))
+        return
+
+    if args.query == "-":
+        sql_text = sys.stdin.read(MAX_SQL_STDIN_BYTES + 1)
+        if len(sql_text.encode("utf-8")) > MAX_SQL_STDIN_BYTES:
+            raise CLIError(f"SQL input exceeds {MAX_SQL_STDIN_BYTES} bytes limit")
+    else:
+        sql_text = args.query
+    if not sql_text.strip():
+        raise CLIError("SQL query is empty")
+    res = post_json("/api/agent/v1/sql", {"action": "query", "sql": sql_text})
+    if not isinstance(res, dict) or not isinstance(res.get("rows"), list):
+        raise CLIError("invalid SQL response from backend")
+    print_result(res["rows"])
+
+
 def build_parser() -> argparse.ArgumentParser:
     """组装分级子命令与 --help 文档。"""
     parser = argparse.ArgumentParser(prog="aether", description="Aether personal agent CLI for sandbox tasks.")
     parser.add_argument("--json", action="store_true", help="Output JSON (default for all subcommands).")
     sub = parser.add_subparsers(dest="group", required=True)
+
+    # sql
+    p_sql = sub.add_parser("sql", help="Run restricted read-only SQL queries against your authorized personal views.")
+    p_sql.add_argument("--json", action="store_true", help="Output JSON array of rows (default).")
+    p_sql.add_argument("--tables", action="store_true", help="List available read-only views for the current user.")
+    p_sql.add_argument("--describe", metavar="VIEW", help="Describe columns and types of an authorized view.")
+    p_sql.add_argument("query", nargs="?", help="Single-view SELECT statement, or '-' to read SQL from stdin.")
+    p_sql.set_defaults(func=cmd_sql)
 
     # file
     p_file = sub.add_parser("file", help="Download attachments from R2 or upload deliverables to R2.")
