@@ -75,10 +75,7 @@ var scheduleTool = Tool{
 					Type: "string",
 					Enum: []string{"create", "list", "update", "delete"},
 				},
-				"id": {
-					Type:        "string",
-					Description: "Schedule ID for update or delete, from create or list.",
-				},
+				"id": stringParam("Schedule ID for update or delete, from create or list."),
 				"title": {
 					Type:      "string",
 					MaxLength: 160,
@@ -88,22 +85,10 @@ var scheduleTool = Tool{
 					MaxLength:   24000,
 					Description: "Self-contained instructions for your future self: what to do, why, the background needed and how to deliver the result. When it fires you only have this context and the conversation.",
 				},
-				"at": {
-					Type:        "string",
-					Description: "One-time run time as an RFC3339 timestamp with an explicit offset, in the future. Mutually exclusive with cron.",
-				},
-				"cron": {
-					Type:        "string",
-					Description: "Recurring rule with five fields: minute hour day-of-month month day-of-week, e.g. 0 9 * * 1-5. Requires timezone. Mutually exclusive with at.",
-				},
-				"timezone": {
-					Type:        "string",
-					Description: "IANA timezone the cron rule is evaluated in, such as Asia/Shanghai.",
-				},
-				"paused": {
-					Type:        "boolean",
-					Description: "For update: set true to pause delivery or false to resume. Pausing freezes next_run_at; resuming a recurring schedule recalculates next_run_at from now, and resuming an expired one-time schedule requires a new future at.",
-				},
+				"at":       stringParam("One-time run time as an RFC3339 timestamp with an explicit offset, in the future. Mutually exclusive with cron."),
+				"cron":     stringParam("Recurring rule with five fields: minute hour day-of-month month day-of-week, e.g. 0 9 * * 1-5. Requires timezone. Mutually exclusive with at."),
+				"timezone": stringParam("IANA timezone the cron rule is evaluated in, such as Asia/Shanghai."),
+				"paused":   boolParam("For update: set true to pause delivery or false to resume. Pausing freezes next_run_at; resuming a recurring schedule recalculates next_run_at from now, and resuming an expired one-time schedule requires a new future at."),
 			},
 			Required: []string{"action"},
 		},

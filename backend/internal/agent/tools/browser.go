@@ -73,26 +73,11 @@ var browserFillCredentialTool = Tool{
 		"Fill a saved encrypted website credential into the active Chrome page using @eN refs from `agent-browser snapshot -i`. The backend decrypts the credential, verifies the active page domain matches the credential site, and verifies password_ref is a password input—plaintext passwords never enter model context or bash history.",
 		toolParams{
 			Properties: map[string]toolParam{
-				"credential_id": {
-					Type:        "string",
-					Description: "UUID of a saved website credential from credentials(action='list') or credential_event",
-				},
-				"username_ref": {
-					Type:        "string",
-					Description: "Optional element ref (e.g. '@e3') from `agent-browser snapshot -i` to fill the saved username",
-				},
-				"password_ref": {
-					Type:        "string",
-					Description: "Optional element ref (e.g. '@e4') from `agent-browser snapshot -i` to fill the decrypted password (enforces <input type='password'>)",
-				},
-				"submit_ref": {
-					Type:        "string",
-					Description: "Optional button ref (e.g. '@e5') to click after filling credentials",
-				},
-				"press_enter": {
-					Type:        "boolean",
-					Description: "Optional: press Enter after filling credentials when submit_ref is not set",
-				},
+				"credential_id": stringParam("UUID of a saved website credential from credentials(action='list') or credential_event"),
+				"username_ref":  stringParam("Optional element ref (e.g. '@e3') from `agent-browser snapshot -i` to fill the saved username"),
+				"password_ref":  stringParam("Optional element ref (e.g. '@e4') from `agent-browser snapshot -i` to fill the decrypted password (enforces <input type='password'>)"),
+				"submit_ref":    stringParam("Optional button ref (e.g. '@e5') to click after filling credentials"),
+				"press_enter":   boolParam("Optional: press Enter after filling credentials when submit_ref is not set"),
 			},
 			Required: []string{"credential_id"},
 		},

@@ -28,10 +28,7 @@ var readImageTool = Tool{
 		"Read the visual content of one JPEG, PNG, GIF, or WebP image (up to 20 MiB) from either a direct HTTP(S) URL or an absolute file path inside /mnt/workspace. Returns the image for inspection and a persistent oss:// source for OpenUI Image or ImageGallery. This tool does not post to chat. Use fetch_url for webpages.",
 		toolParams{
 			Properties: map[string]toolParam{
-				"source": {
-					Type:        "string",
-					Description: "Direct HTTP(S) image URL, or an absolute file path inside /mnt/workspace (for example /mnt/workspace/preview/thumbnails.png)",
-				},
+				"source": stringParam("Direct HTTP(S) image URL, or an absolute file path inside /mnt/workspace (for example /mnt/workspace/preview/thumbnails.png)"),
 			},
 			Required: []string{"source"},
 		},

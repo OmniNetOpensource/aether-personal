@@ -36,14 +36,13 @@ export class StorageError extends Data.TaggedError('StorageError')<{
   readonly message: string;
 }> {}
 
-// FrontendError 汇总前端全部可预期领域错误，便于最外层统一识别与呈现。
-export type FrontendError =
-  | AuthError
-  | HttpApiError
-  | NetworkError
-  | DecodeError
-  | WsConnectionError
-  | StorageError;
+// isConflictFailure 判断提交或取消失败是否因为该请求已在其他设备处理完毕（HTTP 409）。
+export function isConflictFailure(cause: Cause.Cause<unknown>): boolean {
+  const failure = Cause.findErrorOption(cause);
+  return (
+    Option.isSome(failure) && failure.value instanceof HttpApiError && failure.value.status === 409
+  );
+}
 
 // formatUserError 从任意领域错误或普通 Error 提取适合界面直接展示的中文提示。
 export function formatUserError(error: unknown, fallback = '请求失败，请稍后重试'): string {

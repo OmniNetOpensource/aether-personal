@@ -12,10 +12,16 @@ import {
   type MemoryList,
 } from './api.js';
 import { Markdown } from './Markdown.js';
-import { CopyButton, Empty } from './ui.js';
+import {
+  CopyButton,
+  Empty,
+  SearchField,
+  ReaderModeSwitch,
+  type ReaderMode,
+  formatShortChars,
+} from './ui.js';
 
 type SortMode = 'path' | 'updated';
-type ReaderMode = 'rendered' | 'source';
 
 interface FolderGroup {
   readonly key: string;
@@ -27,18 +33,14 @@ const memoryRootPath = '/memories/memory.md';
 
 // splitPathParts 提取路径相对于 /memories/ 的目录名与文件名，供目录分组和短标签渲染复用。
 function splitPathParts(fullPath: string): { readonly dir: string; readonly name: string } {
-  const relative = fullPath.startsWith('/memories/') ? fullPath.slice('/memories/'.length) : fullPath;
+  const relative = fullPath.startsWith('/memories/')
+    ? fullPath.slice('/memories/'.length)
+    : fullPath;
   const slash = relative.lastIndexOf('/');
   if (slash < 0) {
     return { dir: '', name: relative };
   }
   return { dir: relative.slice(0, slash + 1), name: relative.slice(slash + 1) };
-}
-
-// formatShortChars 将单文件字符数格式化为紧凑的 2.2k / 831 文本，便于文件树右侧扫视。
-function formatShortChars(chars: number): string {
-  if (chars < 1000) return String(chars);
-  return `${(chars / 1000).toFixed(1)}k`;
 }
 
 // buildFolderGroups 按目录归组非根记忆文件；按更新时间排序时改为平铺列表，避免分组打乱时间顺序。
@@ -230,7 +232,9 @@ export function MemoriesPage({
             {name}
           </span>
           <span className="mt-[1px] block truncate font-mono text-[11px] text-ink-muted">
-            {isRoot ? `根索引 · ${formatRelativeTime(item.updated_at)}` : formatRelativeTime(item.updated_at)}
+            {isRoot
+              ? `根索引 · ${formatRelativeTime(item.updated_at)}`
+              : formatRelativeTime(item.updated_at)}
           </span>
         </span>
         <span
@@ -250,7 +254,9 @@ export function MemoriesPage({
   }
 
   const activeFile = file && file.path === selectedPath ? file : null;
-  const activePercent = activeFile ? Math.min(100, Math.round((activeFile.chars / maxChars) * 100)) : 0;
+  const activePercent = activeFile
+    ? Math.min(100, Math.round((activeFile.chars / maxChars) * 100))
+    : 0;
   const activeWarn = activeFile ? activeFile.chars >= warnChars : false;
   const sourceLines = activeFile ? activeFile.content.split('\n') : [];
 
@@ -302,10 +308,7 @@ export function MemoriesPage({
           <div className="mt-1 text-[20px] font-semibold tracking-[-0.02em] text-ink tabular-nums">
             {formatRelativeTime(stats.latest?.updated_at)}
           </div>
-          <div
-            className="mt-0.5 truncate text-[11.5px] text-ink-muted"
-            title={stats.latest?.path}
-          >
+          <div className="mt-0.5 truncate text-[11.5px] text-ink-muted" title={stats.latest?.path}>
             {stats.latest ? splitPathParts(stats.latest.path).name : '—'}
           </div>
         </div>
@@ -321,26 +324,11 @@ export function MemoriesPage({
         >
           <div className="space-y-2 border-b border-line-subtle p-2.5">
             <div className="relative flex items-center">
-              <svg
-                className="pointer-events-none absolute left-2.5 size-3.5 text-ink-muted"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
-              <input
-                type="search"
+              <SearchField
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={setQuery}
                 placeholder="筛选路径或文件名…"
-                aria-label="筛选记忆文件路径"
-                className="h-[32px] w-full rounded-[8px] border border-card-border bg-surface-muted pr-2.5 pl-8 text-[12.5px] text-ink placeholder:text-ink-muted focus:border-line-strong focus:outline-none"
+                label="筛选记忆文件路径"
               />
             </div>
             <div className="flex items-center justify-between px-1 text-[11.5px] text-ink-muted">
@@ -438,36 +426,7 @@ export function MemoriesPage({
               </div>
 
               <div className="inline-flex shrink-0 items-center gap-1.5">
-                <div
-                  className="inline-flex h-[28px] items-center gap-[2px] rounded-[8px] border border-card-border bg-tab-track p-[2px]"
-                  role="group"
-                  aria-label="阅读模式"
-                >
-                  <button
-                    type="button"
-                    aria-pressed={readerMode === 'rendered'}
-                    onClick={() => setReaderMode('rendered')}
-                    className={`h-[22px] rounded-[6px] px-2 text-[11.5px] font-medium transition-colors duration-[120ms] ${
-                      readerMode === 'rendered'
-                        ? 'bg-tab-active-bg text-tab-active-fg shadow-tab-active'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
-                  >
-                    渲染
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={readerMode === 'source'}
-                    onClick={() => setReaderMode('source')}
-                    className={`h-[22px] rounded-[6px] px-2 text-[11.5px] font-medium transition-colors duration-[120ms] ${
-                      readerMode === 'source'
-                        ? 'bg-tab-active-bg text-tab-active-fg shadow-tab-active'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
-                  >
-                    源码
-                  </button>
-                </div>
+                <ReaderModeSwitch mode={readerMode} onChange={setReaderMode} />
 
                 {selectedPath ? (
                   <CopyButton

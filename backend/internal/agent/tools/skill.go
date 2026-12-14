@@ -23,26 +23,11 @@ var skillTool = Tool{
 					Type: "string",
 					Enum: []string{"read", "list", "create", "update", "set_enabled", "delete"},
 				},
-				"slug": {
-					Type:        "string",
-					Description: "Lowercase kebab-case skill identifier, e.g. slides or weekly-report",
-				},
-				"name": {
-					Type:        "string",
-					Description: "Short display title (1-80 chars)",
-				},
-				"description": {
-					Type:        "string",
-					Description: "Concise trigger description (1-300 chars) explaining when to use this skill",
-				},
-				"content": {
-					Type:        "string",
-					Description: "Full Markdown workflow instructions (1-16000 chars)",
-				},
-				"enabled": {
-					Type:        "boolean",
-					Description: "Whether the skill is active and listed in <available_skills>",
-				},
+				"slug":        stringParam("Lowercase kebab-case skill identifier, e.g. slides or weekly-report"),
+				"name":        stringParam("Short display title (1-80 chars)"),
+				"description": stringParam("Concise trigger description (1-300 chars) explaining when to use this skill"),
+				"content":     stringParam("Full Markdown workflow instructions (1-16000 chars)"),
+				"enabled":     boolParam("Whether the skill is active and listed in <available_skills>"),
 			},
 			Required: []string{"command"},
 		},

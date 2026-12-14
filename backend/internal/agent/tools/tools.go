@@ -121,14 +121,6 @@ func ByName(name string) (Tool, bool) {
 	return Tool{}, false
 }
 
-// RecordedName 把模型点出的工具名收成调用日志认识的名字，未登记的归为 other。
-func RecordedName(name string) string {
-	if _, ok := ByName(name); ok {
-		return name
-	}
-	return "other"
-}
-
 // ParseContentBlocks 校验并拆出工具返回的多模态内容块数组；
 // 仅当非空且每一项都是合法的 text 或 image_url 对象时返回 ok=true，避免把普通 JSON 数组文本误判为多模态块。
 func ParseContentBlocks(raw []byte) ([]json.RawMessage, bool) {
@@ -183,6 +175,26 @@ type toolParam struct {
 	AdditionalProperties any                  `json:"additionalProperties,omitempty"`
 	Properties           map[string]toolParam `json:"properties,omitempty"`
 	Required             []string             `json:"required,omitempty"`
+}
+
+// stringParam 描述无长度限制的文本字段。
+func stringParam(description string) toolParam {
+	return toolParam{Type: "string", Description: description}
+}
+
+// nonEmptyStringParam 只限制已传字符串的长度，是否必填仍由 Required 指定。
+func nonEmptyStringParam(description string) toolParam {
+	return toolParam{Type: "string", MinLength: 1, Description: description}
+}
+
+// boolParam 描述没有显式默认值的布尔开关。
+func boolParam(description string) toolParam {
+	return toolParam{Type: "boolean", Description: description}
+}
+
+// limitParam 描述从 1 开始、带默认条数的搜索上限。
+func limitParam(maximum, defaultCount int) toolParam {
+	return toolParam{Type: "integer", Minimum: 1, Maximum: maximum, Default: defaultCount}
 }
 
 // toolParams 描述函数工具的顶层参数表与必填项；由 functionDefinition 自动补齐 type="object" 与 additionalProperties=false。

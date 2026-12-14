@@ -83,14 +83,8 @@ var sandboxImportFileTool = Tool{
 		"Copy a user-attached file or image from chat (identified by its oss:// source URL) into /mnt/workspace in your sandbox, creating parent directories if needed. Wait for this call to finish before running subsequent commands that read the imported file.",
 		toolParams{
 			Properties: map[string]toolParam{
-				"source": {
-					Type:        "string",
-					Description: "The attachment's oss:// storage URL shown in the chat message",
-				},
-				"path": {
-					Type:        "string",
-					Description: "Absolute destination file path inside /mnt/workspace, for example /mnt/workspace/uploads/report.csv",
-				},
+				"source": stringParam("The attachment's oss:// storage URL shown in the chat message"),
+				"path":   stringParam("Absolute destination file path inside /mnt/workspace, for example /mnt/workspace/uploads/report.csv"),
 			},
 			Required: []string{"source", "path"},
 		},
@@ -120,10 +114,7 @@ var uploadFileTool = Tool{
 		"Upload one workspace file to private storage. Returns source, name, size and component. Nothing is sent to chat. Embed the exact source in OpenUI File, FileList or Image. Maximum 50 MiB (images 20 MiB); archive directories first.",
 		toolParams{
 			Properties: map[string]toolParam{
-				"path": {
-					Type:        "string",
-					Description: "Absolute path of an existing non-empty file inside /mnt/workspace, for example /mnt/workspace/report.pdf",
-				},
+				"path": stringParam("Absolute path of an existing non-empty file inside /mnt/workspace, for example /mnt/workspace/report.pdf"),
 			},
 			Required: []string{"path"},
 		},
@@ -153,14 +144,8 @@ var sandboxTranscribeAudioTool = Tool{
 		"Transcribe an audio file stored inside /mnt/workspace (up to 14 MiB; supports .mp3, .wav, .ogg, .opus, .flac, .aac, .m4a, .webm) into a verbatim timestamped transcript using Gemini audio understanding. Extract mono 16kHz 32kbps MP3 first via /opt/aether/skills/video/video_tool.py extract-audio so up to ~45 minutes fits in one call. For split segments, pass offset_seconds so returned timestamps match the original video timeline.",
 		toolParams{
 			Properties: map[string]toolParam{
-				"path": {
-					Type:        "string",
-					Description: "Absolute path of an audio file inside /mnt/workspace, for example /mnt/workspace/video/audio_01.mp3",
-				},
-				"hint": {
-					Type:        "string",
-					Description: "Optional short context hint (video title, speaker names, technical terms) to improve transcription accuracy",
-				},
+				"path": stringParam("Absolute path of an audio file inside /mnt/workspace, for example /mnt/workspace/video/audio_01.mp3"),
+				"hint": stringParam("Optional short context hint (video title, speaker names, technical terms) to improve transcription accuracy"),
 				"offset_seconds": {
 					Type:        "integer",
 					Minimum:     0,

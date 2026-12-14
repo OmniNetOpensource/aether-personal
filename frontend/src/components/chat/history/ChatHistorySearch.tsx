@@ -6,6 +6,7 @@ import { Cause, Effect, Exit, Fiber } from 'effect';
 import { formatCauseError } from '../../../lib/errors.js';
 import { searchMessagesAtom } from '../../../lib/runtime.js';
 import type { ChatSearchHit } from '../../../lib/serverEvents.js';
+import { ChatSearchForm } from '../ChatSearchForm.js';
 import { ModalDialog } from '../../ModalDialog.js';
 import { ChatHistoryContext } from './ChatHistoryContext.js';
 
@@ -34,9 +35,7 @@ export function ChatHistorySearch({
   const runSearch = useAtomSet(searchMessagesAtom, { mode: 'promiseExit' });
   const input = useRef<HTMLInputElement>(null);
   const resultButton = useRef<HTMLButtonElement | null>(null);
-  const composing = useRef(false);
   const activeKeyword = useRef('');
-  const [text, setText] = useState('');
   const [keyword, setKeyword] = useState('');
   const [retry, setRetry] = useState(0);
   const [state, setState] = useState<SearchState>({ status: 'idle' });
@@ -154,60 +153,14 @@ export function ChatHistorySearch({
               </span>
             </button>
           </div>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!composing.current) {
-                setKeyword(text);
-                setRetry((value) => value + 1);
-              }
-            }}
-          >
-            <div className="flex items-center gap-2.5 min-h-11 px-3 border border-line-strong rounded-md text-ink-muted bg-canvas transition-[border-color,box-shadow] duration-140 ease-in-out focus-within:border-forest-border focus-within:shadow-focus-ring motion-reduce:transition-none">
-              <svg
-                viewBox="0 0 24 24"
-                className="flex-none size-5 fill-none stroke-current stroke-[1.8] [stroke-linecap:round] [stroke-linejoin:round]"
-                aria-hidden="true"
-              >
-                <circle cx="10.5" cy="10.5" r="6.5" />
-                <path d="m16 16 4 4" />
-              </svg>
-              <input
-                ref={input}
-                type="search"
-                className="w-full min-w-0 py-2.5 border-0 outline-none focus-visible:outline-none text-ink bg-transparent leading-[26px] placeholder:text-ink-muted [&::-webkit-search-cancel-button]:appearance-none"
-                aria-label="搜索关键词"
-                placeholder="搜索历史聊天"
-                value={text}
-                enterKeyHint="search"
-                onChange={(event) => {
-                  setText(event.target.value);
-                  if (!composing.current) setKeyword(event.target.value);
-                }}
-                onCompositionStart={() => {
-                  composing.current = true;
-                }}
-                onCompositionEnd={(event) => {
-                  composing.current = false;
-                  setKeyword(event.currentTarget.value);
-                }}
-              />
-              {text && (
-                <button
-                  type="button"
-                  className="grid place-items-center w-9 h-11 p-0 flex-none border-0 rounded-sm text-ink-muted bg-transparent text-2xl hover:bg-quote-surface"
-                  aria-label="清空搜索"
-                  onClick={() => {
-                    setText('');
-                    setKeyword('');
-                    input.current?.focus();
-                  }}
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          </form>
+          <ChatSearchForm
+            input={input}
+            setKeyword={setKeyword}
+            label="搜索关键词"
+            placeholder="搜索历史聊天"
+            clearLabel="清空搜索"
+            onSubmit={() => setRetry((value) => value + 1)}
+          />
         </header>
         <div
           className="flex-1 min-h-0 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"

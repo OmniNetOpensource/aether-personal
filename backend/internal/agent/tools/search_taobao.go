@@ -7,58 +7,44 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/google/uuid"
 )
 
 // searchTaobaoTool 登记 search_taobao：联网请求在事务外执行，回执单独提交。
-var searchTaobaoTool = Tool{
-	Name:       "search_taobao",
-	StatusText: "正在搜索淘宝",
-	Definition: functionDefinition(
-		"search_taobao",
-		"Search Taobao and Tmall products via EveryInfra. Returns titles, URLs, prices (with price_basis indicating page/list/promotion), shop names, locations, sales text, ratings and shipping flags. Only plain keyword searches (default relevance sort, no min_price/max_price/tmall_only) support page > 1 (20 per page); filtered or popular/price_desc searches return up to 10-20 items on page 1 only. Read specific products with fetch_url for SKU prices, attributes and sample reviews.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"query": {
-					Type:      "string",
-					MinLength: 1,
-				},
-				"sort": {
-					Type:    "string",
-					Enum:    []string{"relevance", "popular", "price_desc"},
-					Default: "relevance",
-				},
-				"min_price": {
-					Type:    "number",
-					Minimum: 0,
-				},
-				"max_price": {
-					Type:    "number",
-					Minimum: 0,
-				},
-				"tmall_only": {
-					Type:    "boolean",
-					Default: false,
-				},
-				"page": {
-					Type:        "integer",
-					Minimum:     1,
-					Maximum:     50,
-					Default:     1,
-					Description: "Page number (1-50), allowed only when no price/tmall_only filter is set and sort is relevance.",
-				},
+var searchTaobaoTool = webTool(
+	"search_taobao", "正在搜索淘宝",
+	"Search Taobao and Tmall products via EveryInfra. Returns titles, URLs, prices (with price_basis indicating page/list/promotion), shop names, locations, sales text, ratings and shipping flags. Only plain keyword searches (default relevance sort, no min_price/max_price/tmall_only) support page > 1 (20 per page); filtered or popular/price_desc searches return up to 10-20 items on page 1 only. Read specific products with fetch_url for SKU prices, attributes and sample reviews.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"query": nonEmptyStringParam(""),
+			"sort": {
+				Type:    "string",
+				Enum:    []string{"relevance", "popular", "price_desc"},
+				Default: "relevance",
 			},
-			Required: []string{"query"},
+			"min_price": {
+				Type:    "number",
+				Minimum: 0,
+			},
+			"max_price": {
+				Type:    "number",
+				Minimum: 0,
+			},
+			"tmall_only": {
+				Type:    "boolean",
+				Default: false,
+			},
+			"page": {
+				Type:        "integer",
+				Minimum:     1,
+				Maximum:     50,
+				Default:     1,
+				Description: "Page number (1-50), allowed only when no price/tmall_only filter is set and sort is relevance.",
+			},
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchTaobao(ctx, json.RawMessage(arguments))
+		Required: []string{"query"},
 	},
-}
+	(*webClient).searchTaobao,
+)
 
 // taobaoSearchResult 保留淘宝商品的核心比价与店铺指标；价格与计数用指针避免把缺失值当零。
 type taobaoSearchResult struct {
@@ -164,8 +150,5 @@ func (c *webClient) searchTaobao(ctx context.Context, args json.RawMessage) (str
 		item.DiscountType = strings.TrimSpace(item.DiscountType)
 		results = append(results, item)
 	}
-	encoded, err := json.Marshal(struct {
-		Results []taobaoSearchResult `json:"results"`
-	}{Results: results})
-	return string(encoded), err
+	return encodeSearchResults(results, "")
 }

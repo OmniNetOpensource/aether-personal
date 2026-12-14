@@ -9,34 +9,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
-	"github.com/google/uuid"
 )
 
 // searchGoogleTool 登记 search_google：联网请求在事务外执行，回执单独提交。
-var searchGoogleTool = Tool{
-	Name:       "search_google",
-	StatusText: "正在搜索网页",
-	Definition: functionDefinition(
-		"search_google",
-		"Search Google for general web pages. Returns titles, URLs and snippets. Read relevant pages with fetch_url before using them as evidence.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"query": {
-					Type:      "string",
-					MinLength: 1,
-				},
-			},
-			Required: []string{"query"},
+var searchGoogleTool = webTool(
+	"search_google", "正在搜索网页",
+	"Search Google for general web pages. Returns titles, URLs and snippets. Read relevant pages with fetch_url before using them as evidence.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"query": nonEmptyStringParam(""),
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchGoogle(ctx, json.RawMessage(arguments))
+		Required: []string{"query"},
 	},
-}
+	(*webClient).searchGoogle,
+)
 
 // googleSearchResult 是 search_google 对外返回的一条网页搜索结果：标题、链接与摘要。
 type googleSearchResult struct {
@@ -92,8 +79,5 @@ func (c *webClient) searchGoogle(ctx context.Context, args json.RawMessage) (str
 			Description: strings.TrimSpace(item.Snippet),
 		})
 	}
-	encoded, err := json.Marshal(struct {
-		Results []googleSearchResult `json:"results"`
-	}{Results: results})
-	return string(encoded), err
+	return encodeSearchResults(results, "")
 }

@@ -47,14 +47,12 @@ export const SnapshotUserSchema = Schema.Struct({
   username: Schema.String,
   created_at: Schema.String,
 });
-export type SnapshotUser = typeof SnapshotUserSchema.Type;
 
 export const SnapshotAgentSchema = Schema.Struct({
   user_id: Schema.String,
   username: Schema.String,
   status: Schema.String,
 });
-export type SnapshotAgent = typeof SnapshotAgentSchema.Type;
 
 // SnapshotUsageSchema 是当前筛选窗口内的步骤用量与费用汇总。
 export const SnapshotUsageSchema = Schema.Struct({
@@ -69,7 +67,6 @@ export const SnapshotUsageSchema = Schema.Struct({
   cost: Schema.NullOr(Schema.String),
   cost_steps: Schema.Number,
 });
-export type SnapshotUsage = typeof SnapshotUsageSchema.Type;
 
 export const SnapshotSchema = Schema.Struct({
   generated_at: Schema.String,
@@ -95,7 +92,6 @@ export const TimelineToolCallSchema = Schema.Struct({
   name: Schema.String,
   arguments: Schema.String,
 });
-export type TimelineToolCall = typeof TimelineToolCallSchema.Type;
 
 // TimelineFileSchema 描述时间线消息中随 parts 保存的文件或图片附件及其临时 R2 签名链接。
 export const TimelineFileSchema = Schema.Struct({
@@ -161,7 +157,6 @@ export const AnalyticsSummarySchema = Schema.Struct({
   pwa_events: Schema.Number,
   mobile_events: Schema.Number,
 });
-export type AnalyticsSummary = typeof AnalyticsSummarySchema.Type;
 
 export const AnalyticsFeatureSchema = Schema.Struct({
   event_name: Schema.String,
@@ -169,21 +164,18 @@ export const AnalyticsFeatureSchema = Schema.Struct({
   users_count: Schema.Number,
   last_occurred_at: Schema.String,
 });
-export type AnalyticsFeature = typeof AnalyticsFeatureSchema.Type;
 
 export const AnalyticsHourSchema = Schema.Struct({
   hour: Schema.Number,
   events_count: Schema.Number,
   users_count: Schema.Number,
 });
-export type AnalyticsHour = typeof AnalyticsHourSchema.Type;
 
 export const AnalyticsDaySchema = Schema.Struct({
   day: Schema.String,
   events_count: Schema.Number,
   users_count: Schema.Number,
 });
-export type AnalyticsDay = typeof AnalyticsDaySchema.Type;
 
 export const AnalyticsUsageModelSchema = Schema.Struct({
   model: Schema.String,
@@ -197,7 +189,6 @@ export const AnalyticsUsageModelSchema = Schema.Struct({
   cost: Schema.NullOr(Schema.String),
   cost_steps: Schema.Number,
 });
-export type AnalyticsUsageModel = typeof AnalyticsUsageModelSchema.Type;
 
 export const AnalyticsUsageDaySchema = Schema.Struct({
   day: Schema.String,
@@ -208,7 +199,6 @@ export const AnalyticsUsageDaySchema = Schema.Struct({
   cost: Schema.NullOr(Schema.String),
   cost_steps: Schema.Number,
 });
-export type AnalyticsUsageDay = typeof AnalyticsUsageDaySchema.Type;
 
 export const AnalyticsUserSchema = Schema.Struct({
   user_id: Schema.String,
@@ -224,7 +214,6 @@ export const AnalyticsUserSchema = Schema.Struct({
   cost: Schema.NullOr(Schema.String),
   cost_steps: Schema.Number,
 });
-export type AnalyticsUser = typeof AnalyticsUserSchema.Type;
 
 // AnalyticsSchema 是管理看板「使用统计」接口的完整聚合响应。
 export const AnalyticsSchema = Schema.Struct({
@@ -274,7 +263,6 @@ export type MemoryFile = typeof MemoryFileSchema.Type;
 
 // SkillSourceSchema 标识 Skill 来源（内置只读或用户个人创建）。
 export const SkillSourceSchema = Schema.Literals(['builtin', 'personal']);
-export type SkillSource = typeof SkillSourceSchema.Type;
 
 // SkillSummarySchema 描述管理看板列表中单个 Skill 的摘要元数据。
 export const SkillSummarySchema = Schema.Struct({
@@ -348,7 +336,6 @@ export const CollectorPolicySchema = Schema.Struct({
   max_pending_runes: Schema.Number,
   max_pending_count: Schema.Number,
 });
-export type CollectorPolicy = typeof CollectorPolicySchema.Type;
 
 // CollectorSummarySchema 汇总当前待处理队列与近 24 小时分流投递统计。
 export const CollectorSummarySchema = Schema.Struct({
@@ -363,7 +350,6 @@ export const CollectorSummarySchema = Schema.Struct({
   urgent_24h: Schema.Number,
   fallback_24h: Schema.Number,
 });
-export type CollectorSummary = typeof CollectorSummarySchema.Type;
 
 // CollectorSourceSchema 描述近 30 天内单个采集来源的总量与待处理数。
 export const CollectorSourceSchema = Schema.Struct({
@@ -372,7 +358,6 @@ export const CollectorSourceSchema = Schema.Struct({
   pending_count: Schema.Number,
   last_occurred_at: Schema.String,
 });
-export type CollectorSource = typeof CollectorSourceSchema.Type;
 
 // CollectorTokenSchema 只读描述一枚采集令牌的归属账号与最近上报时间。
 export const CollectorTokenSchema = Schema.Struct({
@@ -383,7 +368,6 @@ export const CollectorTokenSchema = Schema.Struct({
   last_used_at: Schema.NullOr(Schema.String),
   created_at: Schema.String,
 });
-export type CollectorToken = typeof CollectorTokenSchema.Type;
 
 // CollectorEventSchema 对应管理看板中单条外部采集事件及其决策与投递审计字段。
 export const CollectorEventSchema = Schema.Struct({

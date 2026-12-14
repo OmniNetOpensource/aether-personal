@@ -10,10 +10,9 @@ import {
   type SkillSummary,
 } from './api.js';
 import { Markdown } from './Markdown.js';
-import { CopyButton, Empty } from './ui.js';
+import { CopyButton, Empty, SearchField, ReaderModeSwitch, type ReaderMode } from './ui.js';
 
 type FilterKind = 'all' | 'personal' | 'builtin' | 'disabled';
-type ReaderMode = 'rendered' | 'source';
 
 // SkillsPage 渲染单用户视角的只读 Skills 观测面板：4 格顶部概览 + 左右双栏（窄屏自动切单栏）。
 export function SkillsPage({
@@ -96,10 +95,7 @@ export function SkillsPage({
 
   if (list.skills.length === 0) {
     return (
-      <Empty
-        title="该账号暂无可用 Skill"
-        description="当前没有可见的内置或个人 Skill 记录。"
-      />
+      <Empty title="该账号暂无可用 Skill" description="当前没有可见的内置或个人 Skill 记录。" />
     );
   }
 
@@ -178,26 +174,11 @@ export function SkillsPage({
         >
           <div className="space-y-2 border-b border-line-subtle p-2.5">
             <div className="relative flex items-center">
-              <svg
-                className="pointer-events-none absolute left-2.5 size-3.5 text-ink-muted"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
-              <input
-                type="search"
+              <SearchField
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={setQuery}
                 placeholder="筛选名称、slug 或说明…"
-                aria-label="筛选 Skills"
-                className="h-[32px] w-full rounded-[8px] border border-card-border bg-surface-muted pr-2.5 pl-8 text-[12.5px] text-ink placeholder:text-ink-muted focus:border-line-strong focus:outline-none"
+                label="筛选 Skills"
               />
             </div>
 
@@ -211,9 +192,7 @@ export function SkillsPage({
                     aria-pressed={active}
                     onClick={() => setFilterKind(tab.id)}
                     className={`rounded-[6px] px-2 py-[3px] text-[11.5px] font-medium transition-colors duration-[120ms] ${
-                      active
-                        ? 'bg-surface-muted text-ink'
-                        : 'text-ink-muted hover:text-ink'
+                      active ? 'bg-surface-muted text-ink' : 'text-ink-muted hover:text-ink'
                     }`}
                   >
                     {tab.label}
@@ -326,36 +305,7 @@ export function SkillsPage({
               </div>
 
               <div className="inline-flex shrink-0 items-center gap-1.5">
-                <div
-                  className="inline-flex h-[28px] items-center gap-[2px] rounded-[8px] border border-card-border bg-tab-track p-[2px]"
-                  role="group"
-                  aria-label="阅读模式"
-                >
-                  <button
-                    type="button"
-                    aria-pressed={readerMode === 'rendered'}
-                    onClick={() => setReaderMode('rendered')}
-                    className={`h-[22px] rounded-[6px] px-2 text-[11.5px] font-medium transition-colors duration-[120ms] ${
-                      readerMode === 'rendered'
-                        ? 'bg-tab-active-bg text-tab-active-fg shadow-tab-active'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
-                  >
-                    渲染
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={readerMode === 'source'}
-                    onClick={() => setReaderMode('source')}
-                    className={`h-[22px] rounded-[6px] px-2 text-[11.5px] font-medium transition-colors duration-[120ms] ${
-                      readerMode === 'source'
-                        ? 'bg-tab-active-bg text-tab-active-fg shadow-tab-active'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
-                  >
-                    源码
-                  </button>
-                </div>
+                <ReaderModeSwitch mode={readerMode} onChange={setReaderMode} />
 
                 {selectedSlug ? (
                   <CopyButton

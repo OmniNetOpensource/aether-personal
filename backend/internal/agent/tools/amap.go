@@ -15,9 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
-	"github.com/google/uuid"
 )
 
 const (
@@ -39,106 +37,75 @@ var amapCategoryCodes = map[string]string{
 }
 
 // searchAmapTool 登记 search_amap：联网请求在事务外执行，支持关键词搜索与坐标周边搜索。
-var searchAmapTool = Tool{
-	Name:       "search_amap",
-	StatusText: "正在搜索高德地点",
-	Definition: functionDefinition(
-		"search_amap",
-		"Search Chinese places and POIs via Amap (Gaode Maps), supporting keyword search and nearby search around coordinates. Returns Chinese names, categories, addresses, coordinates, distances, ratings, average cost per person, opening hours and phone numbers. Use this for domestic places, restaurants, shops, landmarks and transit stations in China.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"query": {
-					Type:        "string",
-					Description: "Keywords to search (e.g. '黄龙国际', '咖啡'). Required when location is omitted.",
-				},
-				"region": {
-					Type:        "string",
-					Description: "City or district name in China to scope keyword search (e.g. '杭州', '上海市静安区').",
-				},
-				"location": {
-					Type:        "string",
-					Description: "Center coordinates 'lng,lat' (e.g. '120.127984,30.275405') to switch to nearby search.",
-				},
-				"radius": {
-					Type:        "integer",
-					Minimum:     1,
-					Maximum:     50000,
-					Description: "Search radius in meters for nearby search (1-50000, default 1000). Only used with location.",
-				},
-				"category": {
-					Type:        "string",
-					Enum:        []string{"food", "cafe", "hotel", "shopping", "scenic", "transit", "medical"},
-					Description: "Optional POI category filter.",
-				},
-				"sort": {
-					Type:        "string",
-					Enum:        []string{"weight", "distance"},
-					Description: "Sort order for nearby search: 'weight' (default, relevance) or 'distance'.",
-				},
-				"limit": {
-					Type:        "integer",
-					Minimum:     1,
-					Maximum:     25,
-					Description: "Maximum results to return (1-25, default 10).",
-				},
+var searchAmapTool = webTool(
+	"search_amap", "正在搜索高德地点",
+	"Search Chinese places and POIs via Amap (Gaode Maps), supporting keyword search and nearby search around coordinates. Returns Chinese names, categories, addresses, coordinates, distances, ratings, average cost per person, opening hours and phone numbers. Use this for domestic places, restaurants, shops, landmarks and transit stations in China.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"query":    stringParam("Keywords to search (e.g. '黄龙国际', '咖啡'). Required when location is omitted."),
+			"region":   stringParam("City or district name in China to scope keyword search (e.g. '杭州', '上海市静安区')."),
+			"location": stringParam("Center coordinates 'lng,lat' (e.g. '120.127984,30.275405') to switch to nearby search."),
+			"radius": {
+				Type:        "integer",
+				Minimum:     1,
+				Maximum:     50000,
+				Description: "Search radius in meters for nearby search (1-50000, default 1000). Only used with location.",
+			},
+			"category": {
+				Type:        "string",
+				Enum:        []string{"food", "cafe", "hotel", "shopping", "scenic", "transit", "medical"},
+				Description: "Optional POI category filter.",
+			},
+			"sort": {
+				Type:        "string",
+				Enum:        []string{"weight", "distance"},
+				Description: "Sort order for nearby search: 'weight' (default, relevance) or 'distance'.",
+			},
+			"limit": {
+				Type:        "integer",
+				Minimum:     1,
+				Maximum:     25,
+				Description: "Maximum results to return (1-25, default 10).",
 			},
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchAmap(ctx, json.RawMessage(arguments))
 	},
-}
+	(*webClient).searchAmap,
+)
 
 // planAmapRouteTool 登记 plan_amap_route：按坐标规划中国境内驾车、公交地铁、步行或骑行路线。
-var planAmapRouteTool = Tool{
-	Name:       "plan_amap_route",
-	StatusText: "正在规划高德路线",
-	Definition: functionDefinition(
-		"plan_amap_route",
-		"Plan a route in China via Amap (Gaode Maps) for driving, public transit (subway/bus), walking, or bicycling. Pass coordinates ('lng,lat' from search_amap) for origin and destination. Returns distance, duration, estimated taxi fare (driving), or step-by-step transit lines and transfers (transit).",
-		toolParams{
-			Properties: map[string]toolParam{
-				"origin": {
-					Type:        "string",
-					MinLength:   3,
-					Description: "Origin coordinates 'lng,lat' (from search_amap).",
-				},
-				"destination": {
-					Type:        "string",
-					MinLength:   3,
-					Description: "Destination coordinates 'lng,lat' (from search_amap).",
-				},
-				"mode": {
-					Type:        "string",
-					Enum:        []string{"driving", "transit", "walking", "bicycling"},
-					Description: "Travel mode.",
-				},
-				"origin_city": {
-					Type:        "string",
-					Description: "Origin city code (e.g. '0571') for transit mode; auto-resolved via reverse geocoding when omitted.",
-				},
-				"destination_city": {
-					Type:        "string",
-					Description: "Destination city code (e.g. '0571') for transit mode; auto-resolved via reverse geocoding when omitted.",
-				},
-				"limit": {
-					Type:        "integer",
-					Minimum:     1,
-					Maximum:     5,
-					Description: "Maximum route options to return (1-5, default 3).",
-				},
+var planAmapRouteTool = webTool(
+	"plan_amap_route", "正在规划高德路线",
+	"Plan a route in China via Amap (Gaode Maps) for driving, public transit (subway/bus), walking, or bicycling. Pass coordinates ('lng,lat' from search_amap) for origin and destination. Returns distance, duration, estimated taxi fare (driving), or step-by-step transit lines and transfers (transit).",
+	toolParams{
+		Properties: map[string]toolParam{
+			"origin": {
+				Type:        "string",
+				MinLength:   3,
+				Description: "Origin coordinates 'lng,lat' (from search_amap).",
 			},
-			Required: []string{"origin", "destination", "mode"},
+			"destination": {
+				Type:        "string",
+				MinLength:   3,
+				Description: "Destination coordinates 'lng,lat' (from search_amap).",
+			},
+			"mode": {
+				Type:        "string",
+				Enum:        []string{"driving", "transit", "walking", "bicycling"},
+				Description: "Travel mode.",
+			},
+			"origin_city":      stringParam("Origin city code (e.g. '0571') for transit mode; auto-resolved via reverse geocoding when omitted."),
+			"destination_city": stringParam("Destination city code (e.g. '0571') for transit mode; auto-resolved via reverse geocoding when omitted."),
+			"limit": {
+				Type:        "integer",
+				Minimum:     1,
+				Maximum:     5,
+				Description: "Maximum route options to return (1-5, default 3).",
+			},
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.planAmapRoute(ctx, json.RawMessage(arguments))
+		Required: []string{"origin", "destination", "mode"},
 	},
-}
+	(*webClient).planAmapRoute,
+)
 
 // amapString 兼容高德部分空字段返回 [] 而非 "" 的实际响应形态，只保留字符串值。
 type amapString string
@@ -354,10 +321,7 @@ func (c *webClient) searchAmap(ctx context.Context, args json.RawMessage) (strin
 			Tags:         tags,
 		})
 	}
-	encoded, err := json.Marshal(struct {
-		Results []amapPlace `json:"results"`
-	}{Results: results})
-	return string(encoded), err
+	return encodeSearchResults(results, "")
 }
 
 // planAmapRoute 校验起终点坐标与出行方式，调用高德 V5 路径规划并返回裁剪后的方案摘要。

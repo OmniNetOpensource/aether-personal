@@ -7,59 +7,37 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/google/uuid"
 )
 
 // searchRedditTool 登记 search_reddit：联网请求在事务外执行，回执单独提交。
-var searchRedditTool = Tool{
-	Name:       "search_reddit",
-	StatusText: "正在搜索 Reddit",
-	Definition: functionDefinition(
-		"search_reddit",
-		"Search public Reddit posts via EveryInfra. Returns post titles, URLs, excerpts, subreddit names, authors, publication times, upvotes, comment counts, external links and an optional next_page_token for pagination. Defaults to relevance sorting over the past month (date_range=past_month); set date_range=all_time for broader history. Read relevant threads with fetch_url to get full post text and comments before using them as evidence.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"query": {
-					Type:      "string",
-					MinLength: 1,
-				},
-				"sort": {
-					Type:    "string",
-					Enum:    []string{"relevance", "newest", "top", "popular", "rising", "controversial"},
-					Default: "relevance",
-				},
-				"date_range": {
-					Type:    "string",
-					Enum:    []string{"past_hour", "past_day", "past_week", "past_month", "past_year", "all_time"},
-					Default: "past_month",
-				},
-				"include_post_text": {
-					Type:        "boolean",
-					Default:     false,
-					Description: "When true, also reads text attached to image/video/link posts (same price, slightly slower).",
-				},
-				"limit": {
-					Type:    "integer",
-					Minimum: 1,
-					Maximum: 100,
-					Default: 20,
-				},
-				"page_token": {
-					Type:        "string",
-					Description: "Pagination cursor from the previous response's next_page_token.",
-				},
+var searchRedditTool = webTool(
+	"search_reddit", "正在搜索 Reddit",
+	"Search public Reddit posts via EveryInfra. Returns post titles, URLs, excerpts, subreddit names, authors, publication times, upvotes, comment counts, external links and an optional next_page_token for pagination. Defaults to relevance sorting over the past month (date_range=past_month); set date_range=all_time for broader history. Read relevant threads with fetch_url to get full post text and comments before using them as evidence.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"query": nonEmptyStringParam(""),
+			"sort": {
+				Type:    "string",
+				Enum:    []string{"relevance", "newest", "top", "popular", "rising", "controversial"},
+				Default: "relevance",
 			},
-			Required: []string{"query"},
+			"date_range": {
+				Type:    "string",
+				Enum:    []string{"past_hour", "past_day", "past_week", "past_month", "past_year", "all_time"},
+				Default: "past_month",
+			},
+			"include_post_text": {
+				Type:        "boolean",
+				Default:     false,
+				Description: "When true, also reads text attached to image/video/link posts (same price, slightly slower).",
+			},
+			"limit":      limitParam(100, 20),
+			"page_token": stringParam("Pagination cursor from the previous response's next_page_token."),
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchReddit(ctx, json.RawMessage(arguments))
+		Required: []string{"query"},
 	},
-}
+	(*webClient).searchReddit,
+)
 
 // redditSearchResult 保留 Reddit 帖子的核心字段与外链信息；互动计数用指针区分未知与零。
 type redditSearchResult struct {
@@ -126,10 +104,7 @@ func (c *webClient) searchReddit(ctx context.Context, args json.RawMessage) (str
 		params["page_token"] = pageToken
 	}
 
-	var response struct {
-		Results       *[]redditSearchResult `json:"results"`
-		NextPageToken string                `json:"next_page_token"`
-	}
+	var response pagedSearchResponse[redditSearchResult]
 	if err := c.postEveryInfra(ctx, "reddit", "search", params, &response); err != nil {
 		return "", err
 	}
@@ -153,12 +128,5 @@ func (c *webClient) searchReddit(ctx context.Context, args json.RawMessage) (str
 		item.ExternalLink = strings.TrimSpace(item.ExternalLink)
 		results = append(results, item)
 	}
-	encoded, err := json.Marshal(struct {
-		Results       []redditSearchResult `json:"results"`
-		NextPageToken string               `json:"next_page_token,omitempty"`
-	}{
-		Results:       results,
-		NextPageToken: strings.TrimSpace(response.NextPageToken),
-	})
-	return string(encoded), err
+	return encodeSearchResults(results, strings.TrimSpace(response.NextPageToken))
 }

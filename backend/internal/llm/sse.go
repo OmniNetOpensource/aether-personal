@@ -12,12 +12,6 @@ import (
 // MaxResponseBytes 是流式分片累计的上限（8 MiB），超出按无效响应处理。
 const MaxResponseBytes = 8 << 20
 
-// ReadSSEPayloads 逐行读取 SSE 事件流，合并每个事件的 data 行并返回全部分片与原始字节。
-// 返回的 truncated 表示累计原始字节超过上限；流被中途断开时读错误原样返回，调用方按可重试的传输失败处理。
-func ReadSSEPayloads(body io.Reader) (payloads [][]byte, captured []byte, truncated bool, err error) {
-	return ReadSSEStream(body, nil)
-}
-
 // ReadSSEStream 边读取 SSE 事件流边将每个完整事件的载荷实时回调给 onPayload，同时保留全部分片供流结束后统一解码与计费。
 func ReadSSEStream(body io.Reader, onPayload func(payload []byte)) (payloads [][]byte, captured []byte, truncated bool, err error) {
 	reader := bufio.NewReaderSize(body, 32*1024)

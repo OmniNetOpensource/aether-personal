@@ -7,53 +7,36 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/google/uuid"
 )
 
 // searchRednoteTool 登记 search_rednote：联网请求在事务外执行，回执单独提交。
-var searchRednoteTool = Tool{
-	Name:       "search_rednote",
-	StatusText: "正在搜索小红书",
-	Definition: functionDefinition(
-		"search_rednote",
-		"Search Xiaohongshu (RedNote) notes via EveryInfra. Returns note titles, URLs, short text snippets, authors, publication times, engagement counts, commercial flags (is_goods_note, is_cooperation_note), location names and an optional next_page_token for pagination. Missing counts are unknown, not zero. Search text may be truncated; read relevant notes with fetch_url for full text and images before using them as evidence.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"query": {
-					Type:      "string",
-					MinLength: 1,
-				},
-				"sort": {
-					Type:    "string",
-					Enum:    []string{"relevance", "newest", "most_liked", "most_commented", "most_collected"},
-					Default: "relevance",
-				},
-				"date_range": {
-					Type:    "string",
-					Enum:    []string{"any_time", "last_24_hours", "last_7_days", "last_30_days", "last_6_months", "last_1_year"},
-					Default: "any_time",
-				},
-				"content_type": {
-					Type:    "string",
-					Enum:    []string{"all", "image", "video"},
-					Default: "all",
-				},
-				"page_token": {
-					Type:        "string",
-					Description: "Pagination cursor from the previous response's next_page_token.",
-				},
+var searchRednoteTool = webTool(
+	"search_rednote", "正在搜索小红书",
+	"Search Xiaohongshu (RedNote) notes via EveryInfra. Returns note titles, URLs, short text snippets, authors, publication times, engagement counts, commercial flags (is_goods_note, is_cooperation_note), location names and an optional next_page_token for pagination. Missing counts are unknown, not zero. Search text may be truncated; read relevant notes with fetch_url for full text and images before using them as evidence.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"query": nonEmptyStringParam(""),
+			"sort": {
+				Type:    "string",
+				Enum:    []string{"relevance", "newest", "most_liked", "most_commented", "most_collected"},
+				Default: "relevance",
 			},
-			Required: []string{"query"},
+			"date_range": {
+				Type:    "string",
+				Enum:    []string{"any_time", "last_24_hours", "last_7_days", "last_30_days", "last_6_months", "last_1_year"},
+				Default: "any_time",
+			},
+			"content_type": {
+				Type:    "string",
+				Enum:    []string{"all", "image", "video"},
+				Default: "all",
+			},
+			"page_token": stringParam("Pagination cursor from the previous response's next_page_token."),
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchRednote(ctx, json.RawMessage(arguments))
+		Required: []string{"query"},
 	},
-}
+	(*webClient).searchRednote,
+)
 
 // rednoteSearchResult 保留小红书笔记的关键内容、互动计数与商业合作标识；可空计数与布尔标记用指针区分未知与零/假。
 type rednoteSearchResult struct {
@@ -153,12 +136,5 @@ func (c *webClient) searchRednote(ctx context.Context, args json.RawMessage) (st
 		item.POIName = strings.TrimSpace(item.POIName)
 		results = append(results, item)
 	}
-	encoded, err := json.Marshal(struct {
-		Results       []rednoteSearchResult `json:"results"`
-		NextPageToken string                `json:"next_page_token,omitempty"`
-	}{
-		Results:       results,
-		NextPageToken: nextPageToken,
-	})
-	return string(encoded), err
+	return encodeSearchResults(results, nextPageToken)
 }
