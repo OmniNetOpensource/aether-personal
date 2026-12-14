@@ -78,6 +78,11 @@ var credentialsTool = Tool{
 	},
 }
 
+// ExecuteCredentials 供后端 Agent HTTP 接口复用站点凭据查询、抽屉请求与删除逻辑，不暴露密码明文。
+func ExecuteCredentials(ctx context.Context, deps Dependencies, userID uuid.UUID, arguments string) (string, error) {
+	return credentialsTool.Execute(ctx, deps, nil, userID, arguments)
+}
+
 // listCredentialsForAgent 返回当前用户已保存的站点凭据元数据，绝不返回任何密文或密码字段。
 func listCredentialsForAgent(ctx context.Context, queries *database.Queries, userID uuid.UUID, rawSite string) (string, error) {
 	type item struct {

@@ -120,6 +120,13 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("POST /api/uploads/presign", s.requireChatUser(s.presignUpload))
 	mux.HandleFunc("POST /api/analytics/events", s.requireChatUser(s.ingestAnalyticsEvents))
 	mux.HandleFunc("GET /api/agent/v1/amap/{path...}", s.proxyAmapRequest)
+	mux.HandleFunc("POST /api/agent/v1/files/download-url", s.requireAgentToken(s.handleAgentFileDownloadURL))
+	mux.HandleFunc("POST /api/agent/v1/files/upload-url", s.requireAgentToken(s.handleAgentFileUploadURL))
+	mux.HandleFunc("POST /api/agent/v1/files/complete", s.requireAgentToken(s.handleAgentFileComplete))
+	mux.HandleFunc("POST /api/agent/v1/schedules", s.requireAgentToken(s.handleAgentSchedules))
+	mux.HandleFunc("POST /api/agent/v1/forms/request", s.requireAgentToken(s.handleAgentFormRequest))
+	mux.HandleFunc("POST /api/agent/v1/credentials", s.requireAgentToken(s.handleAgentCredentials))
+	mux.HandleFunc("POST /api/agent/v1/browser/fill", s.requireAgentToken(s.handleAgentBrowserFill))
 	// 兜底拦截未注册的 /api/* 路径，防止本地启用 FrontendDir 时落入下方静态文件服务器。
 	mux.Handle("/api/", http.NotFoundHandler())
 	if appConfig.FrontendDir != "" {
