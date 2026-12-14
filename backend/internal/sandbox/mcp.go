@@ -92,7 +92,7 @@ func (s *Store) Call(ctx context.Context, userID uuid.UUID, name, arguments stri
 			if err != nil {
 				return "", fmt.Errorf("save sandbox screenshot: %w", err)
 			}
-			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": image.StorageURL}})
+			parts = append(parts, map[string]string{"type": "text", "text": "OpenUI source: " + image.StorageURL}, map[string]any{"type": "image_url", "image_url": map[string]string{"url": image.StorageURL}})
 		default:
 			return "", fmt.Errorf("unsupported sandbox MCP content %T", content)
 		}

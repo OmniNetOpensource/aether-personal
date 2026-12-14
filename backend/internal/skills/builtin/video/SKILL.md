@@ -51,7 +51,7 @@ Follow a two-stage visual loop instead of dumping dozens of full-res frames into
 ## 4. Long-Video Budget Rules
 - Never run high-FPS extraction over a full multi-minute video.
 - For videos `> 10 min`: anchor with subtitles or `extract-audio` + `sandbox_transcribe_audio` first, then run `overview` (or `inspect` directly on candidate intervals). If there is no speech, run a sparse `overview --count 24` to map the structure before drilling into 1–3 key windows.
-- Keep intermediate clips, audio, and frame grids inside `/mnt/workspace`; do not send intermediate images to chat via `sandbox_send_file` unless the user explicitly asks to see screenshots.
+- Keep intermediate clips, audio, and frame grids inside `/mnt/workspace`; only display intermediate images when explicitly requested, using the `read_image` source in OpenUI.
 
 ## 5. Grounded Reporting
 - Cite concrete `[MM:SS]` timestamps for key claims, quotes, or visual evidence.
@@ -71,4 +71,4 @@ Use `video_edit.py` directly—**do not install PyTorch/CUDA packages at runtime
    - **Single image watermark/text removal**: Run `python3 /opt/aether/skills/video/video_edit.py inpaint-image <in.png> --out <out.png> --box <x,y,w,h>` (or pass a custom `--mask`).
 3. **Verify once & deliver**:
    - Inspect `<dir>/compare.jpg` with `read_image` to confirm clean removal with no residual stroke halo or edge seams; if the mask clipped a shadow edge, re-run with slightly larger `--dilate` (e.g. `7` or `8`).
-   - Deliver the final video/image via `sandbox_send_file` and keep intermediate frames/previews in `/mnt/workspace`.
+   - Deliver the final video via `sandbox_send_file` or display the final image via `read_image` and OpenUI Image and keep intermediate frames/previews in `/mnt/workspace`.

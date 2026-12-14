@@ -25,7 +25,7 @@ var readImageTool = Tool{
 	StatusText: "正在查看图片",
 	Definition: functionDefinition(
 		"read_image",
-		"Read the visual content of one JPEG, PNG, GIF, or WebP image (up to 20 MiB) from either a direct HTTP(S) URL or an absolute file path inside /mnt/workspace. Returns the image itself to your vision context without sending it to chat. Use fetch_url for webpages.",
+		"Read the visual content of one JPEG, PNG, GIF, or WebP image (up to 20 MiB) from either a direct HTTP(S) URL or an absolute file path inside /mnt/workspace. Returns the image for inspection and a persistent oss:// source for OpenUI Image or ImageGallery. This tool does not post to chat. Use fetch_url for webpages.",
 		toolParams{
 			Properties: map[string]toolParam{
 				"source": {
@@ -96,7 +96,7 @@ func readImage(ctx context.Context, deps Dependencies, userID uuid.UUID, args js
 		text = fmt.Sprintf("Image fetched from %s (redirected to %s). MIME %s, %d bytes.", fetchedFrom, response.Request.URL.String(), mime, image.Size)
 	}
 	encoded, err := json.Marshal([]any{
-		map[string]string{"type": "text", "text": text},
+		map[string]string{"type": "text", "text": text + " OpenUI source: " + image.StorageURL},
 		map[string]any{"type": "image_url", "image_url": map[string]string{"url": image.StorageURL}},
 	})
 	return string(encoded), err

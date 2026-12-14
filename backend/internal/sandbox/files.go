@@ -172,7 +172,7 @@ func aioDownloadStream(ctx context.Context, client *http.Client, baseURL, target
 	return response.Body, response.ContentLength, "", nil
 }
 
-// workspaceFileProbe 保存沙箱内单个文件的体积与头部魔数字节，供 SendFile 决策走图片预览还是普通文件直传。
+// workspaceFileProbe 保存沙箱内单个文件的体积与头部魔数字节，供 SendFile 在直传前识别图片。
 type workspaceFileProbe struct {
 	size int64
 	head []byte
@@ -293,7 +293,7 @@ func (s *Store) ImportFile(ctx context.Context, userID uuid.UUID, rawSource, raw
 	return fmt.Sprintf("Imported %s to %s.", source, targetPath), nil
 }
 
-// SendFile 探查 /mnt/workspace 指定文件并经 R2 预签名直传：20 MiB 以内受支持图片作为预览图发送，其余作为可下载文件发送。
+// SendFile 探查 /mnt/workspace 指定文件并经 R2 预签名直传：图片走 read_image 和 OpenUI，只有普通文件生成分享气泡。
 // 返回给模型的文本摘要与写入聊天记录的可见 parts 一并返回。
 func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) (summary string, chatParts json.RawMessage, err error) {
 	targetPath, err := cleanWorkspacePath(rawPath)
@@ -324,37 +324,15 @@ func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) 
 	}
 
 	fileName := storage.CleanFileName(path.Base(targetPath))
-	// 20 MiB 以内按真实文件头魔数识别受支持图片，命中则走图片直传并发聊天预览气泡。
-	if probe.size <= storage.MaxImageBytes {
-		if imageMIME, validErr := storage.ValidateBytes(probe.head); validErr == nil {
-			presigned, presignErr := s.storage.PresignImageUpload(ctx, userID, fileName, imageMIME, probe.size)
-			if presignErr != nil {
-				return "", nil, presignErr
-			}
-			if uploadErr := uploadWorkspaceFileToR2(ctx, instance, targetPath, presigned.UploadURL, presigned.UploadHeaders); uploadErr != nil {
-				return "", nil, uploadErr
-			}
-			storedImage := storage.Image{
-				Name:       presigned.Attachment.Name,
-				StorageURL: presigned.Attachment.StorageURL,
-				Size:       int(presigned.Attachment.Size),
-				MIMEType:   presigned.Attachment.MIMEType,
-			}
-			partsJSON, marshalErr := json.Marshal([]map[string]any{{"type": "image", "image": storedImage}})
-			if marshalErr != nil {
-				return "", nil, marshalErr
-			}
-			return fmt.Sprintf("Sent image %s (%d bytes) from %s to the user in chat.", storedImage.Name, storedImage.Size, targetPath), partsJSON, nil
-		}
+	// 按文件头识别图片，避免模型误用分享工具生成独立图片气泡。
+	detectedMIME := mime.TypeByExtension(strings.ToLower(filepath.Ext(fileName)))
+	sniffed := http.DetectContentType(probe.head)
+	if strings.HasPrefix(sniffed, "image/") || strings.HasPrefix(detectedMIME, "image/") {
+		return "Error: convert to PNG, JPEG, GIF or WebP up to 20 MiB if needed, use read_image and render its oss:// source in OpenUI Image. No file was shared.", nil, nil
 	}
 
-	detectedMIME := mime.TypeByExtension(strings.ToLower(filepath.Ext(fileName)))
 	if detectedMIME == "" {
-		if sniffed := http.DetectContentType(probe.head); sniffed != "" {
-			detectedMIME = sniffed
-		} else {
-			detectedMIME = "application/octet-stream"
-		}
+		detectedMIME = sniffed
 	}
 	presigned, err := s.storage.PresignFileUpload(ctx, userID, fileName, detectedMIME, probe.size)
 	if err != nil {
@@ -435,7 +413,7 @@ func (s *Store) ReadImage(ctx context.Context, userID uuid.UUID, rawPath string)
 		return "", putErr
 	}
 	encoded, marshalErr := json.Marshal([]any{
-		map[string]string{"type": "text", "text": fmt.Sprintf("Image %s from %s. MIME %s, %d bytes.", storedImage.Name, targetPath, storedImage.MIMEType, storedImage.Size)},
+		map[string]string{"type": "text", "text": fmt.Sprintf("Image %s from %s. MIME %s, %d bytes. OpenUI source: %s", storedImage.Name, targetPath, storedImage.MIMEType, storedImage.Size, storedImage.StorageURL)},
 		map[string]any{"type": "image_url", "image_url": map[string]string{"url": storedImage.StorageURL}},
 	})
 	return string(encoded), marshalErr

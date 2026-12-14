@@ -36,7 +36,7 @@ const browserGuidelines = `Persistent Chrome browser (agent-browser CLI + browse
   - agent-browser wait --load domcontentloaded     (or: "wait @e1", "wait --text <str>", "wait 1500")
   - agent-browser get url / title / text @e1       (or: "read" for clean rendered page text)
   - For full commands/flags on demand, run: agent-browser skills get core --ref commands (or "agent-browser <cmd> --help").
-- Screenshots & QR codes: run "agent-browser screenshot /mnt/workspace/page.png" (add --annotate to overlay ref boxes). Inspect screenshots yourself with read_image(source="/mnt/workspace/page.png"). There is no live browser preview in the user's UI—for QR code login or anything the user must view/scan, send the saved image via sandbox_send_file.
+- Screenshots & QR codes: run "agent-browser screenshot /mnt/workspace/page.png" (add --annotate to overlay ref boxes). Inspect screenshots yourself with read_image(source="/mnt/workspace/page.png"). There is no live browser preview in the user's UI—for QR code login or anything the user must view/scan, render the returned oss:// reference with OpenUI Image at full aspect ratio.
 - On logged-in or anti-bot/risk-controlled sites (e-commerce, social, finance, etc.), follow natural in-page click/scroll/SSO flows rather than skipping steps with direct URL jumps or injecting custom scripts.
 - Never place plaintext passwords, verification codes, or API keys in bash commands, memory, logs, or chat. When a site requires login:
   1. Load credentials via tool_search("credentials") and call credentials(action="list", site="<domain>").
@@ -143,7 +143,7 @@ func launchBrowserPayload() string {
 	encoded, _ := json.Marshal(map[string]any{
 		"status":     "ready",
 		"workspace":  "/mnt/workspace",
-		"usage":      "Run agent-browser commands via call_tool(\"sandbox_execute_bash\", ...), fill saved passwords via call_tool(\"browser_fill_credential\", ...), and send QR/images to the user via call_tool(\"sandbox_send_file\", ...).",
+		"usage":      "Run agent-browser commands via call_tool(\"sandbox_execute_bash\", ...), fill saved passwords via call_tool(\"browser_fill_credential\", ...), and display QR codes or screenshots via read_image and OpenUI Image.",
 		"tools":      matched,
 		"guidelines": browserGuidelines,
 	})
