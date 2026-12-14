@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -107,6 +108,7 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 		model = settings.BackupModel
 	}
 	var stepID uuid.UUID
+	var updates [][]byte
 	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		txQueries := database.New(tx)
 		if err := r.lockAndVerifyLease(ctx, txQueries); err != nil {
@@ -117,12 +119,21 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 			UserID: r.userID,
 			Model:  model,
 		})
+		if err != nil {
+			return err
+		}
+		// 认领与开步骤原子提交，失败重试时重新读取当前进度。
+		updates, err = txQueries.ClaimChecklistUpdates(ctx, database.ClaimChecklistUpdatesParams{UserID: r.userID, StepID: stepID})
 		return err
 	})
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
 	request := r.buildAgentRequest(rows, model, hasCollector, skillIndex)
+	// 快照只进入本次请求，不写消息，也不产生新任务。
+	if len(updates) > 0 {
+		request.Messages = append(request.Messages, runtimeMessage("checklist_updates", "["+string(bytes.Join(updates, []byte(",")))+"]"))
+	}
 	*through = request.InputSequence
 	return request, stepID, nil
 }
