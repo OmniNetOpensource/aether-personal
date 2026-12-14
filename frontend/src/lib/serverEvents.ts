@@ -35,7 +35,6 @@ export const PendingCredentialAccountSchema = Schema.Struct({
   id: Schema.String,
   username: Schema.String,
 });
-export type PendingCredentialAccount = typeof PendingCredentialAccountSchema.Type;
 
 // PendingCredentialRequestSchema 描述当前账号唯一的待填站点凭据请求，驱动输入框上方抽屉显隐。
 export const PendingCredentialRequestSchema = Schema.Struct({
@@ -60,7 +59,6 @@ export const PendingFormFieldTypeSchema = Schema.Literals([
   'checkbox',
   'date',
 ]);
-export type PendingFormFieldType = typeof PendingFormFieldTypeSchema.Type;
 
 // PendingFormFieldSchema 描述通用表单中的单个字段定义，与后端 forms.Field 一一对应。
 export const PendingFormFieldSchema = Schema.Struct({
