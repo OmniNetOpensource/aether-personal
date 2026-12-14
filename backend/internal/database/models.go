@@ -45,6 +45,32 @@ type ChatgptOauthFlow struct {
 	CreatedAt              time.Time
 }
 
+type Checklist struct {
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	Title          string
+	Version        int64
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	PendingContext bool
+	ContextStep    *uuid.UUID
+}
+
+type ChecklistItem struct {
+	ID          uuid.UUID
+	ChecklistID uuid.UUID
+	Content     string
+	Position    int64
+	Checked     bool
+	CheckedAt   *time.Time
+}
+
+type ChecklistSnapshot struct {
+	UserID   uuid.UUID
+	ID       uuid.UUID
+	Snapshot []byte
+}
+
 type CollectorEvent struct {
 	ID               uuid.UUID
 	UserID           uuid.UUID

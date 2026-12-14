@@ -375,7 +375,7 @@ func (s *server) pushChatMessages(ctx context.Context, relay *eventRelay, userID
 		}
 	}
 
-	thinking, currentStatus, failed, err := s.loadMainStatus(ctx, userID)
+	thinking, currentStatus, failed, version, err := s.loadMainStatus(ctx, userID)
 	if err != nil {
 		slog.Error("get Main activity failed", "user_id", userID, "error", err)
 		return err
@@ -391,7 +391,8 @@ func (s *server) pushChatMessages(ctx context.Context, relay *eventRelay, userID
 		return err
 	}
 	return relay.send(ctx, messagesEvent{
-		Type: "messages", MainThinking: thinking, CurrentStatus: currentStatus, MainFailed: failed, ChangeCursor: *changeCursor,
+		ChecklistVersion: version,
+		Type:             "messages", MainThinking: thinking, CurrentStatus: currentStatus, MainFailed: failed, ChangeCursor: *changeCursor,
 		PendingCredentialRequest: pendingCredential,
 		PendingFormRequest:       pendingForm,
 		chatMessages:             chatMessages{Messages: s.chatMessagesWithPreviews(ctx, rows)},
