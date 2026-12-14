@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import stat
@@ -16,6 +17,7 @@ import uuid
 MAX_FILE_BYTES = 50 << 20
 HEAD_SNIFF_BYTES = 512
 API_TIMEOUT_SECONDS = 30
+BROWSER_FILL_TIMEOUT_SECONDS = 250
 TRANSFER_TIMEOUT_SECONDS = 220
 
 
@@ -34,8 +36,14 @@ def api_config() -> tuple[str, str]:
     return base_url, token
 
 
-def post_json(path: str, payload: dict, idempotency_key: str | None = None, retry_network: bool = False) -> dict:
-    """向后端 /api/agent/v1/* 发送 JSON POST 请求；带幂等键的写操作可在网络故障时沿用同一键安全重试一次。"""
+def post_json(
+    path: str,
+    payload: dict,
+    idempotency_key: str | None = None,
+    retry_network: bool = False,
+    timeout: int = API_TIMEOUT_SECONDS,
+) -> dict:
+    """向后端 /api/agent/v1/* 发送 JSON POST 请求；带幂等键的写操作在网络超时或断连时沿用同一键安全重试一次。"""
     base_url, token = api_config()
     url = base_url + path
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -48,12 +56,18 @@ def post_json(path: str, payload: dict, idempotency_key: str | None = None, retr
         headers["Idempotency-Key"] = idempotency_key
 
     attempts = 2 if (retry_network and idempotency_key) else 1
+    last_error = "request failed"
     for attempt in range(attempts):
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=API_TIMEOUT_SECONDS) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 raw = resp.read().decode("utf-8", errors="replace").strip()
-                return json.loads(raw) if raw else {}
+                if not raw:
+                    return {}
+                try:
+                    return json.loads(raw)
+                except ValueError as err:
+                    raise CLIError(f"invalid JSON response from backend: {err}") from None
         except urllib.error.HTTPError as err:
             raw = err.read().decode("utf-8", errors="replace").strip()
             detail = raw
@@ -64,18 +78,18 @@ def post_json(path: str, payload: dict, idempotency_key: str | None = None, retr
             except ValueError:
                 pass
             raise CLIError(f"HTTP {err.code}: {detail or err.reason}") from None
-        except urllib.error.URLError as err:
+        except (urllib.error.URLError, TimeoutError, http.client.HTTPException, OSError) as err:
+            last_error = str(getattr(err, "reason", None) or err)
             if attempt + 1 < attempts:
                 continue
-            raise CLIError(f"request failed: {err.reason}") from None
-    raise CLIError("request failed")
+    raise CLIError(f"request failed: {last_error}")
 
 
-def redact_secret(text: str, secret: str) -> str:
-    """清除传输报错中可能带出的预签名链接，防止临时凭据进入输出或上下文。"""
-    if not secret:
-        return text
-    return text.replace(secret, "<redacted>")
+def validate_transfer_url(url: str) -> str:
+    """校验预签名传输链接不含控制字符，防止破坏 curl --config 配置文件语法。"""
+    if not url or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        raise CLIError("invalid presigned transfer URL")
+    return url
 
 
 def print_result(data: dict) -> None:
@@ -90,29 +104,36 @@ def cmd_file_download(args: argparse.Namespace) -> None:
         raise CLIError(f"output path is a directory: {args.output}")
 
     res = post_json("/api/agent/v1/files/download-url", {"source": args.source})
-    download_url = str(res.get("download_url") or "")
-    if not download_url:
-        raise CLIError("backend did not return download_url")
+    download_url = validate_transfer_url(str(res.get("download_url") or ""))
 
     parent_dir = os.path.dirname(output_path) or "."
-    os.makedirs(parent_dir, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(prefix=".aether-download-", suffix=".part", dir=parent_dir)
-    os.close(fd)
     try:
-        proc = subprocess.run(
-            [
-                "curl", "--fail", "--silent", "--show-error",
-                "--max-redirs", "0", "--connect-timeout", "15",
-                "--output", tmp_path, "--config", "-",
-            ],
-            input=f"url = {json.dumps(download_url)}\n",
-            capture_output=True,
-            text=True,
-            timeout=TRANSFER_TIMEOUT_SECONDS,
-        )
+        os.makedirs(parent_dir, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".aether-download-", suffix=".part", dir=parent_dir)
+        os.close(fd)
+    except OSError as err:
+        raise CLIError(f"cannot prepare output path {args.output}: {err.strerror or err}") from None
+
+    try:
+        try:
+            proc = subprocess.run(
+                [
+                    "curl", "--disable", "--globoff",
+                    "--fail", "--silent", "--show-error",
+                    "--max-redirs", "0", "--connect-timeout", "15",
+                    "--output", tmp_path, "--config", "-",
+                ],
+                input=f"url = {json.dumps(download_url)}\n",
+                capture_output=True,
+                text=True,
+                timeout=TRANSFER_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            raise CLIError("download timed out") from None
+        except OSError as err:
+            raise CLIError(f"cannot invoke curl: {err.strerror or err}") from None
         if proc.returncode != 0:
-            err_text = redact_secret((proc.stderr or proc.stdout).strip(), download_url)
-            raise CLIError(f"download failed (exit {proc.returncode}): {err_text}")
+            raise CLIError(f"download from storage failed (curl exit {proc.returncode})")
         os.replace(tmp_path, output_path)
     except BaseException:
         if os.path.exists(tmp_path):
@@ -128,20 +149,23 @@ def cmd_file_download(args: argparse.Namespace) -> None:
 
 def cmd_file_upload(args: argparse.Namespace) -> None:
     """探查本地文件后向后端申请 R2 预签名 PUT 链接，流式直传 R2 并调用 /complete 完成核验登记。"""
-    target_path = args.path
+    target_path = os.path.abspath(args.path)
     try:
         st = os.stat(target_path)
     except OSError as err:
-        raise CLIError(f"cannot access {target_path}: {err.strerror or err}") from None
+        raise CLIError(f"cannot access {args.path}: {err.strerror or err}") from None
     if not stat.S_ISREG(st.st_mode):
-        raise CLIError(f"path is not a regular file: {target_path}")
+        raise CLIError(f"path is not a regular file: {args.path}")
     if st.st_size <= 0:
-        raise CLIError(f"file is empty: {target_path}")
+        raise CLIError(f"file is empty: {args.path}")
     if st.st_size > MAX_FILE_BYTES:
         raise CLIError(f"file exceeds 50 MiB limit: {st.st_size} bytes")
 
-    with open(target_path, "rb") as f:
-        head = f.read(HEAD_SNIFF_BYTES)
+    try:
+        with open(target_path, "rb") as f:
+            head = f.read(HEAD_SNIFF_BYTES)
+    except OSError as err:
+        raise CLIError(f"cannot read {args.path}: {err.strerror or err}") from None
 
     presigned = post_json(
         "/api/agent/v1/files/upload-url",
@@ -152,13 +176,14 @@ def cmd_file_upload(args: argparse.Namespace) -> None:
         },
     )
     upload_id = str(presigned.get("upload_id") or "")
-    upload_url = str(presigned.get("upload_url") or "")
+    upload_url = validate_transfer_url(str(presigned.get("upload_url") or ""))
     upload_headers = presigned.get("upload_headers") or {}
-    if not upload_id or not upload_url:
-        raise CLIError("backend did not return upload_id and upload_url")
+    if not upload_id:
+        raise CLIError("backend did not return upload_id")
 
     cmd = [
-        "curl", "--fail", "--silent", "--show-error",
+        "curl", "--disable", "--globoff",
+        "--fail", "--silent", "--show-error",
         "--max-redirs", "0", "--connect-timeout", "15",
         "-X", "PUT", "--upload-file", target_path,
         "-H", "Expect:",
@@ -167,18 +192,23 @@ def cmd_file_upload(args: argparse.Namespace) -> None:
         cmd.extend(["-H", f"{key}: {val}"])
     cmd.extend(["--config", "-"])
 
-    proc = subprocess.run(
-        cmd,
-        input=f"url = {json.dumps(upload_url)}\n",
-        capture_output=True,
-        text=True,
-        timeout=TRANSFER_TIMEOUT_SECONDS,
-    )
+    try:
+        proc = subprocess.run(
+            cmd,
+            input=f"url = {json.dumps(upload_url)}\n",
+            capture_output=True,
+            text=True,
+            timeout=TRANSFER_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        raise CLIError("upload to storage timed out") from None
+    except OSError as err:
+        raise CLIError(f"cannot invoke curl: {err.strerror or err}") from None
     if proc.returncode != 0:
-        err_text = redact_secret((proc.stderr or proc.stdout).strip(), upload_url)
-        raise CLIError(f"upload to R2 failed (exit {proc.returncode}): {err_text}")
+        raise CLIError(f"upload to storage failed (curl exit {proc.returncode})")
 
-    receipt = post_json("/api/agent/v1/files/complete", {"upload_id": upload_id})
+    # /files/complete 已支持按 upload_id 重放 done 回执，网络抖动时可安全重试一次。
+    receipt = post_json("/api/agent/v1/files/complete", {"upload_id": upload_id}, idempotency_key=upload_id, retry_network=True)
     print_result(receipt)
 
 
@@ -279,7 +309,7 @@ def cmd_credential_delete(args: argparse.Namespace) -> None:
 
 
 def cmd_browser_fill(args: argparse.Namespace) -> None:
-    """通知后端校验站点与密码框后把已保存加密凭据填入当前 Chrome 页面。"""
+    """通知后端校验站点与密码框后把已保存加密凭据填入当前 Chrome 页面；匹配后端 4 分钟预算且不自动重试。"""
     payload: dict = {"credential_id": args.credential_id}
     if args.username_ref:
         payload["username_ref"] = args.username_ref
@@ -289,7 +319,7 @@ def cmd_browser_fill(args: argparse.Namespace) -> None:
         payload["submit_ref"] = args.submit_ref
     if args.press_enter:
         payload["press_enter"] = True
-    print_result(post_json("/api/agent/v1/browser/fill", payload))
+    print_result(post_json("/api/agent/v1/browser/fill", payload, timeout=BROWSER_FILL_TIMEOUT_SECONDS))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -388,6 +418,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    """解析参数、分发子命令，并将预期 CLIError 转为简洁的 stderr 错误与非零退出码。"""
     parser = build_parser()
     args = parser.parse_args()
     try:

@@ -18,6 +18,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 )
@@ -85,14 +86,14 @@ func (s *Store) PresignImageUpload(ctx context.Context, userID uuid.UUID, name, 
 // ValidateBytes 在图片上传和 R2 读取这两个外部边界核对真实字节，不信任浏览器的 MIME 声明。
 func ValidateBytes(data []byte) (string, error) {
 	if len(data) == 0 || len(data) > MaxImageBytes {
-		return "", fmt.Errorf("图片必须非空且不超过 20 MB")
+		return "", fmt.Errorf("%w: 图片必须非空且不超过 20 MB", ErrInvalidImage)
 	}
 	mime := http.DetectContentType(data)
 	switch mime {
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
 		return mime, nil
 	}
-	return "", fmt.Errorf("仅支持 PNG、JPEG、GIF 和 WebP 图片")
+	return "", ErrInvalidImage
 }
 
 // Put 将图片写入当前用户专属前缀，随机对象名避免同名文件覆盖。
@@ -295,6 +296,10 @@ func (s *Store) Inspect(ctx context.Context, reference string) (int, string, err
 		Range:  aws.String("bytes=0-511"),
 	})
 	if err != nil {
+		var noSuchKey *s3types.NoSuchKey
+		if errors.As(err, &noSuchKey) {
+			return 0, "", ErrObjectNotFound
+		}
 		return 0, "", fmt.Errorf("R2 图片读取失败（获取 %s）: %w", reference, err)
 	}
 	header, err := io.ReadAll(io.LimitReader(result.Body, 512))
@@ -312,7 +317,7 @@ func (s *Store) Inspect(ctx context.Context, reference string) (int, string, err
 		total = aws.ToInt64(result.ContentLength)
 	}
 	if total <= 0 || total > MaxImageBytes || len(header) == 0 {
-		return 0, "", fmt.Errorf("图片必须非空且不超过 20 MB")
+		return 0, "", fmt.Errorf("%w: 图片必须非空且不超过 20 MB", ErrInvalidImage)
 	}
 	mime, err := ValidateBytes(header)
 	if err != nil {

@@ -1,4 +1,4 @@
-// 本文件实现沙箱 aether file 的 R2 直传与按需下载签名接口：通过 5 分钟预签名链接绕开网关体积限制，并在上传完成时以 HeadObject 核验后登记工作区文件元数据。
+// 本文件实现沙箱 aether file 的 R2 直传与按需下载签名接口：通过预签名链接绕开网关体积限制，上传完成时对图片以 Range GET 验魔数、对普通文件以 HeadObject 验大小，并短期缓存回执支持重试重放。
 
 package httpapi
 
@@ -21,14 +21,16 @@ import (
 )
 
 const (
-	agentFilePresignTTL      = 5 * time.Minute
-	agentFilePendingTTL      = 6 * time.Minute
-	agentFileHeadMaxBytes    = 512
-	agentFileUploadKeyPrefix = "file_upload:"
+	agentFileDownloadPresignTTL = 5 * time.Minute
+	agentFilePendingTTL         = storage.UploadPresignTTL + 2*time.Minute
+	agentFileDoneTTL            = 10 * time.Minute
+	agentFileHeadMaxBytes       = 512
+	agentFileUploadKeyPrefix    = "file_upload:"
 )
 
-// pendingAgentUpload 保存在 Redis 中等待 CLI 直传 R2 后核验入库的文件元数据，防止客户端在完成阶段伪造路径或体积。
+// pendingAgentUpload 保存在 Redis 中等待 CLI 直传 R2 后核验入库的文件状态；完成后转为 done 短期保留以支持重放。
 type pendingAgentUpload struct {
+	State     string    `json:"state"`
 	UserID    uuid.UUID `json:"user_id"`
 	Source    string    `json:"source"`
 	Name      string    `json:"name"`
@@ -55,7 +57,11 @@ func (s *server) handleAgentFileDownloadURL(w http.ResponseWriter, r *http.Reque
 		writeAgentError(w, http.StatusForbidden, "source must be an oss:// attachment reference belonging to this user")
 		return
 	}
-	downloadURL, err := s.storage.PresignObjectRead(r.Context(), source, agentFilePresignTTL)
+	downloadURL, err := s.storage.PresignObjectRead(r.Context(), source, agentFileDownloadPresignTTL)
+	if errors.Is(err, storage.ErrInvalidReference) {
+		writeAgentError(w, http.StatusForbidden, "invalid attachment bucket or reference")
+		return
+	}
 	if err != nil {
 		slog.Error("presign agent file download failed", "user_id", grant.UserID, "error", err)
 		writeAgentError(w, http.StatusServiceUnavailable, "failed to presign file download")
@@ -63,7 +69,7 @@ func (s *server) handleAgentFileDownloadURL(w http.ResponseWriter, r *http.Reque
 	}
 	writeAgentJSON(w, http.StatusOK, map[string]any{
 		"download_url": downloadURL,
-		"expires_in":   int(agentFilePresignTTL.Seconds()),
+		"expires_in":   int(agentFileDownloadPresignTTL.Seconds()),
 	})
 }
 
@@ -90,9 +96,10 @@ func (s *server) handleAgentFileUploadURL(w http.ResponseWriter, r *http.Request
 		writeAgentError(w, http.StatusBadRequest, "file exceeds the 50 MiB limit")
 		return
 	}
+	expectedHeadBytes := int(min(input.Size, agentFileHeadMaxBytes))
 	head, err := base64.StdEncoding.DecodeString(input.HeadB64)
-	if err != nil || len(head) == 0 || len(head) > agentFileHeadMaxBytes {
-		writeAgentError(w, http.StatusBadRequest, "head_b64 must encode 1 to 512 header bytes")
+	if err != nil || len(head) == 0 || len(head) > expectedHeadBytes {
+		writeAgentError(w, http.StatusBadRequest, "head_b64 length does not match file size")
 		return
 	}
 
@@ -124,6 +131,7 @@ func (s *server) handleAgentFileUploadURL(w http.ResponseWriter, r *http.Request
 
 	uploadID := uuid.NewString()
 	pending := pendingAgentUpload{
+		State:     "pending",
 		UserID:    grant.UserID,
 		Source:    presigned.Attachment.StorageURL,
 		Name:      presigned.Attachment.Name,
@@ -142,11 +150,11 @@ func (s *server) handleAgentFileUploadURL(w http.ResponseWriter, r *http.Request
 		"upload_id":      uploadID,
 		"upload_url":     presigned.UploadURL,
 		"upload_headers": presigned.UploadHeaders,
-		"expires_in":     int(agentFilePresignTTL.Seconds()),
+		"expires_in":     int(storage.UploadPresignTTL.Seconds()),
 	})
 }
 
-// handleAgentFileComplete 在 CLI 直传 R2 成功后核验对象真实存在与体积，消费待完成单号并登记非图片元数据。
+// handleAgentFileComplete 在 CLI 直传 R2 后校验对象真实内容与大小，登记非图片元数据并将单号转为 done 短期缓存以支持重放。
 func (s *server) handleAgentFileComplete(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
 	rawBody, ok := readAgentBody(w, r, agentBodyMaxBytes)
 	if !ok {
@@ -185,17 +193,49 @@ func (s *server) handleAgentFileComplete(w http.ResponseWriter, r *http.Request,
 		writeAgentError(w, http.StatusForbidden, "upload_id does not belong to this user")
 		return
 	}
-
-	actualSize, err := s.storage.HeadObjectSize(r.Context(), pending.Source)
-	if err != nil {
-		writeAgentError(w, http.StatusBadRequest, "uploaded object not found in storage")
-		return
-	}
-	if actualSize != pending.Size {
-		writeAgentError(w, http.StatusBadRequest, "uploaded object size mismatch")
+	if pending.State == "done" {
+		writeAgentUploadReceipt(w, pending)
 		return
 	}
 
+	// 图片用 Range GET 核对真实前 512 字节魔数与体积，普通文件用 HeadObject 核对体积；R2 故障返回 503 并保留待完成状态。
+	if pending.Component == "Image" {
+		actualSize, actualMIME, inspectErr := s.storage.Inspect(r.Context(), pending.Source)
+		if errors.Is(inspectErr, storage.ErrObjectNotFound) {
+			writeAgentError(w, http.StatusBadRequest, "uploaded image not found in storage")
+			return
+		}
+		if errors.Is(inspectErr, storage.ErrInvalidImage) {
+			writeAgentError(w, http.StatusBadRequest, "uploaded object is not a valid image")
+			return
+		}
+		if inspectErr != nil {
+			slog.Error("inspect uploaded agent image failed", "user_id", grant.UserID, "error", inspectErr)
+			writeAgentError(w, http.StatusServiceUnavailable, "failed to verify uploaded image")
+			return
+		}
+		if int64(actualSize) != pending.Size || actualMIME != pending.MIMEType {
+			writeAgentError(w, http.StatusBadRequest, "uploaded image metadata mismatch")
+			return
+		}
+	} else {
+		actualSize, headErr := s.storage.HeadObjectSize(r.Context(), pending.Source)
+		if errors.Is(headErr, storage.ErrObjectNotFound) {
+			writeAgentError(w, http.StatusBadRequest, "uploaded object not found in storage")
+			return
+		}
+		if headErr != nil {
+			slog.Error("verify uploaded agent file failed", "user_id", grant.UserID, "error", headErr)
+			writeAgentError(w, http.StatusServiceUnavailable, "failed to verify uploaded file")
+			return
+		}
+		if actualSize != pending.Size {
+			writeAgentError(w, http.StatusBadRequest, "uploaded object size mismatch")
+			return
+		}
+	}
+
+	// 非图片登记 workspace_uploads，主键冲突视为并发已完成；随后把 Redis 记录转为 done 短期缓存支持重试重放。
 	if pending.Component != "Image" {
 		if err := s.queries.SaveWorkspaceUpload(r.Context(), database.SaveWorkspaceUploadParams{
 			UserID:   grant.UserID,
@@ -203,36 +243,28 @@ func (s *server) handleAgentFileComplete(w http.ResponseWriter, r *http.Request,
 			Name:     pending.Name,
 			Size:     pending.Size,
 			MimeType: pending.MIMEType,
-		}); err != nil {
-			if isUniqueViolation(err) {
-				writeAgentError(w, http.StatusConflict, "upload_id already completed")
-				return
-			}
+		}); err != nil && !isUniqueViolation(err) {
 			slog.Error("save workspace upload metadata failed", "user_id", grant.UserID, "error", err)
 			writeAgentError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}
-		if err := s.redisClient.Del(r.Context(), redisKey).Err(); err != nil {
-			slog.Warn("cleanup completed agent upload key failed", "user_id", grant.UserID, "error", err)
-		}
-	} else {
-		// 图片不落 workspace_uploads，通过原子删除待完成单号防止并发重复完成。
-		deleted, err := s.redisClient.Del(r.Context(), redisKey).Result()
-		if err != nil {
-			slog.Error("consume pending agent upload failed", "user_id", grant.UserID, "error", err)
-			writeAgentError(w, http.StatusServiceUnavailable, "upload state store unavailable")
-			return
-		}
-		if deleted == 0 {
-			writeAgentError(w, http.StatusConflict, "upload_id already completed")
-			return
-		}
 	}
 
+	done := pending
+	done.State = "done"
+	donePayload, _ := json.Marshal(done)
+	if err := s.redisClient.Eval(r.Context(), agentOpUpdateLua, []string{redisKey}, payload, donePayload, agentFileDoneTTL.Milliseconds()).Err(); err != nil {
+		slog.Warn("mark agent upload completed failed", "user_id", grant.UserID, "error", err)
+	}
+	writeAgentUploadReceipt(w, done)
+}
+
+// writeAgentUploadReceipt 输出与 upload_file 工具一致的 OpenUI 引用回执。
+func writeAgentUploadReceipt(w http.ResponseWriter, item pendingAgentUpload) {
 	writeAgentJSON(w, http.StatusOK, map[string]any{
-		"source":    pending.Source,
-		"name":      pending.Name,
-		"size":      pending.Size,
-		"component": pending.Component,
+		"source":    item.Source,
+		"name":      item.Name,
+		"size":      item.Size,
+		"component": item.Component,
 	})
 }

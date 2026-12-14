@@ -108,7 +108,7 @@ var scheduleTool = Tool{
 			Required: []string{"action"},
 		},
 	),
-	Execute: executeSchedule,
+	Execute: ExecuteSchedule,
 }
 
 // scheduleInput 是工具参数；指针区分没给的字段与要改成的值，update 只改给出的字段。
@@ -140,13 +140,8 @@ func newScheduleView(item database.Schedule) scheduleView {
 	return scheduleView{ID: item.ID, SystemKey: item.SystemKey, Title: item.Title, Context: item.Context, Cron: item.Cron, Timezone: item.Timezone, NextRunAt: item.NextRunAt, Paused: item.Paused}
 }
 
-// ExecuteSchedule 供后端 Agent HTTP 接口复用定时安排的校验与读写逻辑，写操作应由调用方包在事务内。
-func ExecuteSchedule(ctx context.Context, deps Dependencies, queries *database.Queries, userID uuid.UUID, arguments string) (string, error) {
-	return executeSchedule(ctx, deps, queries, userID, arguments)
-}
-
-// executeSchedule 按 action 读写当前用户的安排；参数错误以工具错误回执返回，让模型自己修正。
-func executeSchedule(ctx context.Context, _ Dependencies, queries *database.Queries, userID uuid.UUID, arguments string) (string, error) {
+// ExecuteSchedule 按 action 读写当前用户的安排；供工具与 Agent HTTP 接口共用，写操作应由调用方包在事务内。
+func ExecuteSchedule(ctx context.Context, _ Dependencies, queries *database.Queries, userID uuid.UUID, arguments string) (string, error) {
 	var input scheduleInput
 	if err := json.Unmarshal([]byte(arguments), &input); err != nil {
 		return "Error: schedule arguments must be valid JSON", nil
