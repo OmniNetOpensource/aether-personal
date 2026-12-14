@@ -46,7 +46,7 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 		replyText := AssistantTextToUser(response.Choices[0].Message)
 		visible := replyText != ""
 		scheduleHotCompact := len(message.ToolCalls) == 0 && visible && response.Usage.PromptTokens != nil && *response.Usage.PromptTokens >= hotCompactAtTokens
-		if err := r.saveReply(ctx, stepID, replyID, response, visible, scheduleHotCompact); err != nil {
+		if err := r.saveReply(ctx, stepID, replyID, response, replyText, scheduleHotCompact); err != nil {
 			return r.failRun(ctx, through, err)
 		}
 		// 最终回复已落库并推送聊天：延迟热压缩待办已在同事务登记，先异步触发离线设备 Web Push 后直接结束本轮。
@@ -132,13 +132,15 @@ func (r *Runner) abandonAttempt(ctx context.Context, stepID uuid.UUID, reason st
 }
 
 // saveReply 在一个校验租约的事务里完成助手记录、步骤记账与可选的延迟热压缩登记；非空回复对用户聊天可见并触发实时推送。
-func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, response chatResponse, visible, scheduleHotCompact bool) error {
+func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, response chatResponse, replyText string, scheduleHotCompact bool) error {
+	// 提取引用不占用用户消息锁，普通文本直接跳过。
+	sources := inlineFileSources(replyText)
 	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
 		if err := r.lockAndVerifyLease(ctx, queries); err != nil {
 			return err
 		}
-		if err := queries.CompleteMainReply(ctx, database.CompleteMainReplyParams{ID: replyID, Content: response.Choices[0].Message, Visible: visible}); err != nil {
+		if err := queries.CompleteMainReply(ctx, database.CompleteMainReplyParams{ID: replyID, Content: response.Choices[0].Message, Visible: replyText != "", Sources: sources}); err != nil {
 			return err
 		}
 		if err := queries.FinishStep(ctx, database.FinishStepParams{
@@ -652,7 +654,7 @@ func (r *Runner) saveToolResult(ctx context.Context, stepID uuid.UUID, call tool
 		if err := r.lockAndVerifyLease(ctx, queries); err != nil {
 			return err
 		}
-		content, sender, visible, err := r.prepareToolResultMessage(ctx, queries, stepID, call, resolved, result, budget)
+		content, err := r.prepareToolResultMessage(ctx, queries, stepID, call, resolved, result, budget)
 		if err != nil {
 			return err
 		}
@@ -661,8 +663,7 @@ func (r *Runner) saveToolResult(ctx context.Context, stepID uuid.UUID, call tool
 			Role:    "tool",
 			Content: content,
 			StepID:  &stepID,
-			Sender:  sender,
-			Visible: visible,
+			Visible: false,
 		})
 	})
 	if err != nil {
@@ -694,7 +695,7 @@ func (r *Runner) executeDatabaseToolAndSaveResult(ctx context.Context, stepID uu
 		if err != nil {
 			return err
 		}
-		content, sender, visible, err := r.prepareToolResultMessage(ctx, queries, stepID, call, resolved, result, budget)
+		content, err := r.prepareToolResultMessage(ctx, queries, stepID, call, resolved, result, budget)
 		if err != nil {
 			return err
 		}
@@ -703,8 +704,7 @@ func (r *Runner) executeDatabaseToolAndSaveResult(ctx context.Context, stepID uu
 			Role:    "tool",
 			Content: content,
 			StepID:  &stepID,
-			Sender:  sender,
-			Visible: visible,
+			Visible: false,
 		})
 	})
 	if err != nil {
@@ -736,7 +736,7 @@ func (r *Runner) failRun(ctx context.Context, through int64, cause error) (round
 		}
 		calls, stepID := pendingToolCalls(rows)
 		for _, call := range calls {
-			content, _, _, err := r.prepareToolResultMessage(cleanup, queries, stepID, call, r.resolveToolCall(call), "Error: execution was interrupted before this tool call completed.", nil)
+			content, err := r.prepareToolResultMessage(cleanup, queries, stepID, call, r.resolveToolCall(call), "Error: execution was interrupted before this tool call completed.", nil)
 			if err != nil {
 				return err
 			}

@@ -47,5 +47,5 @@ Never deliver a `.pptx` blindly from Python coordinates—always render and insp
 4. Fix every visual or copy issue with targeted edits to the affected data file or slide builder via `sandbox_edit_file(command="str_replace")` (never rewrite an entire multi-hundred-line generator script from scratch), re-export `.pptx` → PDF → PNG, and **re-verify only the affected slides (or updated contact-sheet tiles)** with `read_image` instead of re-reading unchanged slides.
 
 ## 4. Delivery
-- Call `sandbox_send_file` **only on the final `.pptx`** (unless the user also asked for a PDF copy).
+- Call `upload_file` **only on the final `.pptx`** (unless the user also asked for a PDF copy). Embed the returned file source in OpenUI File or FileList. Upload alone does not display it.
 - Keep generator scripts, intermediate PDFs, and preview PNGs inside `/mnt/workspace`.

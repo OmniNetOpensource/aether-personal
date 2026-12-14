@@ -51,7 +51,7 @@ var launchBrowserTool = Tool{
 	StatusText: "正在启动浏览器",
 	Definition: functionDefinition(
 		LaunchBrowserName,
-		"Start or reconnect your persistent Chrome browser (1440x900 viewport, persistent /mnt/workspace/browser-profile) driven by the preinstalled agent-browser CLI. On success, returns agent-browser usage rules together with schemas for browser_fill_credential, sandbox_execute_bash, and sandbox_send_file (which you invoke via call_tool). Safe to call again after context compaction to reload schemas.",
+		"Start or reconnect your persistent Chrome browser (1440x900 viewport, persistent /mnt/workspace/browser-profile) driven by the preinstalled agent-browser CLI. On success, returns agent-browser usage rules together with schemas for browser_fill_credential, sandbox_execute_bash, and upload_file (which you invoke via call_tool). Safe to call again after context compaction to reload schemas.",
 		toolParams{},
 	),
 	OutsideTransaction: true,
@@ -132,7 +132,7 @@ var browserFillCredentialTool = Tool{
 func launchBrowserPayload() string {
 	included := []Tool{browserFillCredentialTool}
 	for _, tool := range sandboxDeferredTools {
-		if tool.Name == "sandbox_execute_bash" || tool.Name == "sandbox_send_file" {
+		if tool.Name == "sandbox_execute_bash" || tool.Name == "upload_file" {
 			included = append(included, tool)
 		}
 	}

@@ -71,4 +71,4 @@ Use `video_edit.py` directly—**do not install PyTorch/CUDA packages at runtime
    - **Single image watermark/text removal**: Run `python3 /opt/aether/skills/video/video_edit.py inpaint-image <in.png> --out <out.png> --box <x,y,w,h>` (or pass a custom `--mask`).
 3. **Verify once & deliver**:
    - Inspect `<dir>/compare.jpg` with `read_image` to confirm clean removal with no residual stroke halo or edge seams; if the mask clipped a shadow edge, re-run with slightly larger `--dilate` (e.g. `7` or `8`).
-   - Deliver the final video via `sandbox_send_file` or display the final image via `read_image` and OpenUI Image and keep intermediate frames/previews in `/mnt/workspace`.
+   - Deliver the final video via `upload_file` or display the final image via `read_image` and OpenUI Image and keep intermediate frames/previews in `/mnt/workspace`. Embed the returned file source in OpenUI File or FileList. Upload alone does not display it.

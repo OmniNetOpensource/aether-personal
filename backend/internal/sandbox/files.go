@@ -1,4 +1,4 @@
-// 本文件负责聊天与沙箱 /mnt/workspace 的双向文件流转：ImportFile 与 SendFile 经 UID 1000 进程配合 R2 预签名链接直连传输，绕开 FC 网关 32 MiB 请求体上限；ReadImage 与 ReadWorkspaceFile 经 aiod 读取受限字节。
+// 本文件负责聊天与沙箱 /mnt/workspace 的双向文件流转：ImportFile 与 UploadFile 经 UID 1000 进程配合 R2 预签名链接直连传输，绕开 FC 网关 32 MiB 请求体上限；ReadImage 与 ReadWorkspaceFile 经 aiod 读取受限字节。
 
 package sandbox
 
@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
 	e2b "github.com/aliyun-fc/e2b-go-sdk"
 	"github.com/google/uuid"
@@ -172,7 +173,7 @@ func aioDownloadStream(ctx context.Context, client *http.Client, baseURL, target
 	return response.Body, response.ContentLength, "", nil
 }
 
-// workspaceFileProbe 保存沙箱内单个文件的体积与头部魔数字节，供 SendFile 在直传前识别图片。
+// workspaceFileProbe 保存沙箱内单个文件的体积与头部魔数字节，供 UploadFile 在直传前识别图片。
 type workspaceFileProbe struct {
 	size int64
 	head []byte
@@ -293,61 +294,69 @@ func (s *Store) ImportFile(ctx context.Context, userID uuid.UUID, rawSource, raw
 	return fmt.Sprintf("Imported %s to %s.", source, targetPath), nil
 }
 
-// SendFile 探查 /mnt/workspace 指定文件并经 R2 预签名直传：图片走 read_image 和 OpenUI，只有普通文件生成分享气泡。
-// 返回给模型的文本摘要与写入聊天记录的可见 parts 一并返回。
-func (s *Store) SendFile(ctx context.Context, userID uuid.UUID, rawPath string) (summary string, chatParts json.RawMessage, err error) {
+// UploadFile 只上传并登记元数据，最终由助手正文中的 OpenUI 引用决定展示位置。
+func (s *Store) UploadFile(ctx context.Context, userID uuid.UUID, rawPath string) (summary string, err error) {
 	targetPath, err := cleanWorkspacePath(rawPath)
 	if err != nil {
-		return "Error: " + err.Error(), nil, nil
+		return "Error: " + err.Error(), nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	instance, _, err := s.ensureSandbox(ctx, userID)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	defer func() {
 		if timeoutErr := s.resetIdleTimeout(ctx, instance); timeoutErr != nil {
-			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after sending file: %w", timeoutErr))
+			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after uploading file: %w", timeoutErr))
 		}
 	}()
 
 	probe, toolErr, err := probeWorkspaceFile(ctx, instance, targetPath)
 	if err != nil || toolErr != "" {
-		return toolErr, nil, err
+		return toolErr, err
 	}
 	if probe.size == 0 {
-		return fmt.Sprintf("Error: %s is empty", targetPath), nil, nil
+		return fmt.Sprintf("Error: %s is empty", targetPath), nil
 	}
 	if probe.size > storage.MaxFileBytes {
-		return fmt.Sprintf("Error: %s is %d bytes, exceeding the 50 MiB limit", targetPath, probe.size), nil, nil
+		return fmt.Sprintf("Error: %s is %d bytes, exceeding the 50 MiB limit", targetPath, probe.size), nil
 	}
 
 	fileName := storage.CleanFileName(path.Base(targetPath))
-	// 按文件头识别图片，避免模型误用分享工具生成独立图片气泡。
-	detectedMIME := mime.TypeByExtension(strings.ToLower(filepath.Ext(fileName)))
+	// 以真实文件头分流图片与普通文件，图片仍受预览格式和大小限制。
 	sniffed := http.DetectContentType(probe.head)
-	if strings.HasPrefix(sniffed, "image/") || strings.HasPrefix(detectedMIME, "image/") {
-		return "Error: convert to PNG, JPEG, GIF or WebP up to 20 MiB if needed, use read_image and render its oss:// source in OpenUI Image. No file was shared.", nil, nil
+	detectedMIME := mime.TypeByExtension(strings.ToLower(filepath.Ext(fileName)))
+	var presigned storage.PresignedUpload
+	image := strings.HasPrefix(sniffed, "image/") || strings.HasPrefix(detectedMIME, "image/")
+	if image {
+		if _, ok := storage.ImageExtension(sniffed); !ok || probe.size > storage.MaxImageBytes {
+			return "Error: use PNG, JPEG, GIF or WebP up to 20 MiB", nil
+		}
+		presigned, err = s.storage.PresignImageUpload(ctx, userID, fileName, sniffed, probe.size)
+	} else {
+		if detectedMIME == "" {
+			detectedMIME = sniffed
+		}
+		presigned, err = s.storage.PresignFileUpload(ctx, userID, fileName, detectedMIME, probe.size)
 	}
-
-	if detectedMIME == "" {
-		detectedMIME = sniffed
-	}
-	presigned, err := s.storage.PresignFileUpload(ctx, userID, fileName, detectedMIME, probe.size)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if err := uploadWorkspaceFileToR2(ctx, instance, targetPath, presigned.UploadURL, presigned.UploadHeaders); err != nil {
-		return "", nil, err
+		return "", err
 	}
-	storedFile := presigned.Attachment
-	storedFile.URL = ""
-	partsJSON, err := json.Marshal([]map[string]any{{"type": "file", "file": storedFile}})
-	if err != nil {
-		return "", nil, err
+	file := presigned.Attachment
+	component := "File"
+	if image {
+		component = "Image"
+	} else {
+		if err := s.queries.SaveWorkspaceUpload(ctx, database.SaveWorkspaceUploadParams{UserID: userID, Source: file.StorageURL, Name: file.Name, Size: file.Size, MimeType: file.MIMEType}); err != nil {
+			return "", err
+		}
 	}
-	return fmt.Sprintf("Sent file %s (%d bytes) from %s to the user in chat.", storedFile.Name, storedFile.Size, targetPath), partsJSON, nil
+	receipt, err := json.Marshal(map[string]any{"source": file.StorageURL, "name": file.Name, "size": file.Size, "component": component})
+	return string(receipt), err
 }
 
 // readWorkspaceBytes 从 /mnt/workspace 流式读取单个受限大小的文件字节，供只读图片检查与后端音频转写共用。
