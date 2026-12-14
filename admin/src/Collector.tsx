@@ -9,7 +9,7 @@ import {
   type CollectorEvent,
 } from './api.js';
 import type { CollectorStatusFilter } from './state.js';
-import { CopyButton, Empty } from './ui.js';
+import { CopyButton, Empty, SearchField } from './ui.js';
 
 const categoryLabels: Readonly<Record<string, string>> = {
   direct_request: '直接请求 / 催促',
@@ -298,26 +298,11 @@ export function CollectorPage({
                 onChangeQuery(draftQuery);
               }}
             >
-              <svg
-                className="pointer-events-none absolute left-2.5 size-3.5 text-ink-muted"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
-              <input
-                type="search"
+              <SearchField
                 value={draftQuery}
-                onChange={(event) => setDraftQuery(event.target.value)}
+                onChange={setDraftQuery}
                 placeholder="搜索应用、频道、发送人、正文…"
-                aria-label="搜索采集事件"
-                className="h-[32px] w-full rounded-[8px] border border-card-border bg-surface-muted pr-2.5 pl-8 text-[12.5px] text-ink placeholder:text-ink-muted focus:border-line-strong focus:outline-none"
+                label="搜索采集事件"
               />
             </form>
 

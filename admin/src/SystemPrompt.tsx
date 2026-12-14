@@ -9,9 +9,13 @@ import {
   type AdminSystemPrompt,
 } from './api.js';
 import { Markdown } from './Markdown.js';
-import { CopyButton } from './ui.js';
-
-type ReaderMode = 'rendered' | 'source';
+import {
+  CopyButton,
+  SearchField,
+  ReaderModeSwitch,
+  type ReaderMode,
+  formatShortChars,
+} from './ui.js';
 
 // NavEntry 统一表示左侧导航中的“完整生效正文”、单个 Main 分区或运行时辅助提示词。
 interface NavEntry {
@@ -30,12 +34,6 @@ interface NavEntry {
 }
 
 const fullEntryID = '__full__';
-
-// formatShortChars 将分区字符数格式化为紧凑的 2.1k / 388 文本，便于左侧导航扫视。
-function formatShortChars(chars: number): string {
-  if (chars < 1000) return String(chars);
-  return `${(chars / 1000).toFixed(1)}k`;
-}
 
 // formatMarkdownPreview 在渲染模式下把裸 <available_skills> 转为行内代码，避免被 rehype-sanitize 当未知标签剥除；源码与复制始终保持原字节。
 function formatMarkdownPreview(text: string): string {
@@ -274,26 +272,11 @@ export function SystemPromptPage({
         >
           <div className="border-b border-line-subtle p-2.5">
             <div className="relative flex items-center">
-              <svg
-                className="pointer-events-none absolute left-2.5 size-3.5 text-ink-muted"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
-              <input
-                type="search"
+              <SearchField
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={setQuery}
                 placeholder="筛选分区或提示词…"
-                aria-label="筛选系统提示词分区"
-                className="h-[32px] w-full rounded-[8px] border border-card-border bg-surface-muted pr-2.5 pl-8 text-[12.5px] text-ink placeholder:text-ink-muted focus:border-line-strong focus:outline-none"
+                label="筛选系统提示词分区"
               />
             </div>
           </div>
@@ -364,36 +347,7 @@ export function SystemPromptPage({
               </div>
 
               <div className="inline-flex shrink-0 items-center gap-1.5">
-                <div
-                  className="inline-flex h-[28px] items-center gap-[2px] rounded-[8px] border border-card-border bg-tab-track p-[2px]"
-                  role="group"
-                  aria-label="阅读模式"
-                >
-                  <button
-                    type="button"
-                    aria-pressed={readerMode === 'rendered'}
-                    onClick={() => setReaderMode('rendered')}
-                    className={`h-[22px] rounded-[6px] px-2 text-[11.5px] font-medium transition-colors duration-[120ms] ${
-                      readerMode === 'rendered'
-                        ? 'bg-tab-active-bg text-tab-active-fg shadow-tab-active'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
-                  >
-                    渲染
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={readerMode === 'source'}
-                    onClick={() => setReaderMode('source')}
-                    className={`h-[22px] rounded-[6px] px-2 text-[11.5px] font-medium transition-colors duration-[120ms] ${
-                      readerMode === 'source'
-                        ? 'bg-tab-active-bg text-tab-active-fg shadow-tab-active'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
-                  >
-                    源码
-                  </button>
-                </div>
+                <ReaderModeSwitch mode={readerMode} onChange={setReaderMode} />
 
                 {activeEntry.text ? (
                   <CopyButton

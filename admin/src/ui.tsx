@@ -1,4 +1,4 @@
-// 本文件是管理看板的共用小组件：空状态、轻量 ID 复制按钮，以及默认直展、仅超长时柔和截断的 Clampable 容器。
+// 本文件是管理看板的共用小组件：列表搜索、阅读模式、空状态、轻量 ID 复制按钮，以及默认直展、仅超长时柔和截断的 Clampable 容器。
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
@@ -139,4 +139,85 @@ export function Clampable({
       ) : null}
     </>
   );
+}
+
+// SearchField 复用搜索图标和受控输入，筛选或提交时机仍由页面决定。
+export function SearchField({
+  value,
+  onChange,
+  placeholder,
+  label,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  label: string;
+}) {
+  return (
+    <>
+      <svg
+        className="pointer-events-none absolute left-2.5 size-3.5 text-ink-muted"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="11" cy="11" r="8" />
+        <path d="m21 21-4.3-4.3" />
+      </svg>
+      <input
+        type="search"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        aria-label={label}
+        className="h-[32px] w-full rounded-[8px] border border-card-border bg-surface-muted pr-2.5 pl-8 text-[12.5px] text-ink placeholder:text-ink-muted focus:border-line-strong focus:outline-none"
+      />
+    </>
+  );
+}
+
+// 阅读模式由各页持有，切换文件时保留当前选择。
+export type ReaderMode = 'rendered' | 'source';
+
+// ReaderModeSwitch 在渲染内容和原始文本之间切换。
+export function ReaderModeSwitch({
+  mode,
+  onChange,
+}: {
+  mode: ReaderMode;
+  onChange: (mode: ReaderMode) => void;
+}) {
+  return (
+    <div
+      className="inline-flex h-[28px] items-center gap-[2px] rounded-[8px] border border-card-border bg-tab-track p-[2px]"
+      role="group"
+      aria-label="阅读模式"
+    >
+      {(['rendered', 'source'] as const).map((choice) => (
+        <button
+          key={choice}
+          type="button"
+          aria-pressed={mode === choice}
+          onClick={() => onChange(choice)}
+          className={`h-[22px] rounded-[6px] px-2 text-[11.5px] font-medium transition-colors duration-[120ms] ${
+            mode === choice
+              ? 'bg-tab-active-bg text-tab-active-fg shadow-tab-active'
+              : 'text-ink-muted hover:text-ink'
+          }`}
+        >
+          {choice === 'rendered' ? '渲染' : '源码'}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// formatShortChars 在列表中紧凑显示字符数。
+export function formatShortChars(chars: number): string {
+  if (chars < 1000) return String(chars);
+  return `${(chars / 1000).toFixed(1)}k`;
 }
