@@ -72,6 +72,14 @@ x-api: &api-service
 services:
   postgres:
     image: pgvector/pgvector:pg18@sha256:2358fcba361ed2233a5ed81b5fe4ca779ccb304120ce531a3bf51c0ed7e2bc11
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - log_min_duration_statement=200ms
+      - -c
+      - log_lock_waits=on
     restart: unless-stopped
     environment:
       POSTGRES_DB: aether

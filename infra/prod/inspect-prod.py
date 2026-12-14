@@ -13,6 +13,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT_FILTER = "label=com.docker.compose.project=aether-personal-prod"
 API_SERVICES = ("api-1", "api-2")
+LOG_SERVICES = (*API_SERVICES, "postgres")
 
 
 # 查询沿用发布配置中的 SSH 目标和主机公钥校验。
@@ -62,8 +63,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("health", help="请求公网 /healthz")
     commands.add_parser("status", help="以 JSON Lines 输出生产容器状态和镜像")
-    logs = commands.add_parser("logs", help="读取 Go API 容器日志")
-    logs.add_argument("--service", choices=API_SERVICES, help="默认查询两个 API 实例")
+    logs = commands.add_parser("logs", help="读取 Go API 或 PostgreSQL 容器日志")
+    logs.add_argument("--service", choices=LOG_SERVICES, help="默认查询两个 API 实例；传 postgres 可查慢查询等数据库日志")
     logs.add_argument("--since", default="30m", help="起始时间，接受 Docker 时间格式")
     logs.add_argument("--until", help="结束时间，接受 Docker 时间格式")
     logs.add_argument("--tail", type=int, default=200, help="每个实例最多读取的行数")
