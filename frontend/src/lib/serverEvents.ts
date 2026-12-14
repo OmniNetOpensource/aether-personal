@@ -101,6 +101,7 @@ export const ServerEventSchema = Schema.Union([
     current_status: Schema.optional(Schema.String),
     main_failed: Schema.optional(Schema.Boolean),
     pending_credential_request: Schema.optional(Schema.NullOr(PendingCredentialRequestSchema)),
+    checklist_version: Schema.optional(Schema.Number),
     pending_form_request: Schema.optional(Schema.NullOr(PendingFormRequestSchema)),
   }),
   Schema.Struct({
