@@ -13,37 +13,27 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
-	"github.com/google/uuid"
 )
 
 // fetchURLTool 登记 fetch_url：联网抓取在事务外执行，回执单独提交。
-var fetchURLTool = Tool{
-	Name:       "fetch_url",
-	StatusText: "正在阅读网页",
-	Definition: functionDefinition(
-		"fetch_url",
-		"Read text content from an HTTP(S) webpage, including WeChat articles, Xiaohongshu/RedNote notes, Douyin/Bilibili/YouTube videos (metadata plus spoken transcript/subtitles), Reddit threads (post plus comments), and Taobao/Tmall/JD/Xianyu product pages. For long generic webpages, reports, or docs, pass objective to extract only relevant sections instead of the full page. Use read_image for a direct image URL. Cite the source URL inline where you use it.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"url": {
-					Type: "string",
-				},
-				"objective": {
-					Type:        "string",
-					Description: "Optional description of what you are looking for on this page (up to 5,000 chars) to extract focused excerpts instead of full text.",
-				},
+var fetchURLTool = webTool(
+	"fetch_url", "正在阅读网页",
+	"Read text content from an HTTP(S) webpage, including WeChat articles, Xiaohongshu/RedNote notes, Douyin/Bilibili/YouTube videos (metadata plus spoken transcript/subtitles), Reddit threads (post plus comments), and Taobao/Tmall/JD/Xianyu product pages. For long generic webpages, reports, or docs, pass objective to extract only relevant sections instead of the full page. Use read_image for a direct image URL. Cite the source URL inline where you use it.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"url": {
+				Type: "string",
 			},
-			Required: []string{"url"},
+			"objective": {
+				Type:        "string",
+				Description: "Optional description of what you are looking for on this page (up to 5,000 chars) to extract focused excerpts instead of full text.",
+			},
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.fetchURL(ctx, json.RawMessage(arguments))
+		Required: []string{"url"},
 	},
-}
+	(*webClient).fetchURL,
+)
 
 const (
 	// parallelMaxObjectiveRunes 是 Parallel /v1/extract 顶层 objective 参数的字符上限。

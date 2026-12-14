@@ -14,7 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
+	"github.com/google/uuid"
 )
 
 // maxWebResponseBytes 是单个联网供应商响应的大小上限，防止异常响应撑爆内存。
@@ -26,9 +28,18 @@ type webClient struct {
 	services   *services.Store
 }
 
-// newWebClient 从 Runner 注入的依赖组装联网客户端。
-func newWebClient(deps Dependencies) webClient {
-	return webClient{httpClient: deps.HTTPClient, services: deps.Services}
+// webTool 统一登记事务外执行的联网工具。每次调用使用本轮注入的客户端和凭证仓库。
+func webTool(name, status, description string, params toolParams, run func(*webClient, context.Context, json.RawMessage) (string, error)) Tool {
+	return Tool{
+		Name:               name,
+		StatusText:         status,
+		Definition:         functionDefinition(name, description, params),
+		OutsideTransaction: true,
+		Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
+			client := webClient{httpClient: deps.HTTPClient, services: deps.Services}
+			return run(&client, ctx, json.RawMessage(arguments))
+		},
+	}
 }
 
 // postJSON 向联网供应商发送一次 JSON 请求并解码响应：非 2xx 与供应商自带错误对象都收成带主机名与状态码的错误。

@@ -7,44 +7,33 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/google/uuid"
 )
 
 // searchJDTool 登记 search_jd：联网请求在事务外执行，回执单独提交。
-var searchJDTool = Tool{
-	Name:       "search_jd",
-	StatusText: "正在搜索京东",
-	Definition: functionDefinition(
-		"search_jd",
-		"Search JD.com products via EveryInfra. Returns item IDs, URLs, titles, prices, shop names, JD self-operated flags, review counts, good rates and an optional next_page_token for sequential pagination. Defaults to 10 items per call (max 30). Read specific products with fetch_url for detailed specs, stock and variants.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"query": {
-					Type:      "string",
-					MinLength: 1,
-				},
-				"limit": {
-					Type:    "integer",
-					Minimum: 1,
-					Maximum: 30,
-					Default: 10,
-				},
-				"page_token": {
-					Type:        "string",
-					Description: "Pagination cursor from the previous response's next_page_token.",
-				},
+var searchJDTool = webTool(
+	"search_jd", "正在搜索京东",
+	"Search JD.com products via EveryInfra. Returns item IDs, URLs, titles, prices, shop names, JD self-operated flags, review counts, good rates and an optional next_page_token for sequential pagination. Defaults to 10 items per call (max 30). Read specific products with fetch_url for detailed specs, stock and variants.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"query": {
+				Type:      "string",
+				MinLength: 1,
 			},
-			Required: []string{"query"},
+			"limit": {
+				Type:    "integer",
+				Minimum: 1,
+				Maximum: 30,
+				Default: 10,
+			},
+			"page_token": {
+				Type:        "string",
+				Description: "Pagination cursor from the previous response's next_page_token.",
+			},
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchJD(ctx, json.RawMessage(arguments))
+		Required: []string{"query"},
 	},
-}
+	(*webClient).searchJD,
+)
 
 // jdSearchResult 保留京东商品的核心比价与店铺信息；可空数字与原始混合字段保持与上游契约一致。
 type jdSearchResult struct {

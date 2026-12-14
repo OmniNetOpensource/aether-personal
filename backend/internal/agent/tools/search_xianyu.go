@@ -7,41 +7,30 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/google/uuid"
 )
 
 // searchXianyuTool 登记 search_xianyu：联网请求在事务外执行，回执单独提交。
-var searchXianyuTool = Tool{
-	Name:       "search_xianyu",
-	StatusText: "正在搜索闲鱼",
-	Definition: functionDefinition(
-		"search_xianyu",
-		"Search Xianyu (Goofish) secondhand listings via EveryInfra. Returns item IDs, URLs, titles, prices, original prices, locations, want counts, shipping/auction flags, tags, publication times and seller names. Use Chinese product terms or model numbers for best matches (1-100 chars). Read specific listings with fetch_url for full seller description, condition, SKUs and credit info.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"query": {
-					Type:      "string",
-					MinLength: 1,
-					MaxLength: 100,
-				},
-				"limit": {
-					Type:    "integer",
-					Minimum: 1,
-					Maximum: 50,
-					Default: 20,
-				},
+var searchXianyuTool = webTool(
+	"search_xianyu", "正在搜索闲鱼",
+	"Search Xianyu (Goofish) secondhand listings via EveryInfra. Returns item IDs, URLs, titles, prices, original prices, locations, want counts, shipping/auction flags, tags, publication times and seller names. Use Chinese product terms or model numbers for best matches (1-100 chars). Read specific listings with fetch_url for full seller description, condition, SKUs and credit info.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"query": {
+				Type:      "string",
+				MinLength: 1,
+				MaxLength: 100,
 			},
-			Required: []string{"query"},
+			"limit": {
+				Type:    "integer",
+				Minimum: 1,
+				Maximum: 50,
+				Default: 20,
+			},
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchXianyu(ctx, json.RawMessage(arguments))
+		Required: []string{"query"},
 	},
-}
+	(*webClient).searchXianyu,
+)
 
 // xianyuSearchResult 保留闲鱼商品列表的核心价格、成色标签与热度信息；可空数值与标记用指针区分未知与零/假。
 type xianyuSearchResult struct {

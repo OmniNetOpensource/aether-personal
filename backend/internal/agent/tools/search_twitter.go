@@ -7,49 +7,38 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/google/uuid"
 )
 
 // searchTwitterTool 登记 search_twitter：联网请求在事务外执行，回执单独提交。
-var searchTwitterTool = Tool{
-	Name:       "search_twitter",
-	StatusText: "正在搜索 X",
-	Definition: functionDefinition(
-		"search_twitter",
-		"Search public X (Twitter) posts via EveryInfra. Returns post text, source URLs, media URLs, expanded links, authors, publication times, engagement counts and an optional next_page_token for pagination. Query supports X search operators such as from:, since: and until:. Defaults to Top results (20 per page); latest is only a preference and does not guarantee chronological order. Results may be fewer than requested and are not a complete archive. Cite original post URLs inline where used; missing counts are unknown, not zero.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"query": {
-					Type:      "string",
-					MinLength: 1,
-				},
-				"limit": {
-					Type:    "integer",
-					Minimum: 1,
-					Maximum: 200,
-					Default: 20,
-				},
-				"sort": {
-					Type:    "string",
-					Enum:    []string{"top", "latest"},
-					Default: "top",
-				},
-				"page_token": {
-					Type:        "string",
-					Description: "Pagination cursor from the previous response's next_page_token.",
-				},
+var searchTwitterTool = webTool(
+	"search_twitter", "正在搜索 X",
+	"Search public X (Twitter) posts via EveryInfra. Returns post text, source URLs, media URLs, expanded links, authors, publication times, engagement counts and an optional next_page_token for pagination. Query supports X search operators such as from:, since: and until:. Defaults to Top results (20 per page); latest is only a preference and does not guarantee chronological order. Results may be fewer than requested and are not a complete archive. Cite original post URLs inline where used; missing counts are unknown, not zero.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"query": {
+				Type:      "string",
+				MinLength: 1,
 			},
-			Required: []string{"query"},
+			"limit": {
+				Type:    "integer",
+				Minimum: 1,
+				Maximum: 200,
+				Default: 20,
+			},
+			"sort": {
+				Type:    "string",
+				Enum:    []string{"top", "latest"},
+				Default: "top",
+			},
+			"page_token": {
+				Type:        "string",
+				Description: "Pagination cursor from the previous response's next_page_token.",
+			},
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchTwitter(ctx, json.RawMessage(arguments))
+		Required: []string{"query"},
 	},
-}
+	(*webClient).searchTwitter,
+)
 
 // twitterMedia 保留推文附带图片或视频封面的类型与直链，便于模型按需调用 read_image 查看原图。
 type twitterMedia struct {

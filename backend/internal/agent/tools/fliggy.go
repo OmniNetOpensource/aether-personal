@@ -20,9 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
-	"github.com/google/uuid"
 )
 
 const (
@@ -88,279 +86,247 @@ var (
 )
 
 // searchFliggyFlightsTool 登记 search_fliggy_flights：查询国内与国际实时机票。
-var searchFliggyFlightsTool = Tool{
-	Name:       "search_fliggy_flights",
-	StatusText: "正在查询飞猪机票",
-	Definition: functionDefinition(
-		"search_fliggy_flights",
-		"Search real-time domestic and international flights via Fliggy. Returns airlines, flight numbers, airports/terminals, departure and arrival times, durations, cabin classes, remaining seats, CNY prices and booking links.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"origin": {
-					Type:        "string",
-					MinLength:   1,
-					Description: "Departure city, airport name, or IATA code (e.g. '上海', 'PVG').",
-				},
-				"destination": {
-					Type:        "string",
-					MinLength:   1,
-					Description: "Arrival city, airport name, or IATA code (e.g. '北京', '东京').",
-				},
-				"departure_date": {
-					Type:        "string",
-					MinLength:   10,
-					Description: "Departure date in YYYY-MM-DD format.",
-				},
-				"return_date": {
-					Type:        "string",
-					Description: "Optional return date in YYYY-MM-DD format for round trips.",
-				},
-				"direct_only": {
-					Type:        "boolean",
-					Description: "When true, return nonstop flights only.",
-				},
-				"cabin": {
-					Type:        "string",
-					Enum:        []string{"economy", "premium_economy", "business", "first"},
-					Description: "Optional cabin class filter.",
-				},
-				"max_price": {
-					Type:        "number",
-					Minimum:     1,
-					Description: "Maximum ticket price in CNY.",
-				},
-				"dep_hour_start": {
-					Type:        "integer",
-					Minimum:     0,
-					Maximum:     23,
-					Description: "Earliest departure hour (0-23).",
-				},
-				"dep_hour_end": {
-					Type:        "integer",
-					Minimum:     0,
-					Maximum:     23,
-					Description: "Latest departure hour (0-23).",
-				},
-				"sort": {
-					Type:        "string",
-					Enum:        []string{"recommended", "price_asc", "price_desc", "duration_asc", "dep_earliest", "dep_latest", "direct_first"},
-					Description: "Sort order (default 'recommended').",
-				},
-				"limit": {
-					Type:        "integer",
-					Minimum:     1,
-					Maximum:     20,
-					Description: "Maximum itineraries to return (1-20, default 10).",
-				},
+var searchFliggyFlightsTool = webTool(
+	"search_fliggy_flights", "正在查询飞猪机票",
+	"Search real-time domestic and international flights via Fliggy. Returns airlines, flight numbers, airports/terminals, departure and arrival times, durations, cabin classes, remaining seats, CNY prices and booking links.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"origin": {
+				Type:        "string",
+				MinLength:   1,
+				Description: "Departure city, airport name, or IATA code (e.g. '上海', 'PVG').",
 			},
-			Required: []string{"origin", "destination", "departure_date"},
+			"destination": {
+				Type:        "string",
+				MinLength:   1,
+				Description: "Arrival city, airport name, or IATA code (e.g. '北京', '东京').",
+			},
+			"departure_date": {
+				Type:        "string",
+				MinLength:   10,
+				Description: "Departure date in YYYY-MM-DD format.",
+			},
+			"return_date": {
+				Type:        "string",
+				Description: "Optional return date in YYYY-MM-DD format for round trips.",
+			},
+			"direct_only": {
+				Type:        "boolean",
+				Description: "When true, return nonstop flights only.",
+			},
+			"cabin": {
+				Type:        "string",
+				Enum:        []string{"economy", "premium_economy", "business", "first"},
+				Description: "Optional cabin class filter.",
+			},
+			"max_price": {
+				Type:        "number",
+				Minimum:     1,
+				Description: "Maximum ticket price in CNY.",
+			},
+			"dep_hour_start": {
+				Type:        "integer",
+				Minimum:     0,
+				Maximum:     23,
+				Description: "Earliest departure hour (0-23).",
+			},
+			"dep_hour_end": {
+				Type:        "integer",
+				Minimum:     0,
+				Maximum:     23,
+				Description: "Latest departure hour (0-23).",
+			},
+			"sort": {
+				Type:        "string",
+				Enum:        []string{"recommended", "price_asc", "price_desc", "duration_asc", "dep_earliest", "dep_latest", "direct_first"},
+				Description: "Sort order (default 'recommended').",
+			},
+			"limit": {
+				Type:        "integer",
+				Minimum:     1,
+				Maximum:     20,
+				Description: "Maximum itineraries to return (1-20, default 10).",
+			},
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchFliggyFlights(ctx, json.RawMessage(arguments))
+		Required: []string{"origin", "destination", "departure_date"},
 	},
-}
+	(*webClient).searchFliggyFlights,
+)
 
 // searchFliggyTrainsTool 登记 search_fliggy_trains：查询国内高铁与火车实时车次票价。
-var searchFliggyTrainsTool = Tool{
-	Name:       "search_fliggy_trains",
-	StatusText: "正在查询飞猪火车票",
-	Definition: functionDefinition(
-		"search_fliggy_trains",
-		"Search real-time domestic China train and high-speed rail tickets via Fliggy. Returns train numbers, stations, departure and arrival times, durations, seat classes, CNY prices and booking links.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"origin": {
-					Type:        "string",
-					MinLength:   1,
-					Description: "Departure city or station name (e.g. '上海', '杭州东').",
-				},
-				"destination": {
-					Type:        "string",
-					MinLength:   1,
-					Description: "Arrival city or station name (e.g. '北京').",
-				},
-				"departure_date": {
-					Type:        "string",
-					MinLength:   10,
-					Description: "Departure date in YYYY-MM-DD format.",
-				},
-				"direct_only": {
-					Type:        "boolean",
-					Description: "When true, return direct trains only.",
-				},
-				"in_stock_only": {
-					Type:        "boolean",
-					Description: "When true, return trains with available tickets only.",
-				},
-				"train_type": {
-					Type:        "string",
-					Enum:        []string{"high_speed", "emu", "regular"},
-					Description: "Optional train type filter: high_speed (高铁), emu (动车), or regular (普通火车).",
-				},
-				"seat_class": {
-					Type:        "string",
-					Enum:        []string{"second", "first", "business", "hard_seat"},
-					Description: "Optional seat class filter.",
-				},
-				"max_price": {
-					Type:        "number",
-					Minimum:     1,
-					Description: "Maximum ticket price in CNY.",
-				},
-				"dep_hour_start": {
-					Type:        "integer",
-					Minimum:     0,
-					Maximum:     23,
-					Description: "Earliest departure hour (0-23).",
-				},
-				"dep_hour_end": {
-					Type:        "integer",
-					Minimum:     0,
-					Maximum:     23,
-					Description: "Latest departure hour (0-23).",
-				},
-				"sort": {
-					Type:        "string",
-					Enum:        []string{"recommended", "price_asc", "price_desc", "duration_asc", "dep_earliest", "dep_latest", "direct_first"},
-					Description: "Sort order (default 'recommended').",
-				},
-				"limit": {
-					Type:        "integer",
-					Minimum:     1,
-					Maximum:     20,
-					Description: "Maximum trains to return (1-20, default 10).",
-				},
+var searchFliggyTrainsTool = webTool(
+	"search_fliggy_trains", "正在查询飞猪火车票",
+	"Search real-time domestic China train and high-speed rail tickets via Fliggy. Returns train numbers, stations, departure and arrival times, durations, seat classes, CNY prices and booking links.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"origin": {
+				Type:        "string",
+				MinLength:   1,
+				Description: "Departure city or station name (e.g. '上海', '杭州东').",
 			},
-			Required: []string{"origin", "destination", "departure_date"},
+			"destination": {
+				Type:        "string",
+				MinLength:   1,
+				Description: "Arrival city or station name (e.g. '北京').",
+			},
+			"departure_date": {
+				Type:        "string",
+				MinLength:   10,
+				Description: "Departure date in YYYY-MM-DD format.",
+			},
+			"direct_only": {
+				Type:        "boolean",
+				Description: "When true, return direct trains only.",
+			},
+			"in_stock_only": {
+				Type:        "boolean",
+				Description: "When true, return trains with available tickets only.",
+			},
+			"train_type": {
+				Type:        "string",
+				Enum:        []string{"high_speed", "emu", "regular"},
+				Description: "Optional train type filter: high_speed (高铁), emu (动车), or regular (普通火车).",
+			},
+			"seat_class": {
+				Type:        "string",
+				Enum:        []string{"second", "first", "business", "hard_seat"},
+				Description: "Optional seat class filter.",
+			},
+			"max_price": {
+				Type:        "number",
+				Minimum:     1,
+				Description: "Maximum ticket price in CNY.",
+			},
+			"dep_hour_start": {
+				Type:        "integer",
+				Minimum:     0,
+				Maximum:     23,
+				Description: "Earliest departure hour (0-23).",
+			},
+			"dep_hour_end": {
+				Type:        "integer",
+				Minimum:     0,
+				Maximum:     23,
+				Description: "Latest departure hour (0-23).",
+			},
+			"sort": {
+				Type:        "string",
+				Enum:        []string{"recommended", "price_asc", "price_desc", "duration_asc", "dep_earliest", "dep_latest", "direct_first"},
+				Description: "Sort order (default 'recommended').",
+			},
+			"limit": {
+				Type:        "integer",
+				Minimum:     1,
+				Maximum:     20,
+				Description: "Maximum trains to return (1-20, default 10).",
+			},
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchFliggyTrains(ctx, json.RawMessage(arguments))
+		Required: []string{"origin", "destination", "departure_date"},
 	},
-}
+	(*webClient).searchFliggyTrains,
+)
 
 // searchFliggyHotelsTool 登记 search_fliggy_hotels：查询国内与海外酒店、民宿及客栈实时价格。
-var searchFliggyHotelsTool = Tool{
-	Name:       "search_fliggy_hotels",
-	StatusText: "正在搜索飞猪酒店",
-	Definition: functionDefinition(
-		"search_fliggy_hotels",
-		"Search hotels, homestays and inns via Fliggy with live CNY prices. Returns hotel names, prices, star ratings, scores, addresses, coordinates, nearby landmarks and detail links.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"destination": {
-					Type:        "string",
-					MinLength:   1,
-					Description: "Destination city, district, or country (e.g. '杭州', '东京').",
-				},
-				"check_in_date": {
-					Type:        "string",
-					MinLength:   10,
-					Description: "Check-in date in YYYY-MM-DD format.",
-				},
-				"check_out_date": {
-					Type:        "string",
-					MinLength:   10,
-					Description: "Check-out date in YYYY-MM-DD format.",
-				},
-				"query": {
-					Type:        "string",
-					Description: "Optional keywords, brand, or business area (e.g. '黄龙国际', '亚朵').",
-				},
-				"landmark": {
-					Type:        "string",
-					Description: "Optional nearby landmark or attraction name (e.g. '西湖', '外滩').",
-				},
-				"hotel_type": {
-					Type:        "string",
-					Enum:        []string{"hotel", "homestay", "inn"},
-					Description: "Optional property type filter.",
-				},
-				"stars": {
-					Type:        "string",
-					Description: "Optional comma-separated star ratings 1-5 (e.g. '4,5').",
-				},
-				"bed_type": {
-					Type:        "string",
-					Enum:        []string{"king", "twin", "multi"},
-					Description: "Optional bed type filter.",
-				},
-				"max_price": {
-					Type:        "integer",
-					Minimum:     1,
-					Description: "Maximum nightly price in CNY.",
-				},
-				"sort": {
-					Type:        "string",
-					Enum:        []string{"price_asc", "price_desc", "rate_desc", "distance_asc"},
-					Description: "Optional sort order.",
-				},
-				"limit": {
-					Type:        "integer",
-					Minimum:     1,
-					Maximum:     20,
-					Description: "Maximum hotels to return (1-20, default 10).",
-				},
+var searchFliggyHotelsTool = webTool(
+	"search_fliggy_hotels", "正在搜索飞猪酒店",
+	"Search hotels, homestays and inns via Fliggy with live CNY prices. Returns hotel names, prices, star ratings, scores, addresses, coordinates, nearby landmarks and detail links.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"destination": {
+				Type:        "string",
+				MinLength:   1,
+				Description: "Destination city, district, or country (e.g. '杭州', '东京').",
 			},
-			Required: []string{"destination", "check_in_date", "check_out_date"},
+			"check_in_date": {
+				Type:        "string",
+				MinLength:   10,
+				Description: "Check-in date in YYYY-MM-DD format.",
+			},
+			"check_out_date": {
+				Type:        "string",
+				MinLength:   10,
+				Description: "Check-out date in YYYY-MM-DD format.",
+			},
+			"query": {
+				Type:        "string",
+				Description: "Optional keywords, brand, or business area (e.g. '黄龙国际', '亚朵').",
+			},
+			"landmark": {
+				Type:        "string",
+				Description: "Optional nearby landmark or attraction name (e.g. '西湖', '外滩').",
+			},
+			"hotel_type": {
+				Type:        "string",
+				Enum:        []string{"hotel", "homestay", "inn"},
+				Description: "Optional property type filter.",
+			},
+			"stars": {
+				Type:        "string",
+				Description: "Optional comma-separated star ratings 1-5 (e.g. '4,5').",
+			},
+			"bed_type": {
+				Type:        "string",
+				Enum:        []string{"king", "twin", "multi"},
+				Description: "Optional bed type filter.",
+			},
+			"max_price": {
+				Type:        "integer",
+				Minimum:     1,
+				Description: "Maximum nightly price in CNY.",
+			},
+			"sort": {
+				Type:        "string",
+				Enum:        []string{"price_asc", "price_desc", "rate_desc", "distance_asc"},
+				Description: "Optional sort order.",
+			},
+			"limit": {
+				Type:        "integer",
+				Minimum:     1,
+				Maximum:     20,
+				Description: "Maximum hotels to return (1-20, default 10).",
+			},
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchFliggyHotels(ctx, json.RawMessage(arguments))
+		Required: []string{"destination", "check_in_date", "check_out_date"},
 	},
-}
+	(*webClient).searchFliggyHotels,
+)
 
 // searchFliggyAttractionsTool 登记 search_fliggy_attractions：查询景区、主题乐园、博物馆与门票信息。
-var searchFliggyAttractionsTool = Tool{
-	Name:       "search_fliggy_attractions",
-	StatusText: "正在搜索飞猪景点",
-	Definition: functionDefinition(
-		"search_fliggy_attractions",
-		"Search tourist attractions, parks, museums and tickets via Fliggy. Returns attraction names, levels, ratings, addresses, ticket info and booking links.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"city": {
-					Type:        "string",
-					Description: "City name (e.g. '杭州', '上海').",
-				},
-				"keyword": {
-					Type:        "string",
-					Description: "Attraction keyword (e.g. '西湖', '迪士尼').",
-				},
-				"category": {
-					Type:        "string",
-					Description: "Optional category in Chinese (e.g. '自然风光', '人文古迹', '主题乐园', '博物馆', '温泉').",
-				},
-				"tag": {
-					Type:        "string",
-					Description: "Optional preference tag for ranking (e.g. '适合亲子', '经典必去', '冷门小众').",
-				},
-				"show_ticket": {
-					Type:        "boolean",
-					Description: "Whether to include ticket pricing info (default true).",
-				},
-				"limit": {
-					Type:        "integer",
-					Minimum:     1,
-					Maximum:     20,
-					Description: "Maximum attractions to return (1-20, default 10).",
-				},
+var searchFliggyAttractionsTool = webTool(
+	"search_fliggy_attractions", "正在搜索飞猪景点",
+	"Search tourist attractions, parks, museums and tickets via Fliggy. Returns attraction names, levels, ratings, addresses, ticket info and booking links.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"city": {
+				Type:        "string",
+				Description: "City name (e.g. '杭州', '上海').",
+			},
+			"keyword": {
+				Type:        "string",
+				Description: "Attraction keyword (e.g. '西湖', '迪士尼').",
+			},
+			"category": {
+				Type:        "string",
+				Description: "Optional category in Chinese (e.g. '自然风光', '人文古迹', '主题乐园', '博物馆', '温泉').",
+			},
+			"tag": {
+				Type:        "string",
+				Description: "Optional preference tag for ranking (e.g. '适合亲子', '经典必去', '冷门小众').",
+			},
+			"show_ticket": {
+				Type:        "boolean",
+				Description: "Whether to include ticket pricing info (default true).",
+			},
+			"limit": {
+				Type:        "integer",
+				Minimum:     1,
+				Maximum:     20,
+				Description: "Maximum attractions to return (1-20, default 10).",
 			},
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchFliggyAttractions(ctx, json.RawMessage(arguments))
 	},
-}
+	(*webClient).searchFliggyAttractions,
+)
 
 // callFlyAI 按 FlyAI MCP 签名协议向飞猪开放平台发起一次 tools/call 请求，并解包返回业务 JSON 载荷。
 func (c *webClient) callFlyAI(ctx context.Context, toolName string, arguments map[string]any, result any) error {

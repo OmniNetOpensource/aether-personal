@@ -7,49 +7,38 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/google/uuid"
 )
 
 // searchYouTubeTool 登记 search_youtube：联网请求在事务外执行，回执单独提交。
-var searchYouTubeTool = Tool{
-	Name:       "search_youtube",
-	StatusText: "正在搜索 YouTube",
-	Definition: functionDefinition(
-		"search_youtube",
-		"Search YouTube videos via EveryInfra. Returns video titles, URLs, descriptions, durations, channels, publication times, view/like/comment counts and an optional next_page_token for pagination. Missing counts are unknown, not zero. Read relevant videos with fetch_url to get full metadata and transcripts before using them as evidence.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"query": {
-					Type:      "string",
-					MinLength: 1,
-				},
-				"sort": {
-					Type:    "string",
-					Enum:    []string{"relevance", "newest", "most_viewed", "top_rated"},
-					Default: "relevance",
-				},
-				"limit": {
-					Type:    "integer",
-					Minimum: 1,
-					Maximum: 50,
-					Default: 20,
-				},
-				"page_token": {
-					Type:        "string",
-					Description: "Pagination cursor from the previous response's next_page_token.",
-				},
+var searchYouTubeTool = webTool(
+	"search_youtube", "正在搜索 YouTube",
+	"Search YouTube videos via EveryInfra. Returns video titles, URLs, descriptions, durations, channels, publication times, view/like/comment counts and an optional next_page_token for pagination. Missing counts are unknown, not zero. Read relevant videos with fetch_url to get full metadata and transcripts before using them as evidence.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"query": {
+				Type:      "string",
+				MinLength: 1,
 			},
-			Required: []string{"query"},
+			"sort": {
+				Type:    "string",
+				Enum:    []string{"relevance", "newest", "most_viewed", "top_rated"},
+				Default: "relevance",
+			},
+			"limit": {
+				Type:    "integer",
+				Minimum: 1,
+				Maximum: 50,
+				Default: 20,
+			},
+			"page_token": {
+				Type:        "string",
+				Description: "Pagination cursor from the previous response's next_page_token.",
+			},
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchYouTube(ctx, json.RawMessage(arguments))
+		Required: []string{"query"},
 	},
-}
+	(*webClient).searchYouTube,
+)
 
 // youtubeSearchResult 保留 YouTube 视频的核心内容、频道与公开计数；可空计数用指针区分未知与零。
 type youtubeSearchResult struct {

@@ -7,54 +7,43 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/google/uuid"
 )
 
 // searchDouyinTool 登记 search_douyin：联网请求在事务外执行，回执单独提交。
-var searchDouyinTool = Tool{
-	Name:       "search_douyin",
-	StatusText: "正在搜索抖音",
-	Definition: functionDefinition(
-		"search_douyin",
-		"Search Douyin (Chinese TikTok) videos via EveryInfra. Returns video URLs, titles/captions, authors, publication times, durations, engagement counts, hashtags and an optional next_page_token for pagination. Missing counts are unknown, not zero. Read relevant videos with fetch_url to get full details and spoken transcripts before using them as evidence.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"query": {
-					Type:      "string",
-					MinLength: 1,
-				},
-				"sort": {
-					Type:    "string",
-					Enum:    []string{"relevance", "newest", "most_liked"},
-					Default: "relevance",
-				},
-				"publish_time": {
-					Type:    "string",
-					Enum:    []string{"unlimited", "one_day", "one_week", "half_year"},
-					Default: "unlimited",
-				},
-				"limit": {
-					Type:    "integer",
-					Minimum: 1,
-					Maximum: 50,
-					Default: 10,
-				},
-				"page_token": {
-					Type:        "string",
-					Description: "Pagination cursor from the previous response's next_page_token.",
-				},
+var searchDouyinTool = webTool(
+	"search_douyin", "正在搜索抖音",
+	"Search Douyin (Chinese TikTok) videos via EveryInfra. Returns video URLs, titles/captions, authors, publication times, durations, engagement counts, hashtags and an optional next_page_token for pagination. Missing counts are unknown, not zero. Read relevant videos with fetch_url to get full details and spoken transcripts before using them as evidence.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"query": {
+				Type:      "string",
+				MinLength: 1,
 			},
-			Required: []string{"query"},
+			"sort": {
+				Type:    "string",
+				Enum:    []string{"relevance", "newest", "most_liked"},
+				Default: "relevance",
+			},
+			"publish_time": {
+				Type:    "string",
+				Enum:    []string{"unlimited", "one_day", "one_week", "half_year"},
+				Default: "unlimited",
+			},
+			"limit": {
+				Type:    "integer",
+				Minimum: 1,
+				Maximum: 50,
+				Default: 10,
+			},
+			"page_token": {
+				Type:        "string",
+				Description: "Pagination cursor from the previous response's next_page_token.",
+			},
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchDouyin(ctx, json.RawMessage(arguments))
+		Required: []string{"query"},
 	},
-}
+	(*webClient).searchDouyin,
+)
 
 // douyinSearchResult 保留抖音视频的核心内容、作者与互动指标；可空计数与布尔标记用指针区分未知与零/假。
 type douyinSearchResult struct {

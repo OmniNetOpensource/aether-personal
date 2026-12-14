@@ -7,45 +7,34 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/google/uuid"
 )
 
 // searchWeixinTool 登记 search_weixin：联网请求在事务外执行，回执单独提交。
-var searchWeixinTool = Tool{
-	Name:       "search_weixin",
-	StatusText: "正在搜索微信文章",
-	Definition: functionDefinition(
-		"search_weixin",
-		"Search Weixin (WeChat) Official Account articles via EveryInfra. Returns titles, URLs, summaries, account names and publication times. Supports category (ALL, LATEST, HOT) and limit (1-100, default 20). Read relevant articles with fetch_url before using them as evidence.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"query": {
-					Type:      "string",
-					MinLength: 1,
-				},
-				"category": {
-					Type:    "string",
-					Enum:    []string{"ALL", "LATEST", "HOT"},
-					Default: "ALL",
-				},
-				"limit": {
-					Type:    "integer",
-					Minimum: 1,
-					Maximum: 100,
-					Default: 20,
-				},
+var searchWeixinTool = webTool(
+	"search_weixin", "正在搜索微信文章",
+	"Search Weixin (WeChat) Official Account articles via EveryInfra. Returns titles, URLs, summaries, account names and publication times. Supports category (ALL, LATEST, HOT) and limit (1-100, default 20). Read relevant articles with fetch_url before using them as evidence.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"query": {
+				Type:      "string",
+				MinLength: 1,
 			},
-			Required: []string{"query"},
+			"category": {
+				Type:    "string",
+				Enum:    []string{"ALL", "LATEST", "HOT"},
+				Default: "ALL",
+			},
+			"limit": {
+				Type:    "integer",
+				Minimum: 1,
+				Maximum: 100,
+				Default: 20,
+			},
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchWeixin(ctx, json.RawMessage(arguments))
+		Required: []string{"query"},
 	},
-}
+	(*webClient).searchWeixin,
+)
 
 // weixinSearchResult 保留微信公众号文章的核心检索字段，供模型筛选后再用 fetch_url 读正文。
 type weixinSearchResult struct {

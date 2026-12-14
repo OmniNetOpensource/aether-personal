@@ -8,57 +8,46 @@ import (
 	"errors"
 	"strings"
 	"time"
-
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/google/uuid"
 )
 
 // searchBilibiliTool 登记 search_bilibili：联网请求在事务外执行，回执单独提交。
-var searchBilibiliTool = Tool{
-	Name:       "search_bilibili",
-	StatusText: "正在搜索 B 站",
-	Definition: functionDefinition(
-		"search_bilibili",
-		"Search Bilibili videos via EveryInfra. Returns video titles, URLs, descriptions, durations, authors, publication times, engagement counts, tags and an optional next_page_token for pagination. Date filters (since/until in YYYY-MM-DD, UTC+8) cannot be combined with sort=most_commented. Missing counts are unknown, not zero. Read relevant videos with fetch_url to get full details and subtitles/transcripts before using them as evidence.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"query": {
-					Type:      "string",
-					MinLength: 1,
-				},
-				"sort": {
-					Type:    "string",
-					Enum:    []string{"relevance", "newest", "most_viewed", "most_commented", "most_liked"},
-					Default: "relevance",
-				},
-				"since": {
-					Type:        "string",
-					Description: "Inclusive start publish date in YYYY-MM-DD (Beijing time, UTC+8).",
-				},
-				"until": {
-					Type:        "string",
-					Description: "Inclusive end publish date in YYYY-MM-DD (Beijing time, UTC+8).",
-				},
-				"limit": {
-					Type:    "integer",
-					Minimum: 1,
-					Maximum: 50,
-					Default: 20,
-				},
-				"page_token": {
-					Type:        "string",
-					Description: "Pagination cursor from the previous response's next_page_token.",
-				},
+var searchBilibiliTool = webTool(
+	"search_bilibili", "正在搜索 B 站",
+	"Search Bilibili videos via EveryInfra. Returns video titles, URLs, descriptions, durations, authors, publication times, engagement counts, tags and an optional next_page_token for pagination. Date filters (since/until in YYYY-MM-DD, UTC+8) cannot be combined with sort=most_commented. Missing counts are unknown, not zero. Read relevant videos with fetch_url to get full details and subtitles/transcripts before using them as evidence.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"query": {
+				Type:      "string",
+				MinLength: 1,
 			},
-			Required: []string{"query"},
+			"sort": {
+				Type:    "string",
+				Enum:    []string{"relevance", "newest", "most_viewed", "most_commented", "most_liked"},
+				Default: "relevance",
+			},
+			"since": {
+				Type:        "string",
+				Description: "Inclusive start publish date in YYYY-MM-DD (Beijing time, UTC+8).",
+			},
+			"until": {
+				Type:        "string",
+				Description: "Inclusive end publish date in YYYY-MM-DD (Beijing time, UTC+8).",
+			},
+			"limit": {
+				Type:    "integer",
+				Minimum: 1,
+				Maximum: 50,
+				Default: 20,
+			},
+			"page_token": {
+				Type:        "string",
+				Description: "Pagination cursor from the previous response's next_page_token.",
+			},
 		},
-	),
-	OutsideTransaction: true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, _ uuid.UUID, arguments string) (string, error) {
-		client := newWebClient(deps)
-		return client.searchBilibili(ctx, json.RawMessage(arguments))
+		Required: []string{"query"},
 	},
-}
+	(*webClient).searchBilibili,
+)
 
 // bilibiliSearchResult 保留 B 站视频的核心检索字段与互动指标；可空计数用指针区分未知与零。
 type bilibiliSearchResult struct {
