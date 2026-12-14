@@ -91,29 +91,15 @@ var searchFliggyFlightsTool = webTool(
 	"Search real-time domestic and international flights via Fliggy. Returns airlines, flight numbers, airports/terminals, departure and arrival times, durations, cabin classes, remaining seats, CNY prices and booking links.",
 	toolParams{
 		Properties: map[string]toolParam{
-			"origin": {
-				Type:        "string",
-				MinLength:   1,
-				Description: "Departure city, airport name, or IATA code (e.g. '上海', 'PVG').",
-			},
-			"destination": {
-				Type:        "string",
-				MinLength:   1,
-				Description: "Arrival city, airport name, or IATA code (e.g. '北京', '东京').",
-			},
+			"origin":      nonEmptyStringParam("Departure city, airport name, or IATA code (e.g. '上海', 'PVG')."),
+			"destination": nonEmptyStringParam("Arrival city, airport name, or IATA code (e.g. '北京', '东京')."),
 			"departure_date": {
 				Type:        "string",
 				MinLength:   10,
 				Description: "Departure date in YYYY-MM-DD format.",
 			},
-			"return_date": {
-				Type:        "string",
-				Description: "Optional return date in YYYY-MM-DD format for round trips.",
-			},
-			"direct_only": {
-				Type:        "boolean",
-				Description: "When true, return nonstop flights only.",
-			},
+			"return_date": stringParam("Optional return date in YYYY-MM-DD format for round trips."),
+			"direct_only": boolParam("When true, return nonstop flights only."),
 			"cabin": {
 				Type:        "string",
 				Enum:        []string{"economy", "premium_economy", "business", "first"},
@@ -159,29 +145,15 @@ var searchFliggyTrainsTool = webTool(
 	"Search real-time domestic China train and high-speed rail tickets via Fliggy. Returns train numbers, stations, departure and arrival times, durations, seat classes, CNY prices and booking links.",
 	toolParams{
 		Properties: map[string]toolParam{
-			"origin": {
-				Type:        "string",
-				MinLength:   1,
-				Description: "Departure city or station name (e.g. '上海', '杭州东').",
-			},
-			"destination": {
-				Type:        "string",
-				MinLength:   1,
-				Description: "Arrival city or station name (e.g. '北京').",
-			},
+			"origin":      nonEmptyStringParam("Departure city or station name (e.g. '上海', '杭州东')."),
+			"destination": nonEmptyStringParam("Arrival city or station name (e.g. '北京')."),
 			"departure_date": {
 				Type:        "string",
 				MinLength:   10,
 				Description: "Departure date in YYYY-MM-DD format.",
 			},
-			"direct_only": {
-				Type:        "boolean",
-				Description: "When true, return direct trains only.",
-			},
-			"in_stock_only": {
-				Type:        "boolean",
-				Description: "When true, return trains with available tickets only.",
-			},
+			"direct_only":   boolParam("When true, return direct trains only."),
+			"in_stock_only": boolParam("When true, return trains with available tickets only."),
 			"train_type": {
 				Type:        "string",
 				Enum:        []string{"high_speed", "emu", "regular"},
@@ -232,11 +204,7 @@ var searchFliggyHotelsTool = webTool(
 	"Search hotels, homestays and inns via Fliggy with live CNY prices. Returns hotel names, prices, star ratings, scores, addresses, coordinates, nearby landmarks and detail links.",
 	toolParams{
 		Properties: map[string]toolParam{
-			"destination": {
-				Type:        "string",
-				MinLength:   1,
-				Description: "Destination city, district, or country (e.g. '杭州', '东京').",
-			},
+			"destination": nonEmptyStringParam("Destination city, district, or country (e.g. '杭州', '东京')."),
 			"check_in_date": {
 				Type:        "string",
 				MinLength:   10,
@@ -247,23 +215,14 @@ var searchFliggyHotelsTool = webTool(
 				MinLength:   10,
 				Description: "Check-out date in YYYY-MM-DD format.",
 			},
-			"query": {
-				Type:        "string",
-				Description: "Optional keywords, brand, or business area (e.g. '黄龙国际', '亚朵').",
-			},
-			"landmark": {
-				Type:        "string",
-				Description: "Optional nearby landmark or attraction name (e.g. '西湖', '外滩').",
-			},
+			"query":    stringParam("Optional keywords, brand, or business area (e.g. '黄龙国际', '亚朵')."),
+			"landmark": stringParam("Optional nearby landmark or attraction name (e.g. '西湖', '外滩')."),
 			"hotel_type": {
 				Type:        "string",
 				Enum:        []string{"hotel", "homestay", "inn"},
 				Description: "Optional property type filter.",
 			},
-			"stars": {
-				Type:        "string",
-				Description: "Optional comma-separated star ratings 1-5 (e.g. '4,5').",
-			},
+			"stars": stringParam("Optional comma-separated star ratings 1-5 (e.g. '4,5')."),
 			"bed_type": {
 				Type:        "string",
 				Enum:        []string{"king", "twin", "multi"},
@@ -297,26 +256,11 @@ var searchFliggyAttractionsTool = webTool(
 	"Search tourist attractions, parks, museums and tickets via Fliggy. Returns attraction names, levels, ratings, addresses, ticket info and booking links.",
 	toolParams{
 		Properties: map[string]toolParam{
-			"city": {
-				Type:        "string",
-				Description: "City name (e.g. '杭州', '上海').",
-			},
-			"keyword": {
-				Type:        "string",
-				Description: "Attraction keyword (e.g. '西湖', '迪士尼').",
-			},
-			"category": {
-				Type:        "string",
-				Description: "Optional category in Chinese (e.g. '自然风光', '人文古迹', '主题乐园', '博物馆', '温泉').",
-			},
-			"tag": {
-				Type:        "string",
-				Description: "Optional preference tag for ranking (e.g. '适合亲子', '经典必去', '冷门小众').",
-			},
-			"show_ticket": {
-				Type:        "boolean",
-				Description: "Whether to include ticket pricing info (default true).",
-			},
+			"city":        stringParam("City name (e.g. '杭州', '上海')."),
+			"keyword":     stringParam("Attraction keyword (e.g. '西湖', '迪士尼')."),
+			"category":    stringParam("Optional category in Chinese (e.g. '自然风光', '人文古迹', '主题乐园', '博物馆', '温泉')."),
+			"tag":         stringParam("Optional preference tag for ranking (e.g. '适合亲子', '经典必去', '冷门小众')."),
+			"show_ticket": boolParam("Whether to include ticket pricing info (default true)."),
 			"limit": {
 				Type:        "integer",
 				Minimum:     1,

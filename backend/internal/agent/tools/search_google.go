@@ -18,10 +18,7 @@ var searchGoogleTool = webTool(
 	"Search Google for general web pages. Returns titles, URLs and snippets. Read relevant pages with fetch_url before using them as evidence.",
 	toolParams{
 		Properties: map[string]toolParam{
-			"query": {
-				Type:      "string",
-				MinLength: 1,
-			},
+			"query": nonEmptyStringParam(""),
 		},
 		Required: []string{"query"},
 	},

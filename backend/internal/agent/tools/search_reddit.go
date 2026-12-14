@@ -15,10 +15,7 @@ var searchRedditTool = webTool(
 	"Search public Reddit posts via EveryInfra. Returns post titles, URLs, excerpts, subreddit names, authors, publication times, upvotes, comment counts, external links and an optional next_page_token for pagination. Defaults to relevance sorting over the past month (date_range=past_month); set date_range=all_time for broader history. Read relevant threads with fetch_url to get full post text and comments before using them as evidence.",
 	toolParams{
 		Properties: map[string]toolParam{
-			"query": {
-				Type:      "string",
-				MinLength: 1,
-			},
+			"query": nonEmptyStringParam(""),
 			"sort": {
 				Type:    "string",
 				Enum:    []string{"relevance", "newest", "top", "popular", "rising", "controversial"},
@@ -34,16 +31,8 @@ var searchRedditTool = webTool(
 				Default:     false,
 				Description: "When true, also reads text attached to image/video/link posts (same price, slightly slower).",
 			},
-			"limit": {
-				Type:    "integer",
-				Minimum: 1,
-				Maximum: 100,
-				Default: 20,
-			},
-			"page_token": {
-				Type:        "string",
-				Description: "Pagination cursor from the previous response's next_page_token.",
-			},
+			"limit":      limitParam(100, 20),
+			"page_token": stringParam("Pagination cursor from the previous response's next_page_token."),
 		},
 		Required: []string{"query"},
 	},

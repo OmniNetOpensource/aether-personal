@@ -15,25 +15,14 @@ var searchTwitterTool = webTool(
 	"Search public X (Twitter) posts via EveryInfra. Returns post text, source URLs, media URLs, expanded links, authors, publication times, engagement counts and an optional next_page_token for pagination. Query supports X search operators such as from:, since: and until:. Defaults to Top results (20 per page); latest is only a preference and does not guarantee chronological order. Results may be fewer than requested and are not a complete archive. Cite original post URLs inline where used; missing counts are unknown, not zero.",
 	toolParams{
 		Properties: map[string]toolParam{
-			"query": {
-				Type:      "string",
-				MinLength: 1,
-			},
-			"limit": {
-				Type:    "integer",
-				Minimum: 1,
-				Maximum: 200,
-				Default: 20,
-			},
+			"query": nonEmptyStringParam(""),
+			"limit": limitParam(200, 20),
 			"sort": {
 				Type:    "string",
 				Enum:    []string{"top", "latest"},
 				Default: "top",
 			},
-			"page_token": {
-				Type:        "string",
-				Description: "Pagination cursor from the previous response's next_page_token.",
-			},
+			"page_token": stringParam("Pagination cursor from the previous response's next_page_token."),
 		},
 		Required: []string{"query"},
 	},

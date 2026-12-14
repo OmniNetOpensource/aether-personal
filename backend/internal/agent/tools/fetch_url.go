@@ -25,10 +25,7 @@ var fetchURLTool = webTool(
 			"url": {
 				Type: "string",
 			},
-			"objective": {
-				Type:        "string",
-				Description: "Optional description of what you are looking for on this page (up to 5,000 chars) to extract focused excerpts instead of full text.",
-			},
+			"objective": stringParam("Optional description of what you are looking for on this page (up to 5,000 chars) to extract focused excerpts instead of full text."),
 		},
 		Required: []string{"url"},
 	},

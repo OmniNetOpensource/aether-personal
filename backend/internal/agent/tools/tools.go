@@ -179,6 +179,26 @@ type toolParam struct {
 	Required             []string             `json:"required,omitempty"`
 }
 
+// stringParam 描述无长度限制的文本字段。
+func stringParam(description string) toolParam {
+	return toolParam{Type: "string", Description: description}
+}
+
+// nonEmptyStringParam 只限制已传字符串的长度，是否必填仍由 Required 指定。
+func nonEmptyStringParam(description string) toolParam {
+	return toolParam{Type: "string", MinLength: 1, Description: description}
+}
+
+// boolParam 描述没有显式默认值的布尔开关。
+func boolParam(description string) toolParam {
+	return toolParam{Type: "boolean", Description: description}
+}
+
+// limitParam 描述从 1 开始、带默认条数的搜索上限。
+func limitParam(maximum, defaultCount int) toolParam {
+	return toolParam{Type: "integer", Minimum: 1, Maximum: maximum, Default: defaultCount}
+}
+
 // toolParams 描述函数工具的顶层参数表与必填项；由 functionDefinition 自动补齐 type="object" 与 additionalProperties=false。
 type toolParams struct {
 	Properties map[string]toolParam

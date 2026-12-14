@@ -21,24 +21,15 @@ var searchMessageTool = Tool{
 		"Search or browse this user's archived visible conversation history (messages older than the latest context compaction; excludes internal tool logs and messages already in the current context). Pass keyword for a case-insensitive literal match, or omit keyword to browse archived messages by time (most recent first). Supports optional speaker (who) and RFC3339 time bounds (since/until). Returns message IDs, speakers, timestamps and excerpts; use read_message (with optional before/after) before relying on details. If a keyword finds nothing, retry with a shorter or more specific keyword, or browse by time range.",
 		toolParams{
 			Properties: map[string]toolParam{
-				"keyword": {
-					Type:        "string",
-					Description: "Optional exact word or phrase to match literally (case-insensitive). Omit to browse archived messages chronologically.",
-				},
+				"keyword": stringParam("Optional exact word or phrase to match literally (case-insensitive). Omit to browse archived messages chronologically."),
 				"who": {
 					Type:        "string",
 					Enum:        []string{"any", "user", "main"},
 					Default:     "any",
 					Description: "Filter by speaker.",
 				},
-				"since": {
-					Type:        "string",
-					Description: "Optional inclusive RFC3339 start timestamp, e.g. 2026-12-01T00:00:00+08:00.",
-				},
-				"until": {
-					Type:        "string",
-					Description: "Optional inclusive RFC3339 end timestamp.",
-				},
+				"since": stringParam("Optional inclusive RFC3339 start timestamp, e.g. 2026-12-01T00:00:00+08:00."),
+				"until": stringParam("Optional inclusive RFC3339 end timestamp."),
 				"limit": {
 					Type:        "integer",
 					Minimum:     1,

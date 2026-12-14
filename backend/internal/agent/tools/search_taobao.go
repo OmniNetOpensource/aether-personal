@@ -15,10 +15,7 @@ var searchTaobaoTool = webTool(
 	"Search Taobao and Tmall products via EveryInfra. Returns titles, URLs, prices (with price_basis indicating page/list/promotion), shop names, locations, sales text, ratings and shipping flags. Only plain keyword searches (default relevance sort, no min_price/max_price/tmall_only) support page > 1 (20 per page); filtered or popular/price_desc searches return up to 10-20 items on page 1 only. Read specific products with fetch_url for SKU prices, attributes and sample reviews.",
 	toolParams{
 		Properties: map[string]toolParam{
-			"query": {
-				Type:      "string",
-				MinLength: 1,
-			},
+			"query": nonEmptyStringParam(""),
 			"sort": {
 				Type:    "string",
 				Enum:    []string{"relevance", "popular", "price_desc"},

@@ -42,18 +42,9 @@ var searchAmapTool = webTool(
 	"Search Chinese places and POIs via Amap (Gaode Maps), supporting keyword search and nearby search around coordinates. Returns Chinese names, categories, addresses, coordinates, distances, ratings, average cost per person, opening hours and phone numbers. Use this for domestic places, restaurants, shops, landmarks and transit stations in China.",
 	toolParams{
 		Properties: map[string]toolParam{
-			"query": {
-				Type:        "string",
-				Description: "Keywords to search (e.g. '黄龙国际', '咖啡'). Required when location is omitted.",
-			},
-			"region": {
-				Type:        "string",
-				Description: "City or district name in China to scope keyword search (e.g. '杭州', '上海市静安区').",
-			},
-			"location": {
-				Type:        "string",
-				Description: "Center coordinates 'lng,lat' (e.g. '120.127984,30.275405') to switch to nearby search.",
-			},
+			"query":    stringParam("Keywords to search (e.g. '黄龙国际', '咖啡'). Required when location is omitted."),
+			"region":   stringParam("City or district name in China to scope keyword search (e.g. '杭州', '上海市静安区')."),
+			"location": stringParam("Center coordinates 'lng,lat' (e.g. '120.127984,30.275405') to switch to nearby search."),
 			"radius": {
 				Type:        "integer",
 				Minimum:     1,
@@ -102,14 +93,8 @@ var planAmapRouteTool = webTool(
 				Enum:        []string{"driving", "transit", "walking", "bicycling"},
 				Description: "Travel mode.",
 			},
-			"origin_city": {
-				Type:        "string",
-				Description: "Origin city code (e.g. '0571') for transit mode; auto-resolved via reverse geocoding when omitted.",
-			},
-			"destination_city": {
-				Type:        "string",
-				Description: "Destination city code (e.g. '0571') for transit mode; auto-resolved via reverse geocoding when omitted.",
-			},
+			"origin_city":      stringParam("Origin city code (e.g. '0571') for transit mode; auto-resolved via reverse geocoding when omitted."),
+			"destination_city": stringParam("Destination city code (e.g. '0571') for transit mode; auto-resolved via reverse geocoding when omitted."),
 			"limit": {
 				Type:        "integer",
 				Minimum:     1,

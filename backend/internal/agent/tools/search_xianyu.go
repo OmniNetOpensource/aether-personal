@@ -20,12 +20,7 @@ var searchXianyuTool = webTool(
 				MinLength: 1,
 				MaxLength: 100,
 			},
-			"limit": {
-				Type:    "integer",
-				Minimum: 1,
-				Maximum: 50,
-				Default: 20,
-			},
+			"limit": limitParam(50, 20),
 		},
 		Required: []string{"query"},
 	},

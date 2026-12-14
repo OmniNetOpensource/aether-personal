@@ -15,10 +15,7 @@ var searchRednoteTool = webTool(
 	"Search Xiaohongshu (RedNote) notes via EveryInfra. Returns note titles, URLs, short text snippets, authors, publication times, engagement counts, commercial flags (is_goods_note, is_cooperation_note), location names and an optional next_page_token for pagination. Missing counts are unknown, not zero. Search text may be truncated; read relevant notes with fetch_url for full text and images before using them as evidence.",
 	toolParams{
 		Properties: map[string]toolParam{
-			"query": {
-				Type:      "string",
-				MinLength: 1,
-			},
+			"query": nonEmptyStringParam(""),
 			"sort": {
 				Type:    "string",
 				Enum:    []string{"relevance", "newest", "most_liked", "most_commented", "most_collected"},
@@ -34,10 +31,7 @@ var searchRednoteTool = webTool(
 				Enum:    []string{"all", "image", "video"},
 				Default: "all",
 			},
-			"page_token": {
-				Type:        "string",
-				Description: "Pagination cursor from the previous response's next_page_token.",
-			},
+			"page_token": stringParam("Pagination cursor from the previous response's next_page_token."),
 		},
 		Required: []string{"query"},
 	},

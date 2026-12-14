@@ -15,21 +15,13 @@ var searchWeixinTool = webTool(
 	"Search Weixin (WeChat) Official Account articles via EveryInfra. Returns titles, URLs, summaries, account names and publication times. Supports category (ALL, LATEST, HOT) and limit (1-100, default 20). Read relevant articles with fetch_url before using them as evidence.",
 	toolParams{
 		Properties: map[string]toolParam{
-			"query": {
-				Type:      "string",
-				MinLength: 1,
-			},
+			"query": nonEmptyStringParam(""),
 			"category": {
 				Type:    "string",
 				Enum:    []string{"ALL", "LATEST", "HOT"},
 				Default: "ALL",
 			},
-			"limit": {
-				Type:    "integer",
-				Minimum: 1,
-				Maximum: 100,
-				Default: 20,
-			},
+			"limit": limitParam(100, 20),
 		},
 		Required: []string{"query"},
 	},

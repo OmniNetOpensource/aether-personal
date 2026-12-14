@@ -65,14 +65,8 @@ var requestFormTool = Tool{
 								Enum:        []string{"text", "otp", "password", "textarea", "number", "select", "multiselect", "checkbox", "date"},
 								Description: "Input control type. Use 'otp' for SMS/email verification codes (enables mobile one-time-code autofill and numeric keypad). Use 'password' for masked confidential inputs.",
 							},
-							"required": {
-								Type:        "boolean",
-								Description: "Whether the user must fill/check this field before submitting (default false).",
-							},
-							"secret": {
-								Type:        "boolean",
-								Description: "Mark this field confidential: masks the input (with reveal toggle) and replaces its value with '••••••' in the user chat bubble and search history. Always true for type='password'. Supported on text, otp, password, textarea, and number.",
-							},
+							"required": boolParam("Whether the user must fill/check this field before submitting (default false)."),
+							"secret":   boolParam("Mark this field confidential: masks the input (with reveal toggle) and replaces its value with '••••••' in the user chat bubble and search history. Always true for type='password'. Supported on text, otp, password, textarea, and number."),
 							"placeholder": {
 								Type:        "string",
 								MaxLength:   120,

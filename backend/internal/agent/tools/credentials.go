@@ -30,10 +30,7 @@ var credentialsTool = Tool{
 					Type: "string",
 					Enum: []string{"list", "request", "delete"},
 				},
-				"site": {
-					Type:        "string",
-					Description: "Website domain or URL (normalized to lowercase hostname without www., e.g. github.com). Optional filter for list; required for request.",
-				},
+				"site": stringParam("Website domain or URL (normalized to lowercase hostname without www., e.g. github.com). Optional filter for list; required for request."),
 				"site_name": {
 					Type:        "string",
 					MaxLength:   80,
@@ -44,10 +41,7 @@ var credentialsTool = Tool{
 					MaxLength:   240,
 					Description: "Short explanation shown in the drawer for why login is needed. Required for request.",
 				},
-				"id": {
-					Type:        "string",
-					Description: "Credential UUID to delete. Required for delete.",
-				},
+				"id": stringParam("Credential UUID to delete. Required for delete."),
 			},
 			Required: []string{"action"},
 		},

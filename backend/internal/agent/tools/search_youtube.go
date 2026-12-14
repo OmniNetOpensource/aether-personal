@@ -15,25 +15,14 @@ var searchYouTubeTool = webTool(
 	"Search YouTube videos via EveryInfra. Returns video titles, URLs, descriptions, durations, channels, publication times, view/like/comment counts and an optional next_page_token for pagination. Missing counts are unknown, not zero. Read relevant videos with fetch_url to get full metadata and transcripts before using them as evidence.",
 	toolParams{
 		Properties: map[string]toolParam{
-			"query": {
-				Type:      "string",
-				MinLength: 1,
-			},
+			"query": nonEmptyStringParam(""),
 			"sort": {
 				Type:    "string",
 				Enum:    []string{"relevance", "newest", "most_viewed", "top_rated"},
 				Default: "relevance",
 			},
-			"limit": {
-				Type:    "integer",
-				Minimum: 1,
-				Maximum: 50,
-				Default: 20,
-			},
-			"page_token": {
-				Type:        "string",
-				Description: "Pagination cursor from the previous response's next_page_token.",
-			},
+			"limit":      limitParam(50, 20),
+			"page_token": stringParam("Pagination cursor from the previous response's next_page_token."),
 		},
 		Required: []string{"query"},
 	},

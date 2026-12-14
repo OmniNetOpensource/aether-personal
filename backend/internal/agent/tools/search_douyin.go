@@ -15,10 +15,7 @@ var searchDouyinTool = webTool(
 	"Search Douyin (Chinese TikTok) videos via EveryInfra. Returns video URLs, titles/captions, authors, publication times, durations, engagement counts, hashtags and an optional next_page_token for pagination. Missing counts are unknown, not zero. Read relevant videos with fetch_url to get full details and spoken transcripts before using them as evidence.",
 	toolParams{
 		Properties: map[string]toolParam{
-			"query": {
-				Type:      "string",
-				MinLength: 1,
-			},
+			"query": nonEmptyStringParam(""),
 			"sort": {
 				Type:    "string",
 				Enum:    []string{"relevance", "newest", "most_liked"},
@@ -29,16 +26,8 @@ var searchDouyinTool = webTool(
 				Enum:    []string{"unlimited", "one_day", "one_week", "half_year"},
 				Default: "unlimited",
 			},
-			"limit": {
-				Type:    "integer",
-				Minimum: 1,
-				Maximum: 50,
-				Default: 10,
-			},
-			"page_token": {
-				Type:        "string",
-				Description: "Pagination cursor from the previous response's next_page_token.",
-			},
+			"limit":      limitParam(50, 10),
+			"page_token": stringParam("Pagination cursor from the previous response's next_page_token."),
 		},
 		Required: []string{"query"},
 	},

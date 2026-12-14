@@ -25,10 +25,7 @@ var readTextAttachmentTool = Tool{
 		"Read a user-attached UTF-8 plain text, Markdown, code, JSON, YAML, log, or CSV file (up to 5 MiB) directly from chat storage without starting the computer. Large text files spill automatically so you can search or paginate them with read_tool_output. Use launch_sandbox and sandbox_import_file for binary files (PDF, Office, audio, video, archives) or when you need to run code or edit the file.",
 		toolParams{
 			Properties: map[string]toolParam{
-				"source": {
-					Type:        "string",
-					Description: "The attachment's oss:// storage URL shown in the chat message",
-				},
+				"source": stringParam("The attachment's oss:// storage URL shown in the chat message"),
 			},
 			Required: []string{"source"},
 		},

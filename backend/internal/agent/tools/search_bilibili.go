@@ -16,33 +16,16 @@ var searchBilibiliTool = webTool(
 	"Search Bilibili videos via EveryInfra. Returns video titles, URLs, descriptions, durations, authors, publication times, engagement counts, tags and an optional next_page_token for pagination. Date filters (since/until in YYYY-MM-DD, UTC+8) cannot be combined with sort=most_commented. Missing counts are unknown, not zero. Read relevant videos with fetch_url to get full details and subtitles/transcripts before using them as evidence.",
 	toolParams{
 		Properties: map[string]toolParam{
-			"query": {
-				Type:      "string",
-				MinLength: 1,
-			},
+			"query": nonEmptyStringParam(""),
 			"sort": {
 				Type:    "string",
 				Enum:    []string{"relevance", "newest", "most_viewed", "most_commented", "most_liked"},
 				Default: "relevance",
 			},
-			"since": {
-				Type:        "string",
-				Description: "Inclusive start publish date in YYYY-MM-DD (Beijing time, UTC+8).",
-			},
-			"until": {
-				Type:        "string",
-				Description: "Inclusive end publish date in YYYY-MM-DD (Beijing time, UTC+8).",
-			},
-			"limit": {
-				Type:    "integer",
-				Minimum: 1,
-				Maximum: 50,
-				Default: 20,
-			},
-			"page_token": {
-				Type:        "string",
-				Description: "Pagination cursor from the previous response's next_page_token.",
-			},
+			"since":      stringParam("Inclusive start publish date in YYYY-MM-DD (Beijing time, UTC+8)."),
+			"until":      stringParam("Inclusive end publish date in YYYY-MM-DD (Beijing time, UTC+8)."),
+			"limit":      limitParam(50, 20),
+			"page_token": stringParam("Pagination cursor from the previous response's next_page_token."),
 		},
 		Required: []string{"query"},
 	},

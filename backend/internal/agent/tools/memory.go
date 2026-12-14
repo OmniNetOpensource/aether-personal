@@ -19,10 +19,7 @@ var memoryTool = Tool{
 		memory.ToolDescription,
 		toolParams{
 			Properties: map[string]toolParam{
-				"path": {
-					Type:        "string",
-					Description: "Path under /memories to read or list; defaults to /memories/memory.md.",
-				},
+				"path": stringParam("Path under /memories to read or list; defaults to /memories/memory.md."),
 			},
 		},
 	),

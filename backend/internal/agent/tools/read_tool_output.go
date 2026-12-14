@@ -49,19 +49,13 @@ var readToolOutputTool = Tool{
 		"Read or search a large tool output previously saved as output_id. Supports three modes (max ~12,000 chars per call): (1) Ranked paragraph search via queries (OR keywords, ranked by multi-term coverage and relevance—best for long articles/reports); (2) Exact regex search via pattern (case-insensitive RE2, returns matching lines with +-3 context lines; pair with start_line to continue scanning); (3) Line-range read via start_line/end_line (1-based; negative start_line such as -80 reads the last N lines like tail). Do not pass both queries and pattern in the same call.",
 		toolParams{
 			Properties: map[string]toolParam{
-				"output_id": {
-					Type:        "string",
-					Description: "UUID of the saved tool output from the truncation notice.",
-				},
+				"output_id": stringParam("UUID of the saved tool output from the truncation notice."),
 				"queries": {
 					Type:        "array",
 					Items:       &toolParam{Type: "string"},
 					Description: "Keywords for relevance-ranked paragraph search (OR matching, up to 10 terms). Best for finding key sections in long documents when a single term appears many times.",
 				},
-				"pattern": {
-					Type:        "string",
-					Description: "Case-insensitive RE2 regex to locate exact strings, numbers, identifiers, or error lines. Returns matching lines with +-3 lines of context.",
-				},
+				"pattern": stringParam("Case-insensitive RE2 regex to locate exact strings, numbers, identifiers, or error lines. Returns matching lines with +-3 lines of context."),
 				"start_line": {
 					Type:        "integer",
 					Description: "1-based starting line number for line-range read (default 1) or to resume pattern search from a later line. Negative value (e.g. -80) reads the last N lines in line-range mode.",

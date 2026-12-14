@@ -15,20 +15,9 @@ var searchJDTool = webTool(
 	"Search JD.com products via EveryInfra. Returns item IDs, URLs, titles, prices, shop names, JD self-operated flags, review counts, good rates and an optional next_page_token for sequential pagination. Defaults to 10 items per call (max 30). Read specific products with fetch_url for detailed specs, stock and variants.",
 	toolParams{
 		Properties: map[string]toolParam{
-			"query": {
-				Type:      "string",
-				MinLength: 1,
-			},
-			"limit": {
-				Type:    "integer",
-				Minimum: 1,
-				Maximum: 30,
-				Default: 10,
-			},
-			"page_token": {
-				Type:        "string",
-				Description: "Pagination cursor from the previous response's next_page_token.",
-			},
+			"query":      nonEmptyStringParam(""),
+			"limit":      limitParam(30, 10),
+			"page_token": stringParam("Pagination cursor from the previous response's next_page_token."),
 		},
 		Required: []string{"query"},
 	},

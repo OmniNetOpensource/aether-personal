@@ -32,10 +32,7 @@ var readMessageTool = Tool{
 		"Read the full text of one archived message returned by search_message, with its speaker and timestamp. Optionally pass before and/or after (0-10) to include immediately surrounding archived messages in chronological order.",
 		toolParams{
 			Properties: map[string]toolParam{
-				"message_id": {
-					Type:        "string",
-					Description: "A message UUID returned by search_message.",
-				},
+				"message_id": stringParam("A message UUID returned by search_message."),
 				"before": {
 					Type:        "integer",
 					Minimum:     0,
