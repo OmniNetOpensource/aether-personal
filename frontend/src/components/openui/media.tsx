@@ -1,0 +1,308 @@
+// 本文件为 OpenUI 提供私有图片、图集、实体列表和图文卡片。图片只使用已核对归属的 R2 预览链接。
+
+import { useMemo, useRef, useState } from 'react';
+import { useAtomRefresh, useAtomValue } from '@effect/atom-react';
+import { AsyncResult } from 'effect/reactivity';
+import { defineComponent, useIsStreaming } from '@openuidev/react-lang';
+import { z } from 'zod/v4';
+import { chatStateAtom, imagePreviewAtom } from '../../lib/runtime.js';
+import { safeLink } from '../../lib/platform.js';
+import { ImagePreview } from '../chat/attachments/ImagePreview.js';
+
+// 原图可放大，缩略图由外层卡片或图集处理点击。
+type Picture = { source: string; alt: string; thumbnail?: boolean; cover?: boolean };
+
+// 签名和图片加载失败都允许重新签名，避免把过期链接写进消息或留在重试路径。
+function SignedPicture({ source, alt, thumbnail, cover, token }: Picture & { token: string }) {
+  // Atom.family 使用弱引用，订阅期间保留当前会话的图片索引。
+  const previews = useMemo(() => imagePreviewAtom(token), [token]);
+  const atom = previews(source);
+  const result = useAtomValue(atom);
+  const refresh = useAtomRefresh(atom);
+  const [failed, setFailed] = useState(false);
+  if (AsyncResult.isFailure(result) || failed) {
+    return (
+      <button
+        type="button"
+        className="relative z-20 text-xs text-ink-muted"
+        onClick={() => {
+          setFailed(false);
+          refresh();
+        }}
+      >
+        重试图片
+      </button>
+    );
+  }
+  if (!AsyncResult.isSuccess(result) || result.waiting)
+    return (
+      <span
+        className="block min-h-10 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none"
+        aria-label="正在加载图片"
+      />
+    );
+  const url = result.value.url;
+  if (thumbnail)
+    return (
+      <img
+        className="block size-full object-cover"
+        src={url}
+        alt={alt}
+        loading="lazy"
+        onError={() => setFailed(true)}
+      />
+    );
+  return (
+    <ImagePreview
+      layout={cover ? 'cover' : 'inline'}
+      image={{ url, name: alt }}
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+// 流式生成期间只在完整图片对象名出现后申请签名，权限检查始终由服务端完成。
+function PrivateImage(props: Picture) {
+  const streaming = useIsStreaming();
+  const token = useAtomValue(chatStateAtom, (state) => state.token);
+  if (
+    !token ||
+    !props.source?.match(/^oss:\/\/[^/]+\/aether-chat\/[^/]+\/[^/]+\.(png|jpg|gif|webp)$/)
+  )
+    return (
+      <span className="text-xs text-ink-muted">{streaming ? '等待图片' : '图片引用不可用'}</span>
+    );
+  return <SignedPicture key={props.source} {...props} token={token} />;
+}
+
+// 独立图片保留完整比例，避免截图和二维码被裁切。
+export const Image = defineComponent({
+  name: 'Image',
+  description: 'Full image from a private oss:// reference.',
+  props: z.object({
+    source: z.string(),
+    alt: z.string(),
+    caption: z.string().optional(),
+    cover: z.boolean().optional(),
+  }),
+  component: ({ props }) => (
+    <figure>
+      <PrivateImage source={props.source} alt={props.alt} cover={props.cover} />
+      {props.caption && (
+        <figcaption className="mt-2 text-[14px] leading-[21px] text-ink-secondary">
+          {props.caption}
+        </figcaption>
+      )}
+    </figure>
+  ),
+});
+
+// 图集缩略图与大图共用签名，选中项跟随流式数组的长度。
+export const ImageGallery = defineComponent({
+  name: 'ImageGallery',
+  description: 'Selectable image gallery.',
+  props: z.object({ items: z.array(z.object({ source: z.string(), caption: z.string() })) }),
+  component: function Gallery({ props }) {
+    const [choice, select] = useState(0);
+    const items = props.items ?? [];
+    if (!items.length) return null;
+    const index = Math.min(choice, items.length - 1);
+    const current = items[index];
+    return (
+      <figure className="flex min-w-0 flex-col gap-2.5">
+        <PrivateImage source={current.source} alt={current.caption} />
+        <div className="flex gap-2 overflow-x-auto p-1">
+          {items.map((item, i) => (
+            <div
+              key={i}
+              className={`relative aspect-[1.75] w-[23%] min-w-16 shrink-0 overflow-hidden rounded-sm bg-surface-muted ${i === index ? 'outline-2 outline-offset-2 outline-gold' : 'opacity-70'}`}
+            >
+              <button
+                type="button"
+                aria-pressed={i === index}
+                aria-label={item.caption}
+                className="absolute inset-0 z-10"
+                onClick={() => select(i)}
+              />
+              <PrivateImage source={item.source} alt={item.caption} thumbnail />
+            </div>
+          ))}
+        </div>
+        <figcaption className="flex justify-between gap-3 text-[14px] leading-[21px]">
+          <span>{current.caption}</span>
+          <span className="shrink-0 text-ink-muted">
+            {index + 1} / {items.length}
+          </span>
+        </figcaption>
+      </figure>
+    );
+  },
+});
+
+// 实体以同一顺序呈现图片、主次文字与尾部数值。
+export const EntityList = defineComponent({
+  name: 'EntityList',
+  description: 'Compact list of places, products or other entities.',
+  props: z.object({
+    items: z.array(
+      z.object({
+        title: z.string(),
+        detail: z.string().optional(),
+        value: z.string().optional(),
+        source: z.string().optional(),
+      }),
+    ),
+  }),
+  component: ({ props }) => (
+    <ul className="openui-panel divide-y divide-line">
+      {(props.items ?? []).map((item, i) => (
+        <li key={i} className="flex items-center gap-2.5 py-3 first:pt-0 last:pb-0">
+          {item.source && (
+            <div className="size-[54px] shrink-0 overflow-hidden rounded-md">
+              <PrivateImage source={item.source} alt={item.title} thumbnail />
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <h3 className="text-[15px] leading-[22px] font-medium">{item.title}</h3>
+            <p className="text-[13px] leading-5 text-ink-muted">{item.detail}</p>
+          </div>
+          <span className="max-w-[35%] text-right text-[13px] leading-5 text-ink-muted">
+            {item.value}
+          </span>
+        </li>
+      ))}
+    </ul>
+  ),
+});
+
+// 图文卡片按卡片自身宽度切换左右或上下布局，在轮播中也能复用。
+export const VisualCard = defineComponent({
+  name: 'VisualCard',
+  description: 'Image-led recommendation.',
+  props: z.object({
+    source: z.string(),
+    title: z.string(),
+    detail: z.string(),
+    subtitle: z.string().optional(),
+    badge: z.string().optional(),
+  }),
+  component: ({ props }) => (
+    <div className="openui-panel @container">
+      <div className="grid items-center gap-3.5 @min-[500px]:grid-cols-2 @min-[500px]:gap-5">
+        <div className="aspect-[1.65] overflow-hidden rounded-md">
+          <PrivateImage source={props.source} alt={props.title} thumbnail />
+        </div>
+        <div className="flex flex-col gap-3">
+          {props.badge && (
+            <span className="self-start rounded-full bg-surface-muted px-2.5 py-0.5 text-xs">
+              {props.badge}
+            </span>
+          )}
+          <div>
+            <h3 className="text-[17px] leading-6 font-semibold">{props.title}</h3>
+            <p className="mt-1 text-[13px] leading-5 text-ink-muted">{props.subtitle}</p>
+          </div>
+          <p className="text-[14px] leading-[21px] text-ink-secondary">{props.detail}</p>
+        </div>
+      </div>
+    </div>
+  ),
+});
+
+// 轮播复用图文卡片，原生横向滚动与吸附同时支持触屏、触控板和按钮。
+export const Carousel = defineComponent({
+  name: 'Carousel',
+  description: 'Horizontal visual recommendations.',
+  props: z.object({ items: z.array(VisualCard.ref), title: z.string().optional() }),
+  component: function Slides({ props, renderNode }) {
+    const rail = useRef<HTMLDivElement>(null);
+    // 以实际卡片距离为步长，避免窄屏累计偏移。
+    function move(direction: number) {
+      const row = rail.current;
+      if (!row || row.children.length < 2) return;
+      const step =
+        row.children[1].getBoundingClientRect().left - row.children[0].getBoundingClientRect().left;
+      const end = row.scrollWidth - row.clientWidth;
+      const left =
+        direction > 0 && row.scrollLeft >= end - 1
+          ? 0
+          : direction < 0 && row.scrollLeft <= 1
+            ? end
+            : row.scrollLeft + direction * step;
+      row.scrollTo({ left });
+    }
+    return (
+      <div className="openui-panel @container">
+        <div className="mb-4 flex items-center gap-2">
+          <h3 className="mr-auto text-[17px] leading-6 font-semibold">{props.title}</h3>
+          {(props.items?.length ?? 0) > 1 &&
+            [-1, 1].map((d) => (
+              <button
+                key={d}
+                type="button"
+                aria-label={d < 0 ? '上一项' : '下一项'}
+                className="grid size-8 shrink-0 place-items-center rounded-full bg-surface-muted"
+                onClick={() => move(d)}
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  className={`size-4 fill-none stroke-current stroke-[1.6] ${d < 0 ? 'rotate-180' : ''}`}
+                >
+                  <path d="M6 3.5 10.5 8 6 12.5" />
+                </svg>
+              </button>
+            ))}
+        </div>
+        <div
+          ref={rail}
+          className="openui-rail flex snap-x snap-mandatory gap-2.5 overflow-x-auto motion-safe:scroll-smooth [scrollbar-width:none] [&>*]:w-[81%] [&>*]:shrink-0 [&>*]:snap-start @min-[500px]:[&>*]:w-[43%]"
+        >
+          {renderNode(props.items ?? [])}
+        </div>
+      </div>
+    );
+  },
+});
+
+// 链接仅在点击时打开，标题和摘要由模型给出，预览图不直接加载外部地址。
+export const LinkCard = defineComponent({
+  name: 'LinkCard',
+  description: 'HTTP(S) link with an optional R2 thumbnail.',
+  props: z.object({
+    url: z.string(),
+    title: z.string(),
+    description: z.string().optional(),
+    source: z.string().optional(),
+  }),
+  component: ({ props }) => {
+    const href = safeLink(props.url);
+    if (!href) return null;
+    return (
+      <div className="openui-panel flex items-center gap-3.5">
+        {props.source && (
+          <div className="size-[76px] shrink-0 overflow-hidden rounded-md">
+            <PrivateImage source={props.source} alt={props.title} thumbnail />
+          </div>
+        )}
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex min-w-0 flex-1 items-center justify-between gap-2 text-ink no-underline"
+        >
+          <div>
+            <small className="text-[13px] leading-5 text-ink-muted">{new URL(href).hostname}</small>
+            <h3 className="text-[17px] leading-6 font-semibold">{props.title}</h3>
+            <p className="text-[14px] leading-[21px] text-ink-secondary">{props.description}</p>
+          </div>
+          <svg
+            viewBox="0 0 16 16"
+            className="size-4 shrink-0 fill-none stroke-current stroke-[1.6]"
+          >
+            <path d="M4 12 12 4M4 4h8v8" />
+          </svg>
+        </a>
+      </div>
+    );
+  },
+});

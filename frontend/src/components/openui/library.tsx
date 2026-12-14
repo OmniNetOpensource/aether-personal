@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { createLibrary, defineComponent } from '@openuidev/react-lang';
 import { z } from 'zod/v4';
+import { LineChart, AreaChart, PieChart, Progress } from './charts.js';
+import { Image, ImageGallery, EntityList, Carousel, VisualCard, LinkCard } from './media.js';
 
 // 给卡片中的引导语、正文与备注提供不同阅读层级。
 const TextBlock = defineComponent({
@@ -312,8 +314,73 @@ const Steps = defineComponent({
   ),
 });
 
+// 原生折叠区域将展开状态保留在各条目中，流式更新无需同步额外状态。
+const Accordion = defineComponent({
+  name: 'Accordion',
+  description: 'Independently expandable explanations.',
+  props: z.object({ items: z.array(z.object({ title: z.string(), body: z.string() })) }),
+  component: ({ props }) => (
+    <div className="openui-panel divide-y divide-line">
+      {(props.items ?? []).map((item, i) => (
+        <details key={i} className="group py-3 first:pt-0 last:pb-0">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[15px] leading-[22px] font-medium [&::-webkit-details-marker]:hidden">
+            {item.title}
+            <svg
+              className="size-4 shrink-0 fill-none stroke-current stroke-[1.6] group-open:rotate-180"
+              viewBox="0 0 16 16"
+            >
+              <path d="m3 6 5 5 5-5" />
+            </svg>
+          </summary>
+          <p className="mt-2 pr-5 text-[14px] leading-[21px] whitespace-pre-wrap text-ink-secondary">
+            {item.body}
+          </p>
+        </details>
+      ))}
+    </div>
+  ),
+});
+
+// 将来自前文的原话与当前判断分开，方便用户核对推荐依据。
+const ContextCard = defineComponent({
+  name: 'ContextCard',
+  description: 'A prior quote and the current reasoning.',
+  props: z.object({
+    title: z.string(),
+    quote: z.string(),
+    explanation: z.string(),
+    source: z.string().optional(),
+  }),
+  component: ({ props }) => (
+    <div className="openui-panel flex flex-col gap-[18px]">
+      <h3 className="text-[17px] leading-6 font-semibold">{props.title}</h3>
+      <blockquote className="border-l-2 border-gold pl-3 text-[14px] leading-[21px] text-ink-secondary">
+        {props.source && (
+          <p className="mb-1 text-[13px] leading-5 text-ink-muted">{props.source}</p>
+        )}
+        {props.quote}
+      </blockquote>
+      <p className="border-t border-line pt-3 text-[14px] leading-[21px] text-ink-secondary">
+        {props.explanation}
+      </p>
+    </div>
+  ),
+});
+
 // 预声明顶层容器之间允许嵌套的联合引用集合，保持 OpenUI 组合灵活而有边界。
 const LeafUnion = z.union([
+  LineChart.ref,
+  AreaChart.ref,
+  PieChart.ref,
+  Progress.ref,
+  Image.ref,
+  ImageGallery.ref,
+  Carousel.ref,
+  Accordion.ref,
+  EntityList.ref,
+  VisualCard.ref,
+  LinkCard.ref,
+  ContextCard.ref,
   TextBlock.ref,
   Badge.ref,
   Callout.ref,
@@ -466,6 +533,18 @@ export const aetherOpenUILibrary = createLibrary({
     StepItem,
     Callout,
     Badge,
+    LineChart,
+    AreaChart,
+    PieChart,
+    Progress,
+    Image,
+    ImageGallery,
+    Carousel,
+    Accordion,
+    EntityList,
+    VisualCard,
+    LinkCard,
+    ContextCard,
     TextBlock,
   ],
 });
