@@ -123,14 +123,6 @@ func ByName(name string) (Tool, bool) {
 	return Tool{}, false
 }
 
-// RecordedName 把模型点出的工具名收成调用日志认识的名字，未登记的归为 other。
-func RecordedName(name string) string {
-	if _, ok := ByName(name); ok {
-		return name
-	}
-	return "other"
-}
-
 // ParseContentBlocks 校验并拆出工具返回的多模态内容块数组；
 // 仅当非空且每一项都是合法的 text 或 image_url 对象时返回 ok=true，避免把普通 JSON 数组文本误判为多模态块。
 func ParseContentBlocks(raw []byte) ([]json.RawMessage, bool) {

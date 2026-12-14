@@ -20,16 +20,6 @@ const (
 	ProtocolGemini          Protocol = "gemini"
 )
 
-// ValidProtocol 检查协议名是否属于已实现的协议族。
-func ValidProtocol(protocol Protocol) bool {
-	switch protocol {
-	case ProtocolOpenAI, ProtocolOpenAIResponses, ProtocolGemini:
-		return true
-	default:
-		return false
-	}
-}
-
 // Config 是调用任意模型端点所需的连接与协议参数；不同供应商只是传入不同的 Config。
 type Config struct {
 	Protocol        Protocol
