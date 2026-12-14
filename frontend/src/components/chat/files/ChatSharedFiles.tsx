@@ -8,6 +8,7 @@ import type { ChatSharedFile, ChatSharedFileKind } from '../../../lib/chatApi.js
 import { formatCauseError } from '../../../lib/errors.js';
 import { formatFileSize } from '../../../lib/messageAttachments.js';
 import { chatSessionAtom, chatStateAtom, listChatFilesAtom } from '../../../lib/runtime.js';
+import { ChatSearchForm } from '../ChatSearchForm.js';
 import { ModalDialog } from '../../ModalDialog.js';
 import { ChatHistoryContext } from '../history/ChatHistoryContext.js';
 
@@ -50,13 +51,11 @@ export function ChatSharedFiles({
   const filesVersion = useAtomValue(chatStateAtom, (chat) => chat.filesVersion);
   const input = useRef<HTMLInputElement>(null);
   const triggerButton = useRef<HTMLButtonElement | null>(null);
-  const composing = useRef(false);
   const activeRequestKey = useRef('');
   const previousKeyword = useRef('');
   const handledForceNonce = useRef(0);
 
   const [kind, setKind] = useState<ChatSharedFileKind>('all');
-  const [text, setText] = useState('');
   const [keyword, setKeyword] = useState('');
   const [forcedRefresh, setForcedRefresh] = useState<{
     readonly cacheKey: string;
@@ -280,63 +279,19 @@ export function ChatSharedFiles({
               </button>
             ))}
           </div>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!composing.current) {
-                setKeyword(text);
-                setForcedRefresh((current) => ({
-                  cacheKey: `${kind}\0${text.trim()}`,
-                  nonce: current.nonce + 1,
-                }));
-              }
-            }}
-          >
-            <div className="flex items-center gap-2.5 min-h-11 px-3 border border-line-strong rounded-md text-ink-muted bg-canvas transition-[border-color,box-shadow] duration-140 ease-in-out focus-within:border-forest-border focus-within:shadow-focus-ring motion-reduce:transition-none">
-              <svg
-                viewBox="0 0 24 24"
-                className="flex-none size-5 fill-none stroke-current stroke-[1.8] [stroke-linecap:round] [stroke-linejoin:round]"
-                aria-hidden="true"
-              >
-                <circle cx="10.5" cy="10.5" r="6.5" />
-                <path d="m16 16 4 4" />
-              </svg>
-              <input
-                ref={input}
-                type="search"
-                className="w-full min-w-0 py-2.5 border-0 outline-none focus-visible:outline-none text-ink bg-transparent leading-[26px] placeholder:text-ink-muted [&::-webkit-search-cancel-button]:appearance-none"
-                aria-label="按文件名筛选"
-                placeholder="按文件名筛选"
-                value={text}
-                enterKeyHint="search"
-                onChange={(event) => {
-                  setText(event.target.value);
-                  if (!composing.current) setKeyword(event.target.value);
-                }}
-                onCompositionStart={() => {
-                  composing.current = true;
-                }}
-                onCompositionEnd={(event) => {
-                  composing.current = false;
-                  setKeyword(event.currentTarget.value);
-                }}
-              />
-              {text && (
-                <button
-                  type="button"
-                  className="grid place-items-center w-9 h-11 p-0 flex-none border-0 rounded-sm text-ink-muted bg-transparent text-2xl hover:bg-quote-surface"
-                  aria-label="清空筛选"
-                  onClick={() => {
-                    setText('');
-                    setKeyword('');
-                    input.current?.focus();
-                  }}
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          </form>
+          <ChatSearchForm
+            input={input}
+            setKeyword={setKeyword}
+            label="按文件名筛选"
+            placeholder="按文件名筛选"
+            clearLabel="清空筛选"
+            onSubmit={(text) =>
+              setForcedRefresh((current) => ({
+                cacheKey: `${kind}\0${text.trim()}`,
+                nonce: current.nonce + 1,
+              }))
+            }
+          />
         </header>
 
         <div
