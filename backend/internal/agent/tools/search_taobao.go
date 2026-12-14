@@ -150,8 +150,5 @@ func (c *webClient) searchTaobao(ctx context.Context, args json.RawMessage) (str
 		item.DiscountType = strings.TrimSpace(item.DiscountType)
 		results = append(results, item)
 	}
-	encoded, err := json.Marshal(struct {
-		Results []taobaoSearchResult `json:"results"`
-	}{Results: results})
-	return string(encoded), err
+	return encodeSearchResults(results, "")
 }

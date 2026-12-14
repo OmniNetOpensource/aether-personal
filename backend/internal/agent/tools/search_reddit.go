@@ -104,10 +104,7 @@ func (c *webClient) searchReddit(ctx context.Context, args json.RawMessage) (str
 		params["page_token"] = pageToken
 	}
 
-	var response struct {
-		Results       *[]redditSearchResult `json:"results"`
-		NextPageToken string                `json:"next_page_token"`
-	}
+	var response pagedSearchResponse[redditSearchResult]
 	if err := c.postEveryInfra(ctx, "reddit", "search", params, &response); err != nil {
 		return "", err
 	}
@@ -131,12 +128,5 @@ func (c *webClient) searchReddit(ctx context.Context, args json.RawMessage) (str
 		item.ExternalLink = strings.TrimSpace(item.ExternalLink)
 		results = append(results, item)
 	}
-	encoded, err := json.Marshal(struct {
-		Results       []redditSearchResult `json:"results"`
-		NextPageToken string               `json:"next_page_token,omitempty"`
-	}{
-		Results:       results,
-		NextPageToken: strings.TrimSpace(response.NextPageToken),
-	})
-	return string(encoded), err
+	return encodeSearchResults(results, strings.TrimSpace(response.NextPageToken))
 }

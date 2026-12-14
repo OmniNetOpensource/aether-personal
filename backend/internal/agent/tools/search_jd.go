@@ -74,10 +74,7 @@ func (c *webClient) searchJD(ctx context.Context, args json.RawMessage) (string,
 		params["page_token"] = pageToken
 	}
 
-	var response struct {
-		Results       *[]jdSearchResult `json:"results"`
-		NextPageToken string            `json:"next_page_token"`
-	}
+	var response pagedSearchResponse[jdSearchResult]
 	if err := c.postEveryInfra(ctx, "jd", "search", params, &response); err != nil {
 		return "", err
 	}
@@ -107,12 +104,5 @@ func (c *webClient) searchJD(ctx context.Context, args json.RawMessage) (string,
 		}
 		results = append(results, item)
 	}
-	encoded, err := json.Marshal(struct {
-		Results       []jdSearchResult `json:"results"`
-		NextPageToken string           `json:"next_page_token,omitempty"`
-	}{
-		Results:       results,
-		NextPageToken: strings.TrimSpace(response.NextPageToken),
-	})
-	return string(encoded), err
+	return encodeSearchResults(results, strings.TrimSpace(response.NextPageToken))
 }

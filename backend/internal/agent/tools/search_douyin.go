@@ -111,10 +111,7 @@ func (c *webClient) searchDouyin(ctx context.Context, args json.RawMessage) (str
 		DurationSec   *int64 `json:"duration_sec"`
 		NextPageToken string `json:"next_page_token"`
 	}
-	var response struct {
-		Results       *[]rawDouyinResult `json:"results"`
-		NextPageToken string             `json:"next_page_token"`
-	}
+	var response pagedSearchResponse[rawDouyinResult]
 	if err := c.postEveryInfra(ctx, "douyin", "search", params, &response); err != nil {
 		return "", err
 	}
@@ -142,12 +139,5 @@ func (c *webClient) searchDouyin(ctx context.Context, args json.RawMessage) (str
 		item.PostedAt = strings.TrimSpace(item.PostedAt)
 		results = append(results, item)
 	}
-	encoded, err := json.Marshal(struct {
-		Results       []douyinSearchResult `json:"results"`
-		NextPageToken string               `json:"next_page_token,omitempty"`
-	}{
-		Results:       results,
-		NextPageToken: nextPageToken,
-	})
-	return string(encoded), err
+	return encodeSearchResults(results, nextPageToken)
 }

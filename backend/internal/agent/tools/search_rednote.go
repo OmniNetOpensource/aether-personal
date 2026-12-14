@@ -136,12 +136,5 @@ func (c *webClient) searchRednote(ctx context.Context, args json.RawMessage) (st
 		item.POIName = strings.TrimSpace(item.POIName)
 		results = append(results, item)
 	}
-	encoded, err := json.Marshal(struct {
-		Results       []rednoteSearchResult `json:"results"`
-		NextPageToken string                `json:"next_page_token,omitempty"`
-	}{
-		Results:       results,
-		NextPageToken: nextPageToken,
-	})
-	return string(encoded), err
+	return encodeSearchResults(results, nextPageToken)
 }

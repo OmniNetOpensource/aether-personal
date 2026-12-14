@@ -79,8 +79,5 @@ func (c *webClient) searchGoogle(ctx context.Context, args json.RawMessage) (str
 			Description: strings.TrimSpace(item.Snippet),
 		})
 	}
-	encoded, err := json.Marshal(struct {
-		Results []googleSearchResult `json:"results"`
-	}{Results: results})
-	return string(encoded), err
+	return encodeSearchResults(results, "")
 }

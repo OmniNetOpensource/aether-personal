@@ -89,8 +89,5 @@ func (c *webClient) searchWeixin(ctx context.Context, args json.RawMessage) (str
 		item.PostedAt = strings.TrimSpace(item.PostedAt)
 		results = append(results, item)
 	}
-	encoded, err := json.Marshal(struct {
-		Results []weixinSearchResult `json:"results"`
-	}{Results: results})
-	return string(encoded), err
+	return encodeSearchResults(results, "")
 }

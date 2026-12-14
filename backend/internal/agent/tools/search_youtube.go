@@ -82,10 +82,7 @@ func (c *webClient) searchYouTube(ctx context.Context, args json.RawMessage) (st
 		params["page_token"] = pageToken
 	}
 
-	var response struct {
-		Results       *[]youtubeSearchResult `json:"results"`
-		NextPageToken string                 `json:"next_page_token"`
-	}
+	var response pagedSearchResponse[youtubeSearchResult]
 	if err := c.postEveryInfra(ctx, "youtube", "search", params, &response); err != nil {
 		return "", err
 	}
@@ -107,12 +104,5 @@ func (c *webClient) searchYouTube(ctx context.Context, args json.RawMessage) (st
 		item.PostedAt = strings.TrimSpace(item.PostedAt)
 		results = append(results, item)
 	}
-	encoded, err := json.Marshal(struct {
-		Results       []youtubeSearchResult `json:"results"`
-		NextPageToken string                `json:"next_page_token,omitempty"`
-	}{
-		Results:       results,
-		NextPageToken: strings.TrimSpace(response.NextPageToken),
-	})
-	return string(encoded), err
+	return encodeSearchResults(results, strings.TrimSpace(response.NextPageToken))
 }

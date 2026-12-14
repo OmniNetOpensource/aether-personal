@@ -115,12 +115,5 @@ func (c *webClient) searchTwitter(ctx context.Context, args json.RawMessage) (st
 		}
 		results = append(results, raw.twitterSearchResult)
 	}
-	encoded, err := json.Marshal(struct {
-		Results       []twitterSearchResult `json:"results"`
-		NextPageToken string                `json:"next_page_token,omitempty"`
-	}{
-		Results:       results,
-		NextPageToken: nextPageToken,
-	})
-	return string(encoded), err
+	return encodeSearchResults(results, nextPageToken)
 }

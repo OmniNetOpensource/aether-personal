@@ -124,10 +124,7 @@ func (c *webClient) searchBilibili(ctx context.Context, args json.RawMessage) (s
 		bilibiliSearchResult
 		NextPageToken string `json:"next_page_token"`
 	}
-	var response struct {
-		Results       *[]rawBilibiliResult `json:"results"`
-		NextPageToken string               `json:"next_page_token"`
-	}
+	var response pagedSearchResponse[rawBilibiliResult]
 	if err := c.postEveryInfra(ctx, "bilibili", "search", params, &response); err != nil {
 		return "", err
 	}
@@ -153,12 +150,5 @@ func (c *webClient) searchBilibili(ctx context.Context, args json.RawMessage) (s
 		item.PostedAt = strings.TrimSpace(item.PostedAt)
 		results = append(results, item)
 	}
-	encoded, err := json.Marshal(struct {
-		Results       []bilibiliSearchResult `json:"results"`
-		NextPageToken string                 `json:"next_page_token,omitempty"`
-	}{
-		Results:       results,
-		NextPageToken: nextPageToken,
-	})
-	return string(encoded), err
+	return encodeSearchResults(results, nextPageToken)
 }

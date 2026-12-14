@@ -95,6 +95,21 @@ func (c *webClient) postJSON(ctx context.Context, endpoint, header, credential s
 	return nil
 }
 
+// pagedSearchResponse 只用于同时返回结果和顶层游标的供应商。空数组有效，缺失或 null 由调用方报错。
+type pagedSearchResponse[T any] struct {
+	Results       *[]T   `json:"results"`
+	NextPageToken string `json:"next_page_token"`
+}
+
+// encodeSearchResults 保留各平台的结果字段，无下一页时省略游标。
+func encodeSearchResults[T any](results []T, nextPageToken string) (string, error) {
+	encoded, err := json.Marshal(struct {
+		Results       []T    `json:"results"`
+		NextPageToken string `json:"next_page_token,omitempty"`
+	}{Results: results, NextPageToken: nextPageToken})
+	return string(encoded), err
+}
+
 // postEveryInfra 向 EveryInfra 社媒接口发起一次同步查询：加载凭证、施加 120 秒超时并解码 JSON 响应。
 func (c *webClient) postEveryInfra(ctx context.Context, platform, action string, params map[string]any, result any) error {
 	credentials, err := c.services.Load(services.EveryInfra)

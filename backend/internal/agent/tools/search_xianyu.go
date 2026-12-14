@@ -92,8 +92,5 @@ func (c *webClient) searchXianyu(ctx context.Context, args json.RawMessage) (str
 		item.SellerCreditLabel = strings.TrimSpace(item.SellerCreditLabel)
 		results = append(results, item)
 	}
-	encoded, err := json.Marshal(struct {
-		Results []xianyuSearchResult `json:"results"`
-	}{Results: results})
-	return string(encoded), err
+	return encodeSearchResults(results, "")
 }
