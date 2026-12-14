@@ -24,11 +24,11 @@ const (
 	amapRequestTimeout   = 20 * time.Second
 	amapMaxResponseBytes = 8 << 20
 
-	amapRateWindow       = time.Minute
-	amapUserRateLimit    = 60
-	amapGlobalRateLimit  = 180
-	amapGlobalRateKey    = "ratelimit:amap:global"
-	amapUserRateKeyStart = "ratelimit:amap:user:"
+	amapRateWindow        = time.Minute
+	amapUserRateLimit     = 60
+	amapGlobalRateLimit   = 180
+	amapGlobalRateKey     = "ratelimit:amap:global"
+	amapUserRateKeyPrefix = "ratelimit:amap:user:"
 )
 
 // amapAllowedPaths 精确白名单覆盖地点搜索、四种路线规划与公交城市编码逆地理编码共 7 条路径。
@@ -205,7 +205,7 @@ func sanitizeAmapQuery(rawQuery string) (url.Values, error) {
 
 // allowAmapRate 通过单次 Lua 原子检查单用户与全局两个固定 1 分钟窗口配额，避免全局限流误扣用户额度。
 func (s *server) allowAmapRate(ctx context.Context, userID uuid.UUID) (bool, error) {
-	keys := []string{amapUserRateKeyStart + userID.String(), amapGlobalRateKey}
+	keys := []string{amapUserRateKeyPrefix + userID.String(), amapGlobalRateKey}
 	allowed, err := s.redisClient.Eval(ctx, amapRateLimitLua, keys, amapUserRateLimit, amapGlobalRateLimit, amapRateWindow.Milliseconds()).Int64()
 	if err != nil {
 		return false, err
