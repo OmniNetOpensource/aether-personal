@@ -321,10 +321,7 @@ func (c *webClient) searchAmap(ctx context.Context, args json.RawMessage) (strin
 			Tags:         tags,
 		})
 	}
-	encoded, err := json.Marshal(struct {
-		Results []amapPlace `json:"results"`
-	}{Results: results})
-	return string(encoded), err
+	return encodeSearchResults(results, "")
 }
 
 // planAmapRoute 校验起终点坐标与出行方式，调用高德 V5 路径规划并返回裁剪后的方案摘要。

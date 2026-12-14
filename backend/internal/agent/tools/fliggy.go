@@ -543,10 +543,18 @@ func formatFliggyItineraries(response fliggyTransportResponse, limit int) (strin
 			BookingURL:     strings.TrimSpace(item.JumpURL),
 		})
 	}
-	encoded, err := json.Marshal(struct {
-		Results []itineraryOut `json:"results"`
-	}{Results: results})
-	return string(encoded), err
+	return encodeSearchResults(results, "")
+}
+
+// fliggyLimit 统一四种旅行查询的条数约束，仅省略参数时采用默认值。
+func fliggyLimit(tool string, limit *int) (int, error) {
+	if limit == nil {
+		return 10, nil
+	}
+	if *limit < 1 || *limit > 20 {
+		return 0, fmt.Errorf("%s limit must be between 1 and 20", tool)
+	}
+	return *limit, nil
 }
 
 // searchFliggyFlights 校验航班筛选参数并调用飞猪 search_flight 返回实时机票列表。
@@ -583,12 +591,9 @@ func (c *webClient) searchFliggyFlights(ctx context.Context, args json.RawMessag
 	if input.ReturnDate != "" && !validISODate(input.ReturnDate) {
 		return "", errors.New("search_fliggy_flights return_date must be YYYY-MM-DD")
 	}
-	limit := 10
-	if input.Limit != nil {
-		if *input.Limit < 1 || *input.Limit > 20 {
-			return "", errors.New("search_fliggy_flights limit must be between 1 and 20")
-		}
-		limit = *input.Limit
+	limit, err := fliggyLimit("search_fliggy_flights", input.Limit)
+	if err != nil {
+		return "", err
 	}
 
 	params := map[string]any{
@@ -675,12 +680,9 @@ func (c *webClient) searchFliggyTrains(ctx context.Context, args json.RawMessage
 	if !validISODate(input.DepartureDate) {
 		return "", errors.New("search_fliggy_trains departure_date must be YYYY-MM-DD")
 	}
-	limit := 10
-	if input.Limit != nil {
-		if *input.Limit < 1 || *input.Limit > 20 {
-			return "", errors.New("search_fliggy_trains limit must be between 1 and 20")
-		}
-		limit = *input.Limit
+	limit, err := fliggyLimit("search_fliggy_trains", input.Limit)
+	if err != nil {
+		return "", err
 	}
 
 	params := map[string]any{
@@ -779,12 +781,9 @@ func (c *webClient) searchFliggyHotels(ctx context.Context, args json.RawMessage
 	if input.CheckOutDate <= input.CheckInDate {
 		return "", errors.New("search_fliggy_hotels check_out_date must be after check_in_date")
 	}
-	limit := 10
-	if input.Limit != nil {
-		if *input.Limit < 1 || *input.Limit > 20 {
-			return "", errors.New("search_fliggy_hotels limit must be between 1 and 20")
-		}
-		limit = *input.Limit
+	limit, err := fliggyLimit("search_fliggy_hotels", input.Limit)
+	if err != nil {
+		return "", err
 	}
 
 	params := map[string]any{
@@ -885,10 +884,7 @@ func (c *webClient) searchFliggyHotels(ctx context.Context, args json.RawMessage
 			DetailURL:      strings.TrimSpace(item.DetailURL),
 		})
 	}
-	encoded, err := json.Marshal(struct {
-		Results []hotelOut `json:"results"`
-	}{Results: results})
-	return string(encoded), err
+	return encodeSearchResults(results, "")
 }
 
 // searchFliggyAttractions 校验景点查询参数并调用飞猪 search_poi 返回景区与门票信息。
@@ -912,12 +908,9 @@ func (c *webClient) searchFliggyAttractions(ctx context.Context, args json.RawMe
 	if input.City == "" && input.Keyword == "" {
 		return "", errors.New("search_fliggy_attractions requires city or keyword")
 	}
-	limit := 10
-	if input.Limit != nil {
-		if *input.Limit < 1 || *input.Limit > 20 {
-			return "", errors.New("search_fliggy_attractions limit must be between 1 and 20")
-		}
-		limit = *input.Limit
+	limit, err := fliggyLimit("search_fliggy_attractions", input.Limit)
+	if err != nil {
+		return "", err
 	}
 	showTicket := true
 	if input.ShowTicket != nil {
@@ -1007,10 +1000,7 @@ func (c *webClient) searchFliggyAttractions(ctx context.Context, args json.RawMe
 		}
 		results = append(results, out)
 	}
-	encoded, err := json.Marshal(struct {
-		Results []attractionOut `json:"results"`
-	}{Results: results})
-	return string(encoded), err
+	return encodeSearchResults(results, "")
 }
 
 // validISODate 校验 YYYY-MM-DD 格式的合法日历日期。
