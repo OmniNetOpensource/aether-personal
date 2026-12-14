@@ -30,12 +30,14 @@ type server struct {
 	appConfig        config.Config
 	httpClient       *http.Client
 	speechHTTPClient *http.Client
+	amapHTTPClient   *http.Client
 	cfAccess         *cfAccessVerifier
 	connections      *chatConnections
 	services         *services.Store
 	agents           *agent.Manager
 	storage          *storage.Store
 	sandbox          *sandbox.Store
+	execTokens       *sandbox.ExecTokenStore
 	push             *push.Service
 	analytics        *analytics.Sink
 }
@@ -54,12 +56,17 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 		speechHTTPClient: &http.Client{
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
+		amapHTTPClient: &http.Client{
+			Timeout:       amapRequestTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		cfAccess:    newCFAccessVerifier(appConfig.CFAccessTeamDomain, appConfig.CFAccessAUD, httpClient),
 		connections: newChatConnections(),
 		services:    serviceSettings,
 		agents:      agents,
 		storage:     objectStore,
 		sandbox:     sandbox.New(databasePool, redisClient, serviceSettings, objectStore, appConfig.Sandbox),
+		execTokens:  sandbox.NewExecTokenStore(redisClient),
 		push:        pushService,
 		analytics:   analyticsSink,
 	}
@@ -112,6 +119,7 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("GET /api/media/{action}", s.readMedia)
 	mux.HandleFunc("POST /api/uploads/presign", s.requireChatUser(s.presignUpload))
 	mux.HandleFunc("POST /api/analytics/events", s.requireChatUser(s.ingestAnalyticsEvents))
+	mux.HandleFunc("GET /api/agent/v1/amap/{path...}", s.proxyAmapRequest)
 	// 兜底拦截未注册的 /api/* 路径，防止本地启用 FrontendDir 时落入下方静态文件服务器。
 	mux.Handle("/api/", http.NotFoundHandler())
 	if appConfig.FrontendDir != "" {
