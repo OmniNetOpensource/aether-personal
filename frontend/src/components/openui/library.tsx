@@ -3,6 +3,26 @@
 import { useState } from 'react';
 import { createLibrary, defineComponent } from '@openuidev/react-lang';
 import { z } from 'zod/v4';
+import { Weather, WeatherForecast, Route, Ticket, Schedule, Receipt } from './daily.js';
+import {
+  Sparkline,
+  Heatmap,
+  StackedBarChart,
+  RadarChart,
+  FunnelChart,
+  Gauge,
+  RangeBar,
+} from './dataCharts.js';
+import {
+  Comparison,
+  ProsCons,
+  Ranking,
+  Tree,
+  Flow,
+  Formula,
+  Nutrition,
+  ColorPalette,
+} from './structured.js';
 import { LineChart, AreaChart, PieChart, Progress } from './charts.js';
 import { File, FileList } from './files.js';
 import { Image, ImageGallery, EntityList, Carousel, VisualCard, LinkCard } from './media.js';
@@ -368,8 +388,34 @@ const ContextCard = defineComponent({
   ),
 });
 
+// 新增的只读组件在所有容器中使用相同的注册表。
+const displayComponents = [
+  Weather,
+  WeatherForecast,
+  Route,
+  Ticket,
+  Schedule,
+  Receipt,
+  Sparkline,
+  Heatmap,
+  StackedBarChart,
+  RadarChart,
+  FunnelChart,
+  Gauge,
+  RangeBar,
+  Comparison,
+  ProsCons,
+  Ranking,
+  Tree,
+  Flow,
+  Formula,
+  Nutrition,
+  ColorPalette,
+] as const;
+
 // 预声明顶层容器之间允许嵌套的联合引用集合，保持 OpenUI 组合灵活而有边界。
 const LeafUnion = z.union([
+  ...displayComponents.map((component) => component.ref),
   LineChart.ref,
   AreaChart.ref,
   PieChart.ref,
@@ -536,6 +582,7 @@ export const aetherOpenUILibrary = createLibrary({
     StepItem,
     Callout,
     Badge,
+    ...displayComponents,
     LineChart,
     AreaChart,
     PieChart,
