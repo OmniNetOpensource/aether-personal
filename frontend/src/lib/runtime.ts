@@ -4,7 +4,7 @@ import { Effect, Layer, SubscriptionRef } from 'effect';
 import { AsyncResult, Atom } from 'effect/reactivity';
 import { flushAndResetAnalytics, trackEvent } from './analytics.js';
 import { ApiClientLive } from './api.js';
-import { transcribeAudioEffect } from './chatApi.js';
+import { fetchImagePreviewEffect, transcribeAudioEffect } from './chatApi.js';
 import type { ChatSharedFileKind } from './chatApi.js';
 import { initialChatState, makeChatSession } from './ChatController.js';
 import type { ChatSession, ChatState } from './ChatController.js';
@@ -435,3 +435,8 @@ export const completeDefaultPushAtom = appRuntime.fn<{
   readonly vapidPublicKey: string;
   readonly permission: Promise<NotificationPermission>;
 }>()((args) => completeDefaultPushEffect(args.token, args.vapidPublicKey, args.permission));
+
+// imagePreviewAtom 让同一会话内的缩略图和大图共享一次签名，订阅释放后由 Atom 管理请求生命周期。
+export const imagePreviewAtom = Atom.family((token: string) =>
+  Atom.family((source: string) => appRuntime.atom(fetchImagePreviewEffect(token, source))),
+);

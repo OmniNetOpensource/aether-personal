@@ -409,3 +409,20 @@ export function transcribeAudioEffect(
     });
   });
 }
+
+// fetchImagePreviewEffect 使用登录会话换取当前用户私有图片的临时直读链接。
+export function fetchImagePreviewEffect(token: string, source: string) {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    return yield* api.requestJson(
+      '/api/images/preview',
+      token,
+      Schema.Struct({ url: Schema.String }),
+      {
+        method: 'POST',
+        body: HttpBody.jsonUnsafe({ source }),
+        fallbackError: '无法获取图片预览',
+      },
+    );
+  });
+}

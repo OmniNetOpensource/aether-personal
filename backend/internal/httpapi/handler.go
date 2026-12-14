@@ -108,6 +108,7 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("POST /api/messages/{id}/speech", s.requireChatUser(s.messageSpeechHandler))
 	mux.HandleFunc("POST /api/audio/transcribe", s.requireChatUser(s.transcribeAudioHandler))
 	mux.HandleFunc("GET /api/ws", s.chatWebSocket)
+	mux.HandleFunc("POST /api/images/preview", s.requireChatUser(s.previewImage))
 	mux.HandleFunc("POST /api/uploads/presign", s.requireChatUser(s.presignUpload))
 	mux.HandleFunc("POST /api/analytics/events", s.requireChatUser(s.ingestAnalyticsEvents))
 	// 兜底拦截未注册的 /api/* 路径，防止本地启用 FrontendDir 时落入下方静态文件服务器。

@@ -1,4 +1,4 @@
-// 本文件提供已登录用户的附件预签名直传入口：签发私有 R2 预签名 PUT 地址、为历史消息签发预览或下载链接，并在入库前校验附件真实大小与图片魔数。
+// 本文件提供已登录用户的附件预签名直传入口：签发私有 R2 预签名 PUT 地址、为 OpenUI 和历史消息签发预览或下载链接，并在入库前校验附件真实大小与图片魔数。
 
 package httpapi
 
@@ -89,6 +89,25 @@ func (s *server) presignUpload(w http.ResponseWriter, r *http.Request, userID uu
 		return
 	}
 	writeAdminJSON(w, presigned)
+}
+
+// previewImage 为 OpenUI 中的持久引用签发短期预览链接。模型输出不可信，先核对用户前缀，再由存储层核对桶名。
+func (s *server) previewImage(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
+	var input struct {
+		Source string `json:"source"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&input); err != nil || !storage.OwnedReference(input.Source, userID) {
+		http.Error(w, "无效的图片引用", http.StatusBadRequest)
+		return
+	}
+	preview, err := s.storage.Preview(r.Context(), input.Source)
+	if err != nil {
+		slog.Error("sign image preview failed", "user_id", userID, "error", err)
+		http.Error(w, "图片预览不可用", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeAdminJSON(w, map[string]string{"url": preview})
 }
 
 // chatMessagesWithPreviews 为历史与实时推送本地签发 OSS 图片预览链接与文件下载链接，签名不回写 messages。
