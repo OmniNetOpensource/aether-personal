@@ -69,7 +69,7 @@ go build ./... && go vet ./...
 
 - 用 `python3 infra/prod/inspect-prod.py health` 查公网 `/healthz` 的 HTTP 状态和正文。这个端点检查 PostgreSQL 和 Redis 的连通性。
 - 用 `python3 infra/prod/inspect-prod.py status` 查生产容器状态、健康检查结果和镜像版本。输出为 JSON Lines。
-- 用 `python3 infra/prod/inspect-prod.py logs --since 30m --tail 200` 查两个 Go API 容器的近期日志。用 `--service api-1` 或 `--service api-2` 选单个实例。按绝对时间查询时，给 `--since` 和 `--until` 传带时区的 RFC 3339 时间。
+- 用 `python3 infra/prod/inspect-prod.py logs --since 30m --tail 200` 查两个 Go API 容器的近期日志。用 `--service api-1`、`--service api-2` 选单个 API 实例，用 `--service postgres` 查 PostgreSQL 日志（含超过 200ms 的慢查询与锁等待）。按绝对时间查询时，给 `--since` 和 `--until` 传带时区的 RFC 3339 时间。
 - 用 `python3 infra/prod/inspect-prod.py sql` 查持久状态。通过 stdin 传入一条返回结果集的 SQL 查询。PostgreSQL 在只读事务中执行，`psql` 输出带表头的 CSV，时间字段按 UTC 显示。按问题选择列和时间窗口，使用 `LIMIT` 控制结果量。
 
 例如，按以下方式查最近的执行步骤。
