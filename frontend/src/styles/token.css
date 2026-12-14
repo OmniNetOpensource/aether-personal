@@ -1004,3 +1004,139 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* OpenUI 独立内容块共享一层表面；嵌入卡片后由外层统一承担边框和留白。 */
+@layer components {
+  .openui-panel:not(.openui-body > *),
+  .openui-tabs:has(> .openui-tab > .openui-card:only-child) {
+    @apply min-w-0 rounded-lg border border-line bg-surface p-5 shadow-card max-[540px]:p-[15px];
+  }
+
+  .openui-tab,
+  .openui-tabs {
+    @apply flex min-w-0 flex-col gap-3;
+  }
+
+  .openui-card {
+    @apply flex flex-col gap-[18px];
+  }
+
+  /* 单卡片面板将标题和分段控件排在同一行，空间不足时自然换行。 */
+  .openui-tabs:has(> .openui-tab > .openui-card:only-child) {
+    @apply flex-row flex-wrap items-center justify-between gap-y-[18px];
+
+    & > .openui-tab,
+    & > .openui-tab > .openui-card {
+      display: contents;
+    }
+
+    & header {
+      order: -1;
+    }
+
+    & .openui-body {
+      flex-basis: 100%;
+    }
+  }
+
+  /* 指标按容器宽度分栏，在窄屏上保留三项并排，四项自动分成两行。 */
+  .openui-metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(84px, 100%), 1fr));
+    row-gap: 12px;
+
+    & > div + div {
+      @apply border-l border-line pl-[clamp(10px,3.5cqi,22px)];
+    }
+  }
+
+  @container (width < 336px) {
+    .openui-metrics:has(> :nth-child(4)) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+
+      & > :nth-child(odd) {
+        border: 0;
+        padding: 0;
+      }
+    }
+  }
+
+  /* 普通属性和成对属性在同一层定义，确保端点数值能使用更大的字号。 */
+  .openui-fact {
+    @apply flex flex-wrap items-baseline justify-between gap-x-2;
+
+    & dd {
+      @apply text-[14px] leading-[22px] font-medium tabular-nums;
+    }
+  }
+
+  .openui-facts .openui-fact {
+    @apply max-[540px]:flex-col;
+  }
+
+  /* 成对属性共用中间的说明，两端数值优先于标签。 */
+  .openui-pair {
+    @apply flex items-center justify-between gap-2.5;
+
+    & .openui-fact {
+      @apply flex-col-reverse;
+    }
+
+    & > dl:last-child .openui-fact {
+      @apply items-end text-right;
+    }
+
+    & .openui-fact dd {
+      @apply text-[clamp(22px,4vw,25px)] leading-8 font-semibold tracking-[-0.03em];
+    }
+
+    & > span {
+      @apply flex flex-1 items-center justify-center gap-2;
+    }
+
+    & > span::before,
+    & > span::after {
+      @apply h-px flex-1 bg-line-strong;
+      content: '';
+    }
+  }
+
+  /* 卡片底部的补充说明与参数只需细分隔线。 */
+  .openui-body > :is(.openui-facts, p):last-child:not(:first-child) {
+    @apply border-t border-line pt-3;
+  }
+
+  .openui-body > p:last-child:not(:first-child) {
+    @apply text-[14px] leading-[22px];
+  }
+
+  /* 子网格让有时间和无时间的节点共用同一列圆点，连接线随正文自然伸长。 */
+  .openui-steps {
+    display: grid;
+    grid-template-columns: 12px minmax(0, 1fr);
+    column-gap: clamp(10px, 2vw, 14px);
+
+    &:has(> li > :nth-child(3)) {
+      grid-template-columns: fit-content(26%) 12px minmax(0, 1fr);
+    }
+  }
+
+  .openui-step {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+
+    & > span:last-of-type {
+      grid-column: -3;
+    }
+
+    &:not(:last-child) > div {
+      padding-bottom: 18px;
+    }
+
+    &:not(:last-child) > span:last-of-type::after {
+      @apply absolute top-[18px] -bottom-1 w-px bg-line-strong;
+      content: '';
+    }
+  }
+}
