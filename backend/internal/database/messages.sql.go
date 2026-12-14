@@ -179,15 +179,20 @@ func (q *Queries) GetMainStatus(ctx context.Context, userID uuid.UUID) (GetMainS
 	return i, err
 }
 
-const getStepModel = `-- name: GetStepModel :one
-SELECT model FROM steps WHERE id = $1
+const getStepUsage = `-- name: GetStepUsage :one
+SELECT model, input_tokens FROM steps WHERE id = $1
 `
 
-func (q *Queries) GetStepModel(ctx context.Context, id uuid.UUID) (string, error) {
-	row := q.db.QueryRow(ctx, getStepModel, id)
-	var model string
-	err := row.Scan(&model)
-	return model, err
+type GetStepUsageRow struct {
+	Model       string
+	InputTokens *int32
+}
+
+func (q *Queries) GetStepUsage(ctx context.Context, id uuid.UUID) (GetStepUsageRow, error) {
+	row := q.db.QueryRow(ctx, getStepUsage, id)
+	var i GetStepUsageRow
+	err := row.Scan(&i.Model, &i.InputTokens)
+	return i, err
 }
 
 const getUserLeaseEpoch = `-- name: GetUserLeaseEpoch :one

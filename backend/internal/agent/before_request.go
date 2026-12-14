@@ -1,12 +1,14 @@
-// 本文件是 agent loop 的请求前阶段：收拾上次中断残留、补跑缺回执的工具，
-// 再读账号个人模型设置、开步骤，并组装这一次的模型请求。
+// 本文件是 agent loop 的请求前阶段：收拾上次中断残留、补跑缺回执的工具、必要时在发请求前执行
+// 200k 运行中自动压缩，再读账号个人模型设置、开步骤，并组装这一次的模型请求。
 
 package agent
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 	_ "time/tzdata"
 
@@ -63,6 +65,20 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 		if err := r.executeToolCalls(ctx, stepID, calls); err != nil {
 			return modelRequest{}, uuid.Nil, err
 		}
+		rows, err = queries.ListAgentContextRows(ctx, r.userID)
+		if err != nil {
+			return modelRequest{}, uuid.Nil, err
+		}
+		for _, row := range rows {
+			*through = max(*through, row.Sequence)
+		}
+	}
+	// 上一步输入已达运行中压缩线时，在开新步骤前复用上一步热前缀压缩，覆盖多轮工具链与连续纯对话两种场景。
+	compacted, err := r.maybeRuntimeCompact(ctx, rows)
+	if err != nil {
+		return modelRequest{}, uuid.Nil, err
+	}
+	if compacted {
 		rows, err = queries.ListAgentContextRows(ctx, r.userID)
 		if err != nil {
 			return modelRequest{}, uuid.Nil, err
@@ -239,4 +255,75 @@ func pendingToolCalls(rows []database.ListAgentContextRowsRow) ([]toolCall, uuid
 		return pending, *rows[index].StepID
 	}
 	return nil, uuid.Nil
+}
+
+// maybeRuntimeCompact 在请求前检查当前世代最后一条助手回复的输入 Token 是否达到运行中压缩线；
+// 无工具调用时截断到该助手回复，有工具调用时截断到其最后一条连续工具回执（中间夹入新输入则本轮跳过），
+// 复用上一步模型的热前缀生成 purpose="compact" 摘要，并把新到达的用户输入原文完整保留在新摘要之后。
+// 仅在上下文取消或租约失效时返回错误中止本轮，其余失败记日志后沿用原上下文继续。
+func (r *Runner) maybeRuntimeCompact(ctx context.Context, rows []database.ListAgentContextRowsRow) (bool, error) {
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	assistantIndex := -1
+	var lastAssistant parsedContextMessage
+	for index := len(rows) - 1; index >= 0; index-- {
+		message := parseContextMessage(rows[index].Content)
+		if message.Role == "assistant" && rows[index].StepID != nil {
+			assistantIndex = index
+			lastAssistant = message
+			break
+		}
+	}
+	if assistantIndex < 0 {
+		return false, nil
+	}
+	stepID := *rows[assistantIndex].StepID
+
+	compactEndIndex := assistantIndex
+	if len(lastAssistant.ToolCalls) > 0 {
+		lastToolIndex := assistantIndex
+		for index := assistantIndex + 1; index < len(rows); index++ {
+			if rows[index].StepID != nil && *rows[index].StepID == stepID {
+				lastToolIndex = index
+			}
+		}
+		if lastToolIndex == assistantIndex {
+			return false, nil
+		}
+		// 若并发写回执期间夹进了其他消息（如用户新输入），本轮跳过压缩以免将未读原文或图片吞进摘要。
+		for index := assistantIndex + 1; index < lastToolIndex; index++ {
+			if rows[index].StepID == nil || *rows[index].StepID != stepID {
+				return false, nil
+			}
+		}
+		compactEndIndex = lastToolIndex
+	}
+
+	compactCtx, cancel := context.WithTimeout(ctx, modelRequestTimeout)
+	defer cancel()
+	usage, err := database.New(r.databasePool).GetStepUsage(compactCtx, stepID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		slog.Error("load step usage for runtime compaction failed", "user_id", r.userID, "step_id", stepID, "error", err)
+		return false, nil
+	}
+	if usage.InputTokens == nil || *usage.InputTokens < runtimeCompactAtTokens {
+		return false, nil
+	}
+	// 上一轮流式输出可能将租约状态留在“正在回复”，压缩前切回默认思考文案避免前端误展示。
+	r.setStatus(DefaultThinkingStatus)
+	if err := r.compactContext(compactCtx, rows[:compactEndIndex+1], rows[compactEndIndex].Sequence, usage.Model, "compact"); err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		if errors.Is(err, errLostLease) {
+			return false, err
+		}
+		slog.Error("runtime compaction failed", "user_id", r.userID, "step_id", stepID, "error", err)
+		return false, nil
+	}
+	return true, nil
 }

@@ -135,8 +135,8 @@ SELECT coalesce(max(coalesce(chat_updated_sequence, sequence)), 0)::bigint FROM 
 INSERT INTO steps (user_id, model, started_at, purpose)
 VALUES ($1, $2, now(), $3) RETURNING id;
 
--- name: GetStepModel :one
-SELECT model FROM steps WHERE id = $1;
+-- name: GetStepUsage :one
+SELECT model, input_tokens FROM steps WHERE id = $1;
 
 -- name: InsertContextSummary :exec
 INSERT INTO messages (user_id, role, content, step_id, is_summary, summary_through_sequence)
