@@ -162,22 +162,20 @@ func (q *Queries) GetLatestChatChange(ctx context.Context, userID uuid.UUID) (in
 
 const getMainStatus = `-- name: GetMainStatus :one
 SELECT EXISTS (SELECT 1 FROM main_work WHERE user_id = $1::uuid)::boolean AS thinking,
-    COALESCE((SELECT max(version) FROM checklists WHERE user_id = $1::uuid), 0)::bigint AS checklist_version,
     EXISTS (SELECT 1 FROM users WHERE id = $1::uuid
         AND main_failed_through_sequence >= (SELECT max(sequence) FROM messages WHERE user_id = $1::uuid)) AS failed
 `
 
 type GetMainStatusRow struct {
-	Thinking         bool
-	ChecklistVersion int64
-	Failed           bool
+	Thinking bool
+	Failed   bool
 }
 
 // 返回聊天界面所需的 Main 处理中与失败状态。
 func (q *Queries) GetMainStatus(ctx context.Context, userID uuid.UUID) (GetMainStatusRow, error) {
 	row := q.db.QueryRow(ctx, getMainStatus, userID)
 	var i GetMainStatusRow
-	err := row.Scan(&i.Thinking, &i.ChecklistVersion, &i.Failed)
+	err := row.Scan(&i.Thinking, &i.Failed)
 	return i, err
 }
 

@@ -31,12 +31,12 @@ const scheduleGuidelines = `Schedule rules:
 var (
 	toolSearchDefinitionWithCollector = functionDefinition(
 		ToolSearchName,
-		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: interactive task lists (checklist), reminders/recurring jobs (schedule), collected external notifications/messages search (search_collector_events), saved website login credentials (credentials), structured user input forms / SMS verification codes (request_form), China maps/POI & route planning (amap), and travel search for flights, trains, hotels & attractions (fliggy). For Linux sandbox tools call launch_sandbox directly; for persistent Chrome browsing call launch_browser directly. Pass space-separated keywords (e.g. 'checklist', 'schedule', 'collector', 'credentials', 'form', 'amap', 'route', 'flight', 'train', 'hotel', 'attraction') or '*' to list all searchable deferred tools.",
+		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), collected external notifications/messages search (search_collector_events), saved website login credentials (credentials), structured user input forms / SMS verification codes (request_form), China maps/POI & route planning (amap), and travel search for flights, trains, hotels & attractions (fliggy). For Linux sandbox tools call launch_sandbox directly; for persistent Chrome browsing call launch_browser directly. Pass space-separated keywords (e.g. 'schedule', 'collector', 'credentials', 'form', 'amap', 'route', 'flight', 'train', 'hotel', 'attraction') or '*' to list all searchable deferred tools.",
 		toolParams{
 			Properties: map[string]toolParam{
 				"query": {
 					Type:        "string",
-					Description: "Keywords, exact tool name, category ('checklist', 'schedule', 'collector', 'credentials', 'request_form', 'amap', 'fliggy', 'travel'), or '*' for a compact catalog of searchable deferred tools.",
+					Description: "Keywords, exact tool name, category ('schedule', 'collector', 'credentials', 'request_form', 'amap', 'fliggy', 'travel'), or '*' for a compact catalog of searchable deferred tools.",
 				},
 			},
 			Required: []string{"query"},
@@ -44,12 +44,12 @@ var (
 	)
 	toolSearchDefinitionWithoutCollector = functionDefinition(
 		ToolSearchName,
-		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: interactive task lists (checklist), reminders/recurring jobs (schedule), saved website login credentials (credentials), structured user input forms / SMS verification codes (request_form), China maps/POI & route planning (amap), and travel search for flights, trains, hotels & attractions (fliggy). For Linux sandbox tools call launch_sandbox directly; for persistent Chrome browsing call launch_browser directly. Pass space-separated keywords (e.g. 'checklist', 'schedule', 'credentials', 'form', 'amap', 'route', 'flight', 'train', 'hotel', 'attraction') or '*' to list all searchable deferred tools.",
+		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), saved website login credentials (credentials), structured user input forms / SMS verification codes (request_form), China maps/POI & route planning (amap), and travel search for flights, trains, hotels & attractions (fliggy). For Linux sandbox tools call launch_sandbox directly; for persistent Chrome browsing call launch_browser directly. Pass space-separated keywords (e.g. 'schedule', 'credentials', 'form', 'amap', 'route', 'flight', 'train', 'hotel', 'attraction') or '*' to list all searchable deferred tools.",
 		toolParams{
 			Properties: map[string]toolParam{
 				"query": {
 					Type:        "string",
-					Description: "Keywords, exact tool name, category ('checklist', 'schedule', 'credentials', 'request_form', 'amap', 'fliggy', 'travel'), or '*' for a compact catalog of searchable deferred tools.",
+					Description: "Keywords, exact tool name, category ('schedule', 'credentials', 'request_form', 'amap', 'fliggy', 'travel'), or '*' for a compact catalog of searchable deferred tools.",
 				},
 			},
 			Required: []string{"query"},
@@ -170,8 +170,6 @@ func extractToolMeta(definition json.RawMessage) deferredToolMeta {
 // deferredKeywords 为非电脑延迟工具补充检索别名，方便模型用自然关键词一次命中。
 func deferredKeywords(name string) string {
 	switch {
-	case name == "checklist":
-		return "checklist todo tasks packing 清单 待办 勾选"
 	case name == "schedule":
 		return "schedule reminder timer cron recurring follow-up alarm"
 	case name == "search_collector_events":

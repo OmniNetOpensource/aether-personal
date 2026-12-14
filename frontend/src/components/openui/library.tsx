@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import { createLibrary, defineComponent } from '@openuidev/react-lang';
 import { z } from 'zod/v4';
-import { Checklist } from './checklist.js';
 import { LineChart, AreaChart, PieChart, Progress } from './charts.js';
 import { Image, ImageGallery, EntityList, Carousel, VisualCard, LinkCard } from './media.js';
 
@@ -374,7 +373,6 @@ const LeafUnion = z.union([
   AreaChart.ref,
   PieChart.ref,
   Progress.ref,
-  Checklist.ref,
   Image.ref,
   ImageGallery.ref,
   Carousel.ref,
@@ -539,7 +537,6 @@ export const aetherOpenUILibrary = createLibrary({
     AreaChart,
     PieChart,
     Progress,
-    Checklist,
     Image,
     ImageGallery,
     Carousel,

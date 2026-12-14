@@ -91,7 +91,6 @@ export interface ChatState {
   readonly pendingFormRequest: PendingFormRequest | null;
   readonly loadingHistory: boolean;
   readonly hasMoreHistory: boolean;
-  readonly checklistVersion: number;
   readonly filesVersion: number;
   readonly username: string;
   readonly iconURL: string;
@@ -115,7 +114,6 @@ export const initialChatState: ChatState = {
   pendingFormRequest: null,
   loadingHistory: false,
   hasMoreHistory: true,
-  checklistVersion: 0,
   filesVersion: 0,
   username: '',
   iconURL: '/app-icon.png',
@@ -375,7 +373,6 @@ export const makeChatSession: Effect.Effect<
       streamingDraft: null,
       loadingHistory: false,
       hasMoreHistory: true,
-      checklistVersion: 0,
       filesVersion: 0,
       messages: [],
     }));
@@ -450,7 +447,6 @@ export const makeChatSession: Effect.Effect<
             const pendingChanged =
               hasPendingField &&
               !samePendingCredentialRequest(state.pendingCredentialRequest, resolvedPending);
-            const checklistVersion = event.checklist_version ?? state.checklistVersion;
             const pendingFormChanged =
               hasPendingFormField &&
               !samePendingFormRequest(state.pendingFormRequest, resolvedPendingForm);
@@ -467,7 +463,6 @@ export const makeChatSession: Effect.Effect<
               state.mainFailed !== nextFailed ||
               state.error !== null ||
               pendingChanged ||
-              checklistVersion !== state.checklistVersion ||
               pendingFormChanged ||
               draftChanged;
             if (!statusChanged && !merged.changed) return state;
@@ -479,7 +474,6 @@ export const makeChatSession: Effect.Effect<
               mainFailed: nextFailed,
               pendingCredentialRequest: resolvedPending,
               pendingFormRequest: resolvedPendingForm,
-              checklistVersion,
               error: null,
               messages: merged.messages,
               streamingDraft: nextDraft,
@@ -808,7 +802,6 @@ export const makeChatSession: Effect.Effect<
         ...state,
         token: auth.token,
         username: auth.username,
-        checklistVersion: 0,
         filesVersion: 0,
         error: null,
         initializing: true,

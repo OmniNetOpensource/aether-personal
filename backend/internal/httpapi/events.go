@@ -20,9 +20,8 @@ type readyEvent struct {
 	Type         string `json:"type"`
 }
 
-// messagesEvent 推送增量可见消息，并携带 Main 处理状态、当前动作文案、失败状态、清单版本、待填凭据与待填表单抽屉请求。
+// messagesEvent 推送增量可见消息，并携带 Main 处理状态、当前动作文案、失败状态、待填凭据与待填表单抽屉请求。
 type messagesEvent struct {
-	ChecklistVersion         int64                     `json:"checklist_version"`
 	ChangeCursor             int64                     `json:"change_cursor,string"`
 	Type                     string                    `json:"type"`
 	MainThinking             bool                      `json:"main_thinking"`

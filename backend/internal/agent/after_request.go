@@ -46,7 +46,7 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 		replyText := AssistantTextToUser(response.Choices[0].Message)
 		visible := replyText != ""
 		scheduleHotCompact := len(message.ToolCalls) == 0 && visible && response.Usage.PromptTokens != nil && *response.Usage.PromptTokens >= hotCompactAtTokens
-		if err := r.saveReply(ctx, stepID, replyID, response, visible, len(message.ToolCalls) == 0, scheduleHotCompact); err != nil {
+		if err := r.saveReply(ctx, stepID, replyID, response, visible, scheduleHotCompact); err != nil {
 			return r.failRun(ctx, through, err)
 		}
 		// 最终回复已落库并推送聊天：延迟热压缩待办已在同事务登记，先异步触发离线设备 Web Push 后直接结束本轮。
@@ -132,7 +132,7 @@ func (r *Runner) abandonAttempt(ctx context.Context, stepID uuid.UUID, reason st
 }
 
 // saveReply 在一个校验租约的事务里完成助手记录、步骤记账与可选的延迟热压缩登记；非空回复对用户聊天可见并触发实时推送。
-func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, response chatResponse, visible, final, scheduleHotCompact bool) error {
+func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, response chatResponse, visible, scheduleHotCompact bool) error {
 	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
 		if err := r.lockAndVerifyLease(ctx, queries); err != nil {
@@ -149,12 +149,6 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 			Cost:              response.Usage.Cost,
 		}); err != nil {
 			return err
-		}
-		// 工具中间轮仍需看到快照，只有最终回复能确认本步骤读到的变更。
-		if final {
-			if err := queries.AcknowledgeChecklistUpdates(ctx, database.AcknowledgeChecklistUpdatesParams{UserID: r.userID, StepID: stepID}); err != nil {
-				return err
-			}
 		}
 		if scheduleHotCompact {
 			return queries.UpsertPendingHotCompaction(ctx, database.UpsertPendingHotCompactionParams{

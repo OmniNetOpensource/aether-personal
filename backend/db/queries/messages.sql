@@ -70,7 +70,6 @@ SELECT EXISTS (SELECT 1 FROM main_work WHERE user_id = sqlc.arg(user_id)::uuid);
 -- name: GetMainStatus :one
 -- 返回聊天界面所需的 Main 处理中与失败状态。
 SELECT EXISTS (SELECT 1 FROM main_work WHERE user_id = sqlc.arg(user_id)::uuid)::boolean AS thinking,
-    COALESCE((SELECT max(version) FROM checklists WHERE user_id = sqlc.arg(user_id)::uuid), 0)::bigint AS checklist_version,
     EXISTS (SELECT 1 FROM users WHERE id = sqlc.arg(user_id)::uuid
         AND main_failed_through_sequence >= (SELECT max(sequence) FROM messages WHERE user_id = sqlc.arg(user_id)::uuid)) AS failed;
 
