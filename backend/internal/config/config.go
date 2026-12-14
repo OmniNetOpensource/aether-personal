@@ -134,6 +134,32 @@ func Load() (Config, error) {
 	if _, err := provisionConfig.ValidateProvision(); err != nil {
 		return Config{}, err
 	}
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+
+	// 对外公开访问源地址，供 Web Push VAPID 主体与沙箱 CLI 默认回调使用；dev 默认使用本机端口，prod 留空时不阻断主服务启动。
+	publicOrigin := strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_ORIGIN")), "/")
+	if publicOrigin == "" && appEnv == "dev" {
+		publicOrigin = "http://localhost:" + port
+	}
+	if publicOrigin != "" {
+		if err := validateOriginURL(publicOrigin, appEnv == "dev"); err != nil {
+			return Config{}, fmt.Errorf("invalid PUBLIC_ORIGIN %q", publicOrigin)
+		}
+	}
+
+	// 沙箱内 aether CLI 与高德代理回调地址：允许通过 SANDBOX_API_BASE_URL 单独覆盖，未配置时回退至 PUBLIC_ORIGIN。
+	sandboxAPIBaseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("SANDBOX_API_BASE_URL")), "/")
+	if sandboxAPIBaseURL != "" {
+		if err := validateOriginURL(sandboxAPIBaseURL, appEnv == "dev"); err != nil {
+			return Config{}, fmt.Errorf("invalid SANDBOX_API_BASE_URL %q", sandboxAPIBaseURL)
+		}
+	} else {
+		sandboxAPIBaseURL = publicOrigin
+	}
+
 	sandboxConfig := sandbox.Config{
 		Region:          strings.TrimSpace(os.Getenv("SANDBOX_REGION")),
 		Template:        strings.TrimSpace(os.Getenv("SANDBOX_TEMPLATE")),
@@ -141,25 +167,8 @@ func Load() (Config, error) {
 		SecurityGroupID: strings.TrimSpace(os.Getenv("SANDBOX_SECURITY_GROUP_ID")),
 		VSwitchIDs:      switches,
 		Timeout:         sandboxTimeout,
+		APIBaseURL:      sandboxAPIBaseURL,
 		Provision:       provisionConfig,
-	}
-
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
-
-	// 对外公开访问源地址，供 Web Push VAPID 主体默认回退使用；dev 默认使用本机端口，prod 留空时不阻断主服务启动。
-	publicOrigin := strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_ORIGIN")), "/")
-	if publicOrigin == "" && appEnv == "dev" {
-		publicOrigin = "http://localhost:" + port
-	}
-	if publicOrigin != "" {
-		parsed, err := url.Parse(publicOrigin)
-		validScheme := parsed != nil && (parsed.Scheme == "https" || (appEnv == "dev" && parsed.Scheme == "http"))
-		if err != nil || !validScheme || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
-			return Config{}, fmt.Errorf("invalid PUBLIC_ORIGIN %q", publicOrigin)
-		}
 	}
 
 	// 第三方服务凭证统一由部署环境变量提供；留空不阻止启动，调用对应能力时报未配置。
@@ -252,4 +261,14 @@ func Load() (Config, error) {
 		FrontendDir:          os.Getenv("FRONTEND_DIR"),
 		ErrorCollectorUserID: errorCollectorUserID,
 	}, nil
+}
+
+// validateOriginURL 校验纯 origin 格式的源地址（无用户信息、无路径、无查询参数），prod 下强制要求 https。
+func validateOriginURL(raw string, allowHTTP bool) error {
+	parsed, err := url.Parse(raw)
+	validScheme := parsed != nil && (parsed.Scheme == "https" || (allowHTTP && parsed.Scheme == "http"))
+	if err != nil || !validScheme || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return fmt.Errorf("invalid origin url")
+	}
+	return nil
 }
