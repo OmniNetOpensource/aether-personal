@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { createLibrary, defineComponent } from '@openuidev/react-lang';
 import { z } from 'zod/v4';
 import { LineChart, AreaChart, PieChart, Progress } from './charts.js';
+import { File, FileList } from './files.js';
 import { Image, ImageGallery, EntityList, Carousel, VisualCard, LinkCard } from './media.js';
 
 // 给卡片中的引导语、正文与备注提供不同阅读层级。
@@ -373,6 +374,8 @@ const LeafUnion = z.union([
   AreaChart.ref,
   PieChart.ref,
   Progress.ref,
+  File.ref,
+  FileList.ref,
   Image.ref,
   ImageGallery.ref,
   Carousel.ref,
@@ -537,6 +540,8 @@ export const aetherOpenUILibrary = createLibrary({
     AreaChart,
     PieChart,
     Progress,
+    File,
+    FileList,
     Image,
     ImageGallery,
     Carousel,

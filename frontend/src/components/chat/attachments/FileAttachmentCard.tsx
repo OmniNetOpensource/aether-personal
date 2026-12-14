@@ -252,28 +252,35 @@ export function FileTypeBadge({
   return <FileTypeBadgeView name={name} mimeType={mimeType} uploading={uploading} />;
 }
 
-// FileAttachmentCard 渲染消息气泡中的文件下载卡片，支持助手默认样式与用户气泡大号托盘样式。
+// FileAttachmentCard 渲染消息气泡中的文件下载卡片，支持历史消息、用户托盘与 OpenUI 行内文件。
 export function FileAttachmentCard({
   file,
   variant = 'default',
 }: {
   file: MessageFile;
-  variant?: 'default' | 'tray';
+  variant?: 'default' | 'tray' | 'inline';
 }) {
+  const inline = variant === 'inline';
   const isTray = variant === 'tray';
   const badge = <FileTypeBadgeView name={file.name} mimeType={file.mime_type} large={isTray} />;
-  const baseClass = isTray
-    ? 'inline-flex items-center gap-2.5 h-16 pl-[9px] pr-3.5 min-w-[172px] max-w-[248px] border border-user-file-border rounded-md bg-user-file-surface text-user-text no-underline overflow-hidden shrink-0 transition-[background-color,border-color] duration-120 ease-in-out hover:bg-user-file-surface-hover motion-reduce:transition-none'
-    : 'inline-flex items-center gap-2.5 min-w-[210px] max-w-[min(360px,100%)] px-3 py-2.5 border border-line rounded-[13px] bg-file-surface text-ink no-underline transition-[border-color,background-color] duration-140 ease-in-out hover:border-line-strong motion-reduce:transition-none';
+  const baseClass = inline
+    ? 'flex items-center min-w-0 gap-3 py-[13px] text-ink no-underline hover:text-accent-text'
+    : isTray
+      ? 'inline-flex items-center gap-2.5 h-16 pl-[9px] pr-3.5 min-w-[172px] max-w-[248px] border border-user-file-border rounded-md bg-user-file-surface text-user-text no-underline overflow-hidden shrink-0 transition-[background-color,border-color] duration-120 ease-in-out hover:bg-user-file-surface-hover motion-reduce:transition-none'
+      : 'inline-flex items-center gap-2.5 min-w-[210px] max-w-[min(360px,100%)] px-3 py-2.5 border border-line rounded-[13px] bg-file-surface text-ink no-underline transition-[border-color,background-color] duration-140 ease-in-out hover:border-line-strong motion-reduce:transition-none';
   const metaClass = isTray
     ? 'flex flex-col min-w-0 flex-1 gap-0.5 overflow-hidden'
     : 'flex flex-col min-w-0 flex-1';
-  const nameClass = isTray
-    ? 'text-sm leading-[1.3] font-medium truncate'
-    : 'text-[16px] leading-[24px] font-medium truncate';
-  const sizeClass = isTray
-    ? 'text-xs leading-[1.25] text-user-file-muted truncate'
-    : 'text-[14px] leading-[20px] text-ink-muted';
+  const nameClass = inline
+    ? 'text-[15px] leading-[22px] font-medium truncate'
+    : isTray
+      ? 'text-sm leading-[1.3] font-medium truncate'
+      : 'text-[16px] leading-[24px] font-medium truncate';
+  const sizeClass = inline
+    ? 'text-[13px] leading-5 text-ink-muted'
+    : isTray
+      ? 'text-xs leading-[1.25] text-user-file-muted truncate'
+      : 'text-[14px] leading-[20px] text-ink-muted';
   const title = `${file.name} (${formatFileSize(file.size)})`;
 
   if (!file.url) {
@@ -305,7 +312,9 @@ export function FileAttachmentCard({
       </div>
       {!isTray && (
         <svg
-          className="size-5 shrink-0 text-accent-text"
+          className={
+            inline ? 'size-5 shrink-0 text-ink-secondary' : 'size-5 shrink-0 text-accent-text'
+          }
           viewBox="0 0 24 24"
           fill="none"
           aria-hidden="true"

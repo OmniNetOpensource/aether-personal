@@ -1007,6 +1007,11 @@
 
 /* OpenUI 独立内容块共享一层表面；嵌入卡片后由外层统一承担边框和留白。 */
 @layer components {
+  /* 单文件和文件组只使用一层外框，嵌入卡片时沿用父容器。 */
+  .openui-files:not(.openui-body > *, .openui-rail > *) {
+    @apply max-w-[520px] rounded-lg border border-line bg-file-surface px-[15px] shadow-card;
+  }
+
   .openui-panel:not(.openui-body > *, .openui-rail > *),
   .openui-tabs:has(> .openui-tab > .openui-card:only-child) {
     @apply min-w-0 rounded-lg border border-line bg-surface p-5 shadow-card max-[540px]:p-[15px];
