@@ -26,18 +26,32 @@ func (q *Queries) ClaimUserLeaseEpoch(ctx context.Context, userID uuid.UUID) (in
 }
 
 const completeMainReply = `-- name: CompleteMainReply :exec
-UPDATE messages SET content = $2, generating = false, visible = $3
-WHERE id = $1 AND generating
+UPDATE messages m SET content = ($2::jsonb - 'parts') ||
+    CASE WHEN cardinality($3::text[]) > 0 THEN
+        (SELECT jsonb_build_object('parts', coalesce(jsonb_agg(jsonb_build_object(
+            'type','file','file',jsonb_build_object('storage_url',u.source,'name',u.name,'size',u.size,'mime_type',u.mime_type)
+        ) ORDER BY array_position($3::text[], u.source)), '[]'::jsonb))
+         FROM workspace_uploads u WHERE u.user_id = m.user_id AND u.source = ANY($3::text[]))
+    ELSE '{}'::jsonb END,
+    generating = false, visible = $4::boolean
+WHERE m.id = $1 AND m.generating
 `
 
 type CompleteMainReplyParams struct {
 	ID      uuid.UUID
 	Content []byte
+	Sources []string
 	Visible bool
 }
 
+// 仅为实际引用的工作区文件附加可信 parts。界面从正文渲染，parts 只用于共享列表，模型不能自填元数据。
 func (q *Queries) CompleteMainReply(ctx context.Context, arg CompleteMainReplyParams) error {
-	_, err := q.db.Exec(ctx, completeMainReply, arg.ID, arg.Content, arg.Visible)
+	_, err := q.db.Exec(ctx, completeMainReply,
+		arg.ID,
+		arg.Content,
+		arg.Sources,
+		arg.Visible,
+	)
 	return err
 }
 

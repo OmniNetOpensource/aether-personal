@@ -64,3 +64,11 @@ WHERE login_rate_limits.attempts < sqlc.arg(max_attempts)::integer
 -- name: DeleteExpiredLoginRateLimits :exec
 -- 最长窗口为一天；清理超过两天的记录不会改变任何有效计数。
 DELETE FROM login_rate_limits WHERE window_started_at < now() - interval '2 days';
+
+-- name: BindMediaSession :exec
+-- 同一登录的多个标签页使用同一附件凭证，重复启动无需改写。
+UPDATE sessions SET media_token_hash = sqlc.arg(hash)::bytea
+WHERE id = $1 AND media_token_hash IS DISTINCT FROM sqlc.arg(hash)::bytea;
+
+-- name: MediaSessionUser :one
+SELECT user_id FROM sessions WHERE media_token_hash = sqlc.arg(hash)::bytea AND expires_at > now();
