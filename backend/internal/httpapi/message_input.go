@@ -23,7 +23,7 @@ type messageQuote struct {
 	End       int       `json:"end"`
 }
 
-// messageImage 共用 OSS 存储引用与展示结构，签名 URL 只在发往前端时填入。
+// messageImage 共用 OSS 存储引用与展示结构，站内预览 URL 只在发往前端时填入。
 type messageImage = storage.Image
 
 // messageFile 共用工作区文件的 OSS 持久引用与展示结构，签名下载 URL 只在发往前端时填入。

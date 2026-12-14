@@ -108,6 +108,12 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("POST /api/messages/{id}/speech", s.requireChatUser(s.messageSpeechHandler))
 	mux.HandleFunc("POST /api/audio/transcribe", s.requireChatUser(s.transcribeAudioHandler))
 	mux.HandleFunc("GET /api/ws", s.chatWebSocket)
+	// 生产只向 Worker 的内部回源路径返回对象信息；本地由同源开发代理直接读取图片。
+	if appConfig.AppEnv == "dev" {
+		mux.HandleFunc("GET /api/images/{id}/{part}", s.chatImage)
+	} else {
+		mux.HandleFunc("GET /internal/images/{id}/{part}", s.chatImage)
+	}
 	mux.HandleFunc("POST /api/uploads/presign", s.requireChatUser(s.presignUpload))
 	mux.HandleFunc("POST /api/analytics/events", s.requireChatUser(s.ingestAnalyticsEvents))
 	// 兜底拦截未注册的 /api/* 路径，防止本地启用 FrontendDir 时落入下方静态文件服务器。

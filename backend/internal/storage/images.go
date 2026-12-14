@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -25,7 +24,7 @@ import (
 // MaxImageBytes 是单张内联图片的字节上限（20 MiB）；单条消息全部附件合计上限由 MaxFileBytes 控制。
 const MaxImageBytes = 20 << 20
 
-// Image 的 StorageURL 是持久引用，URL 只用于短期预览，不写入数据库。
+// Image 的 StorageURL 是持久引用，URL 只用于站内预览，不写入数据库。
 type Image struct {
 	Name       string `json:"name"`
 	URL        string `json:"url"`
@@ -50,7 +49,7 @@ func ImageExtension(mimeType string) (string, bool) {
 	}
 }
 
-// PresignImageUpload 为已登录用户签发视觉图片直传 R2 的预签名 PUT 地址，同时本地签发 24 小时预览链接。
+// PresignImageUpload 为已登录用户签发视觉图片直传 R2 的预签名 PUT 地址，发送前浏览器使用本地预览。
 func (s *Store) PresignImageUpload(ctx context.Context, userID uuid.UUID, name, mimeType string, size int64) (PresignedUpload, error) {
 	if size <= 0 || size > MaxImageBytes {
 		return PresignedUpload{}, fmt.Errorf("图片必须非空且不超过 20 MB")
@@ -70,19 +69,11 @@ func (s *Store) PresignImageUpload(ctx context.Context, userID uuid.UUID, name, 
 	if err != nil {
 		return PresignedUpload{}, err
 	}
-	preview, err := s3.NewPresignClient(client).PresignGetObject(ctx, &s3.GetObjectInput{
-		Bucket: aws.String(bucket),
-		Key:    aws.String(key),
-	}, func(o *s3.PresignOptions) { o.Expires = 24 * time.Hour })
-	if err != nil {
-		return PresignedUpload{}, fmt.Errorf("R2 图片链接生成失败")
-	}
 	return PresignedUpload{
 		UploadURL:     uploadURL,
 		UploadHeaders: uploadHeaders,
 		Attachment: File{
 			Name:       cleanName,
-			URL:        preview.URL,
 			StorageURL: "oss://" + bucket + "/" + key,
 			Size:       size,
 			MIMEType:   cleanMIME,
@@ -119,9 +110,7 @@ func (s *Store) Put(ctx context.Context, userID uuid.UUID, name string, data []b
 	if err != nil {
 		return Image{}, fmt.Errorf("R2 图片上传失败")
 	}
-	image := Image{Name: name, StorageURL: "oss://" + bucket + "/" + key, Size: len(data), MIMEType: mime}
-	image.URL, err = s.Preview(ctx, image.StorageURL)
-	return image, err
+	return Image{Name: name, StorageURL: "oss://" + bucket + "/" + key, Size: len(data), MIMEType: mime}, nil
 }
 
 // OwnedReference 在用户消息的入口检查对象归属，禁止把其他用户的图片放入自己的上下文。
@@ -143,21 +132,25 @@ func objectKey(reference, bucket string) (string, error) {
 	return strings.TrimPrefix(parsed.Path, "/"), nil
 }
 
-// Preview 生成一天有效的私有对象链接；每次历史读取重新签名，签名不作为持久引用保存。
-func (s *Store) Preview(ctx context.Context, reference string) (string, error) {
+// ImageKey 限定图片必须位于当前桶的本人图片目录，排除文件与语音子目录。
+func (s *Store) ImageKey(reference string, userID uuid.UUID) (string, error) {
+	if !OwnedReference(reference, userID) {
+		return "", errors.New("图片不属于当前用户")
+	}
+	return objectKey(reference, s.r2Bucket)
+}
+
+// OpenImage 供本地开发服务器流式转发已授权图片，调用方负责关闭响应体。
+func (s *Store) OpenImage(ctx context.Context, key string) (io.ReadCloser, error) {
 	client, bucket, err := s.client()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	key, err := objectKey(reference, bucket)
+	result, err := client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	result, err := s3.NewPresignClient(client).PresignGetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)}, func(o *s3.PresignOptions) { o.Expires = 24 * time.Hour })
-	if err != nil {
-		return "", fmt.Errorf("R2 图片链接生成失败")
-	}
-	return result.URL, nil
+	return result.Body, nil
 }
 
 // loadImageBytes 按 oss:// 引用直接从 R2 下载图片并校验真实魔数与大小。

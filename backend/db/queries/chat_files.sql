@@ -1,4 +1,4 @@
--- 本文件提供聊天共享文件与图片列表的分页查询，按消息时间倒序与消息内附件顺序展开，始终限定为当前登录用户的可见主对话消息。
+-- 本文件提供聊天共享文件与图片列表分页与单张图片的会话授权查询，按消息时间倒序与消息内附件顺序展开，始终限定为当前登录用户的可见主对话消息。
 
 -- name: ListChatFiles :many
 -- 多取一条判断是否还有下一页；结合 (message_id, part_index) 复合游标确保单条多附件消息截断时不漏项也不重复。
@@ -41,3 +41,15 @@ WHERE m.user_id = sqlc.arg(user_id)
   )
 ORDER BY m.id DESC, p.part_index ASC
 LIMIT 31;
+
+-- name: GetSessionImage :one
+-- 一次只读查询同时校验会话与可见消息。左连接保留有效会话，便于区分未登录和无权查看。
+-- 共享列表的附件序号从 1 开始，JSON 数组下标从 0 开始。
+SELECT s.user_id,
+       coalesce(m.content -> 'parts' -> sqlc.arg(part_offset)::int -> 'image' ->> 'storage_url', '')::text AS storage_url,
+       coalesce(m.content -> 'parts' -> sqlc.arg(part_offset)::int -> 'image' ->> 'mime_type', '')::text AS mime_type
+FROM sessions AS s
+LEFT JOIN messages AS m ON m.id = sqlc.arg(message_id)
+    AND m.user_id = s.user_id AND m.visible AND m.role IN ('user', 'tool')
+    AND m.content -> 'parts' -> sqlc.arg(part_offset)::int ->> 'type' = 'image'
+WHERE s.token_hash = sqlc.arg(token_hash) AND s.expires_at > now();

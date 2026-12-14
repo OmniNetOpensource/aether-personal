@@ -1,4 +1,4 @@
-// 本文件提供已登录用户的附件预签名直传入口：签发私有 R2 预签名 PUT 地址、为历史消息签发预览或下载链接，并在入库前校验附件真实大小与图片魔数。
+// 本文件提供已登录用户的附件预签名直传入口：签发私有 R2 预签名 PUT 地址、为历史消息生成同源图片地址或文件下载链接，并在入库前校验附件真实大小与图片魔数。
 
 package httpapi
 
@@ -91,29 +91,20 @@ func (s *server) presignUpload(w http.ResponseWriter, r *http.Request, userID uu
 	writeAdminJSON(w, presigned)
 }
 
-// chatMessagesWithPreviews 为历史与实时推送本地签发 OSS 图片预览链接与文件下载链接，签名不回写 messages。
+// chatMessagesWithPreviews 为历史与实时推送生成站内图片地址与文件下载链接。
 func (s *server) chatMessagesWithPreviews(ctx context.Context, rows []database.ListChatRowsAfterRow) []chatMessage {
 	messages := chatMessagesFromRows(rows)
 	for index := range messages {
 		for partIndex, part := range messages[index].Parts {
 			if part.Image != nil {
 				image := *part.Image
-				preview, err := s.storage.Preview(ctx, image.StorageURL)
-				if err == nil {
-					image.URL = preview
-				} else {
-					image.URL = ""
-				}
+				image.URL = chatImageURL(messages[index].Position, int32(partIndex+1))
+				image.StorageURL = ""
 				messages[index].Parts[partIndex].Image = &image
 			}
 			if part.File != nil {
 				file := *part.File
-				download, err := s.storage.DownloadURL(ctx, file.StorageURL, file.Name)
-				if err == nil {
-					file.URL = download
-				} else {
-					file.URL = ""
-				}
+				file.URL = s.fileDownloadURL(ctx, file.StorageURL, file.Name)
 				messages[index].Parts[partIndex].File = &file
 			}
 		}

@@ -1,10 +1,11 @@
-// 本文件负责聊天共享文件与图片列表 HTTP 接口：支持按类型筛选、文件名搜索与复合游标分页，并现场签发 24 小时 R2 预览和下载链接。
+// 本文件负责聊天共享文件与图片列表 HTTP 接口：支持按类型筛选、文件名搜索与复合游标分页，图片使用同源地址，普通文件使用签名下载链接。
 
 package httpapi
 
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -108,35 +109,7 @@ func (s *server) listChatFilesHandler(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 
-	response := chatSharedFilesPage(rows, func(itemKind, storageURL, name string) (string, string) {
-		return s.signSharedFileURLs(ctx, itemKind, storageURL, name)
-	})
-	writeAdminJSON(w, response)
-}
-
-// signSharedFileURLs 为单条附件现场签发 R2 预览和下载链接；单条签名失败时置空链接而不阻断整页展示。
-func (s *server) signSharedFileURLs(ctx context.Context, kind, storageURL, name string) (previewURL string, downloadURL string) {
-	if s.storage == nil || storageURL == "" {
-		return "", ""
-	}
-	switch kind {
-	case "image":
-		if preview, err := s.storage.Preview(ctx, storageURL); err == nil {
-			previewURL = preview
-		}
-		if download, err := s.storage.DownloadImageURL(ctx, storageURL, name); err == nil {
-			downloadURL = download
-		}
-	case "file":
-		if download, err := s.storage.DownloadURL(ctx, storageURL, name); err == nil {
-			downloadURL = download
-		}
-	}
-	return previewURL, downloadURL
-}
-
-// chatSharedFilesPage 截断多取的探路行、生成下一页复合游标，并把数据库行转换为前端展示结构。
-func chatSharedFilesPage(rows []database.ListChatFilesRow, sign func(kind, storageURL, name string) (string, string)) chatSharedFilesResponse {
+	// 截掉用于判断下一页的额外记录，再为本页附件生成链接。
 	response := chatSharedFilesResponse{Files: []chatSharedFile{}}
 	if len(rows) > chatFilesPageSize {
 		rows = rows[:chatFilesPageSize]
@@ -149,7 +122,12 @@ func chatSharedFilesPage(rows []database.ListChatFilesRow, sign func(kind, stora
 		if row.Role == "user" {
 			sender = "user"
 		}
-		previewURL, downloadURL := sign(row.Kind, row.StorageUrl, row.Name)
+		var previewURL, downloadURL string
+		if row.Kind == "image" {
+			previewURL = chatImageURL(row.MessageID, row.PartIndex)
+		} else {
+			downloadURL = s.fileDownloadURL(ctx, row.StorageUrl, row.Name)
+		}
 		response.Files = append(response.Files, chatSharedFile{
 			MessageID:   row.MessageID,
 			PartIndex:   row.PartIndex,
@@ -163,5 +141,15 @@ func chatSharedFilesPage(rows []database.ListChatFilesRow, sign func(kind, stora
 			CreatedAt:   row.CreatedAt,
 		})
 	}
-	return response
+	writeAdminJSON(w, response)
+}
+
+// fileDownloadURL 在展示层只为普通文件签名；单个文件不可用时仍展示同页的其他附件。
+func (s *server) fileDownloadURL(ctx context.Context, reference, name string) string {
+	url, err := s.storage.DownloadURL(ctx, reference, name)
+	if err != nil {
+		slog.ErrorContext(ctx, "sign file download", "error", err)
+		return ""
+	}
+	return url
 }

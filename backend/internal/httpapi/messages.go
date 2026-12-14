@@ -44,7 +44,7 @@ type initialMessagesResponse struct {
 	PendingFormRequest       *pendingFormRequest       `json:"pending_form_request"`
 }
 
-// createMessageResponse 在消息落库后立即返还带预览签名的消息与变更游标，避免前端等待 WS 回推。
+// createMessageResponse 在消息落库后立即返还带站内预览地址的消息与变更游标，避免前端等待 WS 回推。
 type createMessageResponse struct {
 	Message      chatMessage `json:"message"`
 	ChangeCursor int64       `json:"change_cursor,string"`

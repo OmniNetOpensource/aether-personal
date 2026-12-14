@@ -1,4 +1,4 @@
-// 本文件负责用户认证 HTTP 接口与会话校验：提供登录配置、用户名密码注册与登录、账号改名改密、开发登录、会话查询、退出登录及 Bearer 中间件。
+// 本文件负责用户认证 HTTP 接口与会话校验：提供登录配置、用户名密码注册与登录、账号改名改密、开发登录、会话查询、退出登录、图片 Cookie 与 Bearer 中间件。
 
 package httpapi
 
@@ -173,6 +173,7 @@ func (s *server) registerAuthAccount(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "服务暂时不可用，请稍后重试", http.StatusInternalServerError)
 		return
 	}
+	s.setImageSession(w, token)
 	writeAdminJSON(w, authTokenResponse{Token: token, Username: username})
 }
 
@@ -230,6 +231,7 @@ func (s *server) loginAuthAccount(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "服务暂时不可用，请稍后重试", http.StatusInternalServerError)
 		return
 	}
+	s.setImageSession(w, token)
 	writeAdminJSON(w, authTokenResponse{Token: token, Username: user.Username})
 }
 
@@ -363,6 +365,7 @@ func (s *server) devLogin(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, "create dev session", err)
 		return
 	}
+	s.setImageSession(w, token)
 	writeAdminJSON(w, authTokenResponse{Token: token, Username: devUserUsername})
 }
 
@@ -373,6 +376,7 @@ func (s *server) getAuthSession(w http.ResponseWriter, r *http.Request, session 
 		internalError(w, r, "check sandbox availability", err)
 		return
 	}
+	s.setImageSession(w, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	writeAdminJSON(w, authSessionResponse{
 		Username:         session.Username,
 		SandboxAvailable: sandboxAvailable,
@@ -385,6 +389,7 @@ func (s *server) logoutAuthSession(w http.ResponseWriter, r *http.Request, sessi
 		internalError(w, r, "delete session", err)
 		return
 	}
+	s.setImageSession(w, "")
 	w.WriteHeader(http.StatusNoContent)
 }
 

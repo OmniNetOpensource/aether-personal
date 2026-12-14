@@ -6,6 +6,9 @@
   "workers_dev": false,
   "preview_urls": false,
   "routes": [{ "pattern": "aether.forkicks.fun", "custom_domain": true }],
+  "r2_buckets": [
+    { "binding": "IMAGES", "bucket_name": "aether-personal-images-20261102" }
+  ],
   "assets": {
     "directory": "../../frontend/build/web",
     "binding": "ASSETS",

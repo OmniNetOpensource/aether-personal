@@ -560,13 +560,13 @@ function SharedFileRow({
           <span>{formatFileSize(item.size)}</span>
           <time dateTime={item.created_at}>{formattedTime}</time>
         </div>
-        {!item.download_url && (
+        {item.kind === 'file' && !item.download_url && (
           <div className="mt-0.5 text-xs leading-[18px] text-error">链接暂不可用</div>
         )}
       </div>
 
       <div className="flex items-center gap-1 flex-none">
-        {item.download_url && (
+        {item.kind === 'file' && item.download_url && (
           <a
             className={actionClass}
             href={item.download_url}

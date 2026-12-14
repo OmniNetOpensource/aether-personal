@@ -1,4 +1,4 @@
-// 本文件实现管理看板的运行时间线：读取选中用户的 Main 消息时间线、单步用量与同时间段内的生产发布标记，并支持按条展开截断全文与签名截图、文件附件。
+// 本文件实现管理看板的运行时间线：读取选中用户的 Main 消息时间线、单步用量与同时间段内的生产发布标记，并支持按条展开截断全文与文件附件，图片只展示元信息。
 
 package httpapi
 
@@ -43,7 +43,6 @@ type timelineItem struct {
 	Name       string             `json:"name,omitempty"`
 	Text       string             `json:"text,omitempty"`
 	ImageCount int                `json:"image_count,omitempty"`
-	Images     []string           `json:"images,omitempty"`
 	Files      []timelineFile     `json:"files,omitempty"`
 	Reasoning  *timelineReasoning `json:"reasoning,omitempty"`
 	ToolCalls  []timelineToolCall `json:"tool_calls,omitempty"`
@@ -74,7 +73,6 @@ type timelineFile struct {
 	Name        string `json:"name"`
 	Size        int64  `json:"size"`
 	MIMEType    string `json:"mime_type"`
-	URL         string `json:"url,omitempty"`
 	DownloadURL string `json:"download_url,omitempty"`
 	storageURL  string
 }
@@ -149,7 +147,7 @@ type storedMessage struct {
 	ToolCallID string `json:"tool_call_id"`
 }
 
-// timelineMessage 把一条消息整理成节点；limit 为 0 表示返回全文和图片，否则长文本截断、图片只计数。
+// timelineMessage 把一条消息整理成节点；limit 为 0 表示返回全文，否则截断长文本；图片始终只计数。
 func timelineMessage(role string, content []byte, limit int) timelineItem {
 	item := timelineItem{Type: "message", Role: role}
 	var message storedMessage
@@ -178,11 +176,10 @@ func timelineMessage(role string, content []byte, limit int) timelineItem {
 			})
 		case part.Type == "image" && part.Image != nil:
 			item.Files = append(item.Files, timelineFile{
-				Kind:       "image",
-				Name:       part.Image.Name,
-				Size:       int64(part.Image.Size),
-				MIMEType:   part.Image.MIMEType,
-				storageURL: part.Image.StorageURL,
+				Kind:     "image",
+				Name:     part.Image.Name,
+				Size:     int64(part.Image.Size),
+				MIMEType: part.Image.MIMEType,
 			})
 			if part.Image.StorageURL != "" {
 				if seenPartImages == nil {
@@ -214,11 +211,6 @@ func timelineMessage(role string, content []byte, limit int) timelineItem {
 					continue
 				}
 				item.ImageCount++
-				if limit == 0 {
-					item.Images = append(item.Images, part.ImageURL.URL)
-				} else {
-					item.Truncated = true
-				}
 			}
 		}
 		text = strings.Join(texts, "\n")
@@ -369,7 +361,7 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, "commit admin timeline failed", err)
 		return
 	}
-	// 事务提交释放连接后再本地签发 24 小时 R2 预览和下载链接，不产生外部网络往返。
+	// 事务提交释放连接后再本地签发 普通文件的下载链接，不产生外部网络往返。
 	for index := range items {
 		s.signTimelineFiles(ctx, items[index].Files)
 	}
@@ -380,14 +372,16 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// signTimelineFiles 为时间线消息里的文件与图片附件现场签发 24 小时 R2 预览和原文件名下载链接。
+// signTimelineFiles 仅为普通文件签发下载链接，管理看板不具备图片读取权限。
 func (s *server) signTimelineFiles(ctx context.Context, files []timelineFile) {
-	for index := range files {
-		files[index].URL, files[index].DownloadURL = s.signSharedFileURLs(ctx, files[index].Kind, files[index].storageURL, files[index].Name)
+	for index, file := range files {
+		if file.Kind == "file" {
+			files[index].DownloadURL = s.fileDownloadURL(ctx, file.storageURL, file.Name)
+		}
 	}
 }
 
-// adminTimelineMessage 返回单条消息的全文与图片，供时间线展开被截断的节点。
+// adminTimelineMessage 返回单条消息的全文与附件信息，供时间线展开被截断的节点。
 func (s *server) adminTimelineMessage(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
@@ -407,17 +401,5 @@ func (s *server) adminTimelineMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	item := timelineMessage(message.Role, message.Content, 0)
 	s.signTimelineFiles(ctx, item.Files)
-	// 库内图片是私有 OSS 引用；展开时重新签名，避免把过期链接持久化。
-	for index, reference := range item.Images {
-		if !strings.HasPrefix(reference, "oss://") {
-			continue
-		}
-		preview, err := s.storage.Preview(ctx, reference)
-		if err != nil {
-			internalError(w, r, "sign timeline image failed", err)
-			return
-		}
-		item.Images[index] = preview
-	}
 	writeAdminJSON(w, item)
 }

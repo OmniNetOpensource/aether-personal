@@ -454,7 +454,7 @@ function fullView(item: TimelineItem, fullItems: ReadonlyMap<string, TimelineIte
   return (item.id ? fullItems.get(item.id) : undefined) ?? item;
 }
 
-// LoadFullButton 在后端返回截断内容或未附签名图片时提供按条加载全文与截图的入口。
+// LoadFullButton 在后端返回截断内容时提供按条加载全文的入口。
 function LoadFullButton({ item, ...props }: { item: TimelineItem } & TimelineViewProps) {
   if (!item.truncated || !item.id || props.fullItems.has(item.id)) return null;
   return (
@@ -463,7 +463,7 @@ function LoadFullButton({ item, ...props }: { item: TimelineItem } & TimelineVie
       className="mt-2 inline-flex items-center bg-transparent py-[2px] text-[12.5px] font-medium text-accent-text hover:underline"
       onClick={(event) => props.onLoadFull(item.id!, event.currentTarget)}
     >
-      {item.image_count ? '加载全文与截图' : '加载完整内容'}
+      加载完整内容
     </button>
   );
 }
@@ -484,7 +484,7 @@ function TimelineFiles({ item, isUser = false }: { item: TimelineItem; isUser?: 
   );
 }
 
-// TimelineFileRow 渲染单条附件卡片：文件提供原文件名下载链接，图片同时提供新标签预览与下载。
+// TimelineFileRow 渲染单条附件卡片：文件提供原文件名下载链接，图片仅显示附件信息。
 function TimelineFileRow({ file, isUser }: { file: TimelineFile; isUser: boolean }) {
   const isImage = file.kind === 'image';
   const displayName = file.name || (isImage ? '未命名图片' : '未命名文件');
@@ -494,53 +494,35 @@ function TimelineFileRow({ file, isUser }: { file: TimelineFile; isUser: boolean
     <li
       className={`flex min-w-0 items-center gap-[10px] rounded-sm border bg-surface px-[10px] py-2 ${isUser ? 'border-user-card-border' : 'border-line'}`}
     >
-      {isImage && file.url ? (
-        <a
-          className="block size-[38px] flex-none overflow-hidden rounded-control border border-line bg-code-surface"
-          href={file.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={`查看原图：${displayName}`}
-          aria-label={`查看原图：${displayName}`}
-        >
-          <img
-            className="block size-full object-cover"
-            src={file.url}
-            alt={displayName}
-            loading="lazy"
-          />
-        </a>
-      ) : (
-        <span
-          className="grid size-[38px] flex-none place-items-center overflow-hidden rounded-control border border-line bg-code-surface text-ink-secondary"
-          aria-hidden="true"
-        >
-          {isImage ? (
-            <svg
-              className="size-[18px] stroke-current stroke-[1.7]"
-              viewBox="0 0 24 24"
-              fill="none"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <rect x="3.5" y="4.5" width="17" height="15" rx="2.2" />
-              <circle cx="9" cy="10" r="1.5" />
-              <path d="m4.5 16.5 4.8-4.5 3.4 3.2 2.5-2.3 4.3 3.6" />
-            </svg>
-          ) : (
-            <svg
-              className="size-[18px] stroke-current stroke-[1.7]"
-              viewBox="0 0 24 24"
-              fill="none"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
-              <path d="M14 3v5h5" />
-            </svg>
-          )}
-        </span>
-      )}
+      <span
+        className="grid size-[38px] flex-none place-items-center overflow-hidden rounded-control border border-line bg-code-surface text-ink-secondary"
+        aria-hidden="true"
+      >
+        {isImage ? (
+          <svg
+            className="size-[18px] stroke-current stroke-[1.7]"
+            viewBox="0 0 24 24"
+            fill="none"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <rect x="3.5" y="4.5" width="17" height="15" rx="2.2" />
+            <circle cx="9" cy="10" r="1.5" />
+            <path d="m4.5 16.5 4.8-4.5 3.4 3.2 2.5-2.3 4.3 3.6" />
+          </svg>
+        ) : (
+          <svg
+            className="size-[18px] stroke-current stroke-[1.7]"
+            viewBox="0 0 24 24"
+            fill="none"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
+            <path d="M14 3v5h5" />
+          </svg>
+        )}
+      </span>
 
       <div className="min-w-0 flex-1">
         {file.download_url ? (
@@ -561,7 +543,7 @@ function TimelineFileRow({ file, isUser }: { file: TimelineFile; isUser: boolean
         )}
         <div className="mt-[2px] flex flex-wrap items-center gap-2 font-mono text-[11.5px] tabular-nums text-ink-muted">
           {sizeLabel ? <span>{sizeLabel}</span> : null}
-          {!file.download_url && !file.url ? (
+          {!isImage && !file.download_url ? (
             <span className="text-error">链接暂不可用</span>
           ) : null}
         </div>
@@ -583,20 +565,9 @@ function TimelineFileRow({ file, isUser }: { file: TimelineFile; isUser: boolean
   );
 }
 
-// TimelineImages 统一展示输入与工具结果中的图片；尚未加载预览链接时先显示数量。
+// TimelineImages 只显示截图数量。
 function TimelineImages({ item }: { item: TimelineItem }) {
-  return item.images?.length ? (
-    <div className="mt-2 flex flex-wrap gap-[10px]">
-      {item.images.map((url) => (
-        <img
-          key={url}
-          className="max-w-[min(100%,520px)] rounded-sm border border-line"
-          src={url}
-          alt="截图"
-        />
-      ))}
-    </div>
-  ) : item.image_count ? (
+  return item.image_count ? (
     <p className={mutedNoteClass}>{`包含 ${item.image_count} 张截图`}</p>
   ) : null;
 }
