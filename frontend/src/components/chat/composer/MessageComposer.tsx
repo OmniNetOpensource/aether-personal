@@ -34,6 +34,7 @@ import { FileTypeBadge } from '../attachments/FileAttachmentCard.js';
 import { ImagePreview } from '../attachments/ImagePreview.js';
 import { QuoteCommentPopover } from '../messages/QuoteSelection.js';
 import { CredentialRequestDrawer } from './CredentialRequestDrawer.js';
+import { usesFormDrawer } from '../forms/context.js';
 import { FormRequestDrawer } from './FormRequestDrawer.js';
 
 const maxQuotesPerMessage = 20;
@@ -927,7 +928,7 @@ export function MessageComposer({
   };
 
   const showCredentialDrawer = Boolean(pendingCredentialRequest && token);
-  const showFormDrawer = Boolean(pendingFormRequest && token);
+  const showFormDrawer = Boolean(pendingFormRequest && token && usesFormDrawer(pendingFormRequest));
   const hasInteractiveDrawer = showCredentialDrawer || showFormDrawer;
   const showStatusTab = connected && currentStatus !== '';
   const topDrawerCount = (showCredentialDrawer ? 1 : 0) + (showFormDrawer ? 1 : 0);
@@ -1004,11 +1005,7 @@ export function MessageComposer({
         )}
         {showFormDrawer && pendingFormRequest && token && (
           <div className={showCredentialDrawer ? 'relative z-[1] -mt-3.5' : undefined}>
-            <FormRequestDrawer
-              key={pendingFormRequest.id}
-              token={token}
-              request={pendingFormRequest}
-            />
+            <FormRequestDrawer key={pendingFormRequest.id} />
           </div>
         )}
         <form

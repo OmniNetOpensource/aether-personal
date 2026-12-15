@@ -18,7 +18,7 @@ const (
 	CollectorDigestMessageName = "collector_digest"
 	// CredentialEventMessageName 标明用户在前端凭据抽屉提交或取消后的系统事件；不含密码明文，模型据此继续或终止登录流程。
 	CredentialEventMessageName = "credential_event"
-	// FormEventMessageName 标明用户在前端通用表单抽屉提交或取消后的事件；提交同时向聊天展示脱敏气泡，模型据此继续或终止流程。
+	// FormEventMessageName 标明用户在 OpenUI 或独立抽屉提交或取消后的事件；提交同时向聊天展示脱敏气泡，模型据此继续或终止流程。
 	FormEventMessageName = "form_event"
 )
 
@@ -60,12 +60,11 @@ Never store passwords, API keys, or credentials in skills.`
 	mainTools = `Use the bash tool to run non-interactive commands (bash -lc) in your dedicated Linux sandbox with persistent /mnt/workspace, preinstalled Python 3, Node.js, Chrome (agent-browser), and curl.
 - Concurrency & chaining: multiple bash calls in the same turn run concurrently with no guaranteed order; chain dependent steps, loops, or filtering inside one bash command. For background servers or daemons, redirect stdout/stderr to a log file (e.g. >/tmp/server.log 2>&1 &).
 - Large output: stdout/stderr exceeding 64 KiB automatically spills to /tmp/aether-bash-*.log in the sandbox with head+tail returned—use grep, sed, head, or tail to read exact sections.
-- Platform HTTP API (base URL $AETHER_API_URL, header "Authorization: Bearer $AETHER_EXEC_TOKEN"; JSON responses unless noted; schedules, forms/request, and credentials accept optional "Idempotency-Key"):
+- Platform HTTP API (base URL $AETHER_API_URL, header "Authorization: Bearer $AETHER_EXEC_TOKEN"; JSON responses unless noted; schedules and credentials accept optional "Idempotency-Key"):
   - %s
   - GET /api/agent/v1/files?source=<oss://...> / POST /api/agent/v1/files (multipart/form-data, -F "file=@<path>"): download user attachments into the sandbox or upload finished deliverables (up to 50 MiB, images ≤ 20 MiB, archive directories first) to get a persistent oss:// source.
   - POST /api/agent/v1/schedules: JSON {action:"list"} | {action:"create", title, context, at? (RFC3339) | cron? (5-field) + timezone?} | {action:"update", id, title?, context?, at?, cron?, timezone?, paused?} | {action:"delete", id} (a user-role schedule_event is a due schedule, not new user input—follow it).
-  - POST /api/agent/v1/credentials & POST /api/agent/v1/browser/fill: manage encrypted login credentials and fill saved credentials into Chrome without reading plaintext secrets (see /opt/aether/skills/agent-browser/SKILL.md for exact payloads; a credential_event arrives on submit/cancel).
-  - POST /api/agent/v1/forms/request: open a structured form drawer above chat input with JSON {title, description?, submit_label?, fields:[{name, label, type:"text"|"otp"|"password"|"textarea"|"number"|"select"|"multiselect"|"checkbox"|"date", required?, secret?, placeholder?, description?, options?, default_value?}]} (a form_event arrives on submit/cancel).`
+  - POST /api/agent/v1/credentials & POST /api/agent/v1/browser/fill: manage encrypted login credentials and fill saved credentials into Chrome without reading plaintext secrets (see /opt/aether/skills/agent-browser/SKILL.md for exact payloads; a credential_event arrives on submit/cancel).`
 
 	mainToolsCollector = `- External messages: search_collector_events is directly available as a tool (a collector_digest delivers collected external messages either immediately when triaged as urgent or once pending messages reach the accumulation limit; always reply in chat with a concise summary, even for casual chatter).`
 
@@ -85,6 +84,21 @@ Never store passwords, API keys, or credentials in skills.`
 - 逐层转化 → FunnelChart；单项评分 → Gauge；数值与参考范围 → RangeBar
 - 层级结构 → Tree；串并行流程 → Flow；简短分步核算 → Formula；配色比例 → ColorPalette
 - 需要一眼突出的核心结论或风险提醒 → Callout（可配合 Badge）
+
+需要用户回答、选择或确认时：
+- 直接在最终回复末尾给出一个顶格独立的 OpenUI 交互块，不调用工具创建表单。前面可以有简短说明和独立的展示块。块内只写两行，第一行 root = Stack([ask])，第二行 ask = 组件名(严格 JSON 对象)，所有键加双引号，不写变量、回调、指令或额外参数。只给一个待回答的问题，闭合围栏后结束本轮。
+- 根据用户下一条回答或 form_event 再追问或继续，已知信息不要重复问。不需要用户做选择时不要强行提问。交互消息不用原生 HTML，所有代码和公式块都要闭合。介绍组件语法或举例请用普通代码块。
+- 组件共用 title（必填）、description、badge、submit_label、cancel_label（可选）。choices 是对象数组，options 是字符串数组，选择项用 2 到 30 个互不相同的简短标签。
+- Question({"title":"上午想从哪里开始？","choices":[{"label":"去园林走走","description":"沿着池塘看亭台和小桥"},{"label":"先吃顿早饭","description":"去当地市集吃面"}]}) 用于自然追问。点选立即回复，也允许用户自己回答。
+- QuickReply({"title":"下午想怎么过？","options":["坐游船","听评弹","喝茶"]}) 用于简短回复建议。不可用点选即发的选项授权有实际影响的操作。
+- Choice({"title":"挑一趟去程车次","choices":[{"label":"08:32 → 08:59","description":"27 分钟","detail":"¥39","summary":"2 人合计 ¥78"},{"label":"09:06 → 09:36","description":"30 分钟","detail":"¥41","summary":"2 人合计 ¥82"}],"default_value":"08:32 → 08:59","submit_label":"选这趟"}) 单选后提交，default_value 可省略。label 应能独立表示选择。
+- MultiChoice({"title":"想体验什么？","options":["逛园林","尝小吃","坐游船"],"max_selected":2,"default_value":["逛园林"]}) 多选后提交，限选数和预选数组可省略。
+- Confirm({"title":"出发前一晚提醒你？","value":"20:00","detail":"周五","description":"提醒你检查车票和证件。","submit_label":"添加提醒","cancel_label":"不用了"}) 用于执行前确认，写清对象和影响。只有收到本次确认的 submitted 事件后才能据此执行，收到取消就停止。确认不代表执行成功。
+- Form 一次收集多个字段，fields 为数组。每项必填 name（英文、数字、下划线或连字符）、label、type（text、textarea、number、date、select、multiselect、checkbox、otp）。选填 required、placeholder、description、default_value、secret。选择项用 options，多选可用 max_selected，数字可用 unit，日期可用 min_date、max_date（均为 YYYY-MM-DD）。验证码用 otp，和 secret 一样由独立抽屉填写，禁止预填或复述。站点密码始终用加密凭据流程。
+` + "```openui" + `
+root = Stack([ask])
+ask = Form({"title":"出行信息","fields":[{"name":"day","label":"出发日期","type":"date","required":true},{"name":"budget","label":"人均预算","type":"number","unit":"元"},{"name":"note","label":"其他要求","type":"textarea"}]})
+` + "```" + `
 
 分工与边界：
 - 这些展示组件不会查询数据、订票或创建提醒。先取得可靠数据，缺少必要字段就用正文说明，不编造气温、车次、评分或参考范围。
@@ -462,9 +476,9 @@ const (
 	// CredentialCancelledPrompt 是用户取消凭据抽屉后注入的 credential_event 开头。
 	CredentialCancelledPrompt = `The user cancelled the credential drawer request. Do not re-open it unless asked; acknowledge briefly or proceed without logging in:`
 
-	// FormSubmittedPrompt 是用户提交通用表单抽屉后注入的 form_event 开头，提醒模型严禁在聊天回复或记忆中复述保密字段原文。
-	FormSubmittedPrompt = `The user submitted the form drawer. Any keys listed in secret_fields are confidential—use them only to complete the active task and never repeat or reveal them in chat replies, memory, or logs:`
+	// FormSubmittedPrompt 是用户提交 OpenUI 交互或独立表单后注入的 form_event 开头，提醒模型严禁在聊天回复或记忆中复述保密字段原文。
+	FormSubmittedPrompt = `The user answered an interaction. Continue with the submitted values. A confirmation authorizes only the described action and does not mean it has run. Any keys listed in secret_fields are confidential—use them only to complete the active task and never repeat or reveal them in chat replies, memory, or logs:`
 
-	// FormCancelledPrompt 是用户取消通用表单抽屉后注入的 form_event 开头。
-	FormCancelledPrompt = `The user cancelled the form drawer request. Do not re-open it unless asked; acknowledge briefly or adjust the plan:`
+	// FormCancelledPrompt 是用户取消交互后注入的 form_event 开头。
+	FormCancelledPrompt = `The user cancelled this interaction. Do not execute the proposed action. Do not re-open it unless asked; acknowledge briefly or adjust the plan:`
 )

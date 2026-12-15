@@ -13,7 +13,7 @@ import (
 )
 
 const getPendingFormRequest = `-- name: GetPendingFormRequest :one
-SELECT id, title, description, submit_label, fields, created_at
+SELECT id, title, description, submit_label, fields, created_at, message_id, component
 FROM form_requests
 WHERE user_id = $1 AND status = 'pending'
 `
@@ -25,6 +25,8 @@ type GetPendingFormRequestRow struct {
 	SubmitLabel string
 	Fields      []byte
 	CreatedAt   time.Time
+	MessageID   *uuid.UUID
+	Component   string
 }
 
 // 按部分唯一索引点查当前用户唯一的 pending 通用表单请求，无待处理请求时返回 pgx.ErrNoRows。
@@ -38,13 +40,15 @@ func (q *Queries) GetPendingFormRequest(ctx context.Context, userID uuid.UUID) (
 		&i.SubmitLabel,
 		&i.Fields,
 		&i.CreatedAt,
+		&i.MessageID,
+		&i.Component,
 	)
 	return i, err
 }
 
 const insertFormRequest = `-- name: InsertFormRequest :one
-INSERT INTO form_requests (user_id, title, description, submit_label, fields, status)
-VALUES ($1, $2, $3, $4, $5, 'pending')
+INSERT INTO form_requests (user_id, title, description, submit_label, fields, status, message_id, component)
+VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7)
 RETURNING id, title, description, submit_label, fields, status, created_at
 `
 
@@ -54,6 +58,8 @@ type InsertFormRequestParams struct {
 	Description string
 	SubmitLabel string
 	Fields      []byte
+	MessageID   *uuid.UUID
+	Component   string
 }
 
 type InsertFormRequestRow struct {
@@ -66,7 +72,7 @@ type InsertFormRequestRow struct {
 	CreatedAt   time.Time
 }
 
-// 写入一条新的 pending 通用表单请求，供前端输入框上方抽屉展示。
+// 关联助手回复的请求由 OpenUI 展示，独立抽屉请求不带 message_id。
 func (q *Queries) InsertFormRequest(ctx context.Context, arg InsertFormRequestParams) (InsertFormRequestRow, error) {
 	row := q.db.QueryRow(ctx, insertFormRequest,
 		arg.UserID,
@@ -74,6 +80,8 @@ func (q *Queries) InsertFormRequest(ctx context.Context, arg InsertFormRequestPa
 		arg.Description,
 		arg.SubmitLabel,
 		arg.Fields,
+		arg.MessageID,
+		arg.Component,
 	)
 	var i InsertFormRequestRow
 	err := row.Scan(
@@ -92,7 +100,7 @@ const insertVisibleFormMessage = `-- name: InsertVisibleFormMessage :one
 INSERT INTO messages (user_id, role, content, sender, visible)
 VALUES ($1, 'user', $2, 'user', true)
 RETURNING id, role, sender, client_message_id, content, created_at,
-    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor
+    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor, ''::text AS form_status
 `
 
 type InsertVisibleFormMessageParams struct {
@@ -108,6 +116,7 @@ type InsertVisibleFormMessageRow struct {
 	Content         []byte
 	CreatedAt       time.Time
 	ChangeCursor    int64
+	FormStatus      string
 }
 
 // 写入用户提交表单后的消息行：对聊天界面展示脱敏后的 user_text，同时将真实提交载荷保存在 content 中供 Main 继续执行。
@@ -122,6 +131,7 @@ func (q *Queries) InsertVisibleFormMessage(ctx context.Context, arg InsertVisibl
 		&i.Content,
 		&i.CreatedAt,
 		&i.ChangeCursor,
+		&i.FormStatus,
 	)
 	return i, err
 }
@@ -130,7 +140,7 @@ const resolveFormRequest = `-- name: ResolveFormRequest :one
 UPDATE form_requests
 SET status = $3, resolved_at = now()
 WHERE id = $1 AND user_id = $2 AND status = 'pending'
-RETURNING id, title, description, submit_label, fields, status, created_at, resolved_at
+RETURNING id, title, description, submit_label, fields, status, created_at, resolved_at, component
 `
 
 type ResolveFormRequestParams struct {
@@ -148,6 +158,7 @@ type ResolveFormRequestRow struct {
 	Status      string
 	CreatedAt   time.Time
 	ResolvedAt  *time.Time
+	Component   string
 }
 
 // 原子地将指定 pending 表单推进到终态（submitted 或 cancelled），并发重复提交或已取代时返回 pgx.ErrNoRows。
@@ -163,6 +174,7 @@ func (q *Queries) ResolveFormRequest(ctx context.Context, arg ResolveFormRequest
 		&i.Status,
 		&i.CreatedAt,
 		&i.ResolvedAt,
+		&i.Component,
 	)
 	return i, err
 }

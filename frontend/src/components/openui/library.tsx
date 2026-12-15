@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { createLibrary, defineComponent } from '@openuidev/react-lang';
 import { z } from 'zod/v4';
+import { interactionComponents } from './interactions.js';
 import { Weather, WeatherForecast, Route, Ticket, Schedule, Receipt } from './daily.js';
 import {
   Sparkline,
@@ -546,7 +547,10 @@ const Stack = defineComponent({
   name: 'Stack',
   description: 'Root layout container arranging structured UI blocks vertically or horizontally.',
   props: z.object({
-    children: z.array(z.union([Card.ref, Tabs.ref, LeafUnion])),
+    // 交互只作为独立根块，避免把提交控件隐藏在标签页或嵌套卡片中。
+    children: z.array(
+      z.union([Card.ref, Tabs.ref, LeafUnion, ...interactionComponents.map((item) => item.ref)]),
+    ),
     direction: z.enum(['vertical', 'horizontal']).optional(),
     gap: z.enum(['sm', 'md', 'lg']).optional(),
   }),
@@ -569,6 +573,7 @@ export const aetherOpenUILibrary = createLibrary({
   root: 'Stack',
   components: [
     Stack,
+    ...interactionComponents,
     Card,
     Tabs,
     TabItem,

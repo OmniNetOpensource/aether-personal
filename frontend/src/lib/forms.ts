@@ -1,4 +1,4 @@
-// 本文件用 Effect Schema 与 ApiClient 封装输入框上方通用表单抽屉的提交与取消接口。
+// 本文件封装 OpenUI 交互与独立抽屉的提交和取消接口，界面只接收后端生成的脱敏消息。
 
 import { Effect } from 'effect';
 import { HttpBody } from 'effect/http';
