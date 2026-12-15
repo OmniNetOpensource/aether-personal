@@ -168,13 +168,10 @@ func (s *Store) ensureInstanceLocked(ctx context.Context, userID uuid.UUID) (*e2
 			return nil, err
 		}
 		if err == nil {
-			token, err := s.services.DecryptSecret("sandbox:"+userID.String(), workspace.TokenCiphertext)
-			if err != nil {
-				return nil, err
-			}
 			id := instance.SandboxID()
+			// 复用实例时原样保留历史 token_ciphertext（满足 00049 非空约束），避免依赖已废弃的 AIO 令牌解密。
 			if err := s.queries.SaveSandboxInstance(ctx, database.SaveSandboxInstanceParams{
-				UserID: userID, SandboxID: &id, TokenCiphertext: s.services.EncryptSecret("sandbox:"+userID.String(), token),
+				UserID: userID, SandboxID: &id, TokenCiphertext: workspace.TokenCiphertext,
 				TrafficTokenCiphertext: s.services.EncryptSecret("sandbox-traffic:"+userID.String(), instance.TrafficAccessToken()),
 			}); err != nil {
 				return nil, err

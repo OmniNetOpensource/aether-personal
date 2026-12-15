@@ -119,19 +119,10 @@ func (s *Store) FillBrowserCredential(ctx context.Context, userID uuid.UUID, req
 		}
 	}
 
+	// 本方法仅由运行中 RunBash 内的 aether browser fill 回调，不单独归还空闲超时（由外层 RunBash 统一管理）。
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	leaveRun := s.enterBashRun(userID)
-	var instance *e2b.Sandbox
-	defer func() {
-		if !leaveRun() || instance == nil {
-			return
-		}
-		if timeoutErr := s.resetIdleTimeout(ctx, instance); timeoutErr != nil {
-			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after credential fill: %w", timeoutErr))
-		}
-	}()
-	instance, err = s.ensureBrowser(ctx, userID)
+	instance, err := s.ensureBrowser(ctx, userID)
 	if err != nil {
 		return "", err
 	}
