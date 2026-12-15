@@ -17,27 +17,30 @@ import {
 } from '../chat/forms/FormFields.js';
 import type { PendingFormRequest } from '../../lib/serverEvents.js';
 
+// 与 Go 的可选字符串一致，JSON null 和省略都表示没有补充文案。
+const optionalText = z.string().nullish();
+
 // 只从正文取得展示文案。表单字段、默认值、可提交的选择和请求 ID 来自账号下的待填记录。
 const presentation = z.object({
   title: z.string(),
-  description: z.string().optional(),
-  badge: z.string().optional(),
-  value: z.string().optional(),
-  detail: z.string().optional(),
-  cancel_label: z.string().optional(),
+  description: optionalText,
+  badge: optionalText,
+  value: optionalText,
+  detail: optionalText,
+  cancel_label: optionalText,
   choices: z
     .array(
       z.object({
         label: z.string(),
-        description: z.string().optional(),
-        detail: z.string().optional(),
-        summary: z.string().optional(),
+        description: optionalText,
+        detail: optionalText,
+        summary: optionalText,
       }),
     )
-    .optional(),
+    .nullish(),
 });
 type Presentation = z.infer<typeof presentation>;
-type ComponentName = PendingFormRequest['component'];
+type ComponentName = NonNullable<PendingFormRequest['component']>;
 
 // 标题旁的小字只显示额外信息，例如限选数、日期或「点选即回复」。
 function Heading({ title, badge, hint }: { title: string; badge?: string; hint?: string }) {
@@ -324,7 +327,7 @@ function FormCard({ form, spec }: { form: FormSession; spec: Presentation }) {
         if (!disabled && allowed) form.submit(confirm ? { answer: true } : values);
       }}
     >
-      <Heading title={request.title} badge={badge} />
+      <Heading title={request.title} badge={badge ?? undefined} />
       {request.description && !confirm && (
         <div className="text-sm leading-[21px] text-ink-secondary">{request.description}</div>
       )}
@@ -366,6 +369,7 @@ function QuickReplies({ form }: { form: FormSession }) {
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div>{form.request.title}</div>
+      {form.request.description && <div className="ui-help">{form.request.description}</div>}
       <fieldset className="ui-replies" disabled={form.busy || form.needsSync}>
         {form.request.fields[0].options?.map((label) => (
           <button

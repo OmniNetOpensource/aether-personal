@@ -1181,7 +1181,7 @@
     & button > span {
       @apply relative grid size-8 place-items-center rounded-full max-[650px]:size-[34px] max-[350px]:size-[30px];
     }
-    & button:enabled:is(:hover, :focus-visible) > span {
+    & button:enabled:not([aria-pressed='true']):is(:hover, :focus-visible) > span {
       @apply bg-surface-muted;
     }
     & button[aria-current='date'] {

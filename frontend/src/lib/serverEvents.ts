@@ -87,14 +87,10 @@ export type PendingFormField = typeof PendingFormFieldSchema.Type;
 export const PendingFormRequestSchema = Schema.Struct({
   id: Schema.String,
   message_id: Schema.optional(Schema.String),
-  component: Schema.Literals([
-    'Form',
-    'Question',
-    'Choice',
-    'MultiChoice',
-    'Confirm',
-    'QuickReply',
-  ]),
+  // 独立抽屉原有的响应不包含组件类型，滚动升级期间仍可正常加载首屏。
+  component: Schema.optional(
+    Schema.Literals(['Form', 'Question', 'Choice', 'MultiChoice', 'Confirm', 'QuickReply']),
+  ),
   title: Schema.String,
   description: Schema.optional(Schema.String),
   submit_label: Schema.optional(Schema.String),
