@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
@@ -43,25 +44,46 @@ end
 return 0
 `
 
-// Store 共享无状态依赖；跨后端容器使用 Redis 互斥锁保护实例创建与进程组启动。
+// Store 共享无状态依赖；跨后端容器使用 Redis 互斥锁保护实例创建与进程组启动，并在单进程内记录用户并发 Bash 计数以避免提前收缩空闲超时。
 type Store struct {
-	queries     *database.Queries
-	redisClient *redis.Client
-	services    *services.Store
-	storage     *storage.Store
-	execTokens  *ExecTokenStore
-	config      Config
+	queries        *database.Queries
+	redisClient    *redis.Client
+	services       *services.Store
+	storage        *storage.Store
+	execTokens     *ExecTokenStore
+	config         Config
+	bashInFlightMu sync.Mutex
+	bashInFlight   map[uuid.UUID]int
 }
 
 // New 组装沙箱存储依赖，供工具执行与首屏可用性判定共用。
 func New(pool *pgxpool.Pool, redisClient *redis.Client, serviceStore *services.Store, objectStore *storage.Store, config Config) *Store {
 	return &Store{
-		queries:     database.New(pool),
-		redisClient: redisClient,
-		services:    serviceStore,
-		storage:     objectStore,
-		execTokens:  NewExecTokenStore(redisClient),
-		config:      config,
+		queries:      database.New(pool),
+		redisClient:  redisClient,
+		services:     serviceStore,
+		storage:      objectStore,
+		execTokens:   NewExecTokenStore(redisClient),
+		config:       config,
+		bashInFlight: map[uuid.UUID]int{},
+	}
+}
+
+// enterBashRun 登记用户在飞的一次 RunBash 调用，返回释放函数；返回 true 表示当前是最后一个在飞调用，可以归还沙箱空闲超时。
+func (s *Store) enterBashRun(userID uuid.UUID) func() bool {
+	s.bashInFlightMu.Lock()
+	s.bashInFlight[userID]++
+	s.bashInFlightMu.Unlock()
+	return func() bool {
+		s.bashInFlightMu.Lock()
+		defer s.bashInFlightMu.Unlock()
+		remaining := s.bashInFlight[userID] - 1
+		if remaining <= 0 {
+			delete(s.bashInFlight, userID)
+			return true
+		}
+		s.bashInFlight[userID] = remaining
+		return false
 	}
 }
 

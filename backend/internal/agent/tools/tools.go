@@ -1,4 +1,4 @@
-// 本文件登记 Main 可用的常驻核心工具与延迟加载工具集合，提供常驻定义输出与按名查找入口。
+// 本文件登记 Main 对外暴露的单工具 bash（及启用外部采集时的 search_collector_events）与过渡期历史工具查找表。
 
 package tools
 
@@ -43,7 +43,7 @@ type Tool struct {
 	Execute func(ctx context.Context, deps Dependencies, queries *database.Queries, userID uuid.UUID, arguments string) (string, error)
 }
 
-// eagerMainTools 是每次发给 Main 模型的常驻核心工具定义，顺序固定以保住前缀缓存。
+// eagerMainTools 是过渡期保留的旧版常驻工具表，仅用于滚动升级期间历史未回执工具的按名查找，不再下发给新请求（PR 5 统一清理）。
 var eagerMainTools = []Tool{
 	memoryTool,
 	searchMessageTool,
@@ -91,24 +91,16 @@ var sandboxDeferredTools = sandboxTools()
 // browserDeferredTools 是由 launch_browser 启动成功后下发的受控浏览器凭据工具集合。
 var browserDeferredTools = []Tool{browserFillCredentialTool}
 
-// all 是 Main 可执行的完整工具登记表（常驻 + 可检索延迟 + 沙箱延迟 + 浏览器延迟），供按名查找与调用日志归类使用。
-var all = append(append(append(append([]Tool{}, eagerMainTools...), searchableDeferredTools...), sandboxDeferredTools...), browserDeferredTools...)
+// all 是 Main 可执行的完整工具登记表（新单工具 bash 加过渡期旧工具），供按名查找与调用日志归类使用。
+var all = append(append(append(append([]Tool{BashTool}, eagerMainTools...), searchableDeferredTools...), sandboxDeferredTools...), browserDeferredTools...)
 
-// Definitions 返回 Main 常驻核心工具的定义，顺序与 eagerMainTools 一致；
-// 首次压缩前隐藏归档历史检索工具，未启用外部采集时裁剪 tool_search 描述。
-func Definitions(hasCollector, hasArchivedHistory bool) []json.RawMessage {
-	definitions := make([]json.RawMessage, 0, len(eagerMainTools))
-	for _, tool := range eagerMainTools {
-		if !hasArchivedHistory && (tool.Name == searchMessageTool.Name || tool.Name == readMessageTool.Name) {
-			continue
-		}
-		if tool.Name == ToolSearchName {
-			definitions = append(definitions, toolSearchDefinition(hasCollector))
-			continue
-		}
-		definitions = append(definitions, tool.Definition)
+// Definitions 返回暴露给 Main 的工具定义：默认仅暴露单个 bash 工具；
+// 启用外部采集权限的账号在 collector 只读 SQL 视图开放前暂保留 search_collector_events。
+func Definitions(hasCollector bool) []json.RawMessage {
+	if !hasCollector {
+		return []json.RawMessage{BashTool.Definition}
 	}
-	return definitions
+	return []json.RawMessage{BashTool.Definition, searchCollectorEventsTool.Definition}
 }
 
 // ByName 按名字查找 Main 可用的工具。

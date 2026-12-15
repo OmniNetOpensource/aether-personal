@@ -37,18 +37,11 @@ function formatShortChars(chars: number): string {
   return `${(chars / 1000).toFixed(1)}k`;
 }
 
-// formatMarkdownPreview 在渲染模式下把裸 <available_skills> 转为行内代码，避免被 rehype-sanitize 当未知标签剥除；源码与复制始终保持原字节。
-function formatMarkdownPreview(text: string): string {
-  return text.replaceAll('<available_skills>', '`<available_skills>`');
-}
-
-// PromptBody 按分区类型选择合适渲染方式：XML 索引块原样走等宽代码区，其余自然语言与 OpenUI 规则走 Markdown 渲染。
+// PromptBody 渲染单个分区或完整系统提示词正文；非空内容统一走 Markdown 渲染。
 function PromptBody({
-  sectionKey,
   text,
   notify,
 }: {
-  sectionKey: string;
   text: string;
   notify: (message: string) => void;
 }) {
@@ -59,14 +52,7 @@ function PromptBody({
       </div>
     );
   }
-  if (sectionKey === 'available_skills') {
-    return (
-      <pre className="m-0 overflow-x-auto rounded-[10px] border border-line bg-code-surface px-3.5 py-2.5 font-mono text-[12px] leading-[1.6] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
-        {text}
-      </pre>
-    );
-  }
-  return <Markdown text={formatMarkdownPreview(text)} notify={notify} />;
+  return <Markdown text={text} notify={notify} />;
 }
 
 // SystemPromptPage 渲染系统提示词只读观测面板：4 格顶部概览 + 左右双栏（窄屏自动切单栏）。
@@ -82,7 +68,6 @@ export function SystemPromptPage({
   const [readerMode, setReaderMode] = useState<ReaderMode>('rendered');
   const [mobileShowReader, setMobileShowReader] = useState(false);
 
-  const totalSkills = data.builtin_skills_count + data.personal_skills_count;
   const activeConditionCount = (data.has_collector ? 1 : 0) + (data.has_archived_history ? 1 : 0);
   const activeSectionCount = useMemo(
     () => data.sections.filter((item) => item.active).length,
@@ -113,14 +98,14 @@ export function SystemPromptPage({
       description: item.description,
       meta: item.meta,
       active: item.active,
-      pill: item.key === 'available_skills' ? `${totalSkills} 项` : formatShortChars(item.chars),
+      pill: formatShortChars(item.chars),
       text: item.text,
       chars: item.chars,
       bytes: item.bytes,
       lines: item.lines,
     });
     return [fullEntry, ...data.sections.map(toEntry), ...data.auxiliary.map(toEntry)];
-  }, [activeSectionCount, data, totalSkills]);
+  }, [activeSectionCount, data]);
 
   const filteredEntries = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -206,8 +191,8 @@ export function SystemPromptPage({
   }
 
   const fullPerspectiveNotice = data.user_id
-    ? `当前为账号 ${data.username} 的实时生效前缀：外部采集${data.has_collector ? '已注入' : '未注入'}，归档历史检索${data.has_archived_history ? '已注入' : '未注入'}，末尾包含 ${formatNumber(totalSkills)} 项启用中的 Skills 索引。`
-    : '当前为默认基础版：未选定账号时不含个人采集开关、归档历史分区与个人 Skills；从顶栏选择账号可查看该账号真实生效全文。';
+    ? `当前为账号 ${data.username} 的实时生效前缀（模型 ${data.active_model}，${data.supports_image ? '支持 $DISPLAY_DIR 图片预览' : '仅文本'}）：外部采集${data.has_collector ? '已注入' : '未注入'}，归档历史检索${data.has_archived_history ? '已注入' : '未注入'}；Skills 通过沙箱目录按需读取。`
+    : `当前为默认基础版（默认模型 ${data.active_model}）：未选定账号时不含个人采集开关与归档历史分区，Skills 通过沙箱目录按需读取；从顶栏选择账号可查看该账号真实生效全文。`;
 
   return (
     <div className="space-y-3">
@@ -232,7 +217,7 @@ export function SystemPromptPage({
             {data.username || '默认基础版'}
           </div>
           <div className="mt-0.5 truncate text-[11.5px] text-ink-muted">
-            {data.user_id ? '账号实时生效版' : '不含个人开关与个人 Skills'}
+            {data.user_id ? '账号实时生效版' : '不含个人开关与归档历史'}
           </div>
         </div>
 
@@ -251,14 +236,15 @@ export function SystemPromptPage({
         </div>
 
         <div className="rounded-[12px] border border-card-border bg-surface px-3.5 py-3 shadow-card">
-          <div className="text-[12px] font-medium text-ink-muted">生效 Skills</div>
-          <div className="mt-1 text-[20px] font-semibold tracking-[-0.02em] text-ink tabular-nums">
-            {`${formatNumber(totalSkills)} 项`}
+          <div className="text-[12px] font-medium text-ink-muted">生效模型与预览</div>
+          <div
+            className="mt-1 truncate font-mono text-[15px] leading-[1.6] font-semibold tracking-[-0.01em] text-ink"
+            title={data.active_model}
+          >
+            {data.active_model}
           </div>
           <div className="mt-0.5 truncate text-[11.5px] text-ink-muted">
-            {data.user_id
-              ? `内置 ${data.builtin_skills_count} · 个人 ${data.personal_skills_count}`
-              : '仅含内置默认启用项'}
+            {data.supports_image ? '支持图片预览 · 技能目录按需读取' : '仅文本 · 技能目录按需读取'}
           </div>
         </div>
       </section>
@@ -461,12 +447,10 @@ export function SystemPromptPage({
                           </span>
                         </div>
                         <span className="font-mono text-[11.5px] text-ink-muted tabular-nums">
-                          {section.key === 'available_skills'
-                            ? `${totalSkills} 项`
-                            : `${formatNumber(section.chars)} 字`}
+                          {`${formatNumber(section.chars)} 字`}
                         </span>
                       </div>
-                      <PromptBody sectionKey={section.key} text={section.text} notify={notify} />
+                      <PromptBody text={section.text} notify={notify} />
                     </section>
                   ))}
                 </div>
@@ -478,7 +462,7 @@ export function SystemPromptPage({
                     该条件分区当前尚未对所选视角注入，下方为原文以供查阅。
                   </div>
                 ) : null}
-                <PromptBody sectionKey={activeEntry.key} text={activeEntry.text} notify={notify} />
+                <PromptBody text={activeEntry.text} notify={notify} />
               </>
             )}
           </div>

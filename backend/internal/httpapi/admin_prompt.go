@@ -9,8 +9,8 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/scheduler"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/skills"
 	"github.com/google/uuid"
 )
 
@@ -30,18 +30,18 @@ type adminPromptSection struct {
 
 // adminSystemPromptResponse 是 GET /admin/system-prompt 的完整只读响应。
 type adminSystemPromptResponse struct {
-	UserID              *uuid.UUID           `json:"user_id"`
-	Username            string               `json:"username"`
-	HasCollector        bool                 `json:"has_collector"`
-	HasArchivedHistory  bool                 `json:"has_archived_history"`
-	BuiltinSkillsCount  int                  `json:"builtin_skills_count"`
-	PersonalSkillsCount int                  `json:"personal_skills_count"`
-	FullText            string               `json:"full_text"`
-	FullChars           int                  `json:"full_chars"`
-	FullBytes           int                  `json:"full_bytes"`
-	FullLines           int                  `json:"full_lines"`
-	Sections            []adminPromptSection `json:"sections"`
-	Auxiliary           []adminPromptSection `json:"auxiliary"`
+	UserID             *uuid.UUID           `json:"user_id"`
+	Username           string               `json:"username"`
+	ActiveModel        string               `json:"active_model"`
+	SupportsImage      bool                 `json:"supports_image"`
+	HasCollector       bool                 `json:"has_collector"`
+	HasArchivedHistory bool                 `json:"has_archived_history"`
+	FullText           string               `json:"full_text"`
+	FullChars          int                  `json:"full_chars"`
+	FullBytes          int                  `json:"full_bytes"`
+	FullLines          int                  `json:"full_lines"`
+	Sections           []adminPromptSection `json:"sections"`
+	Auxiliary          []adminPromptSection `json:"auxiliary"`
 }
 
 // countTextLines 统计非空文本的行数，空字符串返回 0。
@@ -52,21 +52,6 @@ func countTextLines(text string) int {
 	return strings.Count(text, "\n") + 1
 }
 
-// defaultBuiltinSkillEntries 将随二进制内嵌的全部内置 Skill 转为默认提示词索引，供未选账号的基础视角展示。
-func defaultBuiltinSkillEntries() []skills.IndexEntry {
-	builtin := skills.BuiltinList()
-	entries := make([]skills.IndexEntry, 0, len(builtin))
-	for _, item := range builtin {
-		entries = append(entries, skills.IndexEntry{
-			Slug:        item.Slug,
-			Name:        item.Name,
-			Description: item.Description,
-			Source:      skills.SourceBuiltin,
-		})
-	}
-	return entries
-}
-
 // adminSystemPrompt 处理 GET /admin/system-prompt（可选 user_id=<uuid>），返回账号实时生效版或默认基础版的系统提示词与辅助提示词。
 func (s *server) adminSystemPrompt(w http.ResponseWriter, r *http.Request) {
 	var (
@@ -74,7 +59,7 @@ func (s *server) adminSystemPrompt(w http.ResponseWriter, r *http.Request) {
 		username           string
 		hasCollector       bool
 		hasArchivedHistory bool
-		skillEntries       []skills.IndexEntry
+		activeModel        = modelsettings.DefaultMainModel
 	)
 
 	if rawUserID := strings.TrimSpace(r.URL.Query().Get("user_id")); rawUserID != "" {
@@ -114,29 +99,20 @@ func (s *server) adminSystemPrompt(w http.ResponseWriter, r *http.Request) {
 			internalError(w, r, "check archived history for admin system prompt", err)
 			return
 		}
-		skillEntries, err = skills.ListEffectiveIndex(r.Context(), queries, parsedID)
+		userModelSettings, err := modelsettings.LoadUser(r.Context(), queries, parsedID)
 		if err != nil {
-			internalError(w, r, "list skills for admin system prompt", err)
+			internalError(w, r, "load user model settings for admin system prompt", err)
 			return
 		}
+		activeModel = userModelSettings.MainModel
 		if err := tx.Commit(r.Context()); err != nil {
 			internalError(w, r, "commit admin system prompt read", err)
 			return
 		}
-	} else {
-		skillEntries = defaultBuiltinSkillEntries()
 	}
 
-	builtinCount, personalCount := 0, 0
-	for _, entry := range skillEntries {
-		if entry.Source == skills.SourcePersonal {
-			personalCount++
-		} else {
-			builtinCount++
-		}
-	}
-
-	fullText, mainSections := agent.MainPromptSections(hasCollector, hasArchivedHistory, skillEntries)
+	displayCaps := agent.DisplayCapabilitiesFor(activeModel)
+	fullText, mainSections := agent.MainPromptSections(hasCollector, hasArchivedHistory, displayCaps)
 	sections := make([]adminPromptSection, 0, len(mainSections))
 	for _, section := range mainSections {
 		sections = append(sections, adminPromptSection{
@@ -184,17 +160,17 @@ func (s *server) adminSystemPrompt(w http.ResponseWriter, r *http.Request) {
 	})
 
 	writeAdminJSON(w, adminSystemPromptResponse{
-		UserID:              userID,
-		Username:            username,
-		HasCollector:        hasCollector,
-		HasArchivedHistory:  hasArchivedHistory,
-		BuiltinSkillsCount:  builtinCount,
-		PersonalSkillsCount: personalCount,
-		FullText:            fullText,
-		FullChars:           utf8.RuneCountInString(fullText),
-		FullBytes:           len(fullText),
-		FullLines:           countTextLines(fullText),
-		Sections:            sections,
-		Auxiliary:           auxiliary,
+		UserID:             userID,
+		Username:           username,
+		ActiveModel:        activeModel,
+		SupportsImage:      displayCaps.Image,
+		HasCollector:       hasCollector,
+		HasArchivedHistory: hasArchivedHistory,
+		FullText:           fullText,
+		FullChars:          utf8.RuneCountInString(fullText),
+		FullBytes:          len(fullText),
+		FullLines:          countTextLines(fullText),
+		Sections:           sections,
+		Auxiliary:          auxiliary,
 	})
 }

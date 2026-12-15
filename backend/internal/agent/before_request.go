@@ -1,4 +1,4 @@
-// 本文件是 agent loop 的请求前阶段：收拾上次中断残留、补跑缺回执的工具、必要时在发请求前执行
+// 本文件是 agent loop 的请求前阶段：收拾上次中断残留、为未完成 bash 补写 interrupted 回执（绝不重跑）、必要时在发请求前执行
 // 200k 运行中自动压缩，再读账号个人模型设置、开步骤，并组装这一次的模型请求。
 
 package agent
@@ -15,7 +15,7 @@ import (
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/skills"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -47,7 +47,7 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
-	// 进程中断时可能停在一批工具中间：先补跑没有回执的工具，请求里才不会出现没有回执的调用。
+	// 进程中断时可能停在一批工具中间：未完成 bash 绝不重跑而是补写 interrupted 回执，其余过渡期工具沿用原补跑。
 	rows, err := queries.ListAgentContextRows(ctx, r.userID)
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
@@ -62,8 +62,23 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 				break
 			}
 		}
-		if err := r.executeToolCalls(ctx, stepID, calls); err != nil {
-			return modelRequest{}, uuid.Nil, err
+		var bashCalls, otherCalls []toolCall
+		for _, call := range calls {
+			if r.resolveToolCall(call, true).name == tools.BashToolName {
+				bashCalls = append(bashCalls, call)
+			} else {
+				otherCalls = append(otherCalls, call)
+			}
+		}
+		if len(bashCalls) > 0 {
+			if err := r.writeInterruptedBashReceipts(ctx, stepID, bashCalls); err != nil {
+				return modelRequest{}, uuid.Nil, err
+			}
+		}
+		if len(otherCalls) > 0 {
+			if err := r.executeToolCalls(ctx, stepID, otherCalls, sandbox.DisplayCapabilities{}, true); err != nil {
+				return modelRequest{}, uuid.Nil, err
+			}
 		}
 		rows, err = queries.ListAgentContextRows(ctx, r.userID)
 		if err != nil {
@@ -96,10 +111,6 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
-	skillIndex, err := skills.ListEffectiveIndex(retry.budget, queries, r.userID)
-	if err != nil {
-		return modelRequest{}, uuid.Nil, err
-	}
 	retry.mainModel = settings.MainModel
 	retry.backupModel = settings.BackupModel
 	model := settings.MainModel
@@ -122,9 +133,45 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
-	request := r.buildAgentRequest(rows, model, hasCollector, skillIndex)
+	request := r.buildAgentRequest(rows, model, hasCollector)
 	*through = request.InputSequence
 	return request, stepID, nil
+}
+
+// writeInterruptedBashReceipts 在校验租约的单一事务内为上次中断残留的 bash 调用补写 interrupted 回执，防止崩溃重启后误重跑有副作用命令。
+func (r *Runner) writeInterruptedBashReceipts(ctx context.Context, stepID uuid.UUID, calls []toolCall) error {
+	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
+		txQueries := database.New(tx)
+		if err := r.lockAndVerifyLease(ctx, txQueries); err != nil {
+			return err
+		}
+		for _, call := range calls {
+			content, err := json.Marshal(map[string]any{
+				"role":         "tool",
+				"tool_call_id": call.ID,
+				"content":      tools.InterruptedBashReceipt,
+			})
+			if err != nil {
+				return err
+			}
+			if err := txQueries.InsertAgentMessage(ctx, database.InsertAgentMessageParams{
+				UserID:  r.userID,
+				Role:    "tool",
+				Content: content,
+				StepID:  &stepID,
+				Visible: false,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	r.clearStreamDraft()
+	r.notifyChat()
+	return nil
 }
 
 // parsedContextMessage 是组装上下文时从一条已存消息里读出的共用字段。
@@ -216,21 +263,22 @@ func (r *Runner) requestSessionID(rows []database.ListAgentContextRowsRow) strin
 	return fmt.Sprintf("main:%s:%d", r.userID.String(), contextGeneration(rows))
 }
 
-// buildAgentRequest 填充 Main 系统提示词、对话历史与常驻工具定义，打包成完整请求；
-// 是否存在归档历史直接由当前世代判定，保证首次热压缩与前序请求前缀一致。
-func (r *Runner) buildAgentRequest(rows []database.ListAgentContextRowsRow, model string, hasCollector bool, skillIndex []skills.IndexEntry) modelRequest {
+// buildAgentRequest 填充 Main 系统提示词、对话历史与工具定义，打包成完整请求；
+// 按当前生效模型解析 $DISPLAY_DIR 能力清单，保证常规请求与压缩请求的前缀完全一致。
+func (r *Runner) buildAgentRequest(rows []database.ListAgentContextRowsRow, model string, hasCollector bool) modelRequest {
 	var inputSequence int64
 	for _, row := range rows {
 		inputSequence = max(inputSequence, row.Sequence)
 	}
 	hasArchivedHistory := contextGeneration(rows) > 0
+	displayCaps := DisplayCapabilitiesFor(model)
 	return modelRequest{
 		InputSequence: inputSequence,
-		System:        MainInstructionsFor(hasCollector, hasArchivedHistory, skillIndex),
+		System:        MainInstructionsFor(hasCollector, hasArchivedHistory, displayCaps),
 		SessionID:     r.requestSessionID(rows),
 		Model:         model,
 		Messages:      assembleMessages(rows),
-		Tools:         tools.Definitions(hasCollector, hasArchivedHistory),
+		Tools:         tools.Definitions(hasCollector),
 	}
 }
 

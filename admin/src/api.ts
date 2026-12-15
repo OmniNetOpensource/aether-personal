@@ -327,10 +327,10 @@ export type AdminPromptSection = typeof AdminPromptSectionSchema.Type;
 export const AdminSystemPromptSchema = Schema.Struct({
   user_id: Schema.NullOr(Schema.String),
   username: Schema.String,
+  active_model: Schema.String,
+  supports_image: Schema.Boolean,
   has_collector: Schema.Boolean,
   has_archived_history: Schema.Boolean,
-  builtin_skills_count: Schema.Number,
-  personal_skills_count: Schema.Number,
   full_text: Schema.String,
   full_chars: Schema.Number,
   full_bytes: Schema.Number,

@@ -1,0 +1,239 @@
+// 本文件实现单工具架构的核心 bash 工具：经沙箱原生通道执行单次 Bash 命令、按单条与同轮字符预算裁剪正文并转义 NUL 字节，并在成功退出时把 $DISPLAY_DIR 预览图封装为多模态回执。
+
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
+	"github.com/google/uuid"
+)
+
+const (
+	// BashToolName 是暴露给 Main 模型的统一命令执行工具名。
+	BashToolName = "bash"
+
+	// InterruptedBashReceipt 在进程重启恢复或运行失败收尾遇到未完成 bash 调用时写入，明确告知模型严禁盲目重跑并先核对现场状态。
+	InterruptedBashReceipt = `{"status":"interrupted","message":"未能确认执行结果。命令可能尚未启动、仍在运行或已经完成。请先检查进程、文件或业务记录，避免重复执行。"}`
+
+	// maxSingleBashOutputRunes 是单次 bash 回执保留 stdout/stderr 正文的字符上限，防止单条大输出撑爆模型上下文。
+	maxSingleBashOutputRunes = 24000
+	// maxTurnBashOutputRunes 是同一轮并行多个 bash 调用共享的 stdout/stderr 字符总预算。
+	maxTurnBashOutputRunes = 40000
+	// minCompactBashOutputRunes 在同轮预算耗尽时仍为每条调用保留的最小头尾预览字符数。
+	minCompactBashOutputRunes = 4000
+)
+
+// BashOutputBudget 协调同轮并发 bash 调用的回执文本预算，避免多路并发输出叠加击穿上下文窗口。
+type BashOutputBudget struct {
+	mu   sync.Mutex
+	used int
+}
+
+// NewBashOutputBudget 创建单轮 bash 调用共享的输出字符预算。
+func NewBashOutputBudget() *BashOutputBudget {
+	return &BashOutputBudget{}
+}
+
+// allocate 为当前 bash 调用分配可用的 stdout/stderr 字符预算；未传预算时按单条上限返回。
+func (b *BashOutputBudget) allocate(want int) int {
+	if want <= 0 {
+		return 0
+	}
+	if b == nil {
+		return min(want, maxSingleBashOutputRunes)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	remaining := maxTurnBashOutputRunes - b.used
+	if remaining < minCompactBashOutputRunes {
+		return min(want, minCompactBashOutputRunes)
+	}
+	granted := min(want, maxSingleBashOutputRunes, remaining)
+	b.used += granted
+	return granted
+}
+
+// BashTool 声明暴露给 Main 的单命令执行工具；实际执行由请求后阶段传入当前模型能力清单与预算后调用 ExecuteBash。
+var BashTool = Tool{
+	Name:       BashToolName,
+	StatusText: "正在电脑上操作",
+	Definition: functionDefinition(
+		BashToolName,
+		"Run a non-interactive Bash command (bash -lc) in your dedicated Linux sandbox with persistent /mnt/workspace. Use it for shell scripts, Python/Node, file operations, reading skills in /opt/aether/skills and /mnt/workspace/.agents/skills, driving Chrome via agent-browser, and calling the aether CLI (aether --help). Save preview images to $DISPLAY_DIR (when supported) so they are fed back to you after exit 0.",
+		toolParams{
+			Properties: map[string]toolParam{
+				"command": {
+					Type:        "string",
+					Description: "Bash command or multi-line script to run via bash -lc.",
+					MinLength:   1,
+				},
+				"cwd": {
+					Type:        "string",
+					Description: "Optional absolute working directory inside /mnt/workspace (default /mnt/workspace).",
+				},
+				"timeout_seconds": {
+					Type:        "integer",
+					Description: "Optional timeout in seconds (1 to 240, default 120).",
+					Minimum:     1,
+					Maximum:     240,
+					Default:     120,
+				},
+			},
+			Required: []string{"command"},
+		},
+	),
+	OutsideTransaction: true,
+	ContentArray:       true,
+	NoSpill:            true,
+	Execute: func(_ context.Context, _ Dependencies, _ *database.Queries, _ uuid.UUID, _ string) (string, error) {
+		return "Error: bash must be dispatched through the agent runner", nil
+	},
+}
+
+// ExecuteBash 校验参数并经沙箱原生通道运行单次 Bash 命令；参数错误返回给模型改口，其余系统错误向上抛出由外层记日志。
+func ExecuteBash(ctx context.Context, deps Dependencies, userID uuid.UUID, callID string, displayCaps sandbox.DisplayCapabilities, budget *BashOutputBudget, arguments string) (string, error) {
+	if deps.Sandbox == nil {
+		return "", errors.New("sandbox is not configured")
+	}
+	var input struct {
+		Command        string `json:"command"`
+		Cwd            string `json:"cwd"`
+		TimeoutSeconds *int   `json:"timeout_seconds"`
+	}
+	if err := decodeArguments(json.RawMessage(arguments), &input); err != nil {
+		return "Error: " + err.Error(), nil
+	}
+	var timeout time.Duration
+	if input.TimeoutSeconds != nil {
+		if *input.TimeoutSeconds < 1 || *input.TimeoutSeconds > 240 {
+			return "Error: timeout_seconds must be between 1 and 240", nil
+		}
+		timeout = time.Duration(*input.TimeoutSeconds) * time.Second
+	}
+
+	result, err := deps.Sandbox.RunBash(ctx, userID, sandbox.BashRequest{
+		Command: input.Command,
+		Cwd:     input.Cwd,
+		Timeout: timeout,
+		CallID:  callID,
+		Display: displayCaps,
+	})
+	if err != nil {
+		if errors.Is(err, sandbox.ErrInvalidBashRequest) {
+			return "Error: " + err.Error(), nil
+		}
+		return "", err
+	}
+	return formatBashResult(result, budget)
+}
+
+// formatBashResult 把沙箱执行结果组装为模型回执：转义 NUL 字节以免 PostgreSQL jsonb 拒收，按预算裁剪正文但始终保留退出状态、溢出日志路径与 $DISPLAY_DIR 引用。
+func formatBashResult(res sandbox.BashResult, budget *BashOutputBudget) (string, error) {
+	stdout := strings.ReplaceAll(res.Stdout, "\x00", `\x00`)
+	stderr := strings.ReplaceAll(res.Stderr, "\x00", `\x00`)
+
+	stdoutRunes := utf8.RuneCountInString(stdout)
+	stderrRunes := utf8.RuneCountInString(stderr)
+	if total := stdoutRunes + stderrRunes; total > 0 {
+		allowed := budget.allocate(total)
+		if total > allowed {
+			stdoutBudget, stderrBudget := splitOutputBudget(stdoutRunes, stderrRunes, allowed)
+			stdout = trimBashStream(stdout, stdoutBudget, res.StdoutSpillPath)
+			stderr = trimBashStream(stderr, stderrBudget, res.StderrSpillPath)
+		}
+	}
+
+	var b strings.Builder
+	if res.TimedOut {
+		b.WriteString("Command timed out (exit status unknown; child or background processes may still be running). Check processes, files, or business records before retrying.")
+	} else {
+		fmt.Fprintf(&b, "exit_code: %d", res.ExitCode)
+	}
+	if stdout != "" {
+		b.WriteString("\n\n[stdout]\n")
+		b.WriteString(stdout)
+		if res.StdoutSpillPath != "" {
+			fmt.Fprintf(&b, "\nstdout_log: %s", res.StdoutSpillPath)
+		}
+	}
+	if stderr != "" {
+		b.WriteString("\n\n[stderr]\n")
+		b.WriteString(stderr)
+		if res.StderrSpillPath != "" {
+			fmt.Fprintf(&b, "\nstderr_log: %s", res.StderrSpillPath)
+		}
+	}
+	if len(res.Display) > 0 || len(res.DisplayNotes) > 0 {
+		b.WriteString("\n\n[display]")
+		for _, item := range res.Display {
+			fmt.Fprintf(&b, "\n- %s (%s, %d bytes) — OpenUI source: %s", item.Name, item.MIMEType, item.Size, item.StorageURL)
+		}
+		for _, note := range res.DisplayNotes {
+			fmt.Fprintf(&b, "\n- %s", note)
+		}
+	}
+	text := b.String()
+	if len(res.Display) == 0 {
+		return text, nil
+	}
+
+	blocks := make([]any, 0, len(res.Display)+1)
+	blocks = append(blocks, map[string]string{"type": "text", "text": text})
+	for _, item := range res.Display {
+		blocks = append(blocks, map[string]any{
+			"type":      "image_url",
+			"image_url": map[string]string{"url": item.StorageURL},
+		})
+	}
+	encoded, err := json.Marshal(blocks)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}
+
+// splitOutputBudget 将可用字符预算按比例分摊给 stdout 与 stderr，避免较短的错误输出被完全挤掉。
+func splitOutputBudget(stdoutRunes, stderrRunes, budget int) (int, int) {
+	if stderrRunes == 0 {
+		return budget, 0
+	}
+	if stdoutRunes == 0 {
+		return 0, budget
+	}
+	stderrShare := min(stderrRunes, max(budget/3, budget*stderrRunes/(stdoutRunes+stderrRunes)))
+	stdoutShare := min(stdoutRunes, budget-stderrShare)
+	if leftover := budget - stdoutShare - stderrShare; leftover > 0 {
+		if stdoutRunes > stdoutShare {
+			stdoutShare += min(leftover, stdoutRunes-stdoutShare)
+		} else {
+			stderrShare += min(leftover, stderrRunes-stderrShare)
+		}
+	}
+	return stdoutShare, stderrShare
+}
+
+// trimBashStream 按字符预算保留流的头尾预览，并提示查看沙箱溢出日志或用 shell 过滤缩小输出。
+func trimBashStream(text string, limit int, spillPath string) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	headLen := (limit * 2) / 3
+	tailLen := limit - headLen
+	hint := "narrow output with grep/sed/head/tail in bash"
+	if spillPath != "" {
+		hint = "full output saved in sandbox at " + spillPath
+	}
+	return fmt.Sprintf("%s\n... [trimmed to %d chars for turn context budget (%d chars total); %s] ...\n%s",
+		string(runes[:headLen]), limit, len(runes), hint, string(runes[len(runes)-tailLen:]))
+}

@@ -445,19 +445,25 @@ func (s *Store) RunBash(ctx context.Context, userID uuid.UUID, req BashRequest) 
 		timeout = req.Timeout
 	}
 
-	// 1. 恢复或新建 FC 实例并确认 /mnt/workspace 挂载就绪（不依赖 aiod）。
-	ensureCtx, ensureCancel := context.WithTimeout(ctx, bashEnsureTimeout)
-	instance, err := s.ensureInstance(ensureCtx, userID)
-	ensureCancel()
-	if err != nil {
-		return BashResult{}, err
-	}
+	// 1. 登记同用户并发 Bash 引用计数，再恢复或新建 FC 实例并确认 /mnt/workspace 挂载就绪（不依赖 aiod）；仅最后一个在飞调用结束时归还空闲超时。
+	leaveBash := s.enterBashRun(userID)
+	var instance *e2b.Sandbox
 	defer func() {
+		if !leaveBash() || instance == nil {
+			return
+		}
 		if timeoutErr := s.resetIdleTimeout(ctx, instance); timeoutErr != nil {
 			res = BashResult{}
 			retErr = errors.Join(retErr, fmt.Errorf("reset sandbox idle timeout after bash: %w", timeoutErr))
 		}
 	}()
+	ensureCtx, ensureCancel := context.WithTimeout(ctx, bashEnsureTimeout)
+	var err error
+	instance, err = s.ensureInstance(ensureCtx, userID)
+	ensureCancel()
+	if err != nil {
+		return BashResult{}, err
+	}
 
 	// 2. 独占创建本次调用的 $DISPLAY_DIR，并在结束时通过独立上下文清理。
 	runID := rand.Text()

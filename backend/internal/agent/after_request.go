@@ -17,7 +17,7 @@ import (
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/errorcollector"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/skills"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -40,6 +40,10 @@ func retryBackoff(attempt int) time.Duration {
 // 返回值告诉循环主体下一步：本轮完成、原样重来一轮，或结束本次运行；只有失败收尾本身出错才返回错误。
 func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through int64, stepID, replyID uuid.UUID, response chatResponse, retryable bool, err error) (roundEnd, error) {
 	if err == nil {
+		activeModel := retry.mainModel
+		if retry.usingBackup && retry.backupModel != "" {
+			activeModel = retry.backupModel
+		}
 		retry.reset()
 		var message assistantMessage
 		_ = json.Unmarshal(response.Choices[0].Message, &message)
@@ -56,7 +60,7 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 			}
 			return roundDone, nil
 		}
-		if err := r.executeToolCalls(ctx, stepID, message.ToolCalls); err != nil {
+		if err := r.executeToolCalls(ctx, stepID, message.ToolCalls, DisplayCapabilitiesFor(activeModel), false); err != nil {
 			return r.failRun(ctx, through, err)
 		}
 		return roundDone, nil
@@ -285,17 +289,13 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 	if err != nil {
 		return err
 	}
-	skillIndex, err := skills.ListEffectiveIndex(ctx, queries, r.userID)
-	if err != nil {
-		return err
-	}
 	prompt := runtimeCompactPrompt
 	summaryPrefix := runtimeContextSummaryPrompt
 	if purpose == "hot_compact" {
 		prompt = hotCompactPrompt
 		summaryPrefix = hotContextSummaryPrompt
 	}
-	request := r.buildAgentRequest(rows, model, hasCollector, skillIndex)
+	request := r.buildAgentRequest(rows, model, hasCollector)
 	request.Messages = append(request.Messages, runtimeMessage("compaction", compactInstructions+"\n\n"+prompt))
 	var compactStepID uuid.UUID
 	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
@@ -377,10 +377,20 @@ type resolvedToolCall struct {
 	ok        bool
 }
 
-// resolveToolCall 解析一条模型工具调用；经 call_tool 发起的延迟调用会在此解包成真实目标工具。
-func (r *Runner) resolveToolCall(call toolCall) resolvedToolCall {
+// resolveToolCall 解析一条模型工具调用；新请求仅放行单工具 bash 与 search_collector_events，历史恢复路径（allowLegacy=true）保留 call_tool 解包与旧工具查找。
+func (r *Runner) resolveToolCall(call toolCall, allowLegacy bool) resolvedToolCall {
 	name := call.Function.Name
 	arguments := call.Function.Arguments
+	if !allowLegacy {
+		if name != tools.BashToolName && name != tools.SearchCollectorEventsToolName {
+			return resolvedToolCall{name: name, errText: "Error: tool not available: " + name}
+		}
+		tool, ok := tools.ByName(name)
+		if !ok {
+			return resolvedToolCall{name: name, errText: "Error: tool not available: " + name}
+		}
+		return resolvedToolCall{tool: tool, name: name, arguments: arguments, ok: true}
+	}
 	if name == tools.CallToolName {
 		targetName, targetArgs, err := tools.ParseDeferredCall(arguments)
 		if err != nil {
@@ -525,17 +535,17 @@ func (t *turnStatusTracker) enterCodeMode(label string) (func(string) func(), fu
 	return enterSubTool, leaveCodeMode
 }
 
-// executeToolCalls 并发执行同轮所有工具调用，全部工具默认无序；有先后依赖或循环过滤的步骤可经 run_code 在单轮内显式编排。
-// 本轮共享一个内联字符预算，单条或同轮累计超限时自动将完整原文落库 tool_outputs 并写入冻结预览。
-func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls []toolCall) error {
+// executeToolCalls 并发执行同轮所有工具调用，全部工具默认无序；bash 调用会携带本轮生效模型的 $DISPLAY_DIR 能力清单、callID 与同轮输出字符预算。
+func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls []toolCall, displayCaps sandbox.DisplayCapabilities, allowLegacy bool) error {
 	if len(calls) == 0 {
 		return nil
 	}
 	resolvedCalls := make([]resolvedToolCall, len(calls))
 	for index, call := range calls {
-		resolvedCalls[index] = r.resolveToolCall(call)
+		resolvedCalls[index] = r.resolveToolCall(call, allowLegacy)
 	}
 	budget := &turnOutputBudget{}
+	bashBudget := tools.NewBashOutputBudget()
 	tracker := newTurnStatusTracker(ctx, r)
 	toolErrors := make([]error, len(calls))
 	execute := func(index int) {
@@ -557,7 +567,13 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 			defer leave()
 		}
 		if resolved.ok && resolved.tool.OutsideTransaction {
-			result, err := resolved.tool.Execute(ctx, r.toolDeps, nil, r.userID, resolved.arguments)
+			var result string
+			var err error
+			if resolved.name == tools.BashToolName {
+				result, err = tools.ExecuteBash(ctx, r.toolDeps, r.userID, call.ID, displayCaps, bashBudget, resolved.arguments)
+			} else {
+				result, err = resolved.tool.Execute(ctx, r.toolDeps, nil, r.userID, resolved.arguments)
+			}
 			if err != nil {
 				if ctx.Err() != nil {
 					toolErrors[index] = err
@@ -736,7 +752,12 @@ func (r *Runner) failRun(ctx context.Context, through int64, cause error) (round
 		}
 		calls, stepID := pendingToolCalls(rows)
 		for _, call := range calls {
-			content, err := r.prepareToolResultMessage(cleanup, queries, stepID, call, r.resolveToolCall(call), "Error: execution was interrupted before this tool call completed.", nil)
+			resolved := r.resolveToolCall(call, true)
+			fallback := "Error: execution was interrupted before this tool call completed."
+			if resolved.name == tools.BashToolName {
+				fallback = tools.InterruptedBashReceipt
+			}
+			content, err := r.prepareToolResultMessage(cleanup, queries, stepID, call, resolved, fallback, nil)
 			if err != nil {
 				return err
 			}
