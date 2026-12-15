@@ -75,7 +75,7 @@ export function AdminApp() {
   const [analyticsRange, setAnalyticsRange] = useAtom(analyticsRangeAtom);
   const [selectedUser, setSelectedUser] = useAtom(selectedUserAtom);
   const knownUsers = useAtomValue(knownUsersAtom);
-  const snapshot = useAtomValue(snapshotDataAtom);
+  const loadedSnapshot = useAtomValue(snapshotDataAtom);
   const timeline = useAtomValue(timelineDataAtom);
   const timelineLoadError = useAtomValue(timelineLoadErrorAtom);
   const analyticsData = useAtomValue(analyticsDataAtom);
@@ -174,6 +174,9 @@ export function AdminApp() {
   const isMemory = activeTab === 'memory';
   const isPrompt = activeTab === 'prompt';
   const isCollector = activeTab === 'collector';
+
+  // 快照和时间线一起刷新。切换账号时先隐藏旧结果，避免把单人快照当成全部账号。
+  const snapshot = (timeline?.key ?? '') === selectedUser ? loadedSnapshot : null;
   const busy = isAnalytics
     ? AsyncResult.isWaiting(refreshAnalyticsResult)
     : isMemory
@@ -264,7 +267,7 @@ export function AdminApp() {
                 onChange={(event) => setSelectedUser(event.target.value)}
               >
                 <option value="">
-                  {isAnalytics || isCollector
+                  {isAnalytics || isCollector || activeTab === 'trace'
                     ? '全部账号'
                     : isPrompt
                       ? '默认（不限账号）'
@@ -511,7 +514,8 @@ export function AdminApp() {
             )
           ) : (
             <TimelinePage
-              user={selectedUser}
+              users={snapshot.users.items}
+              onSelectUser={setSelectedUser}
               timeline={timeline}
               openState={timelineOpen}
               onLoadEarlier={(button) => void handleLoadEarlier(button)}

@@ -1,4 +1,4 @@
-// 本文件按轮次降序展示管理看板的完整运行记录和发布标记，单轮步骤横向排列，长内容在卡片内折叠。
+// 本文件展示各账号的当前主备模型，选中账号后按轮次降序展示运行记录和发布标记。
 
 import {
   formatCacheRate,
@@ -8,6 +8,7 @@ import {
   formatNumber,
   formatTime,
   shortModel,
+  type SnapshotUser,
   type Timeline,
   type TimelineDeployment,
   type TimelineFile,
@@ -43,10 +44,8 @@ const mutedNoteClass = 'my-[6px] text-[12.5px] text-ink-muted';
 const bashSectionNames = ['stdout', 'stderr', 'display'];
 const bashSectionSeparator = new RegExp(`\n\n\\[(${bashSectionNames.join('|')})\\]\n`);
 
-// TimelineViewProps 提供时间线数据和翻页回调，自动刷新时保留各卡片的展开状态。
+// TimelineViewProps 为时间线卡片提供展开状态、翻页和提示回调。
 export interface TimelineViewProps {
-  user: string;
-  timeline: (Timeline & { key: string }) | null;
   openState: Map<string, boolean>;
   onLoadEarlier: (button: HTMLButtonElement) => void;
   notify: (message: string) => void;
@@ -333,27 +332,103 @@ function formatTurnSummary(steps: readonly TurnStep[]): string | null {
     : `${assistantSteps} 步`;
 }
 
-// TimelinePage 按轮次降序渲染单个用户的运行过程：最新轮次在上，单轮内多步模型输出从左到右横向并列。
-export function TimelinePage(props: TimelineViewProps) {
-  const { user, timeline } = props;
-  if (!user) {
+// 总览表头与可点击的账号行使用相同的列宽，长标识在各自列内换行。
+const modelRowClass =
+  'grid w-full grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1.6fr)] items-center text-left';
+
+// AccountModels 在总览和单人视图中保留渠道前缀，避免把 openrouter/free 等路由缩写成 free。
+function AccountModels({ user, inList = false }: { user: SnapshotUser; inList?: boolean }) {
+  const fields = [
+    { label: '主模型', model: user.main_model },
+    { label: '备用模型', model: user.backup_model },
+  ];
+
+  // 宽屏列表已有表头，窄屏和单人视图逐项标注主备角色。
+  return fields.map(({ label, model }) => (
+    <span
+      key={label}
+      className={`flex min-w-0 items-baseline gap-2 max-[640px]:grid max-[640px]:grid-cols-[56px_minmax(0,1fr)] ${inList ? 'min-[640px]:px-2.5' : ''}`}
+    >
+      <span
+        className={`shrink-0 text-[11.5px] text-ink-muted ${inList ? 'min-[640px]:sr-only' : 'font-medium'}`}
+      >
+        {label}
+      </span>
+      {model === null ? (
+        <span className="text-[12px] font-normal text-ink-muted">
+          {user.main_model === null ? '未配置' : '未启用'}
+        </span>
+      ) : (
+        <span className="min-w-0 font-mono text-[12px] font-medium text-ink-secondary tabular-nums [overflow-wrap:anywhere]">
+          {model}
+        </span>
+      )}
+    </span>
+  ));
+}
+
+// TimelinePage 未选账号时展示模型配置总览，选中后将当前配置与每一步的历史调用分开展示。
+export function TimelinePage({
+  users,
+  onSelectUser,
+  timeline,
+  ...props
+}: TimelineViewProps & {
+  users: readonly SnapshotUser[];
+  onSelectUser: (userID: string) => void;
+  timeline: (Timeline & { key: string }) | null;
+}) {
+  // 账号行复用顶栏的选择操作，整行支持鼠标和键盘进入时间线。
+  if (!timeline) {
+    if (users.length === 0) {
+      return <Empty title="暂无账号" description="创建账号后，这里会显示主模型和备用模型。" />;
+    }
     return (
-      <Empty title="选择一个账号" description="在上方选择用户账号，按时间降序查看运行过程。" />
-    );
-  }
-  if (!timeline || timeline.key !== user) {
-    return (
-      <div className="grid min-h-[180px] place-items-center rounded-[14px] border border-card-border bg-surface text-[13.5px] text-ink-muted shadow-card">
-        正在读取运行过程…
-      </div>
+      <section
+        className="rounded-[16px] border border-card-border bg-surface p-[18px] shadow-card max-[640px]:p-[15px]"
+        aria-label="当前模型配置"
+      >
+        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-[6px] max-[640px]:mb-2">
+          <h2 className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink">当前模型配置</h2>
+          <span className="text-[11.5px] text-ink-muted">点击账号查看运行过程</span>
+        </div>
+        <div
+          className={`${modelRowClass} rounded-[8px] bg-surface-muted/70 py-2 text-[11.5px] font-medium text-ink-muted max-[640px]:hidden`}
+        >
+          <span className="px-2.5">账号</span>
+          <span className="px-2.5">主模型</span>
+          <span className="px-2.5">备用模型</span>
+        </div>
+        {users.map((user) => (
+          <button
+            key={user.id}
+            type="button"
+            className={`${modelRowClass} rounded-none border-b border-line-subtle py-[11px] text-[12.5px] text-ink transition-colors duration-[120ms] last:border-b-0 hover:bg-code-surface focus-visible:bg-code-surface motion-reduce:transition-none max-[640px]:grid-cols-1 max-[640px]:gap-y-1 max-[640px]:py-3 max-[640px]:last:pb-0.5`}
+            onClick={() => onSelectUser(user.id)}
+          >
+            <span className="px-2.5 font-medium [overflow-wrap:anywhere] max-[640px]:mb-0.5 max-[640px]:px-0 max-[640px]:text-[13px] max-[640px]:font-semibold">
+              {user.username}
+            </span>
+            <AccountModels user={user} inList />
+          </button>
+        ))}
+      </section>
     );
   }
 
+  // 即使当前时间窗口里没有消息，也保留所选账号的主备模型。
+  const user = users.find((item) => item.id === timeline.key);
+  if (!user) {
+    return <Empty title="账号不存在" description="请在上方重新选择账号。" />;
+  }
   const { results, paired } = pairToolResults(timeline.items);
   const blocks = weaveDeployments(groupTurns(timeline.items, paired), timeline.deployments);
 
   return (
     <section className="flex flex-col gap-6" aria-label="运行过程">
+      <div className="-mb-2.5 flex flex-wrap items-baseline gap-x-6 gap-y-[6px] px-[2px] max-[640px]:flex-col max-[640px]:items-stretch">
+        <AccountModels user={user} />
+      </div>
       {blocks.map((block) => {
         if (block.kind === 'deployments') {
           return (

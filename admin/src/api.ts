@@ -42,10 +42,13 @@ export function formatAdminCause(
 
 // ---- 后端返回的数据 Schema（与 backend/internal/httpapi 的管理接口一一对应） ----
 
+// 账号快照保留完整模型标识。没有配置记录时两列都为空，单独关闭备用时只有备用列为空。
 export const SnapshotUserSchema = Schema.Struct({
   id: Schema.String,
   username: Schema.String,
   created_at: Schema.String,
+  main_model: Schema.NullOr(Schema.String),
+  backup_model: Schema.NullOr(Schema.String),
 });
 export type SnapshotUser = typeof SnapshotUserSchema.Type;
 
