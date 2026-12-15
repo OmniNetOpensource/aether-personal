@@ -103,7 +103,7 @@ func (r *Runner) sendModelRequestWithStream(ctx context.Context, prepared modelR
 	if !DisplayCapabilitiesFor(prepared.Model).Image {
 		prepared.Messages = degradeImageBlocks(prepared.Messages)
 	}
-	resolved, err := r.toolDeps.Storage.ResolveMessages(ctx, prepared.Messages)
+	resolved, err := r.storage.ResolveMessages(ctx, prepared.Messages)
 	if err != nil {
 		return response, false, err
 	}

@@ -11,9 +11,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
@@ -34,7 +35,8 @@ type Runner struct {
 	databasePool *pgxpool.Pool
 	redisClient  *redis.Client
 	modelClient  *http.Client
-	toolDeps     tools.Dependencies
+	storage      *storage.Store
+	sandbox      *sandbox.Store
 	services     *services.Store
 	userID       uuid.UUID
 	leaseEpoch   int64

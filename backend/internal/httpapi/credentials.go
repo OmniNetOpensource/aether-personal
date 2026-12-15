@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -411,4 +413,163 @@ func (s *server) wakeAndNotifyAfterCredentialChange(ctx context.Context, userID 
 	if err := agent.NotifyChat(notifyCtx, s.redisClient, userID); err != nil {
 		slog.Error("publish credential change chat notify failed", "user_id", userID, "error", err)
 	}
+}
+
+// executeAgentCredentials 执行 POST /api/agent/v1/credentials 的查询、抽屉请求与删除逻辑，绝不暴露密码明文。
+func (s *server) executeAgentCredentials(ctx context.Context, userID uuid.UUID, rawBody []byte) (string, error) {
+	var input struct {
+		Action   string `json:"action"`
+		Site     string `json:"site"`
+		SiteName string `json:"site_name"`
+		Reason   string `json:"reason"`
+		ID       string `json:"id"`
+	}
+	if err := decodeAgentObject(rawBody, &input); err != nil {
+		return "Error: " + err.Error(), nil
+	}
+	switch strings.TrimSpace(input.Action) {
+	case "list":
+		return s.listCredentialsForAgent(ctx, userID, input.Site)
+	case "request":
+		return s.requestCredentialsForAgent(ctx, userID, input.Site, input.SiteName, input.Reason)
+	case "delete":
+		return s.deleteCredentialForAgent(ctx, userID, input.ID)
+	default:
+		return "Error: action must be list, request, or delete", nil
+	}
+}
+
+// listCredentialsForAgent 返回当前用户已保存的站点凭据元数据，绝不返回任何密文或密码字段。
+func (s *server) listCredentialsForAgent(ctx context.Context, userID uuid.UUID, rawSite string) (string, error) {
+	type item struct {
+		ID        string `json:"id"`
+		Site      string `json:"site"`
+		SiteName  string `json:"site_name"`
+		Username  string `json:"username"`
+		UpdatedAt string `json:"updated_at"`
+	}
+	site := services.NormalizeCredentialSite(rawSite)
+	var items []item
+	if site != "" {
+		rows, err := s.queries.ListUserCredentialsBySite(ctx, database.ListUserCredentialsBySiteParams{
+			UserID: userID,
+			Site:   site,
+		})
+		if err != nil {
+			return "", err
+		}
+		items = make([]item, 0, len(rows))
+		for _, row := range rows {
+			items = append(items, item{
+				ID:        row.ID.String(),
+				Site:      row.Site,
+				SiteName:  row.SiteName,
+				Username:  row.Username,
+				UpdatedAt: row.UpdatedAt.UTC().Format(time.RFC3339),
+			})
+		}
+	} else {
+		rows, err := s.queries.ListUserCredentials(ctx, userID)
+		if err != nil {
+			return "", err
+		}
+		items = make([]item, 0, len(rows))
+		for _, row := range rows {
+			items = append(items, item{
+				ID:        row.ID.String(),
+				Site:      row.Site,
+				SiteName:  row.SiteName,
+				Username:  row.Username,
+				UpdatedAt: row.UpdatedAt.UTC().Format(time.RFC3339),
+			})
+		}
+	}
+	encoded, err := json.Marshal(map[string]any{
+		"site_filter": site,
+		"credentials": items,
+	})
+	return string(encoded), err
+}
+
+// requestCredentialsForAgent 在用户消息锁内写入新的 pending 请求取代旧请求，提交后再广播聊天更新唤起前端抽屉。
+func (s *server) requestCredentialsForAgent(ctx context.Context, userID uuid.UUID, rawSite, rawSiteName, rawReason string) (string, error) {
+	site := services.NormalizeCredentialSite(rawSite)
+	if site == "" || len(site) > 200 {
+		return "Error: site is required and must be a valid domain or site identifier", nil
+	}
+	siteName := strings.TrimSpace(rawSiteName)
+	if siteName == "" {
+		siteName = site
+	}
+	if len([]rune(siteName)) > 80 {
+		return "Error: site_name must be at most 80 characters", nil
+	}
+	reason := strings.TrimSpace(rawReason)
+	if reason == "" {
+		return "Error: reason is required", nil
+	}
+	if len([]rune(reason)) > 240 {
+		return "Error: reason must be at most 240 characters", nil
+	}
+
+	var created database.InsertCredentialRequestRow
+	err := pgx.BeginFunc(ctx, s.databasePool, func(tx pgx.Tx) error {
+		txQueries := database.New(tx)
+		if err := txQueries.LockUserMessages(ctx, userID); err != nil {
+			return err
+		}
+		if err := txQueries.SupersedePendingCredentialRequests(ctx, userID); err != nil {
+			return err
+		}
+		var err error
+		created, err = txQueries.InsertCredentialRequest(ctx, database.InsertCredentialRequestParams{
+			UserID:   userID,
+			Site:     site,
+			SiteName: siteName,
+			Reason:   reason,
+		})
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := agent.NotifyChat(ctx, s.redisClient, userID); err != nil {
+		slog.Warn("notify chat after agent credential request failed", "user_id", userID, "error", err)
+	}
+	if s.push != nil {
+		s.push.SendAsync(userID, push.Payload{
+			Title:   "aether",
+			Body:    fmt.Sprintf("需要你填写「%s」的登录凭据", created.SiteName),
+			URL:     "/",
+			Tag:     "aether-credential",
+			Urgency: "high",
+		})
+	}
+	encoded, err := json.Marshal(map[string]any{
+		"status":     "pending",
+		"request_id": created.ID.String(),
+		"site":       created.Site,
+		"site_name":  created.SiteName,
+		"next_step":  "Tell the user briefly to enter credentials in the drawer above the input box, then stop calling tools and wait for a credential_event message.",
+	})
+	return string(encoded), err
+}
+
+// deleteCredentialForAgent 删除当前用户指定的一条已保存凭据。
+func (s *server) deleteCredentialForAgent(ctx context.Context, userID uuid.UUID, rawID string) (string, error) {
+	credentialID, err := uuid.Parse(strings.TrimSpace(rawID))
+	if err != nil {
+		return "Error: id must be a valid UUID", nil
+	}
+	deleted, err := s.queries.DeleteUserCredential(ctx, database.DeleteUserCredentialParams{
+		ID:     credentialID,
+		UserID: userID,
+	})
+	if err != nil {
+		return "", err
+	}
+	if deleted == 0 {
+		return fmt.Sprintf("Error: credential %s not found", credentialID), nil
+	}
+	return fmt.Sprintf("Deleted saved credential %s.", credentialID), nil
 }
