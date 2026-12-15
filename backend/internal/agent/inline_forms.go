@@ -38,9 +38,11 @@ func inlineInteraction(text string, userID, messageID uuid.UUID) (*database.Inse
 			if !strings.HasPrefix(line, "```") && !strings.HasPrefix(line, "~~~") {
 				continue
 			}
+			// 缩进和更长的围栏可以包住语法示例，只有顶格的独立块具备交互语义。
 			info := strings.TrimLeft(line, line[:1])
 			fence = line[:len(line)-len(info)]
-			openUI = fence == "```" && (info == "openui" || info == "openui-lang")
+			info = strings.TrimSpace(info)
+			openUI = fence == "```" && strings.HasPrefix(raw, fence) && (info == "openui" || info == "openui-lang")
 			root, lines = "", 0
 			continue
 		}

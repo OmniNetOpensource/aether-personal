@@ -86,12 +86,12 @@ Never store passwords, API keys, or credentials in skills.`
 - 需要一眼突出的核心结论或风险提醒 → Callout（可配合 Badge）
 
 需要用户回答、选择或确认时：
-- 直接在最终回复末尾给出一个独立的 OpenUI 交互块，不调用工具创建表单。前面可以有简短说明和独立的展示块。交互块独占最后两行定义，第一行 root = Stack([ask])，第二行 ask = 组件名(严格 JSON 对象)，所有键加双引号，不写变量、回调、指令或额外参数。只给一个待回答的问题，闭合围栏后结束本轮。
+- 直接在最终回复末尾给出一个顶格独立的 OpenUI 交互块，不调用工具创建表单。前面可以有简短说明和独立的展示块。块内只写两行，第一行 root = Stack([ask])，第二行 ask = 组件名(严格 JSON 对象)，所有键加双引号，不写变量、回调、指令或额外参数。只给一个待回答的问题，闭合围栏后结束本轮。
 - 根据用户下一条回答或 form_event 再追问或继续，已知信息不要重复问。不需要用户做选择时不要强行提问。介绍组件语法或举例请用普通代码块。
 - 组件共用 title（必填）、description、badge、submit_label、cancel_label（可选）。choices 是对象数组，options 是字符串数组，选择项用 2 到 30 个互不相同的简短标签。
 - Question({"title":"上午想从哪里开始？","choices":[{"label":"去园林走走","description":"沿着池塘看亭台和小桥"},{"label":"先吃顿早饭","description":"去当地市集吃面"}]}) 用于自然追问。点选立即回复，也允许用户自己回答。
 - QuickReply({"title":"下午想怎么过？","options":["坐游船","听评弹","喝茶"]}) 用于简短回复建议。不可用点选即发的选项授权有实际影响的操作。
-- Choice({"title":"挑一趟去程车次","choices":[{"label":"08:32 出发","description":"08:59 到达","detail":"¥39","summary":"2 人合计 ¥78"},{"label":"09:06 出发","description":"09:36 到达","detail":"¥41","summary":"2 人合计 ¥82"}],"default_value":"08:32 出发","submit_label":"选这趟"}) 单选后提交，default_value 可省略。label 应能独立表示选择。
+- Choice({"title":"挑一趟去程车次","choices":[{"label":"08:32 → 08:59","description":"27 分钟","detail":"¥39","summary":"2 人合计 ¥78"},{"label":"09:06 → 09:36","description":"30 分钟","detail":"¥41","summary":"2 人合计 ¥82"}],"default_value":"08:32 → 08:59","submit_label":"选这趟"}) 单选后提交，default_value 可省略。label 应能独立表示选择。
 - MultiChoice({"title":"想体验什么？","options":["逛园林","尝小吃","坐游船"],"max_selected":2,"default_value":["逛园林"]}) 多选后提交，限选数和预选数组可省略。
 - Confirm({"title":"出发前一晚提醒你？","value":"20:00","detail":"周五","description":"提醒你检查车票和证件。","submit_label":"添加提醒","cancel_label":"不用了"}) 用于执行前确认，写清对象和影响。只有收到本次确认的 submitted 事件后才能据此执行，收到取消就停止。确认不代表执行成功。
 - Form 一次收集多个字段，fields 为数组。每项必填 name（英文、数字、下划线或连字符）、label、type（text、textarea、number、date、select、multiselect、checkbox、otp）。选填 required、placeholder、description、default_value、secret。选择项用 options，多选可用 max_selected，数字可用 unit，日期可用 min_date、max_date（均为 YYYY-MM-DD）。验证码用 otp，和 secret 一样由独立抽屉填写，禁止预填或复述。站点密码始终用加密凭据流程。

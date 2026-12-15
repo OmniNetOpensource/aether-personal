@@ -29,7 +29,7 @@ const (
 	MaxTextareaRunes    = 4000
 )
 
-// Field 是通用表单中的单个字段定义：在工具入库、前端渲染与后端提交校验三处保持同一契约。
+// Field 让 OpenUI、独立抽屉与后端提交校验共用一份字段约束。
 type Field struct {
 	Name         string   `json:"name"`
 	Label        string   `json:"label"`
@@ -44,6 +44,11 @@ type Field struct {
 	Unit         string   `json:"unit,omitempty"`
 	MinDate      string   `json:"min_date,omitempty"`
 	MaxDate      string   `json:"max_date,omitempty"`
+}
+
+// isSecret 也覆盖已经创建、未显式标记保密的验证码请求。
+func (field Field) isSecret() bool {
+	return field.Secret || field.Type == "otp" || field.Type == "password"
 }
 
 // isValidFieldName 校验字段键名只包含 ASCII 字母、数字、下划线或连字符，避免前端 ID 或 JSON 键名歧义。
@@ -93,9 +98,9 @@ func NormalizeAndValidate(rawFields []Field) ([]Field, error) {
 		if label == "" || utf8.RuneCountInString(label) > MaxFieldLabelRunes {
 			return nil, fmt.Errorf("fields[%d].label is required and must be at most %d characters", index, MaxFieldLabelRunes)
 		}
-		fieldType := strings.TrimSpace(raw.Type)
-		if !isValidFieldType(fieldType) {
-			return nil, fmt.Errorf("fields[%d].type %q is not supported", index, fieldType)
+		raw.Type = strings.TrimSpace(raw.Type)
+		if !isValidFieldType(raw.Type) {
+			return nil, fmt.Errorf("fields[%d].type %q is not supported", index, raw.Type)
 		}
 		placeholder := strings.TrimSpace(raw.Placeholder)
 		if utf8.RuneCountInString(placeholder) > MaxPlaceholderRunes {
@@ -107,13 +112,13 @@ func NormalizeAndValidate(rawFields []Field) ([]Field, error) {
 		}
 
 		// 验证码与密码都只进入独立抽屉，不能预填或出现在聊天摘要中。
-		secret := raw.Secret || fieldType == "password" || fieldType == "otp"
-		if secret && (fieldType == "select" || fieldType == "multiselect" || fieldType == "checkbox" || fieldType == "date") {
+		secret := raw.isSecret()
+		if secret && (raw.Type == "select" || raw.Type == "multiselect" || raw.Type == "checkbox" || raw.Type == "date") {
 			return nil, fmt.Errorf("fields[%d]: secret is only supported on text, otp, password, textarea, or number fields", index)
 		}
 
 		var options []string
-		if fieldType == "select" || fieldType == "multiselect" {
+		if raw.Type == "select" || raw.Type == "multiselect" {
 			if len(raw.Options) < 2 || len(raw.Options) > MaxOptions {
 				return nil, fmt.Errorf("fields[%d].options must contain between 2 and %d items", index, MaxOptions)
 			}
@@ -134,7 +139,7 @@ func NormalizeAndValidate(rawFields []Field) ([]Field, error) {
 			return nil, fmt.Errorf("fields[%d].options is only allowed for select or multiselect fields", index)
 		}
 
-		defaultValue, err := normalizeDefaultValue(fieldType, secret, options, raw.DefaultValue)
+		defaultValue, err := normalizeDefaultValue(raw.Type, secret, options, raw.DefaultValue)
 		if err != nil {
 			return nil, fmt.Errorf("fields[%d].default_value: %w", index, err)
 		}
@@ -142,12 +147,12 @@ func NormalizeAndValidate(rawFields []Field) ([]Field, error) {
 		// 限选数和日期边界既约束模型预填值，也约束后续用户提交。
 		if raw.MaxSelected != 0 {
 			selected, _ := defaultValue.([]string)
-			if fieldType != "multiselect" || raw.MaxSelected < 1 || raw.MaxSelected > len(options) || len(selected) > raw.MaxSelected {
+			if raw.Type != "multiselect" || raw.MaxSelected < 1 || raw.MaxSelected > len(options) || len(selected) > raw.MaxSelected {
 				return nil, fmt.Errorf("fields[%d].max_selected is invalid", index)
 			}
 		}
 		unit := strings.TrimSpace(raw.Unit)
-		if unit != "" && (fieldType != "number" || utf8.RuneCountInString(unit) > 12) {
+		if unit != "" && (raw.Type != "number" || utf8.RuneCountInString(unit) > 12) {
 			return nil, fmt.Errorf("fields[%d].unit is invalid", index)
 		}
 		if raw.MinDate != "" || raw.MaxDate != "" {
@@ -159,7 +164,7 @@ func NormalizeAndValidate(rawFields []Field) ([]Field, error) {
 				}
 			}
 			date, _ := defaultValue.(string)
-			if fieldType != "date" || (raw.MaxDate != "" && raw.MinDate > raw.MaxDate) || !raw.inDateRange(date) {
+			if raw.Type != "date" || (raw.MaxDate != "" && raw.MinDate > raw.MaxDate) || !raw.inDateRange(date) {
 				return nil, fmt.Errorf("fields[%d] date range is invalid", index)
 			}
 		}
@@ -167,7 +172,7 @@ func NormalizeAndValidate(rawFields []Field) ([]Field, error) {
 		normalized = append(normalized, Field{
 			Name:         name,
 			Label:        label,
-			Type:         fieldType,
+			Type:         raw.Type,
 			Required:     raw.Required,
 			Secret:       secret,
 			Placeholder:  placeholder,
@@ -272,7 +277,7 @@ func ValidateSubmission(fields []Field, rawValues map[string]any) (map[string]an
 	secretFields := []string{}
 
 	for _, field := range fields {
-		if field.Secret {
+		if field.isSecret() {
 			secretFields = append(secretFields, field.Name)
 		}
 		raw := rawValues[field.Name]
@@ -467,10 +472,10 @@ func FormatUserSummary(component, title, submitLabel string, fields []Field, val
 			if str == "" {
 				continue
 			}
-			if field.Secret {
+			if field.isSecret() {
 				lines = append(lines, fmt.Sprintf("%s：••••••", field.Label))
 			} else {
-				lines = append(lines, fmt.Sprintf("%s：%s", field.Label, str))
+				lines = append(lines, fmt.Sprintf("%s：%s%s", field.Label, str, field.Unit))
 			}
 		}
 	}
