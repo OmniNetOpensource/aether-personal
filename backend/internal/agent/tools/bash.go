@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf8"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
@@ -88,13 +87,6 @@ var BashTool = Tool{
 					Type:        "string",
 					Description: "Optional absolute working directory inside /mnt/workspace (default /mnt/workspace).",
 				},
-				"timeout_seconds": {
-					Type:        "integer",
-					Description: "Optional timeout in seconds (1 to 240, default 120).",
-					Minimum:     1,
-					Maximum:     240,
-					Default:     120,
-				},
 			},
 			Required: []string{"command", "status"},
 		},
@@ -126,26 +118,17 @@ func ExecuteBash(ctx context.Context, deps Dependencies, userID uuid.UUID, callI
 		return "", errors.New("sandbox is not configured")
 	}
 	var input struct {
-		Command        string `json:"command"`
-		Status         string `json:"status"`
-		Cwd            string `json:"cwd"`
-		TimeoutSeconds *int   `json:"timeout_seconds"`
+		Command string `json:"command"`
+		Status  string `json:"status"`
+		Cwd     string `json:"cwd"`
 	}
 	if err := decodeArguments(json.RawMessage(arguments), &input); err != nil {
 		return "Error: " + err.Error(), nil
-	}
-	var timeout time.Duration
-	if input.TimeoutSeconds != nil {
-		if *input.TimeoutSeconds < 1 || *input.TimeoutSeconds > 240 {
-			return "Error: timeout_seconds must be between 1 and 240", nil
-		}
-		timeout = time.Duration(*input.TimeoutSeconds) * time.Second
 	}
 
 	result, err := deps.Sandbox.RunBash(ctx, userID, sandbox.BashRequest{
 		Command: input.Command,
 		Cwd:     input.Cwd,
-		Timeout: timeout,
 		CallID:  callID,
 		Display: displayCaps,
 	})
