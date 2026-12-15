@@ -1,25 +1,41 @@
 // 本文件定义对话和助手消息两层交互上下文。没有登录聊天页的提交能力时，分享与历史预览只读。
 import { createContext } from 'react';
 import type { ChatMessage } from '../../../lib/ChatController.js';
+import type { SubmitCredentialInput } from '../../../lib/credentials.js';
 import type { FormFieldValue } from '../../../lib/forms.js';
-import type { PendingFormField, PendingFormRequest } from '../../../lib/serverEvents.js';
+import type {
+  PendingCredentialRequest,
+  PendingFormField,
+  PendingFormRequest,
+} from '../../../lib/serverEvents.js';
 
-// FormSession 的生命周期跟随待填请求，输入值和未决回执不依赖虚拟列表行是否挂载。
-export interface FormSession {
-  readonly request: PendingFormRequest;
-  readonly values: Readonly<Record<string, FormFieldValue>>;
+// 交互共享提交互斥与结果核对。提交失败时只有服务端明确拒绝的请求才可直接改填。
+export interface RequestState {
   readonly busy: boolean;
   readonly error: string;
   readonly needsSync: boolean;
+  readonly sync: () => void;
+  readonly cancel: () => void;
+}
+
+// FormSession 的生命周期跟随待填请求，输入值和未决回执不依赖虚拟列表行是否挂载。
+export interface FormSession extends RequestState {
+  readonly request: PendingFormRequest;
+  readonly values: Readonly<Record<string, FormFieldValue>>;
   readonly update: (name: string, value: FormFieldValue) => void;
   readonly submit: (values?: Readonly<Record<string, FormFieldValue>>) => void;
-  readonly cancel: () => void;
-  readonly sync: () => void;
+}
+
+// 登录只提供提交入口，账号密码草稿留在输入组件内，不能写进表单草稿或消息。
+export interface CredentialSession extends RequestState {
+  readonly request: PendingCredentialRequest;
+  readonly submit: (input: SubmitCredentialInput) => void;
 }
 
 // 只有主聊天列表可重选已回答的问题，重选通过常规消息发送更正。
 export const InteractionContext = createContext<{
   readonly active: FormSession | null;
+  readonly credential: CredentialSession | null;
   readonly correct: (text: string, clientMessageID: string) => Promise<string>;
 } | null>(null);
 

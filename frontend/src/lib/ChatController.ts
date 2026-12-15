@@ -166,7 +166,13 @@ function samePendingCredentialRequest(
 ): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  if (a.id !== b.id || a.site !== b.site || a.site_name !== b.site_name || a.reason !== b.reason) {
+  if (
+    a.id !== b.id ||
+    a.message_id !== b.message_id ||
+    a.site !== b.site ||
+    a.site_name !== b.site_name ||
+    a.reason !== b.reason
+  ) {
     return false;
   }
   const aList = a.saved_accounts ?? [];
@@ -226,13 +232,13 @@ export interface ChatSession {
   ) => Effect.Effect<AuthAccount, ChatCommandError>;
   readonly devSignIn: Effect.Effect<void, ChatCommandError>;
   readonly signOut: Effect.Effect<void, ApiError>;
-  readonly dismissPendingCredentialRequest: (requestID: string) => Effect.Effect<void>;
-  readonly dismissPendingFormRequest: (
+  readonly resolveInteraction: (
     token: string,
     requestID: string,
+    status: 'submitted' | 'cancelled',
     submittedMessage?: ChatMessageRow,
   ) => Effect.Effect<void>;
-  readonly syncFormRequest: (requestID: string) => Effect.Effect<void, ApiError>;
+  readonly syncInteraction: (requestID: string) => Effect.Effect<void, ApiError>;
   readonly loadHistory: (older?: boolean) => Effect.Effect<void>;
   readonly searchMessages: (
     keyword: string,
@@ -1001,47 +1007,49 @@ export const makeChatSession: Effect.Effect<
       }
     }),
 
-    dismissPendingCredentialRequest: (requestID: string) =>
-      updateState((state) =>
-        state.pendingCredentialRequest?.id === requestID
-          ? { ...state, pendingCredentialRequest: null }
-          : state,
-      ),
-
-    dismissPendingFormRequest: (token, requestID, submittedMessage) =>
+    // 登录只更新原卡片的回执，只有普通表单才会附带一条可见的用户消息。
+    resolveInteraction: (token, requestID, status, submittedMessage) =>
       updateState((state) => {
         if (state.token !== token) return state;
-        // HTTP 成功即可收起原卡片。旧请求的迟到回执不会覆盖下一问。
-        const resolved =
-          state.pendingFormRequest?.id === requestID ? state.pendingFormRequest : null;
+        const form = state.pendingFormRequest?.id === requestID ? state.pendingFormRequest : null;
+        const login =
+          state.pendingCredentialRequest?.id === requestID ? state.pendingCredentialRequest : null;
         const merged = submittedMessage
           ? mergeRows(state.messages, { messages: [submittedMessage] })
           : { messages: state.messages, changed: false, hasNewAttachment: false };
-        if (!resolved && !merged.changed) return state;
+        if (!form && !login && !merged.changed) return state;
+        const messageID = form?.message_id ?? login?.message_id;
         return {
           ...state,
-          pendingFormRequest: resolved ? null : state.pendingFormRequest,
-          messages: resolved?.message_id
+          pendingFormRequest: form ? null : state.pendingFormRequest,
+          pendingCredentialRequest: login ? null : state.pendingCredentialRequest,
+          messages: messageID
             ? merged.messages.map((message) =>
-                message.id === resolved.message_id
-                  ? { ...message, formStatus: submittedMessage ? 'submitted' : 'cancelled' }
-                  : message,
+                message.id === messageID ? { ...message, formStatus: status } : message,
               )
             : merged.messages,
         };
       }),
 
     // 提交结果未知时只同步请求与消息，不移动推送游标，避免吞掉并发到达的下一问。
-    syncFormRequest: (requestID) =>
+    syncInteraction: (requestID) =>
       Effect.gen(function* () {
-        const { token, pendingFormRequest } = yield* getState;
-        if (!token || pendingFormRequest?.id !== requestID) return;
+        const current = yield* getState;
+        const { token } = current;
+        const key =
+          current.pendingCredentialRequest?.id === requestID
+            ? 'pendingCredentialRequest'
+            : 'pendingFormRequest';
+        if (!token || current[key]?.id !== requestID) return;
         const initial = yield* provideApi(fetchInitialMessagesEffect(token));
         yield* updateState((state) =>
-          state.token === token && state.pendingFormRequest?.id === requestID
+          state.token === token && state[key]?.id === requestID
             ? {
                 ...state,
-                pendingFormRequest: initial.pending_form_request ?? null,
+                [key]:
+                  (key === 'pendingCredentialRequest'
+                    ? initial.pending_credential_request
+                    : initial.pending_form_request) ?? null,
                 messages: mergeRows(state.messages, initial).messages,
               }
             : state,

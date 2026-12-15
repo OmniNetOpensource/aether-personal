@@ -33,16 +33,17 @@ export const ChatSearchHitSchema = Schema.Struct({
 });
 export type ChatSearchHit = typeof ChatSearchHitSchema.Type;
 
-// PendingCredentialAccountSchema 描述待填凭据抽屉中同站点已保存账号的快选项（仅含 ID 与账号名）。
+// PendingCredentialAccountSchema 描述同站点已保存账号的快选项，仅含 ID 与账号名。
 export const PendingCredentialAccountSchema = Schema.Struct({
   id: Schema.String,
   username: Schema.String,
 });
 export type PendingCredentialAccount = typeof PendingCredentialAccountSchema.Type;
 
-// PendingCredentialRequestSchema 描述当前账号唯一的待填站点凭据请求，驱动输入框上方抽屉显隐。
+// PendingCredentialRequestSchema 绑定登录卡片所属的助手消息，未关联消息的旧请求仍使用抽屉。
 export const PendingCredentialRequestSchema = Schema.Struct({
   id: Schema.String,
+  message_id: Schema.optional(Schema.String),
   site: Schema.String,
   site_name: Schema.String,
   reason: Schema.String,

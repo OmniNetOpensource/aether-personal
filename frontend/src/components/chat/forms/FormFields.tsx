@@ -1,7 +1,7 @@
 // 本文件为消息内表单和保密抽屉共用字段、选择控件、提交反馈和自适应高度输入框。
 import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import type { PendingFormField } from '../../../lib/serverEvents.js';
-import { isSecretField, type FormSession } from './context.js';
+import { isSecretField, type FormSession, type RequestState } from './context.js';
 import { CalendarField } from './CalendarField.js';
 
 // 文本框始终禁用拖动，按实际行高增高到上限，超过后只滚动内容。
@@ -254,7 +254,7 @@ export function FormFields({
 }
 
 // 结果不明确时只开放同步按钮，失败后保留已填内容。
-export function FormFeedback({ form }: { form: FormSession }) {
+export function FormFeedback({ form }: { form: RequestState }) {
   if (!form.error) return null;
   return (
     <div className={form.needsSync ? 'ui-note' : 'ui-note ui-error'} role="alert">

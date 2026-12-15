@@ -8,7 +8,7 @@ const quotePopoverMaxWidth = 380;
 const quotePopoverViewportMargin = 12;
 const quotePopoverMaxHeight = 120;
 
-// quoteTextNodes 只收集 data-quote-text 里的可见文字。用户消息里的引用卡片、图片、文件名和展开按钮没有这个标记，不能插进字符位置；代码工具栏和公式隐藏文本同样排除。
+// quoteTextNodes 只收集可引用的正文，跳过登录卡片里的私有账号列表、工具栏和公式隐藏文本。
 function quoteTextNodes(root: Element): Text[] {
   const nodes: Text[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -17,7 +17,9 @@ function quoteTextNodes(root: Element): Text[] {
     if (
       node instanceof Text &&
       node.parentElement?.closest('[data-quote-text]') &&
-      !node.parentElement.closest('button, header, .katex-mathml, [hidden], [aria-hidden="true"]')
+      !node.parentElement.closest(
+        'button, header, [data-credential], .katex-mathml, [hidden], [aria-hidden="true"]',
+      )
     )
       nodes.push(node);
     node = walker.nextNode();

@@ -1,7 +1,8 @@
-// 本文件把六种 OpenUI 声明接入真实聊天会话。只有服务端登记的当前消息能提交，流式草稿和分享预览保持只读。
+// 本文件把 OpenUI 表单、问答与网站登录接入聊天会话。只有服务端登记的当前消息能提交，流式草稿和分享预览保持只读。
 import { useContext, useRef, useState, type ReactNode } from 'react';
 import { defineComponent, useIsStreaming } from '@openuidev/react-lang';
 import { z } from 'zod/v4';
+import { CredentialForm } from '../chat/credentials/CredentialForm.js';
 import {
   InteractionContext,
   InteractionMessage,
@@ -40,7 +41,7 @@ const presentation = z.object({
     .nullish(),
 });
 type Presentation = z.infer<typeof presentation>;
-type ComponentName = NonNullable<PendingFormRequest['component']>;
+type ComponentName = NonNullable<PendingFormRequest['component']> | 'Credential';
 
 // 标题旁的小字只显示额外信息，例如限选数、日期或「点选即回复」。
 function Heading({ title, badge, hint }: { title: string; badge?: string; hint?: string }) {
@@ -397,6 +398,18 @@ function Interaction({ kind, spec }: { kind: ComponentName; spec: Presentation }
   const status = message?.formStatus;
   if (streaming || message?.isStreaming) return <div className="ui-help">正在准备交互…</div>;
   if (!message || !session) return <div>{spec.title}</div>;
+
+  // 站点和账号只从已登录用户的待填记录读取。历史、分享和其他消息都拿不到输入控件。
+  const login = session.credential;
+  if (kind === 'Credential' && status === 'pending' && login?.request.message_id === message.id) {
+    return (
+      <section className="openui-panel openui-card" data-credential="">
+        <Heading title={spec.title} badge={login.request.site} />
+        <CredentialForm key={login.request.id} login={login} />
+      </section>
+    );
+  }
+
   if (status === 'submitted' && kind === 'Question') {
     if (editing)
       return <Question spec={spec} onCorrect={session.correct} onClose={() => setEditing(false)} />;
@@ -447,7 +460,7 @@ function Interaction({ kind, spec }: { kind: ComponentName; spec: Presentation }
   return <FormCard form={active} spec={spec} />;
 }
 
-// 六个组件各接收一个位置参数。流式过程中参数可能不完整，等到有标题再展示。
+// 每个组件只接收一个位置参数。流式过程中参数可能不完整，等到有标题再展示。
 function interaction(kind: ComponentName, description: string) {
   const schema = z.object({ spec: presentation });
   return defineComponent({
@@ -468,4 +481,5 @@ export const interactionComponents = [
   interaction('MultiChoice', '勾选多个偏好并提交。'),
   interaction('Confirm', '让用户明确同意或取消一项操作。'),
   interaction('QuickReply', '点选一条简短回复。'),
+  interaction('Credential', '选择同站已保存账号或加密提交新账号，供浏览器代填。'),
 ];

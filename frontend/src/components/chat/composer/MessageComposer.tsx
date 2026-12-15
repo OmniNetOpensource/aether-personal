@@ -927,7 +927,9 @@ export function MessageComposer({
     }
   };
 
-  const showCredentialDrawer = Boolean(pendingCredentialRequest && token);
+  const showCredentialDrawer = Boolean(
+    pendingCredentialRequest && !pendingCredentialRequest.message_id && token,
+  );
   const showFormDrawer = Boolean(pendingFormRequest && token && usesFormDrawer(pendingFormRequest));
   const hasInteractiveDrawer = showCredentialDrawer || showFormDrawer;
   const showStatusTab = connected && currentStatus !== '';
@@ -996,12 +998,8 @@ export function MessageComposer({
             </span>
           </div>
         )}
-        {showCredentialDrawer && pendingCredentialRequest && token && (
-          <CredentialRequestDrawer
-            key={pendingCredentialRequest.id}
-            token={token}
-            request={pendingCredentialRequest}
-          />
+        {showCredentialDrawer && pendingCredentialRequest && (
+          <CredentialRequestDrawer key={pendingCredentialRequest.id} />
         )}
         {showFormDrawer && pendingFormRequest && token && (
           <div className={showCredentialDrawer ? 'relative z-[1] -mt-3.5' : undefined}>

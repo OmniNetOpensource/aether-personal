@@ -1,4 +1,4 @@
-// 本文件用 Effect Schema 与 ApiClient 封装用户已保存站点账号的管理与输入框上方凭据抽屉的提交/取消接口。
+// 本文件用 Effect Schema 与 ApiClient 封装已保存站点账号的管理和登录请求的提交、取消接口。
 
 import { Effect, Schema } from 'effect';
 import { HttpBody } from 'effect/http';
@@ -77,7 +77,7 @@ export function deleteCredentialEffect(
   });
 }
 
-// submitCredentialRequestEffect 提交输入框上方凭据抽屉的账号密码或已选已有账号，后端加密保存并唤醒 Main。
+// submitCredentialRequestEffect 单独提交新账号密码或已选账号的 ID，后端加密保存并唤醒 Main。
 export function submitCredentialRequestEffect(
   token: string,
   requestID: string,
@@ -101,7 +101,7 @@ export function submitCredentialRequestEffect(
   });
 }
 
-// cancelCredentialRequestEffect 取消当前待填凭据抽屉并通知 Main 停止等待。
+// cancelCredentialRequestEffect 取消当前登录请求并通知 Main 停止等待。
 export function cancelCredentialRequestEffect(
   token: string,
   requestID: string,

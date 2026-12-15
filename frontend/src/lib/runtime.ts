@@ -336,7 +336,7 @@ export const transcribeAudioAtom = appRuntime.fn<{
   readonly wav: Uint8Array;
 }>()((args) => transcribeAudioEffect(args.token, args.wav));
 
-// ---- 已保存站点账号与凭据抽屉 Atom ----
+// ---- 已保存站点账号与登录请求 Atom ----
 
 export const savedCredentialsAtom = Atom.family((token: string) =>
   appRuntime.atom(fetchCredentialsEffect(token)),
@@ -362,7 +362,7 @@ export const submitCredentialRequestAtom = appRuntime.fn<{
     yield* submitCredentialRequestEffect(args.token, args.requestID, args.input);
     trackEvent('resolve_credential_request', { action: 'submit' });
     yield* withChatSession(get, (session) =>
-      session.dismissPendingCredentialRequest(args.requestID),
+      session.resolveInteraction(args.token, args.requestID, 'submitted'),
     );
   }),
 );
@@ -375,13 +375,9 @@ export const cancelCredentialRequestAtom = appRuntime.fn<{
     yield* cancelCredentialRequestEffect(args.token, args.requestID);
     trackEvent('resolve_credential_request', { action: 'cancel' });
     yield* withChatSession(get, (session) =>
-      session.dismissPendingCredentialRequest(args.requestID),
+      session.resolveInteraction(args.token, args.requestID, 'cancelled'),
     );
   }),
-);
-
-export const dismissPendingCredentialRequestAtom = appRuntime.fn<string>()((requestID, get) =>
-  withChatSession(get, (session) => session.dismissPendingCredentialRequest(requestID)),
 );
 
 // ---- 消息内交互和独立抽屉共用的提交、取消与状态同步 ----
@@ -395,7 +391,7 @@ export const submitFormRequestAtom = appRuntime.fn<{
     const created = yield* submitFormRequestEffect(args.token, args.requestID, args.values);
     trackEvent('resolve_form_request', { action: 'submit' });
     yield* withChatSession(get, (session) =>
-      session.dismissPendingFormRequest(args.token, args.requestID, created.message),
+      session.resolveInteraction(args.token, args.requestID, 'submitted', created.message),
     );
   }),
 );
@@ -408,13 +404,13 @@ export const cancelFormRequestAtom = appRuntime.fn<{
     yield* cancelFormRequestEffect(args.token, args.requestID);
     trackEvent('resolve_form_request', { action: 'cancel' });
     yield* withChatSession(get, (session) =>
-      session.dismissPendingFormRequest(args.token, args.requestID),
+      session.resolveInteraction(args.token, args.requestID, 'cancelled'),
     );
   }),
 );
 
-export const syncFormRequestAtom = appRuntime.fn<string>()((requestID, get) =>
-  withChatSession(get, (session) => session.syncFormRequest(requestID)),
+export const syncInteractionAtom = appRuntime.fn<string>()((requestID, get) =>
+  withChatSession(get, (session) => session.syncInteraction(requestID)),
 );
 
 // ---- 定时安排（schedule）只读看板 Atom ----

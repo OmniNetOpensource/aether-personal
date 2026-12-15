@@ -5,14 +5,21 @@ import { Cause, Exit, Option } from 'effect';
 import { formatCauseError, HttpApiError } from '../../../lib/errors.js';
 import type { FormFieldValue } from '../../../lib/forms.js';
 import {
+  cancelCredentialRequestAtom,
   cancelFormRequestAtom,
   chatStateAtom,
   sendMessageAtom,
+  submitCredentialRequestAtom,
   submitFormRequestAtom,
-  syncFormRequestAtom,
+  syncInteractionAtom,
 } from '../../../lib/runtime.js';
 import type { PendingFormRequest } from '../../../lib/serverEvents.js';
-import { InteractionContext, isSecretField, type FormSession } from './context.js';
+import {
+  InteractionContext,
+  isSecretField,
+  type CredentialSession,
+  type FormSession,
+} from './context.js';
 
 // 只按照当前请求的服务端字段预填。草稿不写入浏览器存储，切换请求时整份替换。
 function initialDraft(request: PendingFormRequest | null) {
@@ -23,31 +30,27 @@ function initialDraft(request: PendingFormRequest | null) {
     else if (field.type === 'multiselect') values[field.name] = Array.isArray(value) ? value : [];
     else values[field.name] = !isSecretField(field) && typeof value === 'string' ? value : '';
   }
-  return { id: request?.id, values, error: '', busy: false, needsSync: false };
+  return { id: request?.id, values };
 }
 
-// Provider 位于聊天列表外，WebSocket 换题时只销毁旧请求的草稿，不重挂载整个列表。
-export function FormSessionProvider({ children }: { children: ReactNode }) {
-  const request = useAtomValue(chatStateAtom, (state) => state.pendingFormRequest);
-  const token = useAtomValue(chatStateAtom, (state) => state.token);
-  const submit = useAtomSet(submitFormRequestAtom, { mode: 'promiseExit' });
-  const cancel = useAtomSet(cancelFormRequestAtom, { mode: 'promiseExit' });
-  const sync = useAtomSet(syncFormRequestAtom, { mode: 'promiseExit' });
-  const send = useAtomSet(sendMessageAtom, { mode: 'promiseExit' });
-  const [draft, setDraft] = useState(() => initialDraft(request));
+// 普通表单和登录各自维护提交状态。虚拟列表行卸载后仍然互斥，迟到的回执不能修改下一问。
+function useRequestState(id: string | undefined) {
+  const sync = useAtomSet(syncInteractionAtom, { mode: 'promiseExit' });
   const inFlight = useRef<string | null>(null);
-  if (draft.id !== request?.id) setDraft(initialDraft(request));
+  const initial = { id, error: '', busy: false, needsSync: false };
+  const [state, setState] = useState(initial);
+  if (state.id !== id) setState(initial);
 
-  // 对照请求 ID 再更新，防止旧请求的异步响应覆盖已经到达的新题。
-  function change(patch: Partial<typeof draft>) {
-    setDraft((current) => (current.id === draft.id ? { ...current, ...patch } : current));
+  // 只修改本次请求的显示状态，绝不把提交内容放进共享状态。
+  function change(patch: Partial<typeof state>) {
+    setState((current) => (current.id === id ? { ...current, ...patch } : current));
   }
 
   // 断网时无法判断服务端是否提交过，先核对最新消息，绝不自动重发。
   async function resync() {
-    if (!request) return;
+    if (!id) return;
     change({ busy: true });
-    const result = await sync(request.id);
+    const result = await sync(id);
     if (Exit.isFailure(result)) {
       change({
         busy: false,
@@ -59,19 +62,16 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
     change({ busy: false, needsSync: false, error: '' });
   }
 
-  // 提交与取消都由服务端原子推进，只有明确的字段错误允许直接改填。
-  async function resolve(values: FormSession['values'] | null) {
-    if (!request || !token || draft.busy || draft.needsSync || inFlight.current === request.id)
-      return;
-    inFlight.current = request.id;
+  // 账号已删除或请求已被处理时刷新待填记录。只有明确的字段错误允许直接修改重试。
+  async function resolve(execute: () => Promise<Exit.Exit<void, unknown>>) {
+    if (!id || state.busy || state.needsSync || inFlight.current === id) return;
+    inFlight.current = id;
     change({ busy: true, error: '' });
     try {
-      const args = { token, requestID: request.id };
-      const result = values === null ? await cancel(args) : await submit({ ...args, values });
+      const result = await execute();
       if (Exit.isSuccess(result)) return;
-      const failure = Cause.findErrorOption(result.cause);
-      const error = Option.getOrNull(failure);
-      if (error instanceof HttpApiError && error.status === 409) {
+      const error = Option.getOrNull(Cause.findErrorOption(result.cause));
+      if (error instanceof HttpApiError && (error.status === 404 || error.status === 409)) {
         await resync();
       } else if (error instanceof HttpApiError && error.status === 400) {
         change({ busy: false, error: error.message });
@@ -79,9 +79,38 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
         change({ busy: false, needsSync: true, error: '暂时无法确认结果，请先同步状态。' });
       }
     } finally {
-      if (inFlight.current === request.id) inFlight.current = null;
+      if (inFlight.current === id) inFlight.current = null;
     }
   }
+
+  return {
+    feedback: {
+      busy: state.busy,
+      error: state.error,
+      needsSync: state.needsSync,
+      sync: () => void resync(),
+    },
+    clearError: () => {
+      if (state.error) change({ error: '' });
+    },
+    resolve,
+  };
+}
+
+// Provider 位于聊天列表外。两种交互只共享回执处理，登录始终走独立凭据接口。
+export function FormSessionProvider({ children }: { children: ReactNode }) {
+  const request = useAtomValue(chatStateAtom, (state) => state.pendingFormRequest);
+  const login = useAtomValue(chatStateAtom, (state) => state.pendingCredentialRequest);
+  const token = useAtomValue(chatStateAtom, (state) => state.token);
+  const submit = useAtomSet(submitFormRequestAtom, { mode: 'promiseExit' });
+  const cancel = useAtomSet(cancelFormRequestAtom, { mode: 'promiseExit' });
+  const submitLogin = useAtomSet(submitCredentialRequestAtom, { mode: 'promiseExit' });
+  const cancelLogin = useAtomSet(cancelCredentialRequestAtom, { mode: 'promiseExit' });
+  const send = useAtomSet(sendMessageAtom, { mode: 'promiseExit' });
+  const formState = useRequestState(request?.id);
+  const loginState = useRequestState(login?.id);
+  const [draft, setDraft] = useState(() => initialDraft(request));
+  if (draft.id !== request?.id) setDraft(initialDraft(request));
 
   // 已完成的问答只追加更正，不会重新打开服务端请求或再次执行确认动作。
   async function correct(text: string, clientMessageID: string) {
@@ -93,17 +122,34 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
   const active: FormSession | null =
     request && token && draft.id === request.id
       ? {
+          ...formState.feedback,
           request,
           values: draft.values,
-          busy: draft.busy,
-          error: draft.error,
-          needsSync: draft.needsSync,
-          update: (name, value) =>
-            change({ values: { ...draft.values, [name]: value }, error: '' }),
-          submit: (values = draft.values) => void resolve(values),
-          cancel: () => void resolve(null),
-          sync: () => void resync(),
+          update: (name, value) => {
+            formState.clearError();
+            setDraft((current) =>
+              current.id === request.id
+                ? { ...current, values: { ...current.values, [name]: value } }
+                : current,
+            );
+          },
+          submit: (values = draft.values) =>
+            void formState.resolve(() => submit({ token, requestID: request.id, values })),
+          cancel: () => void formState.resolve(() => cancel({ token, requestID: request.id })),
         }
       : null;
-  return <InteractionContext value={{ active, correct }}>{children}</InteractionContext>;
+
+  const credential: CredentialSession | null =
+    login && token
+      ? {
+          ...loginState.feedback,
+          request: login,
+          submit: (input) =>
+            void loginState.resolve(() => submitLogin({ token, requestID: login.id, input })),
+          cancel: () => void loginState.resolve(() => cancelLogin({ token, requestID: login.id })),
+        }
+      : null;
+  return (
+    <InteractionContext value={{ active, credential, correct }}>{children}</InteractionContext>
+  );
 }
