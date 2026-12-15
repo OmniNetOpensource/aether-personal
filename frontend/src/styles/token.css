@@ -1012,6 +1012,23 @@
     @apply max-w-[520px] rounded-lg border border-line bg-file-surface px-[15px] shadow-card;
   }
 
+  /* 独立网页链接卡与文件卡同宽，采用 16px/8px 同心圆角；嵌入卡片时去除外框和外边距。 */
+  .openui-link {
+    @apply rounded-md;
+  }
+
+  .openui-link:not(.openui-body > *, .openui-rail > *) {
+    @apply max-w-[520px] rounded-lg border border-line bg-surface px-4 py-3 shadow-card transition-[background-color,border-color] duration-[160ms] ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-line-strong hover:bg-user-file-surface-hover motion-reduce:transition-none max-[440px]:px-3.5;
+
+    &[data-has-thumb] {
+      @apply py-2 pr-2 pl-4 max-[440px]:pl-3.5;
+
+      & > a {
+        @apply py-1;
+      }
+    }
+  }
+
   .openui-panel:not(.openui-body > *, .openui-rail > *),
   .openui-tabs:has(> .openui-tab > .openui-card:only-child) {
     @apply min-w-0 rounded-lg border border-line bg-surface p-5 shadow-card max-[540px]:p-[15px];

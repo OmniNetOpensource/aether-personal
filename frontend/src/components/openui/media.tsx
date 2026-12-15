@@ -241,7 +241,7 @@ export const Carousel = defineComponent({
   },
 });
 
-// 链接仅在点击时打开，标题和摘要由模型给出，预览图不直接加载外部地址。
+// 链接仅在点击时打开，标题和摘要由模型给出，预览图不直接加载外部地址；整卡通过拉伸链接响应点击，同时保留图片重试按钮的独立交互。
 export const LinkCard = defineComponent({
   name: 'LinkCard',
   description: 'HTTP(S) link with an optional R2 thumbnail.',
@@ -254,31 +254,43 @@ export const LinkCard = defineComponent({
   component: ({ props }) => {
     const href = safeLink(props.url);
     if (!href) return null;
+    const host = new URL(href).hostname.replace(/^www\./, '');
+    const description = props.description?.trim();
     return (
-      <div className="openui-panel flex items-center gap-3.5">
-        {props.source && (
-          <div className="size-[76px] shrink-0 overflow-hidden rounded-md">
-            <PrivateImage source={props.source} alt={props.title} thumbnail />
-          </div>
-        )}
+      <div
+        data-has-thumb={props.source ? '' : undefined}
+        className="openui-link group relative flex min-w-0 items-center justify-between gap-3.5 has-[>a:focus-visible]:outline-2 has-[>a:focus-visible]:outline-offset-2 has-[>a:focus-visible]:outline-forest-border max-[440px]:gap-3"
+      >
         <a
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex min-w-0 flex-1 items-center justify-between gap-2 text-ink no-underline"
+          className="min-w-0 flex-1 text-ink no-underline after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
         >
-          <div>
-            <small className="text-[13px] leading-5 text-ink-muted">{new URL(href).hostname}</small>
-            <h3 className="text-[17px] leading-6 font-semibold">{props.title}</h3>
-            <p className="text-[14px] leading-[21px] text-ink-secondary">{props.description}</p>
-          </div>
-          <svg
-            viewBox="0 0 16 16"
-            className="size-4 shrink-0 fill-none stroke-current stroke-[1.6]"
-          >
-            <path d="M4 12 12 4M4 4h8v8" />
-          </svg>
+          <h3 className="m-0 line-clamp-2 text-[15px] leading-[21px] font-medium text-ink">
+            {props.title}
+          </h3>
+          {description && (
+            <p className="mt-[3px] line-clamp-1 text-[13px] leading-[19px] text-ink-secondary">
+              {description}
+            </p>
+          )}
+          <span className="mt-1.5 flex w-fit max-w-full items-center gap-1 text-[12px] leading-4 text-ink-muted transition-colors duration-[160ms] group-hover:text-ink motion-reduce:transition-none">
+            <span className="truncate">{host}</span>
+            <svg
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+              className="size-3 shrink-0 fill-none stroke-current stroke-[1.6] [stroke-linecap:round] [stroke-linejoin:round] transition-transform duration-[160ms] group-hover:translate-x-[1px] group-hover:-translate-y-[1px] motion-reduce:transition-none"
+            >
+              <path d="M5 11 11 5M5.5 5H11v5.5" />
+            </svg>
+          </span>
         </a>
+        {props.source && (
+          <div className="grid h-[72px] w-24 shrink-0 place-items-center overflow-hidden rounded-sm border border-line bg-surface-muted max-[440px]:size-[72px]">
+            <PrivateImage source={props.source} alt={props.title} thumbnail />
+          </div>
+        )}
       </div>
     );
   },
