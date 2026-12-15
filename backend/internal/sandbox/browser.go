@@ -121,15 +121,20 @@ func (s *Store) FillBrowserCredential(ctx context.Context, userID uuid.UUID, req
 
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	instance, _, err := s.ensureBrowser(ctx, userID)
-	if err != nil {
-		return "", err
-	}
+	leaveRun := s.enterBashRun(userID)
+	var instance *e2b.Sandbox
 	defer func() {
+		if !leaveRun() || instance == nil {
+			return
+		}
 		if timeoutErr := s.resetIdleTimeout(ctx, instance); timeoutErr != nil {
 			err = errors.Join(err, fmt.Errorf("update sandbox idle timeout after credential fill: %w", timeoutErr))
 		}
 	}()
+	instance, err = s.ensureBrowser(ctx, userID)
+	if err != nil {
+		return "", err
+	}
 
 	// 先核对当前活跃标签页域名与凭据站点匹配，阻断跨站窃密。
 	urlResp, err := runAgentBrowserJSON(ctx, instance, "/usr/local/bin/agent-browser --json get url", nil)
