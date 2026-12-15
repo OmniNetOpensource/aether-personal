@@ -5,7 +5,7 @@ import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
 import { toJsxRuntime, type Components } from 'hast-util-to-jsx-runtime';
 import type { Element, Root } from 'hast';
 import rehypeKatex from 'rehype-katex';
-import rehypeSanitize from 'rehype-sanitize';
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkGfmStrikethroughCjkFriendly from 'remark-cjk-friendly-gfm-strikethrough';
 import remarkGfm from 'remark-gfm';
@@ -14,6 +14,7 @@ import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
 import { unified } from 'unified';
 import { createLruCache } from './cache.js';
+import { remarkLatexMath } from './latexMath.js';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock.js';
 import { OpenUIBlock } from '../openui/OpenUIBlock.js';
 import { safeLink } from '../../lib/platform.js';
@@ -22,6 +23,15 @@ import 'katex/dist/katex.min.css';
 // MarkdownStreamingContext 向围栏代码块透传当前消息是否仍在流式生成，避免重建组件映射表。
 const MarkdownStreamingContext = createContext(false);
 
+// 在 rehype-sanitize 默认白名单基础上放行 math-inline/math-display 类名，供 rehype-katex 区分行内与段落内展示公式。
+const markdownSanitizeSchema: Parameters<typeof rehypeSanitize>[0] = {
+  ...defaultSchema,
+  attributes: {
+    ...defaultSchema.attributes,
+    code: [['className', /^language-./, 'math-inline', 'math-display']],
+  },
+};
+
 // 整条消息一次解析，保留跨段落的列表、引用和引用式链接；清洗先于 KaTeX 生成可信公式节点。
 const markdownProcessor = unified()
   .use(remarkParse)
@@ -29,8 +39,9 @@ const markdownProcessor = unified()
   .use(remarkGfm)
   .use(remarkGfmStrikethroughCjkFriendly)
   .use(remarkMath, { singleDollarTextMath: true })
+  .use(remarkLatexMath)
   .use(remarkRehype)
-  .use(rehypeSanitize)
+  .use(rehypeSanitize, markdownSanitizeSchema)
   .use(rehypeKatex);
 
 // 含行内或单行公式的文本块在气泡内局部横向滚动，保留 .katex 原生基线与自然折行，同时避免直接对 li 裁切列表标记。
