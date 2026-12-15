@@ -1,4 +1,4 @@
-// 本文件组装管理看板的 Effect Runtime 与全局 Atom 状态树：统一管理单用户降序运行过程的轮询、游标翻页与全文加载。
+// 本文件组装管理看板的 Effect Runtime 与全局 Atom 状态树，管理各视图数据、运行过程轮询和游标翻页。
 
 import { Effect, Schedule } from 'effect';
 import { Atom } from 'effect/reactivity';
@@ -11,7 +11,6 @@ import {
   MemoryFileSchema,
   MemoryListSchema,
   SnapshotSchema,
-  TimelineItemSchema,
   TimelineSchema,
 } from './api.js';
 import type {
@@ -22,7 +21,6 @@ import type {
   MemoryList,
   Snapshot,
   Timeline,
-  TimelineItem,
 } from './api.js';
 
 // AdminTab、AnalyticsRange 与 CollectorStatusFilter 分别表示顶层视图、统计窗口与采集事件状态筛选。
@@ -52,7 +50,6 @@ export const snapshotDataAtom = Atom.make<Snapshot | null>(null);
 export const analyticsDataAtom = Atom.make<AnalyticsReport | null>(null);
 export const analyticsLoadErrorAtom = Atom.make('');
 export const timelineDataAtom = Atom.make<(Timeline & { readonly key: string }) | null>(null);
-export const timelineFullItemsAtom = Atom.make<ReadonlyMap<string, TimelineItem>>(new Map());
 export const timelineWindowAtom = Atom.make<{ readonly from: string; readonly to: string } | null>(
   null,
 );
@@ -519,27 +516,6 @@ export const loadEarlierTimelineAtom = adminRuntime.fn((_arg: void, get) =>
     });
     get.set(browsingPagesAtom, true);
   }),
-);
-
-// loadTimelineMessageAtom 按条拉取截断消息的完整文本与签名截图，写入保留 Map 跨自动刷新复用。
-export const loadTimelineMessageAtom = adminRuntime.fn<string>()(
-  (id, get) =>
-    Effect.gen(function* () {
-      const api = yield* AdminApi;
-      const full = yield* api.getJson(`/admin/timeline/messages/${id}`, TimelineItemSchema).pipe(
-        Effect.tapError((error) => {
-          if (error._tag === 'AdminAuthError') {
-            get.set(authExpiredAtom, true);
-          }
-          return Effect.void;
-        }),
-      );
-      const nextFull = new Map(get(timelineFullItemsAtom));
-      nextFull.set(id, full);
-      get.set(timelineFullItemsAtom, nextFull);
-      return full;
-    }),
-  { concurrent: true },
 );
 
 // timelineAutoRefreshAtom 每 15 秒刷新运行过程，并在页面回到前台时补刷一次；认证失效或分页浏览时暂停。

@@ -69,13 +69,9 @@ function fail(response, status, message) {
 }
 async function proxy(request, response, url) {
   const path = url.pathname.slice(4);
-  const timelineMessage =
-    /^\/admin\/timeline\/messages\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      path,
-    );
-  const methods = apiMethods.get(path) || (timelineMessage ? new Set(['GET']) : null);
-  // 时间线与消息全文可能超过缓冲上限，直接流式转发。
-  const streamed = timelineMessage || path === '/admin/timeline';
+  const methods = apiMethods.get(path);
+  // 时间线每页包含消息全文，流式转发以免触发其他接口的缓冲上限。
+  const streamed = path === '/admin/timeline';
   if (!methods) return fail(response, 404, 'Not found');
   if (!methods.has(request.method)) return fail(response, 405, 'Method not allowed');
   const chunks = [];

@@ -1,4 +1,4 @@
-// 本文件是管理看板的轮次降序 Trace 阅读流：轮次之间最新在上并穿插生产重新发布标记，单轮内多步模型输出横向并列，默认直展、仅超长内容截断展开。
+// 本文件按轮次降序展示管理看板的完整运行记录和发布标记，单轮步骤横向排列，长内容在卡片内折叠。
 
 import {
   formatCacheRate,
@@ -35,16 +35,19 @@ const codeWellClass =
   'rounded-[10px] border border-line-subtle bg-code-surface px-[14px] py-[10px]';
 const codeTextClass =
   'm-0 whitespace-pre-wrap font-mono text-[12.5px] leading-[1.6] text-ink [overflow-wrap:anywhere]';
+const bashFieldsClass = `${codeTextClass} flex flex-col gap-[2px]`;
 const fileNameClass = 'block truncate text-[13px] font-medium leading-[1.4] text-ink';
 const mutedNoteClass = 'my-[6px] text-[12.5px] text-ink-muted';
 
-// TimelineViewProps 承载降序 Trace 渲染所需的外部状态与按需加载回调，自动刷新重绘后展开状态与全文不丢失。
+// 后端 formatBashResult 按此顺序输出非空段，各段前有一个空行和独占一行的标签。
+const bashSectionNames = ['stdout', 'stderr', 'display'];
+const bashSectionSeparator = new RegExp(`\n\n\\[(${bashSectionNames.join('|')})\\]\n`);
+
+// TimelineViewProps 提供时间线数据和翻页回调，自动刷新时保留各卡片的展开状态。
 export interface TimelineViewProps {
   user: string;
   timeline: (Timeline & { key: string }) | null;
   openState: Map<string, boolean>;
-  fullItems: ReadonlyMap<string, TimelineItem>;
-  onLoadFull: (id: string, button: HTMLButtonElement) => void;
   onLoadEarlier: (button: HTMLButtonElement) => void;
   notify: (message: string) => void;
 }
@@ -62,19 +65,72 @@ function pairToolResults(items: readonly TimelineItem[]) {
   return { results, paired };
 }
 
-// prettyArguments 尝试把工具参数格式化成缩进 JSON，失败时原样返回。
-function prettyArguments(text: string): string {
+// formatArguments 单独取出 Bash 脚本以保留真实换行和缩进，其他工具仍显示缩进 JSON。
+function formatArguments(name: string, text: string) {
   try {
-    return JSON.stringify(JSON.parse(text), null, 2);
+    const parsed: unknown = JSON.parse(text);
+    if (
+      name === 'bash' &&
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'command' in parsed &&
+      typeof parsed.command === 'string'
+    ) {
+      const { command, ...fields } = parsed;
+      return { command, fields };
+    }
+    return JSON.stringify(parsed, null, 2);
   } catch {
+    // 保留模型传入的非 JSON 参数，便于排查工具调用错误。
     return text;
   }
 }
 
-// countLines 返回非空文本的行数，用于在较长工具输出右上角给出轻量尺度提示。
-function countLines(text: string): number {
-  if (!text) return 0;
-  return text.split('\n').length;
+// formatBashOutput 只缩进完整的 JSON 对象和数组，普通日志、混合输出和截断片段保持原样。
+function formatBashOutput(text: string): string {
+  const first = text.trimStart()[0];
+  if (first !== '{' && first !== '[') return text;
+  try {
+    JSON.parse(text);
+  } catch {
+    return text;
+  }
+
+  // 只排版字符串外的空白和标点，避免重新序列化改写大整数、指数字面量或重复键。
+  // 字符串与空容器整体匹配，深层缩进最多占 24 列，给窄卡片里的值留出空间。
+  const tokens = /"(?:[^"\\]|\\.)*"|\{\s*\}|\[\s*\]|\s+|[{},:]|\[|\]/g;
+  let depth = 0;
+  const newline = () => '\n' + '  '.repeat(Math.min(depth, 12));
+  return text.replace(tokens, (token) => {
+    switch (token) {
+      case '{':
+      case '[':
+        depth += 1;
+        return token + newline();
+      case '}':
+      case ']':
+        depth -= 1;
+        return newline() + token;
+      case ',':
+        return ',' + newline();
+      case ':':
+        return ': ';
+      default:
+        return token.trim();
+    }
+  });
+}
+
+// BashTextField 用相同的缩进展示命令、输出流和截图说明，保留文本自身的换行。
+function BashTextField({ label, text }: { label: string; text: string }) {
+  return (
+    <div>
+      <span className="text-ink-muted">{label}</span>
+      <pre className="mb-1 ml-3 border-l border-line-strong pl-[10px] whitespace-pre-wrap">
+        {text}
+      </pre>
+    </div>
+  );
 }
 
 // StepUsage 以单行等宽排版展示单步模型名、Token、缓存命中率与费用。
@@ -449,25 +505,6 @@ function TurnSection({
   );
 }
 
-// fullView 优先使用已按需加载的全文版本。
-function fullView(item: TimelineItem, fullItems: ReadonlyMap<string, TimelineItem>): TimelineItem {
-  return (item.id ? fullItems.get(item.id) : undefined) ?? item;
-}
-
-// LoadFullButton 在后端返回截断内容或未附签名图片时提供按条加载全文与截图的入口。
-function LoadFullButton({ item, ...props }: { item: TimelineItem } & TimelineViewProps) {
-  if (!item.truncated || !item.id || props.fullItems.has(item.id)) return null;
-  return (
-    <button
-      type="button"
-      className="mt-2 inline-flex items-center bg-transparent py-[2px] text-[12.5px] font-medium text-accent-text hover:underline"
-      onClick={(event) => props.onLoadFull(item.id!, event.currentTarget)}
-    >
-      {item.image_count ? '加载全文与截图' : '加载完整内容'}
-    </button>
-  );
-}
-
 // TimelineFiles 在消息原位置展示用户上传或沙箱分享的文件与图片链接；图片附缩略图预览，链接缺失时降级提示。
 function TimelineFiles({ item, isUser = false }: { item: TimelineItem; isUser?: boolean }) {
   if (!item.files?.length) return null;
@@ -583,22 +620,28 @@ function TimelineFileRow({ file, isUser }: { file: TimelineFile; isUser: boolean
   );
 }
 
-// TimelineImages 统一展示输入与工具结果中的图片；尚未加载预览链接时先显示数量。
+// TimelineImages 直接使用随本页返回的截图链接，交给浏览器按可见范围加载图片。
 function TimelineImages({ item }: { item: TimelineItem }) {
-  return item.images?.length ? (
+  if (!item.images?.length) return null;
+  return (
     <div className="mt-2 flex flex-wrap gap-[10px]">
-      {item.images.map((url) => (
-        <img
-          key={url}
-          className="max-w-[min(100%,520px)] rounded-sm border border-line"
-          src={url}
-          alt="截图"
-        />
-      ))}
+      {item.images.map((url, index) =>
+        url ? (
+          <img
+            key={index}
+            className="max-w-[min(100%,520px)] rounded-sm border border-line"
+            src={url}
+            alt="截图"
+            loading="lazy"
+          />
+        ) : (
+          <span key={index} className="text-[12px] text-error">
+            截图链接暂不可用
+          </span>
+        ),
+      )}
     </div>
-  ) : item.image_count ? (
-    <p className={mutedNoteClass}>{`包含 ${item.image_count} 张截图`}</p>
-  ) : null;
+  );
 }
 
 // triggerTitles 区分落库的定时触发、外部消息汇总，以及历史保留的触发节点名称。
@@ -620,7 +663,6 @@ function InputNode({
   turnSummary,
   ...props
 }: { item: TimelineItem; turnSummary?: string | null } & TimelineViewProps) {
-  const view = fullView(item, props.fullItems);
   const triggerTitle = item.name ? triggerTitles[item.name] : undefined;
   const isUser =
     !item.is_summary && !triggerTitle && (item.sender === 'user' || item.sender === 'main');
@@ -675,7 +717,7 @@ function InputNode({
         ) : null}
       </header>
       <div className="flex flex-col gap-[14px]">
-        {view.text ? (
+        {item.text ? (
           <div>
             <Clampable
               storageKey={`${item.id ?? item.at}:text`}
@@ -685,14 +727,13 @@ function InputNode({
               <div
                 className={`whitespace-pre-wrap text-[14.5px] leading-[1.68] [overflow-wrap:anywhere] ${isUser ? 'text-user-text' : 'text-ink'}`}
               >
-                {view.text}
+                {item.text}
               </div>
             </Clampable>
           </div>
         ) : null}
-        <TimelineFiles item={view} isUser={isUser} />
-        <TimelineImages item={view} />
-        <LoadFullButton item={item} {...props} />
+        <TimelineFiles item={item} isUser={isUser} />
+        <TimelineImages item={item} />
       </div>
     </article>
   );
@@ -711,8 +752,7 @@ function AssistantNode({
   isSingle: boolean;
   results: Map<string | undefined, TimelineItem>;
 } & TimelineViewProps) {
-  const view = fullView(item, props.fullItems);
-  const hasReasoning = view.reasoning?.state === 'text' && Boolean(view.reasoning.text?.trim());
+  const hasReasoning = item.reasoning?.state === 'text' && Boolean(item.reasoning.text?.trim());
 
   return (
     <article className={isSingle ? stepCardSingleClass : stepCardMultiClass}>
@@ -738,23 +778,23 @@ function AssistantNode({
               openState={props.openState}
             >
               <div className="whitespace-pre-wrap text-[13.5px] leading-[1.65] text-ink-secondary [overflow-wrap:anywhere]">
-                {view.reasoning?.text ?? ''}
+                {item.reasoning?.text ?? ''}
               </div>
             </Clampable>
           </div>
         ) : null}
-        {view.text ? (
+        {item.text ? (
           <div>
             <Clampable
               storageKey={`${item.id ?? item.at}:text`}
               variant="prose"
               openState={props.openState}
             >
-              <Markdown text={view.text} notify={props.notify} />
+              <Markdown text={item.text} notify={props.notify} />
             </Clampable>
           </div>
         ) : null}
-        {(view.tool_calls ?? []).map((toolCall) => (
+        {(item.tool_calls ?? []).map((toolCall) => (
           <ToolCallBlock
             key={toolCall.id}
             toolCallId={toolCall.id}
@@ -764,7 +804,6 @@ function AssistantNode({
             {...props}
           />
         ))}
-        <LoadFullButton item={item} {...props} />
       </div>
     </article>
   );
@@ -783,11 +822,8 @@ function ToolCallBlock({
   args: string;
   result?: TimelineItem;
 } & TimelineViewProps) {
-  const view = result ? fullView(result, props.fullItems) : null;
   const finishedAt = result?.at;
-  const formattedArgs = prettyArguments(args);
-  const resultText = view?.text ?? '';
-  const resultLines = countLines(resultText);
+  const formattedArgs = formatArguments(name, args);
 
   return (
     <div className="border-t border-line-subtle pt-[14px] first:border-t-0 first:pt-0">
@@ -815,36 +851,122 @@ function ToolCallBlock({
       </div>
 
       <div className={toolIoClass}>
-        {formattedArgs.trim() ? (
+        {args.trim() ? (
           <div className={codeWellClass}>
-            <div className={blockLabelClass}>参数</div>
+            <div className={blockLabelClass}>
+              <span>参数</span>
+              {name === 'bash' ? (
+                <CopyButton
+                  label={typeof formattedArgs === 'string' ? '复制' : '复制 JSON'}
+                  value={args}
+                  notify={props.notify}
+                  title="复制参数原文"
+                  ariaLabel="复制参数原文"
+                />
+              ) : null}
+            </div>
             <Clampable storageKey={`${toolCallId}:args`} variant="code" openState={props.openState}>
-              <pre className={codeTextClass}>{formattedArgs}</pre>
+              {typeof formattedArgs === 'string' ? (
+                <pre className={codeTextClass}>{formattedArgs}</pre>
+              ) : (
+                <div className={bashFieldsClass}>
+                  <BashTextField label="command" text={formattedArgs.command} />
+                  {Object.entries(formattedArgs.fields).map(([key, value]) => (
+                    <div key={key}>
+                      <span className="text-ink-muted">{key}: </span>
+                      {typeof value === 'string' ? value : JSON.stringify(value)}
+                    </div>
+                  ))}
+                </div>
+              )}
             </Clampable>
           </div>
         ) : null}
 
-        {result && view ? (
-          <div className={codeWellClass}>
-            <div className={blockLabelClass}>
-              <span>结果</span>
-              {resultLines > 1 ? <span>{`${resultLines} 行`}</span> : null}
-            </div>
-            {resultText ? (
-              <Clampable
-                storageKey={`${toolCallId}:result`}
-                variant="code"
-                openState={props.openState}
-              >
-                <pre className={codeTextClass}>{resultText}</pre>
-              </Clampable>
-            ) : null}
-            <TimelineFiles item={view} />
-            <TimelineImages item={view} />
-            <LoadFullButton item={result} {...props} />
-          </div>
+        {result ? (
+          <ToolResultBlock
+            item={result}
+            name={name}
+            storageKey={`${toolCallId}:result`}
+            {...props}
+          />
         ) : null}
       </div>
+    </div>
+  );
+}
+
+// ToolResultBlock 统一展示配对和独立的工具结果，只对明确属于 Bash 的回执做分段和原文复制。
+function ToolResultBlock({
+  item,
+  name,
+  storageKey,
+  ...props
+}: { item: TimelineItem; name?: string; storageKey: string } & TimelineViewProps) {
+  const text = item.text ?? '';
+  const lines = text.split('\n').length;
+  const isBash = name === 'bash';
+
+  // split 的捕获组让标签和正文交替出现。标签重复或乱序意味着日志里也含有分隔符，直接保留原文。
+  const [status, ...sections] = isBash ? text.split(bashSectionSeparator) : [];
+  const labels = sections.filter((_, index) => index % 2 === 0);
+  const inOrder = labels.every(
+    (label, index) =>
+      index === 0 || bashSectionNames.indexOf(label) > bashSectionNames.indexOf(labels[index - 1]),
+  );
+  const exitCode = status?.match(/^exit_code: (-?\d+)$/)?.[1];
+  const hasSections =
+    inOrder && (exitCode !== undefined || status?.startsWith('Command timed out '));
+
+  return (
+    <div className={codeWellClass}>
+      <div className={blockLabelClass}>
+        <span title={hasSections ? '按回执中的文本标记分段，可复制原文核对' : undefined}>结果</span>
+        {isBash && text ? (
+          <div className={toolActionsClass}>
+            {lines > 1 ? <span>{`原文 ${lines} 行`}</span> : null}
+            <CopyButton
+              label="复制"
+              value={text}
+              notify={props.notify}
+              title="复制结果原文"
+              ariaLabel="复制结果原文"
+            />
+          </div>
+        ) : lines > 1 ? (
+          <span>{`${lines} 行`}</span>
+        ) : null}
+      </div>
+      {text ? (
+        <Clampable storageKey={storageKey} variant="code" openState={props.openState}>
+          {hasSections ? (
+            <div className={bashFieldsClass}>
+              {exitCode !== undefined ? (
+                <div>
+                  <span className="text-ink-muted">exit_code: </span>
+                  {exitCode}
+                </div>
+              ) : (
+                <div>{status}</div>
+              )}
+              {labels.map((label, index) => {
+                const output = sections[index * 2 + 1];
+                return (
+                  <BashTextField
+                    key={label}
+                    label={label}
+                    text={label === 'display' ? output : formatBashOutput(output)}
+                  />
+                );
+              })}
+            </div>
+          ) : (
+            <pre className={codeTextClass}>{isBash ? formatBashOutput(text) : text}</pre>
+          )}
+        </Clampable>
+      ) : null}
+      <TimelineFiles item={item} />
+      <TimelineImages item={item} />
     </div>
   );
 }
@@ -855,10 +977,6 @@ function ToolResultNode({
   isSingle,
   ...props
 }: { item: TimelineItem; isSingle: boolean } & TimelineViewProps) {
-  const view = fullView(item, props.fullItems);
-  const resultText = view.text ?? '';
-  const resultLines = countLines(resultText);
-
   return (
     <article className={isSingle ? stepCardSingleClass : stepCardMultiClass}>
       <header className={itemHeaderClass}>
@@ -874,24 +992,12 @@ function ToolResultNode({
         </div>
       </header>
       <div className={toolIoClass}>
-        <div className={codeWellClass}>
-          <div className={blockLabelClass}>
-            <span>结果</span>
-            {resultLines > 1 ? <span>{`${resultLines} 行`}</span> : null}
-          </div>
-          {resultText ? (
-            <Clampable
-              storageKey={`${item.id ?? item.at}:text`}
-              variant="code"
-              openState={props.openState}
-            >
-              <pre className={codeTextClass}>{resultText}</pre>
-            </Clampable>
-          ) : null}
-          <TimelineFiles item={view} />
-          <TimelineImages item={view} />
-          <LoadFullButton item={item} {...props} />
-        </div>
+        <ToolResultBlock
+          item={item}
+          name={item.name}
+          storageKey={`${item.id ?? item.at}:text`}
+          {...props}
+        />
       </div>
     </article>
   );

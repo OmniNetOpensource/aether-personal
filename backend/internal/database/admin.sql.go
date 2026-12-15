@@ -76,7 +76,7 @@ type GetAdminStepUsageRow struct {
 	CostSteps                 int64
 }
 
-// 本文件是管理看板的查询集合：提供用户列表、步骤用量汇总、Main 状态、运行时间线及单条消息详情（sqlc 据此生成代码）。
+// 本文件是管理看板的查询集合：提供用户列表、步骤用量汇总、Main 状态、运行时间线与发布记录（sqlc 据此生成代码）。
 // 汇总筛选窗口内的步骤数、输入/缓存/输出 Token 与费用；未选用户时汇总全站，选用户后汇总该用户的全部步骤。
 func (q *Queries) GetAdminStepUsage(ctx context.Context, arg GetAdminStepUsageParams) (GetAdminStepUsageRow, error) {
 	row := q.db.QueryRow(ctx, getAdminStepUsage, arg.FromAt, arg.ToAt, arg.UserID)
@@ -93,22 +93,6 @@ func (q *Queries) GetAdminStepUsage(ctx context.Context, arg GetAdminStepUsagePa
 		&i.Cost,
 		&i.CostSteps,
 	)
-	return i, err
-}
-
-const getAdminTimelineMessage = `-- name: GetAdminTimelineMessage :one
-SELECT role, content FROM messages WHERE id = $1
-`
-
-type GetAdminTimelineMessageRow struct {
-	Role    string
-	Content []byte
-}
-
-func (q *Queries) GetAdminTimelineMessage(ctx context.Context, id uuid.UUID) (GetAdminTimelineMessageRow, error) {
-	row := q.db.QueryRow(ctx, getAdminTimelineMessage, id)
-	var i GetAdminTimelineMessageRow
-	err := row.Scan(&i.Role, &i.Content)
 	return i, err
 }
 
