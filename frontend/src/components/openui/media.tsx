@@ -6,21 +6,26 @@ import { z } from 'zod/v4';
 import { safeLink } from '../../lib/platform.js';
 import { ImagePreview } from '../chat/attachments/ImagePreview.js';
 
-// 原图可放大，缩略图由外层卡片或图集处理点击。
-type Picture = { source: string; alt: string; thumbnail?: boolean; cover?: boolean };
+// 独立图片、图集主图和封面可放大，缩略图由外层卡片或图集处理点击。
+type Picture = {
+  source: string;
+  alt: string;
+  layout: 'inline' | 'gallery' | 'cover' | 'thumbnail';
+};
 
 // 仅允许站内私有图片对象路径，防止流式半截字符串或外部地址触发无效请求。
 const PRIVATE_IMAGE_RE = /^oss:\/\/[^/]+\/aether-chat\/[^/]+\/[^/]+\.(png|jpg|gif|webp)$/;
 
 // 重试时重新挂载图片，每次读取由站内接口重新校验权限。
-function SitePicture({ source, alt, thumbnail, cover }: Picture) {
+function SitePicture({ source, alt, layout }: Picture) {
   const [failed, setFailed] = useState(false);
+  const isThumbnail = layout === 'thumbnail';
   if (failed)
     return (
       <button
         type="button"
         className={
-          thumbnail
+          isThumbnail
             ? 'relative z-20 flex size-full items-center justify-center text-xs text-ink-muted transition-colors hover:text-ink motion-reduce:transition-none'
             : 'relative z-20 text-xs text-ink-muted'
         }
@@ -30,7 +35,7 @@ function SitePicture({ source, alt, thumbnail, cover }: Picture) {
       </button>
     );
   const url = '/api/media/image?source=' + encodeURIComponent(source);
-  if (thumbnail)
+  if (isThumbnail)
     return (
       <img
         className="block size-full object-cover"
@@ -41,11 +46,7 @@ function SitePicture({ source, alt, thumbnail, cover }: Picture) {
       />
     );
   return (
-    <ImagePreview
-      layout={cover ? 'cover' : 'inline'}
-      image={{ url, name: alt }}
-      onError={() => setFailed(true)}
-    />
+    <ImagePreview layout={layout} image={{ url, name: alt }} onError={() => setFailed(true)} />
   );
 }
 
@@ -71,7 +72,11 @@ export const Image = defineComponent({
   }),
   component: ({ props }) => (
     <figure>
-      <PrivateImage source={props.source} alt={props.alt} cover={props.cover} />
+      <PrivateImage
+        source={props.source}
+        alt={props.alt}
+        layout={props.cover ? 'cover' : 'inline'}
+      />
       {props.caption && (
         <figcaption className="mt-2 text-[14px] leading-[21px] text-ink-secondary">
           {props.caption}
@@ -92,33 +97,37 @@ export const ImageGallery = defineComponent({
     if (!items.length) return null;
     const index = Math.min(choice, items.length - 1);
     const current = items[index];
+    // 让主图决定图集宽度。图注和缩略栏不参与宽度计算，窄屏和竖图下也能对齐两端。
     return (
-      <figure className="flex min-w-0 flex-col gap-2.5">
-        <PrivateImage source={current.source} alt={current.caption} />
-        <div className="flex gap-2 overflow-x-auto p-1">
+      <div className="flex w-fit min-w-[min(174px,100%)] max-w-full flex-col gap-1.5">
+        <figure>
+          <PrivateImage source={current.source} alt={current.caption} layout="gallery" />
+          <figcaption className="mt-2 flex items-baseline justify-between gap-3 text-[14px] leading-[21px] text-ink-secondary [contain:inline-size]">
+            <span className="min-w-0">{current.caption}</span>
+            <span className="shrink-0 text-ink-muted">
+              {index + 1} / {items.length}
+            </span>
+          </figcaption>
+        </figure>
+        {/* 三像素留给选中轮廓，四张以内并排，更多图片沿用原生水平滚动。 */}
+        <div className="flex gap-2 overflow-x-auto p-[3px] [contain:inline-size] scrollbar-thin-line">
           {items.map((item, i) => (
             <div
               key={i}
-              className={`relative aspect-[1.75] w-[23%] min-w-16 shrink-0 overflow-hidden rounded-sm bg-surface-muted ${i === index ? 'outline-2 outline-offset-2 outline-gold' : 'opacity-70'}`}
+              className={`relative aspect-[1.42] w-[clamp(36px,calc(25%-6px),64px)] shrink-0 overflow-hidden rounded-sm bg-surface-muted [&>button]:size-full [&>button]:leading-none ${i === index ? 'outline-1 outline-offset-2 outline-gold' : ''}`}
             >
               <button
                 type="button"
                 aria-pressed={i === index}
                 aria-label={item.caption}
-                className="absolute inset-0 z-10"
+                className="absolute inset-0 z-10 rounded-sm focus-visible:-outline-offset-2"
                 onClick={() => select(i)}
               />
-              <PrivateImage source={item.source} alt={item.caption} thumbnail />
+              <PrivateImage source={item.source} alt={item.caption} layout="thumbnail" />
             </div>
           ))}
         </div>
-        <figcaption className="flex justify-between gap-3 text-[14px] leading-[21px]">
-          <span>{current.caption}</span>
-          <span className="shrink-0 text-ink-muted">
-            {index + 1} / {items.length}
-          </span>
-        </figcaption>
-      </figure>
+      </div>
     );
   },
 });
@@ -143,7 +152,7 @@ export const EntityList = defineComponent({
         <li key={i} className="flex items-center gap-2.5 py-3 first:pt-0 last:pb-0">
           {item.source && (
             <div className="size-[54px] shrink-0 overflow-hidden rounded-md">
-              <PrivateImage source={item.source} alt={item.title} thumbnail />
+              <PrivateImage source={item.source} alt={item.title} layout="thumbnail" />
             </div>
           )}
           <div className="min-w-0 flex-1">
@@ -174,7 +183,7 @@ export const VisualCard = defineComponent({
     <div className="openui-panel @container">
       <div className="grid items-center gap-3.5 @min-[500px]:grid-cols-2 @min-[500px]:gap-5">
         <div className="aspect-[1.65] overflow-hidden rounded-md">
-          <PrivateImage source={props.source} alt={props.title} thumbnail />
+          <PrivateImage source={props.source} alt={props.title} layout="thumbnail" />
         </div>
         <div className="flex flex-col gap-3">
           {props.badge && (
@@ -303,7 +312,7 @@ export const LinkCard = defineComponent({
           </a>
           {showThumb && source && (
             <div className="grid min-h-[72px] w-24 shrink-0 place-items-center overflow-hidden rounded-sm border border-line bg-surface-muted @max-[360px]:w-[72px] @max-[260px]:hidden">
-              <PrivateImage source={source} alt={props.title} thumbnail />
+              <PrivateImage source={source} alt={props.title} layout="thumbnail" />
             </div>
           )}
         </div>

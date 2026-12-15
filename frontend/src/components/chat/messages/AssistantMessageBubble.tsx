@@ -7,6 +7,7 @@ import { Markdown } from '../../markdown/Markdown.js';
 import { CollapsibleMessage } from './CollapsibleMessage.js';
 import { FileAttachmentCard } from '../attachments/FileAttachmentCard.js';
 import { ImagePreview } from '../attachments/ImagePreview.js';
+import { MessageImages } from '../attachments/MessageImages.js';
 import { InlineSpeechPlayer } from './InlineSpeechPlayer.js';
 import { MessageTimestamp } from './MessageTimestamp.js';
 import { ShareMessageModal } from './ShareMessageModal.js';
@@ -121,15 +122,19 @@ export function AssistantMessageBubble({
   const attachments = message.parts.filter((part) => part.type === 'image' || part.type === 'file');
   const hasText = message.text.trim() !== '';
   const isStreaming = message.isStreaming === true;
-  // 纯图片或纯文件气泡保留轻量容器边框，正文消息采用无框编辑式排版（design.md 16px/26px）。
-  const isPureMedia =
-    !message.text && attachments.length > 0 && attachments.every((part) => part.type === 'image');
+  // 连续图片只保留画面本身，纯文件沿用原有卡片。独立附件的时间仍放在下方。
+  const images =
+    attachments.length > 0 && attachments.every((part) => part.type === 'image')
+      ? attachments
+      : null;
   const isPureFile =
     !message.text && attachments.length > 0 && attachments.every((part) => part.type === 'file');
-  const isStandaloneCard = isPureMedia || isPureFile;
-  const containerClass = isStandaloneCard
+  const isStandalone = (!message.text && images !== null) || isPureFile;
+  const containerClass = isPureFile
     ? 'rounded-[14px] border border-bubble-border bg-surface p-[6px] shadow-card max-[699px]:p-[5px]'
-    : 'bg-transparent px-0.5 py-0.5';
+    : isStandalone
+      ? 'w-fit rounded-lg'
+      : 'bg-transparent px-0.5 py-0.5';
 
   return (
     <div className={`flex flex-row ${joinedWithPrevious ? 'mt-2' : 'mt-4'}`}>
@@ -156,7 +161,7 @@ export function AssistantMessageBubble({
               ) : undefined
             }
             footerMeta={
-              !isStandaloneCard && !isStreaming ? (
+              !isStandalone && !isStreaming ? (
                 <MessageTimestamp createdAt={message.createdAt} />
               ) : undefined
             }
@@ -171,32 +176,33 @@ export function AssistantMessageBubble({
                 <Markdown text={message.text} isStreaming={isStreaming} />
               </div>
             ) : null}
-            {attachments.map((part, index) =>
-              part.type === 'image' ? (
-                <div
-                  className={`flex flex-wrap gap-[8px] ${
-                    isPureMedia ? (index > 0 ? 'mt-[6px]' : 'my-0') : 'my-[6px]'
-                  } [&>button]:max-w-full [&>button]:rounded-[14px] [&>button]:border [&>button]:border-bubble-border [&>button]:bg-surface-muted [&>button>img]:h-auto [&>button>img]:w-auto [&>button>img]:max-w-[min(280px,100%)] [&>button>img]:max-h-[260px] [&>button>img]:object-cover`}
-                  key={index}
-                >
-                  <ImagePreview image={part.image} />
-                </div>
-              ) : (
-                <div
-                  className={
-                    isPureFile
-                      ? `${index > 0 ? 'mt-[4px]' : 'my-0'} [&>:is(a,div)]:border-transparent [&>:is(a,div)]:bg-transparent [&>:is(a,div)]:px-[10px] [&>:is(a,div)]:py-[6px] [&>:is(a,div):hover]:border-transparent [&>:is(a,div):hover]:bg-file-surface`
-                      : 'my-[6px]'
-                  }
-                  key={index}
-                >
-                  <FileAttachmentCard file={part.file} />
-                </div>
-              ),
+            {images ? (
+              <div className={message.text ? 'my-1.5' : undefined}>
+                <MessageImages parts={images} sender="assistant" />
+              </div>
+            ) : (
+              attachments.map((part, index) =>
+                part.type === 'image' ? (
+                  <div className="my-1.5 flex" key={index}>
+                    <ImagePreview image={part.image} layout="mixed" />
+                  </div>
+                ) : (
+                  <div
+                    className={
+                      isPureFile
+                        ? `${index > 0 ? 'mt-[4px]' : 'my-0'} [&>:is(a,div)]:border-transparent [&>:is(a,div)]:bg-transparent [&>:is(a,div)]:px-[10px] [&>:is(a,div)]:py-[6px] [&>:is(a,div):hover]:border-transparent [&>:is(a,div):hover]:bg-file-surface`
+                        : 'my-[6px]'
+                    }
+                    key={index}
+                  >
+                    <FileAttachmentCard file={part.file} />
+                  </div>
+                ),
+              )
             )}
           </CollapsibleMessage>
         </div>
-        {isStandaloneCard && !isStreaming ? (
+        {isStandalone && !isStreaming ? (
           <div className="mt-1.5 flex justify-start pl-0.5">
             <MessageTimestamp createdAt={message.createdAt} />
           </div>
