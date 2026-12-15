@@ -91,10 +91,34 @@ function formatBashOutput(text: string): string {
   const first = text.trimStart()[0];
   if (first !== '{' && first !== '[') return text;
   try {
-    return JSON.stringify(JSON.parse(text), null, 2);
+    JSON.parse(text);
   } catch {
     return text;
   }
+
+  // 只排版字符串外的空白和标点，避免重新序列化改写大整数、指数字面量或重复键。
+  // 字符串与空容器整体匹配，深层缩进最多占 24 列，给窄卡片里的值留出空间。
+  const tokens = /"(?:[^"\\]|\\.)*"|\{\s*\}|\[\s*\]|\s+|[{},:]|\[|\]/g;
+  let depth = 0;
+  const newline = () => '\n' + '  '.repeat(Math.min(depth, 12));
+  return text.replace(tokens, (token) => {
+    switch (token) {
+      case '{':
+      case '[':
+        depth += 1;
+        return token + newline();
+      case '}':
+      case ']':
+        depth -= 1;
+        return newline() + token;
+      case ',':
+        return ',' + newline();
+      case ':':
+        return ': ';
+      default:
+        return token.trim();
+    }
+  });
 }
 
 // BashTextField 用相同的缩进展示命令、输出流和截图说明，保留文本自身的换行。
@@ -831,13 +855,13 @@ function ToolCallBlock({
           <div className={codeWellClass}>
             <div className={blockLabelClass}>
               <span>参数</span>
-              {typeof formattedArgs !== 'string' ? (
+              {name === 'bash' ? (
                 <CopyButton
-                  label="复制 JSON"
+                  label={typeof formattedArgs === 'string' ? '复制' : '复制 JSON'}
                   value={args}
                   notify={props.notify}
-                  title="复制原始参数 JSON"
-                  ariaLabel="复制原始参数 JSON"
+                  title="复制参数原文"
+                  ariaLabel="复制参数原文"
                 />
               ) : null}
             </div>
@@ -897,7 +921,7 @@ function ToolResultBlock({
   return (
     <div className={codeWellClass}>
       <div className={blockLabelClass}>
-        <span>结果</span>
+        <span title={hasSections ? '按回执中的文本标记分段，可复制原文核对' : undefined}>结果</span>
         {isBash && text ? (
           <div className={toolActionsClass}>
             {lines > 1 ? <span>{`原文 ${lines} 行`}</span> : null}
