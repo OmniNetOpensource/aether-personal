@@ -1,4 +1,4 @@
-// 本文件是管理看板根组件：身份认证完全由 Cloudflare Access 托管，顶部提供「使用统计」「运行过程」「记忆」「Skills」「系统提示词」与「Collector」六视图切换及账号/时间筛选。
+// 本文件是管理看板根组件：身份认证完全由 Cloudflare Access 托管，顶部提供「使用统计」「运行过程」「记忆」「系统提示词」与「Collector」五视图切换及账号/时间筛选。
 
 import { useCallback, useEffect, useState } from 'react';
 import { useAtom, useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -8,7 +8,6 @@ import { AnalyticsPage } from './Analytics.js';
 import { formatAdminCause } from './api.js';
 import { CollectorPage } from './Collector.js';
 import { MemoriesPage } from './Memories.js';
-import { SkillsPage } from './Skills.js';
 import { SystemPromptPage } from './SystemPrompt.js';
 import {
   activeTabAtom,
@@ -33,19 +32,12 @@ import {
   refreshAnalyticsAtom,
   refreshCollectorAtom,
   refreshMemoriesAtom,
-  refreshSkillsAtom,
   refreshSystemPromptAtom,
   refreshTimelineAtom,
   selectedCollectorEventIDAtom,
   selectedMemoryPathAtom,
-  selectedSkillSlugAtom,
   selectedUserAtom,
   selectMemoryFileAtom,
-  selectSkillAtom,
-  skillDetailDataAtom,
-  skillDetailLoadErrorAtom,
-  skillListDataAtom,
-  skillListLoadErrorAtom,
   snapshotDataAtom,
   systemPromptDataAtom,
   systemPromptLoadErrorAtom,
@@ -72,12 +64,11 @@ const tabOptions: readonly { readonly value: AdminTab; readonly label: string }[
   { value: 'analytics', label: '使用统计' },
   { value: 'trace', label: '运行过程' },
   { value: 'memory', label: '记忆' },
-  { value: 'skills', label: 'Skills' },
   { value: 'prompt', label: '系统提示词' },
   { value: 'collector', label: 'Collector' },
 ];
 
-// AdminApp 承载「使用统计」「运行过程」「记忆」「Skills」「系统提示词」与「Collector」六视图，顶栏控件随当前视图切换。
+// AdminApp 承载「使用统计」「运行过程」「记忆」「系统提示词」与「Collector」五视图，顶栏控件随当前视图切换。
 export function AdminApp() {
   useAtomMount(timelineAutoRefreshAtom);
 
@@ -97,11 +88,6 @@ export function AdminApp() {
   const selectedMemoryPath = useAtomValue(selectedMemoryPathAtom);
   const memoryFileData = useAtomValue(memoryFileDataAtom);
   const memoryFileLoadError = useAtomValue(memoryFileLoadErrorAtom);
-  const skillListData = useAtomValue(skillListDataAtom);
-  const skillListLoadError = useAtomValue(skillListLoadErrorAtom);
-  const selectedSkillSlug = useAtomValue(selectedSkillSlugAtom);
-  const skillDetailData = useAtomValue(skillDetailDataAtom);
-  const skillDetailLoadError = useAtomValue(skillDetailLoadErrorAtom);
   const systemPromptData = useAtomValue(systemPromptDataAtom);
   const systemPromptLoadError = useAtomValue(systemPromptLoadErrorAtom);
   const [collectorStatus, setCollectorStatus] = useAtom(collectorStatusAtom);
@@ -123,10 +109,6 @@ export function AdminApp() {
   const triggerRefreshMemories = useAtomSet(refreshMemoriesAtom);
   const selectMemoryFileResult = useAtomValue(selectMemoryFileAtom);
   const triggerSelectMemoryFile = useAtomSet(selectMemoryFileAtom);
-  const refreshSkillsResult = useAtomValue(refreshSkillsAtom);
-  const triggerRefreshSkills = useAtomSet(refreshSkillsAtom);
-  const selectSkillResult = useAtomValue(selectSkillAtom);
-  const triggerSelectSkill = useAtomSet(selectSkillAtom);
   const refreshSystemPromptResult = useAtomValue(refreshSystemPromptAtom);
   const triggerRefreshSystemPrompt = useAtomSet(refreshSystemPromptAtom);
   const refreshCollectorResult = useAtomValue(refreshCollectorAtom);
@@ -145,8 +127,6 @@ export function AdminApp() {
       triggerRefreshTimeline(undefined);
     } else if (activeTab === 'memory') {
       triggerRefreshMemories(undefined);
-    } else if (activeTab === 'skills') {
-      triggerRefreshSkills(undefined);
     } else if (activeTab === 'prompt') {
       triggerRefreshSystemPrompt(undefined);
     } else if (activeTab === 'collector') {
@@ -163,7 +143,6 @@ export function AdminApp() {
     collectorQuery,
     triggerRefreshTimeline,
     triggerRefreshMemories,
-    triggerRefreshSkills,
     triggerRefreshSystemPrompt,
     triggerRefreshCollector,
     triggerRefreshAnalytics,
@@ -210,53 +189,44 @@ export function AdminApp() {
 
   const isAnalytics = activeTab === 'analytics';
   const isMemory = activeTab === 'memory';
-  const isSkills = activeTab === 'skills';
   const isPrompt = activeTab === 'prompt';
   const isCollector = activeTab === 'collector';
   const busy = isAnalytics
     ? AsyncResult.isWaiting(refreshAnalyticsResult)
     : isMemory
       ? AsyncResult.isWaiting(refreshMemoriesResult)
-      : isSkills
-        ? AsyncResult.isWaiting(refreshSkillsResult)
-        : isPrompt
-          ? AsyncResult.isWaiting(refreshSystemPromptResult)
-          : isCollector
-            ? AsyncResult.isWaiting(refreshCollectorResult)
-            : AsyncResult.isWaiting(refreshTimelineResult);
+      : isPrompt
+        ? AsyncResult.isWaiting(refreshSystemPromptResult)
+        : isCollector
+          ? AsyncResult.isWaiting(refreshCollectorResult)
+          : AsyncResult.isWaiting(refreshTimelineResult);
   const loadError = isAnalytics
     ? analyticsLoadError
     : isMemory
       ? memoryListLoadError
-      : isSkills
-        ? skillListLoadError
-        : isPrompt
-          ? systemPromptLoadError
-          : isCollector
-            ? collectorLoadError
-            : timelineLoadError;
+      : isPrompt
+        ? systemPromptLoadError
+        : isCollector
+          ? collectorLoadError
+          : timelineLoadError;
   const hasPreviousData = isAnalytics
     ? Boolean(analyticsData)
     : isMemory
       ? Boolean(memoryListData)
-      : isSkills
-        ? Boolean(skillListData)
-        : isPrompt
-          ? Boolean(systemPromptData)
-          : isCollector
-            ? Boolean(collectorData)
-            : Boolean(snapshot);
+      : isPrompt
+        ? Boolean(systemPromptData)
+        : isCollector
+          ? Boolean(collectorData)
+          : Boolean(snapshot);
   const triggerRefresh = isAnalytics
     ? () => triggerRefreshAnalytics(undefined)
     : isMemory
       ? () => triggerRefreshMemories(undefined)
-      : isSkills
-        ? () => triggerRefreshSkills(undefined)
-        : isPrompt
-          ? () => triggerRefreshSystemPrompt(undefined)
-          : isCollector
-            ? () => triggerRefreshCollector(undefined)
-            : () => triggerRefreshTimeline(undefined);
+      : isPrompt
+        ? () => triggerRefreshSystemPrompt(undefined)
+        : isCollector
+          ? () => triggerRefreshCollector(undefined)
+          : () => triggerRefreshTimeline(undefined);
 
   const segmentedShellClass =
     'inline-flex h-[34px] items-center gap-[2px] rounded-[10px] border border-card-border bg-tab-track p-[3px]';
@@ -488,20 +458,6 @@ export function AdminApp() {
               }
               fileError={memoryFileLoadError}
               onSelectFile={(path) => triggerSelectMemoryFile(path)}
-              notify={notify}
-            />
-          ) : isSkills ? (
-            <SkillsPage
-              userID={selectedUser}
-              list={skillListData}
-              selectedSlug={selectedSkillSlug}
-              detail={skillDetailData}
-              detailLoading={
-                AsyncResult.isWaiting(selectSkillResult) ||
-                AsyncResult.isWaiting(refreshSkillsResult)
-              }
-              detailError={skillDetailLoadError}
-              onSelectSkill={(slug) => triggerSelectSkill(slug)}
               notify={notify}
             />
           ) : isPrompt ? (
