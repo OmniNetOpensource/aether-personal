@@ -7,9 +7,18 @@ import { AsyncResult } from 'effect/reactivity';
 import type { ChatSharedFile, ChatSharedFileKind } from '../../../lib/chatApi.js';
 import { formatCauseError } from '../../../lib/errors.js';
 import { formatFileSize } from '../../../lib/messageAttachments.js';
-import { chatSessionAtom, chatStateAtom, listChatFilesAtom } from '../../../lib/runtime.js';
+import {
+  chatSessionAtom,
+  chatStateAtom,
+  listChatFilesAtom,
+  loadMessageContextAtom,
+} from '../../../lib/runtime.js';
 import { ModalDialog } from '../../ModalDialog.js';
-import { ImageLightbox } from '../attachments/ImagePreview.js';
+import {
+  ImageLightbox,
+  messageImageGroup,
+  type PreviewGroup,
+} from '../attachments/ImagePreview.js';
 import { ChatHistoryContext } from '../history/ChatHistoryContext.js';
 
 // SharedFilesState 记录最近一次异步请求对应的列表、翻页与错误态，翻页或后台静默刷新出错时保留已展示的附件。
@@ -46,6 +55,7 @@ export function ChatSharedFiles({
   onLatest: () => void;
 }) {
   const fetchFiles = useAtomSet(listChatFilesAtom, { mode: 'promiseExit' });
+  const loadContext = useAtomSet(loadMessageContextAtom, { mode: 'promiseExit' });
   const sessionResult = useAtomValue(chatSessionAtom);
   const session = AsyncResult.isSuccess(sessionResult) ? sessionResult.value : null;
   const filesVersion = useAtomValue(chatStateAtom, (chat) => chat.filesVersion);
@@ -72,10 +82,7 @@ export function ChatSharedFiles({
     readonly messageID: string;
     readonly name: string;
   } | null>(null);
-  const [previewImage, setPreviewImage] = useState<{
-    readonly name: string;
-    readonly url: string;
-  } | null>(null);
+  const [preview, setPreview] = useState<PreviewGroup | null>(null);
 
   const trimmedKeyword = keyword.trim();
   const keywordTooLong = Array.from(trimmedKeyword).length > 200;
@@ -182,6 +189,53 @@ export function ChatSharedFiles({
           error: null,
         }
       : null;
+
+  // 文件列表按消息聚合、消息内按附件位置升序。只在搜索或分页可能截断该组时读取原消息。
+  async function openImage(
+    item: ChatSharedFile,
+    page: Extract<SharedFilesState, { status: 'ready' }>,
+  ) {
+    const incomplete =
+      trimmedKeyword || (page.nextBefore && page.files.at(-1)?.message_id === item.message_id);
+    const photos = incomplete
+      ? [item]
+      : page.files.filter(
+          (file) => file.message_id === item.message_id && file.kind === 'image' && file.url,
+        );
+    const initial = {
+      index: photos.indexOf(item),
+      images: photos.map((file) => ({
+        name: file.name || '未命名图片',
+        url: file.url,
+        downloadURL: file.download_url,
+      })),
+    };
+    setPreview(initial);
+    if (!incomplete) return;
+
+    // 单张立即可用。优先从本地会话补齐同组照片，关闭或改看其他图片后丢弃迟到的请求结果。
+    const local =
+      session &&
+      Effect.runSync(session.getState).messages.find((row) => row.id === item.message_id);
+    let parts = local?.parts;
+    if (!parts) {
+      const result = await loadContext({ messageID: item.message_id, direction: 'around' });
+      if (Exit.isFailure(result)) {
+        if (!Cause.hasInterruptsOnly(result.cause)) {
+          const error = formatCauseError(result.cause, '同组图片加载失败，请重新打开');
+          setPreview((current) => (current === initial ? { ...initial, error } : current));
+        }
+        return;
+      }
+      parts = result.value.messages?.find((row) => row.id === item.message_id)?.parts;
+    }
+    // SQL 的 WITH ORDINALITY 从 1 开始计数，包含正文和引用在内的所有消息片段。
+    const target = parts?.[item.part_index - 1];
+    if (parts && target?.type === 'image' && target.image.url) {
+      const group = messageImageGroup(parts, target);
+      setPreview((current) => (current === initial ? group : current));
+    }
+  }
 
   // 翻页沿用服务端返回的 (message_id, part_index) 复合游标，确保多附件消息跨页不漏项、不重复，并避免与首页静默刷新并发错位。
   const loadMore = async () => {
@@ -404,7 +458,7 @@ export function ChatSharedFiles({
                   <SharedFileRow
                     key={`${item.message_id}:${item.part_index}`}
                     item={item}
-                    onPreviewImage={(name, url) => setPreviewImage({ name, url })}
+                    onPreviewImage={() => void openImage(item, activeState)}
                     onViewContext={(button) => {
                       triggerButton.current = button;
                       setSelected({ messageID: item.message_id, name: item.name || '附件' });
@@ -458,7 +512,7 @@ export function ChatSharedFiles({
         />
       )}
 
-      <ImageLightbox image={previewImage} onClose={() => setPreviewImage(null)} />
+      <ImageLightbox preview={preview} onChange={setPreview} />
     </ModalDialog>
   );
 }
@@ -470,7 +524,7 @@ function SharedFileRow({
   onViewContext,
 }: {
   item: ChatSharedFile;
-  onPreviewImage: (name: string, url: string) => void;
+  onPreviewImage: () => void;
   onViewContext: (button: HTMLButtonElement) => void;
 }) {
   const displayName = item.name || (item.kind === 'image' ? '未命名图片' : '未命名文件');
@@ -494,7 +548,7 @@ function SharedFileRow({
             type="button"
             className="block size-12 p-0 rounded-[10px] overflow-hidden border border-line bg-file-surface"
             aria-label={`预览图片：${displayName}`}
-            onClick={() => onPreviewImage(displayName, item.url)}
+            onClick={onPreviewImage}
           >
             <img
               src={item.url}

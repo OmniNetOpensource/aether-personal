@@ -76,7 +76,7 @@ export function UserMessageBubble({
           data-chat-bubble
           className="flex min-w-0 max-w-full flex-col items-end gap-1.5 rounded-lg data-[quote-target]:outline-2 data-[quote-target]:outline-gold data-[quote-target]:outline-offset-4"
         >
-          {images && <MessageImages parts={images} sender="user" />}
+          {images && <MessageImages parts={images} messageParts={message.parts} sender="user" />}
           {body.length > 0 && (
             <div
               data-user-bubble
@@ -95,7 +95,11 @@ export function UserMessageBubble({
                   {body.map((block, index) =>
                     block.type === 'images' ? (
                       <div key={index} className="mb-2 flex justify-end last:mb-0">
-                        <MessageImages parts={block.items} sender="user" />
+                        <MessageImages
+                          parts={block.items}
+                          messageParts={message.parts}
+                          sender="user"
+                        />
                       </div>
                     ) : block.type === 'attachments' ? (
                       <div
