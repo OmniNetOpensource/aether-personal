@@ -1,4 +1,4 @@
--- 本文件是管理看板的查询集合：提供用户列表、步骤用量汇总、Main 状态、运行时间线与发布记录（sqlc 据此生成代码）。
+-- 本文件是管理看板的查询集合：提供账号与模型配置、步骤用量汇总、Main 状态、运行时间线与发布记录（sqlc 据此生成代码）。
 
 -- name: GetAdminStepUsage :one
 -- 汇总筛选窗口内的步骤数、输入/缓存/输出 Token 与费用；未选用户时汇总全站，选用户后汇总该用户的全部步骤。
@@ -19,9 +19,10 @@ WHERE s.started_at >= sqlc.arg(from_at)::timestamptz
 	AND (sqlc.narg(user_id)::uuid IS NULL OR s.user_id = sqlc.narg(user_id)::uuid);
 
 -- name: ListAdminUsers :many
--- 列出用户供看板下拉框选择，按创建时间倒序排列。
-SELECT u.id, u.username, u.created_at
+-- 随账号列表读取当前主备模型，保留没有模型配置或运行记录的账号。
+SELECT u.id, u.username, u.created_at, m.main_model, m.backup_model
 FROM users u
+LEFT JOIN user_model_settings m ON m.user_id = u.id
 WHERE (sqlc.narg(user_id)::uuid IS NULL OR u.id = sqlc.narg(user_id)::uuid)
 ORDER BY u.created_at DESC, u.id DESC
 LIMIT 200;

@@ -1,4 +1,4 @@
-// 本文件实现管理看板的基础只读接口：解析共用的时间与筛选条件，返回用户列表、筛选窗口内的步骤用量汇总，以及选中用户的 Main 运行状态。
+// 本文件实现管理看板的基础只读接口：解析筛选条件，返回账号与模型配置、步骤用量汇总和选中用户的 Main 运行状态。
 
 package httpapi
 
@@ -22,11 +22,13 @@ type adminFilters struct {
 	UserID   *uuid.UUID
 }
 
-// adminUser 是快照接口返回给看板下拉框的用户摘要。
+// adminUser 提供账号和当前配置。主模型为空表示缺少整条配置，只有备用模型为空表示未启用备用。
 type adminUser struct {
-	ID        uuid.UUID `json:"id"`
-	Username  string    `json:"username"`
-	CreatedAt time.Time `json:"created_at"`
+	ID          uuid.UUID `json:"id"`
+	Username    string    `json:"username"`
+	CreatedAt   time.Time `json:"created_at"`
+	MainModel   *string   `json:"main_model"`
+	BackupModel *string   `json:"backup_model"`
 }
 
 // adminAgentStatus 是选中用户 Main 的当前运行状态。
@@ -122,7 +124,7 @@ func writeAdminJSON(w http.ResponseWriter, value any) {
 	json.NewEncoder(w).Encode(value)
 }
 
-// adminSnapshot 返回看板筛选栏所需的用户列表、筛选窗口内的步骤用量汇总，以及当前选中用户的 Main 状态。
+// adminSnapshot 返回账号及其当前模型配置、筛选窗口内的步骤用量汇总，以及当前选中用户的 Main 状态。
 func (s *server) adminSnapshot(w http.ResponseWriter, r *http.Request) {
 	filter, err := parseAdminFilters(r)
 	if err != nil {
@@ -138,6 +140,8 @@ func (s *server) adminSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 	queries := s.queries.WithTx(tx)
+
+	// 账号配置独立于统计窗口，随用户一起读取，不从历史步骤推断。
 	userRows, err := queries.ListAdminUsers(ctx, filter.UserID)
 	if err != nil {
 		internalError(w, r, "read admin users failed", err)
@@ -145,8 +149,16 @@ func (s *server) adminSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	users := make([]adminUser, 0, len(userRows))
 	for _, row := range userRows {
-		users = append(users, adminUser{ID: row.ID, Username: row.Username, CreatedAt: row.CreatedAt})
+		users = append(users, adminUser{
+			ID:          row.ID,
+			Username:    row.Username,
+			CreatedAt:   row.CreatedAt,
+			MainModel:   row.MainModel,
+			BackupModel: row.BackupModel,
+		})
 	}
+
+	// 仅单账号视图需要额外读取 Main 的运行状态。
 	agents := []adminAgentStatus{}
 	if filter.UserID != nil {
 		agent, err := queries.GetAdminAgentStatus(ctx, *filter.UserID)

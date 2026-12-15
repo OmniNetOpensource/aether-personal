@@ -76,7 +76,7 @@ type GetAdminStepUsageRow struct {
 	CostSteps                 int64
 }
 
-// 本文件是管理看板的查询集合：提供用户列表、步骤用量汇总、Main 状态、运行时间线与发布记录（sqlc 据此生成代码）。
+// 本文件是管理看板的查询集合：提供账号与模型配置、步骤用量汇总、Main 状态、运行时间线与发布记录（sqlc 据此生成代码）。
 // 汇总筛选窗口内的步骤数、输入/缓存/输出 Token 与费用；未选用户时汇总全站，选用户后汇总该用户的全部步骤。
 func (q *Queries) GetAdminStepUsage(ctx context.Context, arg GetAdminStepUsageParams) (GetAdminStepUsageRow, error) {
 	row := q.db.QueryRow(ctx, getAdminStepUsage, arg.FromAt, arg.ToAt, arg.UserID)
@@ -230,20 +230,23 @@ func (q *Queries) ListAdminTimeline(ctx context.Context, arg ListAdminTimelinePa
 }
 
 const listAdminUsers = `-- name: ListAdminUsers :many
-SELECT u.id, u.username, u.created_at
+SELECT u.id, u.username, u.created_at, m.main_model, m.backup_model
 FROM users u
+LEFT JOIN user_model_settings m ON m.user_id = u.id
 WHERE ($1::uuid IS NULL OR u.id = $1::uuid)
 ORDER BY u.created_at DESC, u.id DESC
 LIMIT 200
 `
 
 type ListAdminUsersRow struct {
-	ID        uuid.UUID
-	Username  string
-	CreatedAt time.Time
+	ID          uuid.UUID
+	Username    string
+	CreatedAt   time.Time
+	MainModel   *string
+	BackupModel *string
 }
 
-// 列出用户供看板下拉框选择，按创建时间倒序排列。
+// 随账号列表读取当前主备模型，保留没有模型配置或运行记录的账号。
 func (q *Queries) ListAdminUsers(ctx context.Context, userID *uuid.UUID) ([]ListAdminUsersRow, error) {
 	rows, err := q.db.Query(ctx, listAdminUsers, userID)
 	if err != nil {
@@ -253,7 +256,13 @@ func (q *Queries) ListAdminUsers(ctx context.Context, userID *uuid.UUID) ([]List
 	var items []ListAdminUsersRow
 	for rows.Next() {
 		var i ListAdminUsersRow
-		if err := rows.Scan(&i.ID, &i.Username, &i.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.CreatedAt,
+			&i.MainModel,
+			&i.BackupModel,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
