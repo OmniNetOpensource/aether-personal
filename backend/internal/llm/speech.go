@@ -1,4 +1,4 @@
-// 本文件实现 Google Gemini 原生 TTS 语音合成：清洗 Markdown 噪音、按段切块顺序合成原始 PCM，并封装为标准 WAV 音频。
+// 本文件实现文本朗读语音合成：清洗 Markdown 噪音、按段切块调用 OpenRouter /audio/speech 或官方 Gemini 原生 TTS 获取 PCM，并封装为标准 WAV 音频。
 
 package llm
 
@@ -18,10 +18,7 @@ import (
 	"unicode/utf8"
 )
 
-// 默认使用轻量低延迟的 Gemini 3.8 Flash-Lite TTS 与自然中英双语音色。
 const (
-	GeminiTTSModel       = "gemini-3.8-flash-lite-tts"
-	GeminiTTSVoice       = "Kore"
 	defaultTTSSampleRate = 24000
 	defaultTTSChunkRunes = 1500
 	maxTTSResponseBytes  = 32 << 20
@@ -188,17 +185,19 @@ func isSentenceBoundary(r rune) bool {
 	}
 }
 
-// SynthesizeGeminiSpeech 调用官方 Gemini TTS 将清洗后的文本合成为完整 WAV 音频；长文按段顺序合成并拼接 PCM。
-func SynthesizeGeminiSpeech(ctx context.Context, client *http.Client, config Config, model, voice, text string) ([]byte, error) {
+// SynthesizeSpeech 按协议将清洗后的文本分块合成为完整 WAV 音频：OpenAI 协议走 OpenRouter /audio/speech，Gemini 协议走官方原生 TTS。
+func SynthesizeSpeech(ctx context.Context, client *http.Client, config Config, model, voice, text string) ([]byte, error) {
+	if config.APIKey == "" || strings.TrimSpace(config.BaseURL) == "" {
+		return nil, fmt.Errorf("speech synthesis requires API config")
+	}
+	model = strings.TrimSpace(model)
+	voice = strings.TrimSpace(voice)
+	if model == "" || voice == "" {
+		return nil, fmt.Errorf("speech model and voice are required")
+	}
 	chunks := SplitSpeechChunks(text, defaultTTSChunkRunes)
 	if len(chunks) == 0 {
 		return nil, fmt.Errorf("speech text is empty")
-	}
-	if model == "" {
-		model = GeminiTTSModel
-	}
-	if voice == "" {
-		voice = GeminiTTSVoice
 	}
 	if client == nil {
 		client = &http.Client{}
@@ -209,7 +208,19 @@ func SynthesizeGeminiSpeech(ctx context.Context, client *http.Client, config Con
 	sampleRateSet := false
 
 	for _, chunk := range chunks {
-		chunkPCM, chunkRate, err := synthesizeGeminiSpeechChunk(ctx, client, config, model, voice, chunk)
+		var (
+			chunkPCM  []byte
+			chunkRate int
+			err       error
+		)
+		switch config.Protocol {
+		case ProtocolOpenAI:
+			chunkPCM, chunkRate, err = synthesizeOpenRouterSpeechChunk(ctx, client, config, model, voice, chunk)
+		case ProtocolGemini:
+			chunkPCM, chunkRate, err = synthesizeGeminiSpeechChunk(ctx, client, config, model, voice, chunk)
+		default:
+			return nil, fmt.Errorf("unsupported speech protocol %q", config.Protocol)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -220,9 +231,57 @@ func SynthesizeGeminiSpeech(ctx context.Context, client *http.Client, config Con
 		pcm.Write(chunkPCM)
 	}
 	if pcm.Len() == 0 {
-		return nil, fmt.Errorf("Gemini TTS returned empty audio")
+		return nil, fmt.Errorf("TTS returned empty audio")
 	}
 	return EncodePCM16MonoWAV(pcm.Bytes(), sampleRate), nil
+}
+
+// synthesizeOpenRouterSpeechChunk 调用 OpenRouter POST /audio/speech（response_format=pcm）返回原始 16-bit 小端单声道 PCM 字节与响应头采样率。
+func synthesizeOpenRouterSpeechChunk(ctx context.Context, client *http.Client, config Config, model, voice, text string) ([]byte, int, error) {
+	endpoint := strings.TrimRight(config.BaseURL, "/") + "/audio/speech"
+	payload := map[string]any{
+		"model":           model,
+		"input":           text,
+		"voice":           voice,
+		"response_format": "pcm",
+	}
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return nil, 0, fmt.Errorf("marshal OpenRouter TTS request: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, 0, fmt.Errorf("build OpenRouter TTS request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+config.APIKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "aether")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, fmt.Errorf("request OpenRouter TTS: %w", err)
+	}
+	rawBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxTTSResponseBytes))
+	closeErr := resp.Body.Close()
+	if readErr != nil {
+		return nil, 0, fmt.Errorf("read OpenRouter TTS response: %w", readErr)
+	}
+	if closeErr != nil {
+		return nil, 0, fmt.Errorf("close OpenRouter TTS response: %w", closeErr)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, 0, fmt.Errorf("OpenRouter TTS returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(rawBody)))
+	}
+	if len(rawBody) == 0 {
+		return nil, 0, fmt.Errorf("OpenRouter TTS returned empty audio")
+	}
+
+	sampleRate := parseSampleRateFromMIME(resp.Header.Get("Content-Type"))
+	if sampleRate <= 0 {
+		sampleRate = defaultTTSSampleRate
+	}
+	return rawBody, sampleRate, nil
 }
 
 // synthesizeGeminiSpeechChunk 发出单次 Gemini generateContent AUDIO 请求并提取原始 PCM 字节与采样率。
@@ -303,7 +362,7 @@ func synthesizeGeminiSpeechChunk(ctx context.Context, client *http.Client, confi
 			if rate := parseSampleRateFromMIME(part.InlineData.MIMEType); rate > 0 {
 				sampleRate = rate
 			}
-			// 兼容未来上游若直接返回带 RIFF 头的 WAV 分片，剥离 44 字节标准头以便多段无逢拼接。
+			// 兼容上游若直接返回带 RIFF 头的 WAV 分片，剥离 44 字节标准头以便多段无缝拼接。
 			if len(decoded) > 44 && string(decoded[:4]) == "RIFF" && string(decoded[8:12]) == "WAVE" {
 				if rate := int(binary.LittleEndian.Uint32(decoded[24:28])); rate > 0 {
 					sampleRate = rate
@@ -322,7 +381,7 @@ func synthesizeGeminiSpeechChunk(ctx context.Context, client *http.Client, confi
 	return pcm.Bytes(), sampleRate, nil
 }
 
-// parseSampleRateFromMIME 从诸如 "audio/L16;codec=pcm;rate=24000" 的 MIME 参数里读取采样率。
+// parseSampleRateFromMIME 从诸如 "audio/pcm;rate=24000;channels=1" 或 "audio/L16;codec=pcm;rate=24000" 的 MIME 参数里读取采样率。
 func parseSampleRateFromMIME(mimeType string) int {
 	for _, segment := range strings.Split(mimeType, ";") {
 		key, value, ok := strings.Cut(strings.TrimSpace(segment), "=")

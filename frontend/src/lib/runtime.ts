@@ -384,7 +384,7 @@ export const dismissPendingCredentialRequestAtom = appRuntime.fn<string>()((requ
   withChatSession(get, (session) => session.dismissPendingCredentialRequest(requestID)),
 );
 
-// ---- 通用表单抽屉 Atom ----
+// ---- 消息内交互和独立抽屉共用的提交、取消与状态同步 ----
 
 export const submitFormRequestAtom = appRuntime.fn<{
   readonly token: string;
@@ -395,7 +395,7 @@ export const submitFormRequestAtom = appRuntime.fn<{
     const created = yield* submitFormRequestEffect(args.token, args.requestID, args.values);
     trackEvent('resolve_form_request', { action: 'submit' });
     yield* withChatSession(get, (session) =>
-      session.dismissPendingFormRequest(args.requestID, created.message),
+      session.dismissPendingFormRequest(args.token, args.requestID, created.message),
     );
   }),
 );
@@ -407,12 +407,14 @@ export const cancelFormRequestAtom = appRuntime.fn<{
   Effect.gen(function* () {
     yield* cancelFormRequestEffect(args.token, args.requestID);
     trackEvent('resolve_form_request', { action: 'cancel' });
-    yield* withChatSession(get, (session) => session.dismissPendingFormRequest(args.requestID));
+    yield* withChatSession(get, (session) =>
+      session.dismissPendingFormRequest(args.token, args.requestID),
+    );
   }),
 );
 
-export const dismissPendingFormRequestAtom = appRuntime.fn<string>()((requestID, get) =>
-  withChatSession(get, (session) => session.dismissPendingFormRequest(requestID)),
+export const syncFormRequestAtom = appRuntime.fn<string>()((requestID, get) =>
+  withChatSession(get, (session) => session.syncFormRequest(requestID)),
 );
 
 // ---- 定时安排（schedule）只读看板 Atom ----

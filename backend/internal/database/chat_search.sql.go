@@ -14,8 +14,9 @@ import (
 
 const getChatMessage = `-- name: GetChatMessage :one
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
-    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor
+    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, '')::text AS form_status
 FROM messages AS m
+LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
 WHERE m.user_id = $1 AND m.visible AND m.id = $2
     AND (m.role <> 'assistant' OR chat_message_text(m.content, m.role) <> '')
 `
@@ -33,6 +34,7 @@ type GetChatMessageRow struct {
 	Content         []byte
 	CreatedAt       time.Time
 	ChangeCursor    int64
+	FormStatus      string
 }
 
 // 先确认锚点属于当前用户且可见，再读取它两侧的消息。
@@ -47,14 +49,16 @@ func (q *Queries) GetChatMessage(ctx context.Context, arg GetChatMessageParams) 
 		&i.Content,
 		&i.CreatedAt,
 		&i.ChangeCursor,
+		&i.FormStatus,
 	)
 	return i, err
 }
 
 const listChatContextAfter = `-- name: ListChatContextAfter :many
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
-    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor
+    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, '')::text AS form_status
 FROM messages AS m
+LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
 WHERE m.user_id = $1 AND m.visible AND m.id > $2
     AND (m.role <> 'assistant' OR chat_message_text(m.content, m.role) <> '')
 ORDER BY m.id LIMIT 21
@@ -73,6 +77,7 @@ type ListChatContextAfterRow struct {
 	Content         []byte
 	CreatedAt       time.Time
 	ChangeCursor    int64
+	FormStatus      string
 }
 
 func (q *Queries) ListChatContextAfter(ctx context.Context, arg ListChatContextAfterParams) ([]ListChatContextAfterRow, error) {
@@ -92,6 +97,7 @@ func (q *Queries) ListChatContextAfter(ctx context.Context, arg ListChatContextA
 			&i.Content,
 			&i.CreatedAt,
 			&i.ChangeCursor,
+			&i.FormStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -105,8 +111,9 @@ func (q *Queries) ListChatContextAfter(ctx context.Context, arg ListChatContextA
 
 const listChatContextBefore = `-- name: ListChatContextBefore :many
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
-    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor
+    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, '')::text AS form_status
 FROM messages AS m
+LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
 WHERE m.user_id = $1 AND m.visible AND m.id < $2
     AND (m.role <> 'assistant' OR chat_message_text(m.content, m.role) <> '')
 ORDER BY m.id DESC LIMIT 21
@@ -125,6 +132,7 @@ type ListChatContextBeforeRow struct {
 	Content         []byte
 	CreatedAt       time.Time
 	ChangeCursor    int64
+	FormStatus      string
 }
 
 func (q *Queries) ListChatContextBefore(ctx context.Context, arg ListChatContextBeforeParams) ([]ListChatContextBeforeRow, error) {
@@ -144,6 +152,7 @@ func (q *Queries) ListChatContextBefore(ctx context.Context, arg ListChatContext
 			&i.Content,
 			&i.CreatedAt,
 			&i.ChangeCursor,
+			&i.FormStatus,
 		); err != nil {
 			return nil, err
 		}

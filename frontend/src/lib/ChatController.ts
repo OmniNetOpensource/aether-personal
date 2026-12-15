@@ -54,6 +54,7 @@ export interface ChatMessage {
   readonly createdAt: Date;
   readonly position: string;
   readonly isStreaming?: boolean;
+  readonly formStatus?: ChatMessageRow['form_status'];
 }
 
 // StreamingDraft 记录当前正在通过 WebSocket 流式接收中的助手正文草稿；正式消息落库后按 replyId 原地替换。
@@ -196,6 +197,7 @@ export function chatMessageFromRow(row: ChatMessageRow): ChatMessage {
     isUser: row.sender === 'user',
     createdAt: new Date(row.created_at),
     position: row.position,
+    formStatus: row.form_status,
   };
 }
 
@@ -226,9 +228,11 @@ export interface ChatSession {
   readonly signOut: Effect.Effect<void, ApiError>;
   readonly dismissPendingCredentialRequest: (requestID: string) => Effect.Effect<void>;
   readonly dismissPendingFormRequest: (
+    token: string,
     requestID: string,
     submittedMessage?: ChatMessageRow,
   ) => Effect.Effect<void>;
+  readonly syncFormRequest: (requestID: string) => Effect.Effect<void, ApiError>;
   readonly loadHistory: (older?: boolean) => Effect.Effect<void>;
   readonly searchMessages: (
     keyword: string,
@@ -282,6 +286,10 @@ function mergeRows(
       if (!hasSharedAttachment(next[index].parts) && hasSharedAttachment(message.parts)) {
         hasNewAttachment = true;
       }
+      // HTTP 历史页可能晚于终态推送返回，同一消息的交互不能从终态退回待填。
+      const previousStatus = next[index].formStatus;
+      if (message.formStatus === 'pending' && previousStatus && previousStatus !== 'pending')
+        continue;
       next[index] = message;
     }
   }
@@ -1000,19 +1008,44 @@ export const makeChatSession: Effect.Effect<
           : state,
       ),
 
-    dismissPendingFormRequest: (requestID: string, submittedMessage?: ChatMessageRow) =>
+    dismissPendingFormRequest: (token, requestID, submittedMessage) =>
       updateState((state) => {
-        const nextPending =
-          state.pendingFormRequest?.id === requestID ? null : state.pendingFormRequest;
+        if (state.token !== token) return state;
+        // HTTP 成功即可收起原卡片。旧请求的迟到回执不会覆盖下一问。
+        const resolved =
+          state.pendingFormRequest?.id === requestID ? state.pendingFormRequest : null;
         const merged = submittedMessage
           ? mergeRows(state.messages, { messages: [submittedMessage] })
           : { messages: state.messages, changed: false, hasNewAttachment: false };
-        if (nextPending === state.pendingFormRequest && !merged.changed) return state;
+        if (!resolved && !merged.changed) return state;
         return {
           ...state,
-          pendingFormRequest: nextPending,
-          messages: merged.messages,
+          pendingFormRequest: resolved ? null : state.pendingFormRequest,
+          messages: resolved?.message_id
+            ? merged.messages.map((message) =>
+                message.id === resolved.message_id
+                  ? { ...message, formStatus: submittedMessage ? 'submitted' : 'cancelled' }
+                  : message,
+              )
+            : merged.messages,
         };
+      }),
+
+    // 提交结果未知时只同步请求与消息，不移动推送游标，避免吞掉并发到达的下一问。
+    syncFormRequest: (requestID) =>
+      Effect.gen(function* () {
+        const { token, pendingFormRequest } = yield* getState;
+        if (!token || pendingFormRequest?.id !== requestID) return;
+        const initial = yield* provideApi(fetchInitialMessagesEffect(token));
+        yield* updateState((state) =>
+          state.token === token && state.pendingFormRequest?.id === requestID
+            ? {
+                ...state,
+                pendingFormRequest: initial.pending_form_request ?? null,
+                messages: mergeRows(state.messages, initial).messages,
+              }
+            : state,
+        );
       }),
 
     loadHistory: (older = false) =>

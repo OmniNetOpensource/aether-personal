@@ -15,23 +15,26 @@ LIMIT 31;
 -- name: GetChatMessage :one
 -- 先确认锚点属于当前用户且可见，再读取它两侧的消息。
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
-    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor
+    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, '')::text AS form_status
 FROM messages AS m
+LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
 WHERE m.user_id = sqlc.arg(user_id) AND m.visible AND m.id = sqlc.arg(message_id)
     AND (m.role <> 'assistant' OR chat_message_text(m.content, m.role) <> '');
 
 -- name: ListChatContextBefore :many
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
-    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor
+    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, '')::text AS form_status
 FROM messages AS m
+LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
 WHERE m.user_id = sqlc.arg(user_id) AND m.visible AND m.id < sqlc.arg(message_id)
     AND (m.role <> 'assistant' OR chat_message_text(m.content, m.role) <> '')
 ORDER BY m.id DESC LIMIT 21;
 
 -- name: ListChatContextAfter :many
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
-    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor
+    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, '')::text AS form_status
 FROM messages AS m
+LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
 WHERE m.user_id = sqlc.arg(user_id) AND m.visible AND m.id > sqlc.arg(message_id)
     AND (m.role <> 'assistant' OR chat_message_text(m.content, m.role) <> '')
 ORDER BY m.id LIMIT 21;

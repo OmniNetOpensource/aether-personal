@@ -325,11 +325,16 @@ VALUES (
 ON CONFLICT (user_id, client_message_id) DO NOTHING
 RETURNING id, role, sender, client_message_id, content, created_at,
     coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor
+), superseded AS (
+    -- 用户从聊天框直接回答或更正时，收起上一问。重发同一条消息不会关闭后来出现的新问题。
+    UPDATE form_requests f SET status = 'superseded', resolved_at = now()
+    WHERE f.user_id = $1 AND f.status = 'pending'
+      AND f.component <> 'Form' AND EXISTS (SELECT 1 FROM inserted)
 )
-SELECT id, role, sender, client_message_id, content, created_at, change_cursor FROM inserted
+SELECT id, role, sender, client_message_id, content, created_at, change_cursor, ''::text AS form_status FROM inserted
 UNION ALL
 SELECT id, role, sender, client_message_id, content, created_at,
-    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor
+    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor, ''::text AS form_status
 FROM messages
 WHERE user_id = $1 AND client_message_id = $3
     AND NOT EXISTS (SELECT 1 FROM inserted)
@@ -349,6 +354,7 @@ type InsertUserMessageRow struct {
 	Content         []byte
 	CreatedAt       time.Time
 	ChangeCursor    int64
+	FormStatus      string
 }
 
 // 重发返回已存在的原消息行，使 POST /messages 幂等返回同一条记录并避免重复入库。
@@ -363,6 +369,7 @@ func (q *Queries) InsertUserMessage(ctx context.Context, arg InsertUserMessagePa
 		&i.Content,
 		&i.CreatedAt,
 		&i.ChangeCursor,
+		&i.FormStatus,
 	)
 	return i, err
 }
@@ -427,8 +434,9 @@ func (q *Queries) ListAgentContextRows(ctx context.Context, userID uuid.UUID) ([
 
 const listChatRowsAfter = `-- name: ListChatRowsAfter :many
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
-    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor
+    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, '')::text AS form_status
 FROM messages AS m
+LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
 WHERE m.user_id = $1 AND m.visible AND coalesce(m.chat_updated_sequence, m.sequence) > $2::bigint
 ORDER BY coalesce(m.chat_updated_sequence, m.sequence)
 LIMIT 100
@@ -447,6 +455,7 @@ type ListChatRowsAfterRow struct {
 	Content         []byte
 	CreatedAt       time.Time
 	ChangeCursor    int64
+	FormStatus      string
 }
 
 // 连接已确认的变更序号之后，包含先占位、现在才公开的旧行。
@@ -467,6 +476,7 @@ func (q *Queries) ListChatRowsAfter(ctx context.Context, arg ListChatRowsAfterPa
 			&i.Content,
 			&i.CreatedAt,
 			&i.ChangeCursor,
+			&i.FormStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -480,8 +490,9 @@ func (q *Queries) ListChatRowsAfter(ctx context.Context, arg ListChatRowsAfterPa
 
 const listChatRowsBefore = `-- name: ListChatRowsBefore :many
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
-    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor
+    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, '')::text AS form_status
 FROM messages AS m
+LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
 WHERE m.user_id = $1 AND m.visible AND m.id < $2
 ORDER BY m.id DESC
 LIMIT 50
@@ -500,6 +511,7 @@ type ListChatRowsBeforeRow struct {
 	Content         []byte
 	CreatedAt       time.Time
 	ChangeCursor    int64
+	FormStatus      string
 }
 
 func (q *Queries) ListChatRowsBefore(ctx context.Context, arg ListChatRowsBeforeParams) ([]ListChatRowsBeforeRow, error) {
@@ -519,6 +531,7 @@ func (q *Queries) ListChatRowsBefore(ctx context.Context, arg ListChatRowsBefore
 			&i.Content,
 			&i.CreatedAt,
 			&i.ChangeCursor,
+			&i.FormStatus,
 		); err != nil {
 			return nil, err
 		}

@@ -155,6 +155,8 @@ func (s *server) registerAuthAccount(w http.ResponseWriter, r *http.Request) {
 			UserID:      userID,
 			MainModel:   modelsettings.DefaultMainModel,
 			BackupModel: &defaultBackupModel,
+			TtsModel:    modelsettings.DefaultTTSModel,
+			TtsVoice:    modelsettings.DefaultTTSVoice,
 		}); err != nil {
 			return err
 		}
@@ -350,6 +352,8 @@ func (s *server) devLogin(w http.ResponseWriter, r *http.Request) {
 			UserID:      userID,
 			MainModel:   modelsettings.DefaultMainModel,
 			BackupModel: &defaultBackupModel,
+			TtsModel:    modelsettings.DefaultTTSModel,
+			TtsVoice:    modelsettings.DefaultTTSVoice,
 		}); err != nil {
 			return err
 		}

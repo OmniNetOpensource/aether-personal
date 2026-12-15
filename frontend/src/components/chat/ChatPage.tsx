@@ -9,6 +9,7 @@ import { useTheme } from '../../lib/theme.js';
 import { AetherBrandIcon, ThemeModeIcon } from '../AetherBrandIcon.js';
 import { SourcePreviews } from '../markdown/SourcePreviews.js';
 import type { MessageComposerHandle } from './composer/MessageComposer.js';
+import { FormSessionProvider } from './forms/FormSessionProvider.js';
 import { ChatMessageList } from './messages/ChatMessageList.js';
 import { MessageComposer } from './composer/MessageComposer.js';
 import { ChatSharedFiles } from './files/ChatSharedFiles.js';
@@ -87,18 +88,20 @@ export function ChatPage() {
             aether
           </span>
         </div>
-        <SourcePreviews>
-          <ChatMessageList
-            latestRequest={latestRequest}
-            focusSpeechRequest={focusSpeechRequest}
-            onSpeechOffscreenChange={setSpeechOffscreen}
-            onQuote={(quote) => {
-              trackEvent('quote_message');
-              composer.current?.insertQuote(quote);
-            }}
-          />
-        </SourcePreviews>
-        <MessageComposer composerRef={composer} />
+        <FormSessionProvider>
+          <SourcePreviews>
+            <ChatMessageList
+              latestRequest={latestRequest}
+              focusSpeechRequest={focusSpeechRequest}
+              onSpeechOffscreenChange={setSpeechOffscreen}
+              onQuote={(quote) => {
+                trackEvent('quote_message');
+                composer.current?.insertQuote(quote);
+              }}
+            />
+          </SourcePreviews>
+          <MessageComposer composerRef={composer} />
+        </FormSessionProvider>
         <div
           className="absolute top-[max(10px,env(safe-area-inset-top))] right-[max(14px,env(safe-area-inset-right))] z-[4] flex items-center gap-2" // enter-guard-allow: floating top-right utility dock over message feed
         >
