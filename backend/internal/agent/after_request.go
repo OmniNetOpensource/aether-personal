@@ -466,7 +466,7 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 		)
 		switch call.Function.Name {
 		case tools.BashToolName:
-			leave := tracker.enter(tools.BashTool.StatusText)
+			leave := tracker.enter(tools.BashStatusText(call.Function.Arguments))
 			defer leave()
 			allowContentArray = true
 			result, err = tools.ExecuteBash(ctx, r.toolDeps, r.userID, call.ID, displayCaps, bashBudget, call.Function.Arguments)
