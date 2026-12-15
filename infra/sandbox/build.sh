@@ -68,7 +68,6 @@ chmod 755 /usr/local/bin/aiod /usr/local/bin/agent-browser
 # 不用 grep -q，避免 set -o pipefail 下提前关闭管道触发 ffmpeg SIGPIPE (141)。
 /usr/local/bin/agent-browser --version >/dev/null
 AGENT_BROWSER_SKILLS_DIR=/opt/aether/agent-browser-skills /usr/local/bin/agent-browser skills get core >/dev/null
-flyai --help >/dev/null
 ffmpeg -hide_banner -encoders | grep -w libx264 >/dev/null
 python3 -c 'import fitz, pikepdf, pypdf, pdfplumber, reportlab, docx, openpyxl, xlsxwriter, pptx, markitdown, pandas, numpy, matplotlib, PIL, cv2, av, onnxruntime'
 test -s /opt/aether/models/migan_pipeline_v2.onnx
