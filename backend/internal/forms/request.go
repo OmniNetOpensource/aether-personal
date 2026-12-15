@@ -53,6 +53,9 @@ func (in Interaction) PrepareInteraction(component string, userID, messageID uui
 	if component != "Form" && len(in.Fields) != 0 {
 		return empty, errors.New("only Form accepts fields")
 	}
+	if component != "Choice" && component != "Question" && len(in.Choices) != 0 {
+		return empty, errors.New("choices are only allowed for Choice and Question")
+	}
 	if component != "MultiChoice" && in.MaxSelected != 0 {
 		return empty, errors.New("max_selected is only allowed for MultiChoice")
 	}

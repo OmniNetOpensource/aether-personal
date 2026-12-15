@@ -50,16 +50,12 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 		var message assistantMessage
 		_ = json.Unmarshal(response.Choices[0].Message, &message)
 		replyText := AssistantTextToUser(response.Choices[0].Message)
-		visible := replyText != ""
 		final := len(message.ToolCalls) == 0
 		if err := r.saveReply(ctx, stepID, replyID, response, replyText, through, final); err != nil {
 			return r.failRun(ctx, through, err)
 		}
-		// 最终回复已落库并推送聊天：延迟热压缩待办已在同事务登记，先异步触发离线设备 Web Push 后直接结束本轮。
+		// 最终回复已落库，推送已发起，延迟热压缩待办已在同事务登记。
 		if final {
-			if visible {
-				r.notifyPushFinalReply(replyText)
-			}
 			return roundDone, nil
 		}
 		if err := r.executeToolCalls(ctx, stepID, message.ToolCalls, DisplayCapabilitiesFor(activeModel)); err != nil {
@@ -141,12 +137,15 @@ func (r *Runner) abandonAttempt(ctx context.Context, stepID uuid.UUID, reason st
 func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, response chatResponse, replyText string, through int64, final bool) error {
 	// 在用户消息锁外处理模型输出。交互声明不合法时只展示正文，不让错误定义覆盖已有请求。
 	sources := inlineFileSources(replyText)
+	var pushText string
 	var interaction *database.InsertFormRequestParams
 	if final {
 		var err error
 		interaction, err = inlineInteraction(replyText, r.userID, replyID)
 		if err != nil {
 			slog.Warn("invalid OpenUI interaction", "reply_id", replyID, "error", err)
+		} else if interaction == nil {
+			pushText = replyText
 		}
 	}
 	scheduleHotCompact := final && replyText != "" && response.Usage.PromptTokens != nil && *response.Usage.PromptTokens >= hotCompactAtTokens
@@ -168,6 +167,8 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 				if _, err := forms.Register(ctx, queries, *interaction); err != nil {
 					return err
 				}
+				// 交互通知只展示问题，避免把声明和字段默认值发到锁屏。
+				pushText = interaction.Title
 			}
 		}
 		if err := queries.FinishStep(ctx, database.FinishStepParams{
@@ -194,6 +195,9 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 	}
 	r.clearStreamDraft()
 	r.notifyChat()
+	if pushText != "" {
+		r.notifyPushFinalReply(pushText)
+	}
 	return nil
 }
 
