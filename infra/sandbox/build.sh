@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 本脚本在沙箱镜像构建期安装固定版本系统依赖、正式版 Chrome、Python/Deno/Node 工具链、MI-GAN 模型、agent-browser 与 aiod，并把用户主目录软链至未来挂载的工作区。
+# 本脚本在沙箱镜像构建期安装固定版本系统依赖、正式版 Chrome、Python/Deno/Node 工具链、MI-GAN 模型、@fly-ai/flyai-cli、agent-browser 与 aiod，并把用户主目录软链至未来挂载的工作区。
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
@@ -39,9 +39,10 @@ unzip -oq /tmp/deno.zip -d /usr/local/bin
 chmod 755 /usr/local/bin/deno
 rm -f /tmp/deno.zip
 
-# 安装无头 PDF 幻灯片渲染所需的 Playwright 驱动与本地 ECharts 静态包，复用系统已装 Chrome。
+# 安装无头 PDF 幻灯片渲染所需的 Playwright 驱动、本地 ECharts 静态包，以及固定版本的飞猪官方出行 CLI（内置默认凭据与签名）。
 mkdir -p /opt/aether/node /opt/aether/models
 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --prefix /opt/aether/node --no-save playwright-core echarts
+npm install -g --no-audit --no-fund @fly-ai/flyai-cli@1.0.16
 
 # 固定预置轻量 MI-GAN ONNX 修复模型 (26.8 MB) 并校验摘要，避免运行时现场安装 PyTorch 或下载大权重。
 curl --fail --show-error --location https://huggingface.co/andraniksargsyan/migan/resolve/main/migan_pipeline_v2.onnx -o /opt/aether/models/migan_pipeline_v2.onnx

@@ -27,7 +27,7 @@ type ProvisionConfig struct {
 	QuotaFiles      int64
 }
 
-// Config 包含部署级沙箱基础设施与可选的自动开通配置，不包含管理员配置的 FC API Key。
+// Config 包含部署级沙箱基础设施、后端回调地址与可选的自动开通配置，不包含管理员配置的 FC API Key。
 type Config struct {
 	Region          string
 	Template        string
@@ -35,6 +35,7 @@ type Config struct {
 	SecurityGroupID string
 	VSwitchIDs      []string
 	Timeout         time.Duration
+	APIBaseURL      string
 	Provision       ProvisionConfig
 }
 

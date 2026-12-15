@@ -30,6 +30,8 @@ const (
 	sandboxStartRequestTimeout = 50 * time.Second
 	browserStartCommandTimeout = 55 * time.Second
 	browserStartRequestTimeout = 60 * time.Second
+	workspaceProbeTimeout      = 15 * time.Second
+	workspaceProbeReqTimeout   = 20 * time.Second
 	evictSandboxKillTimeout    = 15 * time.Second
 )
 
@@ -47,6 +49,7 @@ type Store struct {
 	redisClient *redis.Client
 	services    *services.Store
 	storage     *storage.Store
+	execTokens  *ExecTokenStore
 	config      Config
 }
 
@@ -57,6 +60,7 @@ func New(pool *pgxpool.Pool, redisClient *redis.Client, serviceStore *services.S
 		redisClient: redisClient,
 		services:    serviceStore,
 		storage:     objectStore,
+		execTokens:  NewExecTokenStore(redisClient),
 		config:      config,
 	}
 }
@@ -112,6 +116,13 @@ func (s *Store) acquireEnsureLock(ctx context.Context, userID uuid.UUID) (func()
 
 // ensureSandboxLocked 在调用方已持有 sandbox:ensure:<user_id> 锁的前提下恢复/创建 FC 实例并确保无头沙箱（aiod）就绪。
 func (s *Store) ensureSandboxLocked(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, string, error) {
+	return s.ensureInstanceWithReadyLocked(ctx, userID, func(checkCtx context.Context, instance *e2b.Sandbox, aioToken string) error {
+		return runStartService(checkCtx, instance, "sandbox", aioToken)
+	})
+}
+
+// ensureInstanceWithReadyLocked 在已持锁前提下恢复或创建 FC 实例并运行 readyCheck；复用实例失联时淘汰旧机并重建一次。
+func (s *Store) ensureInstanceWithReadyLocked(ctx context.Context, userID uuid.UUID, readyCheck func(context.Context, *e2b.Sandbox, string) error) (*e2b.Sandbox, string, error) {
 	workspace, err := s.queries.GetSandboxWorkspace(ctx, userID)
 	provisioned := false
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -154,18 +165,19 @@ func (s *Store) ensureSandboxLocked(ctx context.Context, userID uuid.UUID) (*e2b
 			}); err != nil {
 				return nil, "", err
 			}
-			if err := runStartService(ctx, instance, "sandbox", token); err == nil {
+			if err := readyCheck(ctx, instance, token); err == nil {
 				return instance, token, nil
-			} else if ctx.Err() != nil {
+			} else if ctx.Err() != nil || !shouldEvictReusedSandbox(err) {
 				return nil, "", err
 			} else {
-				// 复用实例在控制面仍存活但数据面失联或启动失败时，淘汰旧机并原地重建一次，避免重试反复给僵尸实例续命。
+				// 仅在确认实例失联或挂载失效时淘汰旧机；淘汰失败且非 404 时直接报错，严禁双机同时挂载同一工作区。
 				slog.Warn("evicting unresponsive reused sandbox", "user_id", userID, "sandbox_id", id, "error", err)
 				killCtx, cancel := context.WithTimeout(ctx, evictSandboxKillTimeout)
-				if _, killErr := client.KillSandbox(killCtx, id); killErr != nil {
-					slog.Warn("kill unresponsive sandbox failed", "user_id", userID, "sandbox_id", id, "error", killErr)
-				}
+				_, killErr := client.KillSandbox(killCtx, id)
 				cancel()
+				if killErr != nil && !isSandboxMissing(killErr) {
+					return nil, "", errors.Join(err, fmt.Errorf("kill unresponsive sandbox %s: %w", id, killErr))
+				}
 			}
 		}
 	}
@@ -219,10 +231,56 @@ func (s *Store) ensureSandboxLocked(ctx context.Context, userID uuid.UUID) (*e2b
 		_, killErr := client.KillSandbox(cleanup, id)
 		return nil, "", errors.Join(err, killErr)
 	}
-	if err := runStartService(ctx, instance, "sandbox", token); err != nil {
+	if err := readyCheck(ctx, instance, token); err != nil {
 		return nil, "", err
 	}
 	return instance, token, nil
+}
+
+// isSandboxMissing 判断错误是否表示目标沙箱实例在控制面已不存在。
+func isSandboxMissing(err error) bool {
+	var notFound *e2b.NotFoundError
+	var sandboxNotFound *e2b.SandboxNotFoundError
+	return errors.As(err, &notFound) || errors.As(err, &sandboxNotFound)
+}
+
+// shouldEvictReusedSandbox 仅对可确认的实例失联、启动或挂载失败允许淘汰重建，避免限流与鉴权错误误杀正常实例。
+func shouldEvictReusedSandbox(err error) bool {
+	if isSandboxMissing(err) {
+		return true
+	}
+	var timeoutErr *e2b.TimeoutError
+	var exitErr *e2b.CommandExitError
+	var sandboxErr *e2b.SandboxError
+	return errors.As(err, &timeoutErr) || errors.As(err, &exitErr) || errors.As(err, &sandboxErr)
+}
+
+// checkWorkspaceMounted 通过 SDK 原生 envd 校验 /mnt/workspace 已挂载且可访问，不依赖 aiod 守护进程。
+func checkWorkspaceMounted(ctx context.Context, instance *e2b.Sandbox, _ string) error {
+	_, err := instance.Commands.Run(ctx, "mountpoint -q /mnt/workspace",
+		e2b.WithCommandUser("user"),
+		e2b.WithCommandCwd(workspaceRoot),
+		e2b.WithCommandTimeout(workspaceProbeTimeout),
+		e2b.WithCommandRequestTimeout(workspaceProbeReqTimeout),
+	)
+	if err != nil {
+		return fmt.Errorf("verify workspace mount: %w", err)
+	}
+	return nil
+}
+
+// ensureInstance 串行化恢复或新建 FC 实例并校验工作区挂载就绪，供 SDK 原生 RunBash 直接使用，不启动 aiod。
+func (s *Store) ensureInstance(ctx context.Context, userID uuid.UUID) (*e2b.Sandbox, error) {
+	if err := s.config.Validate(); err != nil {
+		return nil, err
+	}
+	releaseLock, err := s.acquireEnsureLock(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseLock()
+	instance, _, err := s.ensureInstanceWithReadyLocked(ctx, userID, checkWorkspaceMounted)
+	return instance, err
 }
 
 // runStartService 在沙箱内以 UID 1000 执行 start.sh 的指定子命令（sandbox 或 browser），整理非零退出诊断。
@@ -246,7 +304,7 @@ func runStartService(ctx context.Context, instance *e2b.Sandbox, service, aioTok
 	if err != nil {
 		var exitErr *e2b.CommandExitError
 		if errors.As(err, &exitErr) {
-			return fmt.Errorf("start %s service: %s", service, formatCommandExit(exitErr.Result))
+			return fmt.Errorf("start %s service: %s: %w", service, formatCommandExit(exitErr.Result), err)
 		}
 		return fmt.Errorf("start %s service: %w", service, err)
 	}
