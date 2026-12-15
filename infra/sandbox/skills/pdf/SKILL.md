@@ -8,7 +8,7 @@ description: Read, extract tables/text, merge, split, fill forms, or inspect exi
 Use this workflow when manipulating existing PDFs or creating formal multi-page portrait PDF documents (reports, invoices, briefs, manuals, resumes). For 16:9 presentation slide decks, use the `slides` skill instead. Work under `/mnt/workspace/`.
 
 ## 1. Reading, Extracting & Manipulating Existing PDFs
-Download user attachments first with `aether file download "<oss://...>" -o /mnt/workspace/input.pdf`, then pick the right preinstalled tool:
+Download user attachments first with `curl -fsS -G "$AETHER_API_URL/api/agent/v1/files" -H "Authorization: Bearer $AETHER_EXEC_TOKEN" --data-urlencode "source=<oss://...>" -o /mnt/workspace/input.pdf`, then pick the right preinstalled tool:
 - **Fast metadata & page count**: `pdfinfo file.pdf`
 - **Plain text extraction (layout-aware)**: `pdftotext -layout file.pdf -` or `pymupdf` (`fitz`)
 - **Structured tables**: `pdfplumber` (`page.extract_tables()`)—far more reliable for financial statements and multi-column tables.
@@ -45,5 +45,5 @@ Before delivering any generated or edited PDF:
 4. Fix any defect with targeted edits, re-render, and re-inspect only affected pages.
 
 ## 4. Delivery
-- Upload **only the final `.pdf`** via `aether file upload /mnt/workspace/output.pdf` and embed the returned `source` in OpenUI `File` or `FileList`. Upload alone does not display it.
+- Upload **only the final `.pdf`** via `curl -fsS -X POST "$AETHER_API_URL/api/agent/v1/files" -H "Authorization: Bearer $AETHER_EXEC_TOKEN" -F "file=@/mnt/workspace/output.pdf"` and embed the returned `source` in OpenUI `File` or `FileList`. Upload alone does not display it.
 - Keep HTML drafts, scripts, and preview PNGs inside `/mnt/workspace`.

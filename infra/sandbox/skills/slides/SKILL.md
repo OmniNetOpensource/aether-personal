@@ -46,5 +46,5 @@ html, body { margin: 0; padding: 0; }
 4. Fix every visual flaw with targeted edits in `deck.html`, re-render, and re-verify only the affected slides.
 
 ## 5. Delivery
-- Upload **only the final `.pdf`** via `aether file upload /mnt/workspace/slides/deck.pdf` and embed the returned `source` in OpenUI `File` or `FileList`. Upload alone does not display it.
+- Upload **only the final `.pdf`** via `curl -fsS -X POST "$AETHER_API_URL/api/agent/v1/files" -H "Authorization: Bearer $AETHER_EXEC_TOKEN" -F "file=@/mnt/workspace/slides/deck.pdf"` and embed the returned `source` in OpenUI `File` or `FileList`. Upload alone does not display it.
 - Keep HTML drafts and preview PNGs inside `/mnt/workspace`.

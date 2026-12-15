@@ -1,6 +1,6 @@
 ---
 name: Agent Browser
-description: Start and control the persistent Chrome browser in the sandbox via agent-browser for dynamic websites, interactive workflows, visual screenshots to $DISPLAY_DIR, and secure credential autofill via aether browser fill.
+description: Start and control the persistent Chrome browser in the sandbox via agent-browser for dynamic websites, interactive workflows, visual screenshots to $DISPLAY_DIR, and secure credential autofill via the backend browser fill API.
 ---
 
 # Agent Browser Skill
@@ -47,12 +47,27 @@ agent-browser screenshot --full "$DISPLAY_DIR/full.png"
 - Keep previews to at most 4 images per Bash call.
 
 ## 4. Secure Website Login (Backend-Controlled Autofill)
+All calls below use `-H "Authorization: Bearer $AETHER_EXEC_TOKEN" -H "Content-Type: application/json"`.
+
 1. Check whether the user already saved a credential for this domain:
-   `aether credential list --site "example.com"`
+   ```bash
+   curl -fsS -X POST "$AETHER_API_URL/api/agent/v1/credentials" \
+     -H "Authorization: Bearer $AETHER_EXEC_TOKEN" -H "Content-Type: application/json" \
+     -d '{"action":"list","site":"example.com"}'
+   ```
 2. If no credential exists, multiple saved accounts exist and it is ambiguous which one to use, or a previous login failed with invalid credentials, open the secure credential drawer:
-   `aether credential request --site "example.com" --site-name "Example" --reason "Sign in to check your order status"`
-   - After calling `aether credential request`, **stop calling tools and wait for the user's `credential_event` reply** before continuing.
+   ```bash
+   curl -fsS -X POST "$AETHER_API_URL/api/agent/v1/credentials" \
+     -H "Authorization: Bearer $AETHER_EXEC_TOKEN" -H "Content-Type: application/json" \
+     -d '{"action":"request","site":"example.com","site_name":"Example","reason":"Sign in to check your order status"}'
+   ```
+   - After calling `action:"request"`, **stop calling tools and wait for the user's `credential_event` reply** before continuing.
 3. Once a `credential_id` is chosen and the login form is visible (`agent-browser snapshot -i`):
-   `aether browser fill --credential-id "<uuid>" --username-ref @e1 --password-ref @e2 --submit-ref @e3`
+   ```bash
+   curl -fsS -X POST "$AETHER_API_URL/api/agent/v1/browser/fill" \
+     -H "Authorization: Bearer $AETHER_EXEC_TOKEN" -H "Content-Type: application/json" \
+     -d '{"credential_id":"<uuid>","username_ref":"@e1","password_ref":"@e2","submit_ref":"@e3"}'
+   ```
+   - Optional boolean `"press_enter": true` submits via Enter instead of `submit_ref`.
    - The backend verifies the active page domain and `<input type="password">` element type before performing controlled fill into Chrome, keeping raw passwords out of model context and logs.
 4. For SMS codes, QR scans, CAPTCHAs, or 2FA challenges, take a screenshot if helpful or ask the user directly; never attempt to bypass CAPTCHAs or anti-bot gates.
