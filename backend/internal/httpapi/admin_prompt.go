@@ -30,18 +30,18 @@ type adminPromptSection struct {
 
 // adminSystemPromptResponse 是 GET /admin/system-prompt 的完整只读响应。
 type adminSystemPromptResponse struct {
-	UserID              *uuid.UUID           `json:"user_id"`
-	Username            string               `json:"username"`
-	HasCollector        bool                 `json:"has_collector"`
-	HasArchivedHistory  bool                 `json:"has_archived_history"`
-	BuiltinSkillsCount  int                  `json:"builtin_skills_count"`
-	PersonalSkillsCount int                  `json:"personal_skills_count"`
-	FullText            string               `json:"full_text"`
-	FullChars           int                  `json:"full_chars"`
-	FullBytes           int                  `json:"full_bytes"`
-	FullLines           int                  `json:"full_lines"`
-	Sections            []adminPromptSection `json:"sections"`
-	Auxiliary           []adminPromptSection `json:"auxiliary"`
+	UserID             *uuid.UUID           `json:"user_id"`
+	Username           string               `json:"username"`
+	ActiveModel        string               `json:"active_model"`
+	SupportsImage      bool                 `json:"supports_image"`
+	HasCollector       bool                 `json:"has_collector"`
+	HasArchivedHistory bool                 `json:"has_archived_history"`
+	FullText           string               `json:"full_text"`
+	FullChars          int                  `json:"full_chars"`
+	FullBytes          int                  `json:"full_bytes"`
+	FullLines          int                  `json:"full_lines"`
+	Sections           []adminPromptSection `json:"sections"`
+	Auxiliary          []adminPromptSection `json:"auxiliary"`
 }
 
 // countTextLines 统计非空文本的行数，空字符串返回 0。
@@ -160,17 +160,17 @@ func (s *server) adminSystemPrompt(w http.ResponseWriter, r *http.Request) {
 	})
 
 	writeAdminJSON(w, adminSystemPromptResponse{
-		UserID:              userID,
-		Username:            username,
-		HasCollector:        hasCollector,
-		HasArchivedHistory:  hasArchivedHistory,
-		BuiltinSkillsCount:  0,
-		PersonalSkillsCount: 0,
-		FullText:            fullText,
-		FullChars:           utf8.RuneCountInString(fullText),
-		FullBytes:           len(fullText),
-		FullLines:           countTextLines(fullText),
-		Sections:            sections,
-		Auxiliary:           auxiliary,
+		UserID:             userID,
+		Username:           username,
+		ActiveModel:        activeModel,
+		SupportsImage:      displayCaps.Image,
+		HasCollector:       hasCollector,
+		HasArchivedHistory: hasArchivedHistory,
+		FullText:           fullText,
+		FullChars:          utf8.RuneCountInString(fullText),
+		FullBytes:          len(fullText),
+		FullLines:          countTextLines(fullText),
+		Sections:           sections,
+		Auxiliary:          auxiliary,
 	})
 }
