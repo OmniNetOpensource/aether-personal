@@ -62,11 +62,23 @@ function pairToolResults(items: readonly TimelineItem[]) {
   return { results, paired };
 }
 
-// prettyArguments 尝试把工具参数格式化成缩进 JSON，失败时原样返回。
-function prettyArguments(text: string): string {
+// formatArguments 单独取出 Bash 脚本以保留真实换行和缩进，其他工具仍显示缩进 JSON。
+function formatArguments(name: string, text: string) {
   try {
-    return JSON.stringify(JSON.parse(text), null, 2);
+    const parsed: unknown = JSON.parse(text);
+    if (
+      name === 'bash' &&
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'command' in parsed &&
+      typeof parsed.command === 'string'
+    ) {
+      const { command, ...fields } = parsed;
+      return { command, fields };
+    }
+    return JSON.stringify(parsed, null, 2);
   } catch {
+    // 时间线首屏可能只返回参数的前一段，加载完整内容前保留原文。
     return text;
   }
 }
@@ -785,7 +797,7 @@ function ToolCallBlock({
 } & TimelineViewProps) {
   const view = result ? fullView(result, props.fullItems) : null;
   const finishedAt = result?.at;
-  const formattedArgs = prettyArguments(args);
+  const formattedArgs = formatArguments(name, args);
   const resultText = view?.text ?? '';
   const resultLines = countLines(resultText);
 
@@ -815,11 +827,39 @@ function ToolCallBlock({
       </div>
 
       <div className={toolIoClass}>
-        {formattedArgs.trim() ? (
+        {args.trim() ? (
           <div className={codeWellClass}>
-            <div className={blockLabelClass}>参数</div>
+            <div className={blockLabelClass}>
+              <span>参数</span>
+              {typeof formattedArgs !== 'string' ? (
+                <CopyButton
+                  label="复制 JSON"
+                  value={args}
+                  notify={props.notify}
+                  title="复制原始参数 JSON"
+                  ariaLabel="复制原始参数 JSON"
+                />
+              ) : null}
+            </div>
             <Clampable storageKey={`${toolCallId}:args`} variant="code" openState={props.openState}>
-              <pre className={codeTextClass}>{formattedArgs}</pre>
+              {typeof formattedArgs === 'string' ? (
+                <pre className={codeTextClass}>{formattedArgs}</pre>
+              ) : (
+                <div className={`${codeTextClass} flex flex-col gap-[2px]`}>
+                  <div>
+                    <span className="text-ink-muted">command</span>
+                    <pre className="mb-1 ml-3 border-l border-line-strong pl-[10px] whitespace-pre-wrap">
+                      {formattedArgs.command}
+                    </pre>
+                  </div>
+                  {Object.entries(formattedArgs.fields).map(([key, value]) => (
+                    <div key={key}>
+                      <span className="text-ink-muted">{key}: </span>
+                      {typeof value === 'string' ? value : JSON.stringify(value)}
+                    </div>
+                  ))}
+                </div>
+              )}
             </Clampable>
           </div>
         ) : null}
