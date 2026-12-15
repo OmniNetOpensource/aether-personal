@@ -29,6 +29,8 @@ const (
 	maxTurnBashOutputRunes = 40000
 	// minCompactBashOutputRunes 在同轮预算耗尽时仍为每条调用保留的最小头尾预览字符数。
 	minCompactBashOutputRunes = 4000
+	// maxBashStatusRunes 限制模型通过 bash.status 传入的前端实时状态文案长度，兼顾自然表达与界面单行展示。
+	maxBashStatusRunes = 60
 )
 
 // BashOutputBudget 协调同轮并发 bash 调用的回执文本预算，避免多路并发输出叠加击穿上下文窗口。
@@ -76,6 +78,12 @@ var BashTool = Tool{
 					Description: "Bash command or multi-line script to run via bash -lc.",
 					MinLength:   1,
 				},
+				"status": {
+					Type:        "string",
+					Description: "A brief, natural, slightly playful user-facing progress note in the user's language telling them what you're up to right now (for example '翻翻下周去东京的直飞航班' or 'Digging into the report numbers'; single-line plain text, lively and conversational rather than robotic, no shell commands, file paths, or internal jargon).",
+					MinLength:   2,
+					MaxLength:   maxBashStatusRunes,
+				},
 				"cwd": {
 					Type:        "string",
 					Description: "Optional absolute working directory inside /mnt/workspace (default /mnt/workspace).",
@@ -88,9 +96,28 @@ var BashTool = Tool{
 					Default:     120,
 				},
 			},
-			Required: []string{"command"},
+			Required: []string{"command", "status"},
 		},
 	),
+}
+
+// BashStatusText 从单次 bash 参数中提取并清洗模型填写的前端实时状态文案；缺失或空白时回落默认文案，不阻断命令执行。
+func BashStatusText(arguments string) string {
+	var parsed struct {
+		Status string `json:"status"`
+	}
+	if json.Unmarshal([]byte(arguments), &parsed) != nil {
+		return BashTool.StatusText
+	}
+	cleaned := strings.Join(strings.Fields(parsed.Status), " ")
+	if cleaned == "" {
+		return BashTool.StatusText
+	}
+	runes := []rune(cleaned)
+	if len(runes) > maxBashStatusRunes {
+		return string(runes[:maxBashStatusRunes])
+	}
+	return cleaned
 }
 
 // ExecuteBash 校验参数并经沙箱原生通道运行单次 Bash 命令；参数错误返回给模型改口，其余系统错误向上抛出由外层记日志。
@@ -100,6 +127,7 @@ func ExecuteBash(ctx context.Context, deps Dependencies, userID uuid.UUID, callI
 	}
 	var input struct {
 		Command        string `json:"command"`
+		Status         string `json:"status"`
 		Cwd            string `json:"cwd"`
 		TimeoutSeconds *int   `json:"timeout_seconds"`
 	}

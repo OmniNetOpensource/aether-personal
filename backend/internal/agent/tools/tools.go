@@ -104,6 +104,7 @@ type toolParam struct {
 	Description string `json:"description,omitempty"`
 	Default     any    `json:"default,omitempty"`
 	MinLength   int    `json:"minLength,omitempty"`
+	MaxLength   int    `json:"maxLength,omitempty"`
 	Minimum     any    `json:"minimum,omitempty"`
 	Maximum     any    `json:"maximum,omitempty"`
 }
