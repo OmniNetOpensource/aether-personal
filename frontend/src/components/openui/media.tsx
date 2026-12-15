@@ -9,6 +9,7 @@ import {
   ImagePreview,
   type PreviewGroup,
 } from '../chat/attachments/ImagePreview.js';
+import { LinkCardView } from '../LinkCardView.js';
 
 // 独立图片、图集主图和封面可放大，缩略图由外层卡片或图集处理点击。
 type Picture = {
@@ -341,52 +342,18 @@ export const LinkCard = defineComponent({
     const streaming = useIsStreaming();
     const href = safeLink(props.url);
     if (!href) return null;
-    const host = new URL(href).hostname.replace(/^www\./, '');
-    const description = props.description?.trim();
     const source = props.source?.trim();
-    // 流式阶段保留占位；流结束后若图片引用无效，直接退回无图布局避免窄框挤入报错文字。
-    const showThumb = Boolean(source && (streaming || PRIVATE_IMAGE_RE.test(source)));
+    // 流式阶段保留占位，结束后仅为有效的站内引用保留图片位置。
+    const showThumb = source && (streaming || PRIVATE_IMAGE_RE.test(source));
     return (
-      <div
-        data-has-thumb={showThumb ? '' : undefined}
-        className="openui-link group has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-forest-border"
-      >
-        <div className="openui-link-inner relative flex h-full min-w-0 items-stretch justify-between gap-3.5 @max-[360px]:gap-3">
-          <a
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex min-w-0 flex-1 flex-col justify-center text-ink no-underline after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
-          >
-            <h3 className="openui-link-title relative z-10 m-0 line-clamp-2 text-[15px] leading-[21px] font-medium text-ink">
-              {props.title}
-            </h3>
-            {description && (
-              <p className="relative z-10 mt-[3px] line-clamp-1 text-[13px] leading-[19px] text-ink-secondary">
-                {description}
-              </p>
-            )}
-            <span
-              title={host}
-              className="relative z-10 mt-1.5 flex w-fit max-w-full items-center gap-1 text-[12px] leading-4 text-ink-muted transition-colors duration-[160ms] group-hover:text-ink motion-reduce:transition-none"
-            >
-              <span className="truncate">{host}</span>
-              <svg
-                viewBox="0 0 16 16"
-                aria-hidden="true"
-                className="size-3 shrink-0 fill-none stroke-current stroke-[1.6] [stroke-linecap:round] [stroke-linejoin:round] transition-transform duration-[160ms] group-hover:translate-x-[1px] group-hover:-translate-y-[1px] motion-reduce:transition-none"
-              >
-                <path d="M5 11 11 5M5.5 5H11v5.5" />
-              </svg>
-            </span>
-          </a>
-          {showThumb && source && (
-            <div className="grid min-h-[72px] w-24 shrink-0 place-items-center overflow-hidden rounded-sm border border-line bg-surface-muted @max-[360px]:w-[72px] @max-[260px]:hidden">
-              <PrivateImage source={source} alt={props.title} layout="thumbnail" />
-            </div>
-          )}
-        </div>
-      </div>
+      <LinkCardView
+        href={href}
+        title={props.title}
+        description={props.description?.trim()}
+        thumbnail={
+          showThumb ? <PrivateImage source={source} alt={props.title} layout="thumbnail" /> : null
+        }
+      />
     );
   },
 });
