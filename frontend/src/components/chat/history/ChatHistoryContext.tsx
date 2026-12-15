@@ -1,6 +1,7 @@
 // 本文件为搜索和共享文件提供独立的原文阅读区，按消息定位、双向翻页并保留引用与链接预览。
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Dialog } from '@base-ui/react/dialog';
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { useAtomSuspense } from '@effect/atom-react';
 import { Cause, Effect, Exit } from 'effect';
@@ -13,41 +14,58 @@ import { SourcePreviews, type SourceLink } from '../../markdown/SourcePreviews.j
 import { ChatMessageEntry, getMessageGroupState } from '../messages/ChatMessageEntry.js';
 import { highlightQuote } from '../messages/QuoteSelection.js';
 
+// id 保留最初选中的消息，quote 指向正在读的引用。即使两者指向同一条消息，每次定位也有独立的选择。
+export type HistorySelection = { readonly id: string; readonly quote: MessageQuote | null };
+
+// 翻页按钮卸载后焦点可能回到弹窗本身，两个入口都在 Popup 上先收起链接预览，再处理返回。
+export function useHistoryPreview(onBack?: () => void) {
+  const [preview] = useState(() => PreviewCard.createHandle<SourceLink>());
+  const onKeyDown: Dialog.Popup.Props['onKeyDown'] = (event) => {
+    if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const dismiss = preview.isOpen ? () => preview.close() : onBack;
+    if (!dismiss) return;
+
+    // Base UI 在 Popup 和 document 各有一个关闭监听，本次返回只退出最上层。
+    event.preventBaseUIHandler();
+    event.stopPropagation();
+    event.preventDefault();
+    dismiss();
+  };
+  return { preview, onKeyDown };
+}
+
 // 共享文件保留全屏原消息窗口。搜索在自己的弹窗中直接嵌入同一个阅读区。
 export function SharedFileContext({
   messageID,
   title,
+  preview,
   onBack,
   onClose,
   onLatest,
 }: {
   messageID: string;
   title: string;
+  preview: PreviewCard.Handle<SourceLink>;
   onBack: () => void;
   onClose: () => void;
   onLatest: () => void;
 }) {
   const back = useRef<HTMLButtonElement>(null);
-  const [preview] = useState(() => PreviewCard.createHandle<SourceLink>());
-  const [quote, setQuote] = useState<MessageQuote | null>(null);
-  const anchorID = quote?.message_id ?? messageID;
+  const [selected, setSelected] = useState<HistorySelection>({ id: messageID, quote: null });
+
+  // 重新点击同一张引用卡片时也要重新定位。
+  const navigateQuote = useCallback(
+    (quote: MessageQuote) => setSelected({ id: messageID, quote }),
+    [messageID],
+  );
 
   // 打开原文和跳转引用时都把焦点落到全屏窗口的返回按钮。
   useLayoutEffect(() => {
     back.current?.focus({ preventScroll: true });
-  }, [anchorID]);
+  }, [selected]);
 
   return (
-    <section
-      className="relative flex h-full flex-col bg-forest text-on-forest"
-      onKeyDown={(event) => {
-        // 鼠标悬停不移动键盘焦点，先关闭预览，避免 Esc 同时退出历史窗口。
-        if (event.key !== 'Escape' || event.nativeEvent.isComposing || !preview.isOpen) return;
-        event.preventDefault();
-        event.stopPropagation();
-        preview.close();
-      }}
-    >
+    <section className="relative flex h-full flex-col bg-forest text-on-forest">
       <header className="flex flex-none items-center justify-between gap-4 border-b border-line bg-surface px-6 pt-[max(10px,env(safe-area-inset-top))] pb-2.5 text-ink max-[600px]:grid max-[600px]:grid-cols-[1fr_44px] max-[600px]:gap-x-2 max-[600px]:gap-y-0 max-[600px]:border-forest-border max-[600px]:bg-forest max-[600px]:px-[18px] max-[600px]:pt-[max(8px,env(safe-area-inset-top))] max-[600px]:pb-3 max-[600px]:text-on-forest">
         <button
           ref={back}
@@ -73,10 +91,9 @@ export function SharedFileContext({
         </button>
       </header>
       <HistoryMessages
-        key={anchorID}
-        messageID={anchorID}
-        quote={quote}
-        onQuoteNavigate={setQuote}
+        key={selected.quote?.message_id ?? selected.id}
+        selected={selected}
+        onQuoteNavigate={navigateQuote}
         preview={preview}
       />
       <button
@@ -109,14 +126,12 @@ type ContextState = {
 
 // HistoryMessages 以目标消息为 React key。切换目标会释放旧请求和高亮，列表及主聊天保持挂载。
 export function HistoryMessages({
-  messageID,
-  quote,
+  selected,
   onQuoteNavigate,
   preview,
   searchPattern,
 }: {
-  messageID: string;
-  quote: MessageQuote | null;
+  selected: HistorySelection;
   onQuoteNavigate: (quote: MessageQuote) => void;
   preview: PreviewCard.Handle<SourceLink>;
   // 搜索入口传入关键词正则，查看最近消息时传 null。共享文件入口不传此项。
@@ -126,7 +141,10 @@ export function HistoryMessages({
   const viewport = useRef<HTMLDivElement>(null);
   const target = useRef<HTMLDivElement>(null);
   const prependAnchor = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
-  const [expanded, setExpanded] = useState(() => new Set([messageID]));
+  const messageID = selected.quote?.message_id ?? selected.id;
+  // 目标只在本次定位内保持手动收起。再次进入引用或返回原文时先展开，复用已加载的上下文。
+  const [collapsedTarget, setCollapsedTarget] = useState<HistorySelection | null>(null);
+  const [expanded, setExpanded] = useState(() => new Set<string>());
   const [state, setState] = useState<ContextState>({
     status: 'loading',
     direction: 'around',
@@ -190,7 +208,7 @@ export function HistoryMessages({
     const row = target.current;
     const bubble = row?.querySelector<HTMLElement>('[data-chat-bubble]');
     if (!loaded || !element || !row || !bubble) return;
-    if (quote) return highlightQuote(bubble, quote, element);
+    if (selected.quote) return highlightQuote(bubble, selected.quote, element);
 
     const highlighted = searchPattern ? highlightSearchKeyword(bubble, searchPattern) : null;
     const rect = (highlighted?.firstRange ?? row).getBoundingClientRect();
@@ -201,9 +219,9 @@ export function HistoryMessages({
       row.removeAttribute('data-located');
       highlighted?.cleanup();
     };
-  }, [loaded, quote, searchPattern, fromSearch]);
+  }, [loaded, selected, searchPattern, fromSearch]);
 
-  // 只改变展开状态，收起时由 CollapsibleMessage 维持按钮在视口中的位置。
+  // 普通消息按 ID 记录展开状态，收起时由 CollapsibleMessage 维持按钮在视口中的位置。
   const changeExpanded = useCallback((id: string, value: boolean) => {
     setExpanded((current) => {
       const next = new Set(current);
@@ -212,6 +230,14 @@ export function HistoryMessages({
       return next;
     });
   }, []);
+
+  // 仅目标行关心当前选择，切换同一消息内的选区时其他气泡无需重绘。
+  const changeTargetExpanded = useCallback(
+    (_id: string, value: boolean) => {
+      setCollapsedTarget(value ? null : selected);
+    },
+    [selected],
+  );
 
   // 首次读取和两端翻页共用加载与重试入口。失败后仍可浏览已经读到的消息。
   const pageControl = (direction: Direction, label: string) => {
@@ -289,14 +315,14 @@ export function HistoryMessages({
               >
                 {fileTarget && (
                   <p className="mb-[9px] text-xs leading-[22px] text-on-forest">
-                    {quote ? '引用原文' : '找到的消息'}
+                    {selected.quote ? '引用原文' : '找到的消息'}
                   </p>
                 )}
                 <ChatMessageEntry
                   message={message}
                   {...getMessageGroupState(state.messages, index)}
-                  expanded={expanded.has(message.id)}
-                  onExpandedChange={changeExpanded}
+                  expanded={isAnchor ? collapsedTarget !== selected : expanded.has(message.id)}
+                  onExpandedChange={isAnchor ? changeTargetExpanded : changeExpanded}
                   onQuoteNavigate={onQuoteNavigate}
                 />
               </div>

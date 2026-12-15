@@ -1,7 +1,6 @@
 // 本文件从最近消息进入历史搜索，维护关键词、分页和选中项，宽屏并排阅读原文，窄屏逐层返回。
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { PreviewCard } from '@base-ui/react/preview-card';
 import { useAtomSuspense } from '@effect/atom-react';
 import { Cause, Effect, Exit } from 'effect';
 import { formatCauseError } from '../../../lib/errors.js';
@@ -14,9 +13,8 @@ import {
   DIALOG_SURFACE_CLASS,
   ModalDialog,
 } from '../../ModalDialog.js';
-import type { SourceLink } from '../../markdown/SourcePreviews.js';
 import { MessageTimestamp, messageDayLabel, sameDay } from '../messages/MessageTimestamp.js';
-import { HistoryMessages } from './ChatHistoryContext.js';
+import { HistoryMessages, type HistorySelection, useHistoryPreview } from './ChatHistoryContext.js';
 
 // 首次搜索与翻页共用一次请求。是否保留已有结果由本次查询的游标决定。
 type SearchState = {
@@ -27,9 +25,6 @@ type SearchState = {
   | { readonly status: 'waiting' | 'loading' | 'ready' | 'invalid' }
   | { readonly status: 'error'; readonly error: string }
 );
-
-// 引用是所选消息的下一级，返回时先重新定位原命中，再退出阅读区。
-type Selection = { readonly id: string; readonly quote: MessageQuote | null };
 
 // ChatHistorySearch 的生命周期与弹窗一致。关闭时不保存搜索词，也不改变实时聊天的历史断点。
 export function ChatHistorySearch({
@@ -45,9 +40,8 @@ export function ChatHistorySearch({
   const back = useRef<HTMLButtonElement>(null);
   const trigger = useRef<{ button: HTMLButtonElement; top: number } | null>(null);
   const composing = useRef(false);
-  const [preview] = useState(() => PreviewCard.createHandle<SourceLink>());
   const [text, setText] = useState('');
-  const [selected, setSelected] = useState<Selection | null>(null);
+  const [selected, setSelected] = useState<HistorySelection | null>(null);
 
   // 只截取打开时已落库的六条消息。后续推送不会把用户正在点的条目向下挤。
   const [recent] = useState<readonly ChatSearchHit[]>(() =>
@@ -165,6 +159,7 @@ export function ChatHistorySearch({
   const goBack = () => {
     setSelected(selected && quote ? { id: selected.id, quote: null } : null);
   };
+  const { preview, onKeyDown } = useHistoryPreview(selected ? goBack : undefined);
   const closeButton = (
     <button type="button" className={DIALOG_CLOSE_CLASS} aria-label="关闭搜索" onClick={onClose}>
       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -182,30 +177,16 @@ export function ChatHistorySearch({
       }`}
       initialFocus={input}
       ariaLabel="搜索历史聊天"
+      onKeyDown={onKeyDown}
       onClose={onClose}
     >
-      <div
-        className="flex h-full min-w-0"
-        onKeyDown={(event) => {
-          // 鼠标悬停链接时焦点可能还在左栏，先收起预览，再按引用、原文、搜索的顺序返回。
-          if (
-            event.key !== 'Escape' ||
-            event.nativeEvent.isComposing ||
-            event.keyCode === 229 ||
-            composing.current ||
-            !selected
-          )
-            return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (preview.isOpen) preview.close();
-          else goBack();
-        }}
-      >
+      <div className="flex h-full min-w-0">
         <section
           className={`min-w-0 flex-col ${selected ? 'hidden w-[344px] shrink-0 bg-surface-muted min-[900px]:flex' : 'flex flex-1'}`}
           aria-label="历史消息列表"
           onKeyDown={(event) => {
+            // 选词时 Esc 只交给输入法，不向上触发弹窗的逐层返回。
+            if (event.key === 'Escape' && composing.current) event.stopPropagation();
             // 使用原生按钮焦点浏览结果，只有回车或点击才读取原文。
             if (
               event.nativeEvent.isComposing ||
@@ -451,8 +432,7 @@ export function ChatHistorySearch({
             </header>
             <HistoryMessages
               key={anchorID}
-              messageID={anchorID}
-              quote={selected.quote}
+              selected={selected}
               onQuoteNavigate={navigateQuote}
               preview={preview}
               searchPattern={pattern}
