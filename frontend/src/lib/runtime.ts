@@ -384,18 +384,20 @@ export const cancelCredentialRequestAtom = appRuntime.fn<{
 
 // ---- 消息内交互和独立抽屉共用的提交、取消与状态同步 ----
 
-export const submitFormRequestAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly requestID: string;
-  readonly values: Readonly<Record<string, FormFieldValue>>;
-}>()((args, get) =>
-  Effect.gen(function* () {
-    const created = yield* submitFormRequestEffect(args.token, args.requestID, args.values);
-    trackEvent('resolve_form_request', { action: 'submit' });
-    yield* withChatSession(get, (session) =>
-      session.resolveInteraction(args.token, args.requestID, 'submitted', created.message),
-    );
-  }),
+// 按请求隔离表单动作，回执后清理验证码和附件入参时不会重置后一张卡片。
+export const submitFormRequestAtom = Atom.family((requestID: string) =>
+  appRuntime.fn<{
+    readonly token: string;
+    readonly values: Readonly<Record<string, FormFieldValue>>;
+  }>()((args, get) =>
+    Effect.gen(function* () {
+      const created = yield* submitFormRequestEffect(args.token, requestID, args.values);
+      trackEvent('resolve_form_request', { action: 'submit' });
+      yield* withChatSession(get, (session) =>
+        session.resolveInteraction(args.token, requestID, 'submitted', created.message),
+      );
+    }),
+  ),
 );
 
 export const cancelFormRequestAtom = appRuntime.fn<{

@@ -1,0 +1,124 @@
+// 本文件按服务端声明的顺序生成可见字段、草稿和分组。离屏重挂时沿用当前步骤，换请求时整份重建。
+import { isFormAttachment, type FormFieldValue } from '../../../lib/forms.js';
+import type { PendingFormField, PendingFormRequest } from '../../../lib/serverEvents.js';
+import { isSecretField } from './context.js';
+
+// 分组以原始首字段为键。显隐变化只改变组内可见项，不会让其余字段重新分页。
+export interface FieldGroup {
+  readonly id: string;
+  readonly title: string;
+  readonly fields: PendingFormField[];
+}
+
+// 展开全部和核对时记住原先正在修改的分组，返回后可接着填写。
+export interface FormView {
+  readonly mode: 'group' | 'all' | 'review';
+  readonly group: string | null;
+  readonly collapsed?: readonly string[];
+}
+
+interface FormDraft {
+  readonly id?: string;
+  readonly groups: readonly FieldGroup[];
+  readonly values: Readonly<Record<string, FormFieldValue>>;
+  readonly view: FormView;
+}
+
+const fieldsPerGroup = 6;
+
+// 简短输入和快捷回答保持原有交互。显式分组也可以让少量网页字段先经过核对。
+export function usesGroupedForm(request: PendingFormRequest) {
+  return (
+    request.fields.length > fieldsPerGroup ||
+    request.fields.some(
+      (field) =>
+        field.group || field.show_if || field.cascade || field.type === 'file' || field.searchable,
+    )
+  );
+}
+
+// 即使文件选填，用户选中后也要等到上传成功或明确移除才可提交。
+export function needsAnswer(field: PendingFormField, value: FormFieldValue) {
+  if (isFormAttachment(value)) return value.status !== 'ready';
+  if (field.type === 'number' && typeof value === 'string' && value !== '') {
+    return value.length > 64 || !Number.isFinite(Number(value));
+  }
+  if (!field.required) return false;
+  if (typeof value === 'boolean') return !value;
+  if (typeof value === 'string') return !(field.type === 'password' ? value : value.trim());
+  return value.length === 0;
+}
+
+// 只按已登记的字段预填，保密内容不接受默认值。切换级联上级时即使新列表有同名选项也要重选。
+function initialValue(field: PendingFormField, reset: boolean): FormFieldValue {
+  const value = reset || isSecretField(field) ? undefined : field.default_value;
+  if (field.type === 'checkbox') return value === true;
+  if (field.type === 'multiselect') return Array.isArray(value) ? value : [];
+  return typeof value === 'string' ? value : '';
+}
+
+// 一次顺序遍历同时完成条件判断与多级候选切换，隐藏字段不会留在摘要、必填统计或提交值中。
+export function formDraft(
+  request: PendingFormRequest | null,
+  change?: { previous: FormDraft; name: string; value: FormFieldValue },
+): FormDraft {
+  const values: Record<string, FormFieldValue> = Object.create(null);
+  const sections: FieldGroup[] = [];
+  let groupName: string | undefined;
+  let count = 0;
+  const previous = change?.previous;
+  for (const field of request?.fields ?? []) {
+    if (
+      !sections.length ||
+      field.group !== groupName ||
+      (!field.group && count === fieldsPerGroup)
+    ) {
+      sections.push({
+        id: field.name,
+        title: field.group || '第 ' + (sections.length + 1) + ' 组',
+        fields: [],
+      });
+      groupName = field.group;
+      count = 0;
+    }
+    count++;
+    const { name, show_if: condition, cascade } = field;
+    if (condition && values[condition.field] !== condition.equals) continue;
+    const branch = cascade?.cases.find((item) => item.value === values[cascade.field]);
+    if (cascade && !branch) continue;
+    sections[sections.length - 1].fields.push(
+      branch ? { ...field, options: branch.options } : field,
+    );
+
+    const reset = Boolean(
+      cascade && previous && previous.values[cascade.field] !== values[cascade.field],
+    );
+    if (change?.name === name) values[name] = change.value;
+    else if (!reset && previous && Object.hasOwn(previous.values, name))
+      values[name] = previous.values[name];
+    else values[name] = initialValue(field, reset);
+  }
+
+  // 预填完成时可以直接核对。只有选填项的空白表单仍先展示输入。
+  const groups = sections.filter((group) => group.fields.length > 0);
+  const missing = groups.find((group) =>
+    group.fields.some((field) => needsAnswer(field, values[field.name])),
+  );
+  const start = missing ?? groups[0];
+  const ready =
+    !missing &&
+    request?.fields.some((field) => field.required && Object.hasOwn(values, field.name));
+  const view: FormView = previous?.view ?? {
+    mode: ready ? 'review' : 'group',
+    group: start?.id ?? null,
+  };
+  return {
+    id: request?.id,
+    values,
+    groups,
+    view:
+      view.group !== null && !groups.some((group) => group.id === view.group)
+        ? { ...view, group: start.id }
+        : view,
+  };
+}

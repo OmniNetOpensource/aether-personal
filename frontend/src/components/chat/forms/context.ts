@@ -3,6 +3,8 @@ import { createContext } from 'react';
 import type { ChatMessage } from '../../../lib/ChatController.js';
 import type { SubmitCredentialInput } from '../../../lib/credentials.js';
 import type { FormFieldValue } from '../../../lib/forms.js';
+import type { AttachmentPart } from '../../../lib/messageAttachments.js';
+import type { FieldGroup, FormView } from './draft.js';
 import type {
   PendingCredentialRequest,
   PendingFormField,
@@ -22,6 +24,10 @@ export interface RequestState {
 export interface FormSession extends RequestState {
   readonly request: PendingFormRequest;
   readonly values: Readonly<Record<string, FormFieldValue>>;
+  readonly groups: readonly FieldGroup[];
+  readonly view: FormView;
+  readonly navigate: (view: FormView) => void;
+  readonly recentFiles: readonly AttachmentPart[];
   readonly update: (name: string, value: FormFieldValue) => void;
   readonly submit: (values?: Readonly<Record<string, FormFieldValue>>) => void;
 }

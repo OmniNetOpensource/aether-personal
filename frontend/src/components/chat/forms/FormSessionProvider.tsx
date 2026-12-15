@@ -1,10 +1,18 @@
 // 本文件在聊天页统一管理待填请求的内存草稿、提交互斥与回执同步，避免离屏卸载、跨端操作或迟到响应串到下一问。
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
-import { Cause, Exit, Option } from 'effect';
+import { Cause, Effect, Exit, Option } from 'effect';
 import { Atom } from 'effect/reactivity';
 import { formatCauseError, HttpApiError } from '../../../lib/errors.js';
-import type { FormFieldValue } from '../../../lib/forms.js';
+import { ApiClient, ApiClientLive } from '../../../lib/api.js';
+import { latestMessageWindow } from '../../../lib/ChatController.js';
+import { isFormAttachment, type FormAttachment } from '../../../lib/forms.js';
+import {
+  attachmentInfo,
+  uploadSingleAttachmentEffect,
+  type AttachmentPart,
+} from '../../../lib/messageAttachments.js';
+import { formDraft } from './draft.js';
 import {
   cancelCredentialRequestAtom,
   cancelFormRequestAtom,
@@ -14,24 +22,39 @@ import {
   submitFormRequestAtom,
   syncInteractionAtom,
 } from '../../../lib/runtime.js';
-import type { PendingFormRequest } from '../../../lib/serverEvents.js';
-import {
-  InteractionContext,
-  isSecretField,
-  type CredentialSession,
-  type FormSession,
-} from './context.js';
+import { InteractionContext, type CredentialSession, type FormSession } from './context.js';
 
-// 只按照当前请求的服务端字段预填。草稿不写入浏览器存储，切换请求时整份替换。
-function initialDraft(request: PendingFormRequest | null) {
-  const values: Record<string, FormFieldValue> = Object.create(null);
-  for (const field of request?.fields ?? []) {
-    const value = field.default_value;
-    if (field.type === 'checkbox') values[field.name] = value === true;
-    else if (field.type === 'multiselect') values[field.name] = Array.isArray(value) ? value : [];
-    else values[field.name] = !isSecretField(field) && typeof value === 'string' ? value : '';
-  }
-  return { id: request?.id, values };
+// 把上传放在列表外。切组或消息离屏继续上传，移除文件、隐藏字段或替换请求时中断上传。
+function FormUpload({
+  token,
+  upload,
+  onFinish,
+}: {
+  token: string;
+  upload: Extract<FormAttachment, { status: 'uploading' }>;
+  onFinish: (result: FormAttachment) => void;
+}) {
+  const finish = useEffectEvent(onFinish);
+  useEffect(() => {
+    const controller = new AbortController();
+    const task = Effect.flatMap(ApiClient, (api) =>
+      uploadSingleAttachmentEffect(api, token, upload.file, upload.kind),
+    ).pipe(Effect.provide(ApiClientLive));
+    void Effect.runPromiseExit(task, { signal: controller.signal }).then((result) => {
+      if (controller.signal.aborted) return;
+      finish(
+        Exit.isSuccess(result)
+          ? { status: 'ready', part: result.value }
+          : {
+              status: 'failed',
+              file: upload.file,
+              error: formatCauseError(result.cause, '上传失败，请重试。'),
+            },
+      );
+    });
+    return () => controller.abort();
+  }, [token, upload]);
+  return null;
 }
 
 // 普通表单和登录各自维护提交状态。虚拟列表行卸载后仍然互斥，迟到的回执不能修改下一问。
@@ -104,7 +127,9 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
   const login = useAtomValue(chatStateAtom, (state) => state.pendingCredentialRequest);
   const sandboxAvailable = useAtomValue(chatStateAtom, (state) => state.sandboxAvailable);
   const token = useAtomValue(chatStateAtom, (state) => state.token);
-  const submit = useAtomSet(submitFormRequestAtom, { mode: 'promiseExit' });
+  const formAction = submitFormRequestAtom(request?.id ?? '');
+  const submit = useAtomSet(formAction, { mode: 'promiseExit' });
+  const resetForm = useAtomSet(formAction);
   const cancel = useAtomSet(cancelFormRequestAtom, { mode: 'promiseExit' });
   const loginAction = submitCredentialRequestAtom(login?.id ?? '');
   const submitLogin = useAtomSet(loginAction, { mode: 'promiseExit' });
@@ -113,8 +138,24 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
   const send = useAtomSet(sendMessageAtom, { mode: 'promiseExit' });
   const formState = useRequestState(request?.id);
   const loginState = useRequestState(login?.id);
-  const [draft, setDraft] = useState(() => initialDraft(request));
-  if (draft.id !== request?.id) setDraft(initialDraft(request));
+  const [draft, setDraft] = useState(() => formDraft(request));
+  if (draft.id !== request?.id) setDraft(formDraft(request));
+
+  // 只在存在文件字段时订阅聊天记录，复用最近附件不必重复下载再上传。
+  const withFiles = request?.fields.some((field) => field.type === 'file');
+  const messages = useAtomValue(chatStateAtom, (state) => (withFiles ? state.messages : null));
+  const recentFiles = useMemo(() => {
+    const files = new Map<string, AttachmentPart>();
+    for (const message of messages?.slice(-latestMessageWindow).reverse() ?? []) {
+      for (const part of message.parts) {
+        if (part.type !== 'file' && part.type !== 'image') continue;
+        if (part.type === 'file' && !sandboxAvailable) continue;
+        const source = attachmentInfo(part).storage_url;
+        if (!files.has(source)) files.set(source, part);
+      }
+    }
+    return [...files.values()];
+  }, [messages, sandboxAvailable]);
 
   // 已完成的问答只追加更正，不会重新打开服务端请求或再次执行确认动作。
   async function correct(text: string, clientMessageID: string) {
@@ -129,16 +170,23 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
           ...formState.feedback,
           request,
           values: draft.values,
+          groups: draft.groups,
+          view: draft.view,
+          recentFiles,
+          navigate: (view) =>
+            setDraft((current) => (current.id === request.id ? { ...current, view } : current)),
           update: (name, value) => {
             formState.clearError();
             setDraft((current) =>
               current.id === request.id
-                ? { ...current, values: { ...current.values, [name]: value } }
+                ? formDraft(request, { previous: current, name, value })
                 : current,
             );
           },
           submit: (values = draft.values) =>
-            void formState.resolve(() => submit({ token, requestID: request.id, values })),
+            void formState.resolve(() =>
+              submit({ token, values }).finally(() => resetForm(Atom.Reset)),
+            ),
           cancel: () => void formState.resolve(() => cancel({ token, requestID: request.id })),
         }
       : null;
@@ -158,6 +206,24 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
       : null;
   return (
     <InteractionContext value={{ active, credential, sandboxAvailable, correct }}>
+      {active &&
+        token &&
+        Object.entries(active.values).map(([name, value]) =>
+          isFormAttachment(value) && value.status === 'uploading' ? (
+            <FormUpload
+              key={active.request.id + '-' + name}
+              token={token}
+              upload={value}
+              onFinish={(result) =>
+                setDraft((current) =>
+                  current.values[name] === value
+                    ? formDraft(active.request, { previous: current, name, value: result })
+                    : current,
+                )
+              }
+            />
+          ) : null,
+        )}
       {children}
     </InteractionContext>
   );

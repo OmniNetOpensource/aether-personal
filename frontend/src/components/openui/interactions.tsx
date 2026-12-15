@@ -3,6 +3,8 @@ import { useContext, useRef, useState, type ReactNode } from 'react';
 import { defineComponent, useIsStreaming } from '@openuidev/react-lang';
 import { z } from 'zod/v4';
 import { CredentialForm } from '../chat/credentials/CredentialForm.js';
+import { usesGroupedForm } from '../chat/forms/draft.js';
+import { GroupedForm } from '../chat/forms/GroupedForm.js';
 import {
   InteractionContext,
   InteractionMessage,
@@ -73,7 +75,7 @@ function Question({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const correction = useRef<{ text: string; id: string } | null>(null);
-  const value = form ? String(form.values.answer) : revision;
+  const value = typeof form?.values.answer === 'string' ? form.values.answer : revision;
   const busy = form?.busy || form?.needsSync || sending;
 
   // 上一次更正的网络结果未知时，重试同一回答要沿用消息 ID，不能重复落库。
@@ -460,6 +462,15 @@ function Interaction({ kind, spec }: { kind: ComponentName; spec: Presentation }
     return <div className="ui-note">请在输入框上方填写「{active.request.title}」。</div>;
   if (kind === 'Question') return <Question form={active} spec={spec} />;
   if (kind === 'QuickReply') return <QuickReplies form={active} />;
+  if (kind === 'Form' && usesGroupedForm(active.request)) {
+    return (
+      <GroupedForm
+        key={active.request.id}
+        form={active}
+        cancelLabel={spec.cancel_label ?? undefined}
+      />
+    );
+  }
   return <FormCard form={active} spec={spec} />;
 }
 
@@ -478,7 +489,7 @@ function interaction(kind: ComponentName, description: string) {
 }
 
 export const interactionComponents = [
-  interaction('Form', '填写多个字段并一次提交。'),
+  interaction('Form', '收集关联字段，长表单按组填写、核对后一次提交。'),
   interaction('Question', '点选或自行回答问题，允许后续更正。'),
   interaction('Choice', '比较单选方案，选中后再提交。'),
   interaction('MultiChoice', '勾选多个偏好并提交。'),

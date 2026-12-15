@@ -52,7 +52,7 @@ export const PendingCredentialRequestSchema = Schema.Struct({
 });
 export type PendingCredentialRequest = typeof PendingCredentialRequestSchema.Type;
 
-// PendingFormFieldTypeSchema 枚举通用表单抽屉支持的全部控件类型。
+// 消息中的表单与抽屉共用字段类型，保留旧请求的密码字段。
 export const PendingFormFieldTypeSchema = Schema.Literals([
   'text',
   'otp',
@@ -63,6 +63,7 @@ export const PendingFormFieldTypeSchema = Schema.Literals([
   'multiselect',
   'checkbox',
   'date',
+  'file',
 ]);
 export type PendingFormFieldType = typeof PendingFormFieldTypeSchema.Type;
 
@@ -71,6 +72,22 @@ export const PendingFormFieldSchema = Schema.Struct({
   name: Schema.String,
   label: Schema.String,
   type: PendingFormFieldTypeSchema,
+  group: Schema.optional(Schema.String),
+  show_if: Schema.optional(
+    Schema.Struct({
+      field: Schema.String,
+      equals: Schema.Union([Schema.String, Schema.Boolean]),
+    }),
+  ),
+  cascade: Schema.optional(
+    Schema.Struct({
+      field: Schema.String,
+      cases: Schema.Array(
+        Schema.Struct({ value: Schema.String, options: Schema.Array(Schema.String) }),
+      ),
+    }),
+  ),
+  searchable: Schema.optional(Schema.Boolean),
   required: Schema.optional(Schema.Boolean),
   secret: Schema.optional(Schema.Boolean),
   placeholder: Schema.optional(Schema.String),

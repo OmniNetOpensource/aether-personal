@@ -1023,6 +1023,7 @@ export const makeChatSession: Effect.Effect<
           ...state,
           pendingFormRequest: form ? null : state.pendingFormRequest,
           pendingCredentialRequest: login ? null : state.pendingCredentialRequest,
+          filesVersion: merged.hasNewAttachment ? state.filesVersion + 1 : state.filesVersion,
           messages: messageID
             ? merged.messages.map((message) =>
                 message.id === messageID ? { ...message, formStatus: status } : message,
@@ -1041,18 +1042,22 @@ export const makeChatSession: Effect.Effect<
         )
           return;
         const initial = yield* provideApi(fetchInitialMessagesEffect(token));
-        yield* updateState((state) =>
-          state.token === token &&
-          samePendingFormRequest(state.pendingFormRequest, pendingFormRequest) &&
-          samePendingCredentialRequest(state.pendingCredentialRequest, pendingCredentialRequest)
-            ? {
-                ...state,
-                pendingCredentialRequest: initial.pending_credential_request ?? null,
-                pendingFormRequest: initial.pending_form_request ?? null,
-                messages: mergeRows(state.messages, initial).messages,
-              }
-            : state,
-        );
+        yield* updateState((state) => {
+          if (
+            state.token !== token ||
+            !samePendingFormRequest(state.pendingFormRequest, pendingFormRequest) ||
+            !samePendingCredentialRequest(state.pendingCredentialRequest, pendingCredentialRequest)
+          )
+            return state;
+          const merged = mergeRows(state.messages, initial);
+          return {
+            ...state,
+            pendingCredentialRequest: initial.pending_credential_request ?? null,
+            pendingFormRequest: initial.pending_form_request ?? null,
+            messages: merged.messages,
+            filesVersion: merged.hasNewAttachment ? state.filesVersion + 1 : state.filesVersion,
+          };
+        });
       }),
 
     loadHistory: (older = false) =>
