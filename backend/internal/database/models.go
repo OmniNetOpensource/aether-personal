@@ -11,6 +11,20 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+type AgentHistory struct {
+	ID          uuid.UUID
+	Sequence    int64
+	Speaker     string
+	Content     string
+	CreatedAt   time.Time
+	Attachments interface{}
+}
+
+type AgentMemory struct {
+	Path    string
+	Content string
+}
+
 type AnalyticsEvent struct {
 	ID         uuid.UUID
 	UserID     uuid.UUID
