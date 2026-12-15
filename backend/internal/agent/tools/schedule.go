@@ -28,9 +28,9 @@ const (
 	dailyMorningBriefContext        = `每日早间主动晨报，请在一条简洁、易读、可直接行动的消息中完成以下两部分：
 
 1. 昨日复盘：
-- 结合当前对话上下文中的昨日记录；若存在已归档历史且触发事件标明昨日有消息（has_recent_messages=true），按事件提供的 yesterday_start 与 today_start 在 bash 中用 aether sql 查询只读 history 视图补全昨日讨论。
+- 结合当前对话上下文中的昨日记录；若存在已归档历史且触发事件标明昨日有消息（has_recent_messages=true），按事件提供的 yesterday_start 与 today_start 在 bash 中用 aether history search（必要时 aether history read）补全昨日讨论。
 - 若触发事件标明有外部采集动态（has_recent_collector_events=true），调用 search_collector_events（since=yesterday_start, until=delivered_at）查看昨日消息。
-- 按需在 bash 中用 aether sql 查询只读 memories 视图（如 path = '/memories/memory.md' 及相关主题文件），把握用户在手项目与长期目标。
+- 按需在 bash 中用 aether memory list / aether memory read（如 /memories/memory.md 及相关主题文件），把握用户在手项目与长期目标。
 - 提炼昨日真正推进的事、未收尾的卡点或遗留事项；只写有据可查的事实，不编造、不流水账。
 
 2. 今日最重要的三件事：
