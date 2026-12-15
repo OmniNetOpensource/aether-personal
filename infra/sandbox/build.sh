@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 本脚本在沙箱镜像构建期安装固定版本系统依赖、正式版 Chrome、Python/Deno/Node 工具链、MI-GAN 模型、@fly-ai/flyai-cli、agent-browser 与 aiod，并把用户主目录软链至未来挂载的工作区。
+# 本脚本在沙箱镜像构建期安装固定版本系统依赖、正式版 Chrome、Python/Deno/Node 工具链、MI-GAN 模型、@fly-ai/flyai-cli 与 agent-browser，并把用户主目录软链至未来挂载的工作区。
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
@@ -58,11 +58,7 @@ mkdir -p /opt/aether/agent-browser-skills
 tar -xzf /tmp/agent-browser.tgz -C /opt/aether/agent-browser-skills --strip-components=2 package/skill-data/core
 rm -f /tmp/agent-browser.tgz
 chmod -R a+rX /opt/aether/agent-browser-skills
-
-# 固定下载地址与摘要，使快照和自有镜像使用相同的 AIO 守护进程。
-curl --fail --show-error --location https://aio-static.tos-cn-beijing.volces.com/v0.9.2/linux-x86_64/aiod -o /usr/local/bin/aiod
-echo '1f52cb04e3e6e9df42e0937db060b390c3220af49a14e17bee8696ab9f11faae  /usr/local/bin/aiod' | sha256sum -c -
-chmod 755 /usr/local/bin/aiod /usr/local/bin/agent-browser
+chmod 755 /usr/local/bin/agent-browser
 
 # 构建期校验 agent-browser、视频编码器与预置文档/媒体工具链，避免坏模板进入生产。
 # 不用 grep -q，避免 set -o pipefail 下提前关闭管道触发 ffmpeg SIGPIPE (141)。

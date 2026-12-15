@@ -272,42 +272,6 @@ export const MemoryFileSchema = Schema.Struct({
 });
 export type MemoryFile = typeof MemoryFileSchema.Type;
 
-// SkillSourceSchema 标识 Skill 来源（内置只读或用户个人创建）。
-export const SkillSourceSchema = Schema.Literals(['builtin', 'personal']);
-export type SkillSource = typeof SkillSourceSchema.Type;
-
-// SkillSummarySchema 描述管理看板列表中单个 Skill 的摘要元数据。
-export const SkillSummarySchema = Schema.Struct({
-  slug: Schema.String,
-  name: Schema.String,
-  description: Schema.String,
-  source: SkillSourceSchema,
-  enabled: Schema.Boolean,
-  created_at: Schema.NullOr(Schema.String),
-  updated_at: Schema.NullOr(Schema.String),
-});
-export type SkillSummary = typeof SkillSummarySchema.Type;
-
-// AdminSkillListSchema 对应 GET /admin/skills 返回的指定账号全部内置与个人 Skills 清单。
-export const AdminSkillListSchema = Schema.Struct({
-  user_id: Schema.String,
-  skills: Schema.Array(SkillSummarySchema),
-});
-export type AdminSkillList = typeof AdminSkillListSchema.Type;
-
-// SkillDetailSchema 对应 GET /admin/skills/detail 返回的单个 Skill 完整详情与正文。
-export const SkillDetailSchema = Schema.Struct({
-  slug: Schema.String,
-  name: Schema.String,
-  description: Schema.String,
-  source: SkillSourceSchema,
-  enabled: Schema.Boolean,
-  created_at: Schema.NullOr(Schema.String),
-  updated_at: Schema.NullOr(Schema.String),
-  content: Schema.String,
-});
-export type SkillDetail = typeof SkillDetailSchema.Type;
-
 // AdminPromptSectionSchema 描述系统提示词单个模块分区或运行时辅助提示词的正文与体量指标。
 export const AdminPromptSectionSchema = Schema.Struct({
   key: Schema.String,

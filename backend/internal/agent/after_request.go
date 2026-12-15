@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"strings"
 	"sync"
 	"time"
 
@@ -60,7 +61,7 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 			}
 			return roundDone, nil
 		}
-		if err := r.executeToolCalls(ctx, stepID, message.ToolCalls, DisplayCapabilitiesFor(activeModel), false); err != nil {
+		if err := r.executeToolCalls(ctx, stepID, message.ToolCalls, DisplayCapabilitiesFor(activeModel)); err != nil {
 			return r.failRun(ctx, through, err)
 		}
 		return roundDone, nil
@@ -367,53 +368,12 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 	return nil
 }
 
-// resolvedToolCall 描述一条工具调用解包后的真实目标；当 Main 经 call_tool 调用延迟工具时，
-// 保留外层 call.ID 关联回执，但沿用目标工具的事务、多模态图文与聊天可见气泡属性。
-type resolvedToolCall struct {
-	tool      tools.Tool
-	name      string
-	arguments string
-	errText   string
-	ok        bool
-}
-
-// resolveToolCall 解析一条模型工具调用；新请求仅放行单工具 bash 与 search_collector_events，历史恢复路径（allowLegacy=true）保留 call_tool 解包与旧工具查找。
-func (r *Runner) resolveToolCall(call toolCall, allowLegacy bool) resolvedToolCall {
-	name := call.Function.Name
-	arguments := call.Function.Arguments
-	if !allowLegacy {
-		if name != tools.BashToolName && name != tools.SearchCollectorEventsToolName {
-			return resolvedToolCall{name: name, errText: "Error: tool not available: " + name}
-		}
-		tool, ok := tools.ByName(name)
-		if !ok {
-			return resolvedToolCall{name: name, errText: "Error: tool not available: " + name}
-		}
-		return resolvedToolCall{tool: tool, name: name, arguments: arguments, ok: true}
-	}
-	if name == tools.CallToolName {
-		targetName, targetArgs, err := tools.ParseDeferredCall(arguments)
-		if err != nil {
-			return resolvedToolCall{name: name, errText: "Error: " + err.Error()}
-		}
-		name, arguments = targetName, targetArgs
-	}
-	tool, ok := tools.ByName(name)
-	if !ok {
-		return resolvedToolCall{name: name, errText: "Error: tool not available: " + name}
-	}
-	return resolvedToolCall{tool: tool, name: name, arguments: arguments, ok: true}
-}
-
 // turnStatusTracker 在单轮并发工具执行期间汇总在飞工具的状态文案，仅在派生结果变化时更新 Redis 租约状态并广播聊天刷新。
-// run_code 外层脚本与内部子工具分开计数：当某个 run_code 正有子工具在飞时，其外层占位暂时让位，避免把单步子调用误判为异类并发。
 type turnStatusTracker struct {
 	runner        *Runner
 	ctx           context.Context
 	mu            sync.Mutex
 	active        map[string]int
-	idleCodeModes int
-	codeModeLabel string
 	lastPublished string
 }
 
@@ -438,13 +398,6 @@ func (t *turnStatusTracker) deriveLocked() string {
 			return MultiToolStatus
 		}
 	}
-	if t.idleCodeModes > 0 && t.codeModeLabel != "" && t.codeModeLabel != single {
-		single = t.codeModeLabel
-		distinct++
-		if distinct > 1 {
-			return MultiToolStatus
-		}
-	}
 	if distinct == 0 {
 		return DefaultThinkingStatus
 	}
@@ -464,7 +417,7 @@ func (t *turnStatusTracker) syncLocked() {
 	t.runner.setStatus(next)
 }
 
-// enter 登记一个普通工具的开始，返回结束时须调用的释放函数；无文案的工具保持当前状态不变。
+// enter 登记一个工具的开始，返回结束时须调用的释放函数；无文案的工具保持当前状态不变。
 func (t *turnStatusTracker) enter(label string) func() {
 	if label == "" {
 		return func() {}
@@ -485,116 +438,63 @@ func (t *turnStatusTracker) enter(label string) func() {
 	}
 }
 
-// enterCodeMode 登记一次 run_code 执行，返回子工具登记函数与外层脚本结束释放函数。
-func (t *turnStatusTracker) enterCodeMode(label string) (func(string) func(), func()) {
-	subInFlight := 0
-	t.mu.Lock()
-	if label != "" {
-		t.codeModeLabel = label
-	}
-	t.idleCodeModes++
-	t.syncLocked()
-	t.mu.Unlock()
-
-	enterSubTool := func(subLabel string) func() {
-		if subLabel == "" {
-			return func() {}
-		}
-		t.mu.Lock()
-		if subInFlight == 0 {
-			t.idleCodeModes--
-		}
-		subInFlight++
-		t.active[subLabel]++
-		t.syncLocked()
-		t.mu.Unlock()
-		return func() {
-			t.mu.Lock()
-			if count := t.active[subLabel] - 1; count <= 0 {
-				delete(t.active, subLabel)
-			} else {
-				t.active[subLabel] = count
-			}
-			subInFlight--
-			if subInFlight == 0 {
-				t.idleCodeModes++
-			}
-			t.syncLocked()
-			t.mu.Unlock()
+// encodeToolResultMessage 组装单条 role="tool" 回执消息；bash 允许返回校验通过的多模态图文数组，其余回执按纯文本写入。
+func encodeToolResultMessage(callID, result string, allowContentArray bool) ([]byte, error) {
+	if allowContentArray {
+		trimmed := strings.TrimSpace(result)
+		if _, ok := tools.ParseContentBlocks([]byte(trimmed)); ok {
+			return json.Marshal(map[string]any{"role": "tool", "tool_call_id": callID, "content": json.RawMessage(trimmed)})
 		}
 	}
-
-	leaveCodeMode := func() {
-		t.mu.Lock()
-		if subInFlight == 0 {
-			t.idleCodeModes--
-		}
-		t.syncLocked()
-		t.mu.Unlock()
-	}
-	return enterSubTool, leaveCodeMode
+	return json.Marshal(map[string]any{"role": "tool", "tool_call_id": callID, "content": result})
 }
 
-// executeToolCalls 并发执行同轮所有工具调用，全部工具默认无序；bash 调用会携带本轮生效模型的 $DISPLAY_DIR 能力清单、callID 与同轮输出字符预算。
-func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls []toolCall, displayCaps sandbox.DisplayCapabilities, allowLegacy bool) error {
+// executeToolCalls 并发执行同轮所有工具调用（bash 与 search_collector_events），全部在事务外执行后各自在短事务内落库回执。
+func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls []toolCall, displayCaps sandbox.DisplayCapabilities) error {
 	if len(calls) == 0 {
 		return nil
 	}
-	resolvedCalls := make([]resolvedToolCall, len(calls))
-	for index, call := range calls {
-		resolvedCalls[index] = r.resolveToolCall(call, allowLegacy)
-	}
-	budget := &turnOutputBudget{}
 	bashBudget := tools.NewBashOutputBudget()
 	tracker := newTurnStatusTracker(ctx, r)
 	toolErrors := make([]error, len(calls))
 	execute := func(index int) {
 		call := calls[index]
-		resolved := resolvedCalls[index]
-		if resolved.ok && resolved.name == tools.RunCodeName {
-			enterSubTool, leaveCodeMode := tracker.enterCodeMode(resolved.tool.StatusText)
-			defer leaveCodeMode()
-			result, err := r.executeCodeMode(ctx, stepID, resolved.arguments, enterSubTool)
-			if err != nil {
+		var (
+			result            string
+			err               error
+			allowContentArray bool
+		)
+		switch call.Function.Name {
+		case tools.BashToolName:
+			leave := tracker.enter(tools.BashTool.StatusText)
+			defer leave()
+			allowContentArray = true
+			result, err = tools.ExecuteBash(ctx, r.toolDeps, r.userID, call.ID, displayCaps, bashBudget, call.Function.Arguments)
+		case tools.SearchCollectorEventsToolName:
+			leave := tracker.enter(tools.SearchCollectorEventsTool.StatusText)
+			defer leave()
+			result, err = tools.ExecuteSearchCollectorEvents(ctx, r.toolDeps, r.userID, call.Function.Arguments)
+		default:
+			result = "Error: tool not available: " + call.Function.Name
+		}
+		if err != nil {
+			if ctx.Err() != nil {
 				toolErrors[index] = err
 				return
 			}
-			toolErrors[index] = r.saveToolResult(ctx, stepID, call, resolved, result, budget)
-			return
+			slog.Error("tool execution failed: "+call.Function.Name,
+				"user_id", r.userID,
+				"step_id", stepID,
+				"tool", call.Function.Name,
+				errorcollector.IncludeSelf(),
+				"error", err,
+			)
+			result = "Error: " + err.Error()
 		}
-		if resolved.ok {
-			leave := tracker.enter(resolved.tool.StatusText)
-			defer leave()
-		}
-		if resolved.ok && resolved.tool.OutsideTransaction {
-			var result string
-			var err error
-			if resolved.name == tools.BashToolName {
-				result, err = tools.ExecuteBash(ctx, r.toolDeps, r.userID, call.ID, displayCaps, bashBudget, resolved.arguments)
-			} else {
-				result, err = resolved.tool.Execute(ctx, r.toolDeps, nil, r.userID, resolved.arguments)
-			}
-			if err != nil {
-				if ctx.Err() != nil {
-					toolErrors[index] = err
-					return
-				}
-				slog.Error("tool execution failed: "+resolved.name,
-					"user_id", r.userID,
-					"step_id", stepID,
-					"tool", resolved.name,
-					errorcollector.IncludeSelf(),
-					"error", err,
-				)
-				result = "Error: " + err.Error()
-			}
-			toolErrors[index] = r.saveToolResult(ctx, stepID, call, resolved, result, budget)
-			return
-		}
-		toolErrors[index] = r.executeDatabaseToolAndSaveResult(ctx, stepID, call, resolved, budget)
+		toolErrors[index] = r.saveToolResult(ctx, stepID, call.ID, result, allowContentArray)
 	}
 	var waitGroup sync.WaitGroup
-	for index := range resolvedCalls {
+	for index := range calls {
 		waitGroup.Go(func() { execute(index) })
 	}
 	waitGroup.Wait()
@@ -612,107 +512,15 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 	return nil
 }
 
-// executeCodeMode 运行 JavaScript 编排脚本：外部工具在事务外执行，数据库工具在校验租约的短事务内提交。
-func (r *Runner) executeCodeMode(ctx context.Context, stepID uuid.UUID, arguments string, enterSubTool func(string) func()) (string, error) {
-	return tools.ExecuteCodeMode(ctx, arguments, func(subCtx context.Context, tool tools.Tool, args string) (string, error) {
-		leave := enterSubTool(tool.StatusText)
-		defer leave()
-		if tool.OutsideTransaction {
-			output, err := tool.Execute(subCtx, r.toolDeps, nil, r.userID, args)
-			if err != nil {
-				if subCtx.Err() != nil {
-					return "", err
-				}
-				slog.Error("tool execution failed: "+tool.Name,
-					"user_id", r.userID,
-					"step_id", stepID,
-					"tool", tool.Name,
-					"via", tools.RunCodeName,
-					errorcollector.IncludeSelf(),
-					"error", err,
-				)
-				return "Error: " + err.Error(), nil
-			}
-			return output, nil
-		}
-		var output string
-		err := pgx.BeginFunc(subCtx, r.databasePool, func(tx pgx.Tx) error {
-			queries := database.New(tx)
-			if err := r.lockAndVerifyLease(subCtx, queries); err != nil {
-				return err
-			}
-			var execErr error
-			output, execErr = tool.Execute(subCtx, r.toolDeps, queries, r.userID, args)
-			return execErr
-		})
-		if err != nil {
-			if errors.Is(err, errLostLease) || subCtx.Err() != nil {
-				return "", err
-			}
-			slog.Error("tool execution failed: "+tool.Name,
-				"user_id", r.userID,
-				"step_id", stepID,
-				"tool", tool.Name,
-				"via", tools.RunCodeName,
-				errorcollector.IncludeSelf(),
-				"error", err,
-			)
-			return "Error: " + err.Error(), nil
-		}
-		return output, nil
-	})
-}
-
-// saveToolResult 在校验租约后保存单个工具的回执并通知聊天刷新；超限时与 tool_outputs 同事务原子提交。
-func (r *Runner) saveToolResult(ctx context.Context, stepID uuid.UUID, call toolCall, resolved resolvedToolCall, result string, budget *turnOutputBudget) error {
-	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
-		queries := database.New(tx)
-		if err := r.lockAndVerifyLease(ctx, queries); err != nil {
-			return err
-		}
-		content, err := r.prepareToolResultMessage(ctx, queries, stepID, call, resolved, result, budget)
-		if err != nil {
-			return err
-		}
-		return queries.InsertAgentMessage(ctx, database.InsertAgentMessageParams{
-			UserID:  r.userID,
-			Role:    "tool",
-			Content: content,
-			StepID:  &stepID,
-			Visible: false,
-		})
-	})
+// saveToolResult 在校验租约后保存单个工具回执并通知聊天刷新。
+func (r *Runner) saveToolResult(ctx context.Context, stepID uuid.UUID, callID, result string, allowContentArray bool) error {
+	content, err := encodeToolResultMessage(callID, result, allowContentArray)
 	if err != nil {
 		return err
 	}
-	r.clearStreamDraft()
-	r.notifyChat()
-	return nil
-}
-
-// executeDatabaseTool 执行与回执同一事务的工具；未登记或参数非法的调用返回工具错误，让模型可以改口。
-func (r *Runner) executeDatabaseTool(ctx context.Context, queries *database.Queries, resolved resolvedToolCall) (string, error) {
-	if !resolved.ok {
-		return resolved.errText, nil
-	}
-	return resolved.tool.Execute(ctx, r.toolDeps, queries, r.userID, resolved.arguments)
-}
-
-// executeDatabaseToolAndSaveResult 在一个校验租约的事务里执行单个数据库工具并保存它的回执，提交后发出聊天通知。
-func (r *Runner) executeDatabaseToolAndSaveResult(ctx context.Context, stepID uuid.UUID, call toolCall, resolved resolvedToolCall, budget *turnOutputBudget) error {
-	var result string
-	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
 		if err := r.lockAndVerifyLease(ctx, queries); err != nil {
-			return err
-		}
-		var err error
-		result, err = r.executeDatabaseTool(ctx, queries, resolved)
-		if err != nil {
-			return err
-		}
-		content, err := r.prepareToolResultMessage(ctx, queries, stepID, call, resolved, result, budget)
-		if err != nil {
 			return err
 		}
 		return queries.InsertAgentMessage(ctx, database.InsertAgentMessageParams{
@@ -752,12 +560,11 @@ func (r *Runner) failRun(ctx context.Context, through int64, cause error) (round
 		}
 		calls, stepID := pendingToolCalls(rows)
 		for _, call := range calls {
-			resolved := r.resolveToolCall(call, true)
 			fallback := "Error: execution was interrupted before this tool call completed."
-			if resolved.name == tools.BashToolName {
+			if call.Function.Name == tools.BashToolName {
 				fallback = tools.InterruptedBashReceipt
 			}
-			content, err := r.prepareToolResultMessage(cleanup, queries, stepID, call, resolved, fallback, nil)
+			content, err := encodeToolResultMessage(call.ID, fallback, false)
 			if err != nil {
 				return err
 			}

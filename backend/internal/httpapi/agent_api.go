@@ -99,8 +99,6 @@ func (s *server) requireAgentToken(next func(http.ResponseWriter, *http.Request,
 func (s *server) agentToolDependencies() tools.Dependencies {
 	return tools.Dependencies{
 		DatabasePool: s.databasePool,
-		Services:     s.services,
-		HTTPClient:   s.httpClient,
 		Storage:      s.storage,
 		Sandbox:      s.sandbox,
 		NotifyChat: func(ctx context.Context, userID uuid.UUID) {

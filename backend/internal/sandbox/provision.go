@@ -356,10 +356,10 @@ func (s *Store) ensureAccessPoint(ctx context.Context, client *aliyunClient, nas
 		} `json:"AccessPoints"`
 	}
 	if err := client.call(ctx, nasHost, aliyunNASAPIVersion, "ListAccessPoints", map[string]string{
-		"FileSystemId":   p.FileSystemID,
-		"Filters.1.Name": "AgenticSpaceId",
+		"FileSystemId":    p.FileSystemID,
+		"Filters.1.Name":  "AgenticSpaceId",
 		"Filters.1.Value": spaceID,
-		"MaxResults":     "10",
+		"MaxResults":      "10",
 	}, &listResp); err != nil {
 		return "", "", err
 	}

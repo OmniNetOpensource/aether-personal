@@ -19,7 +19,7 @@ RUN chmod -R go-w,a+rX /opt/aether/skills \
         && python3 /opt/aether/skills/video/video_tool.py --help >/dev/null \
         && python3 /opt/aether/skills/video/video_edit.py --help >/dev/null \
         && node -c /opt/aether/skills/slides/render_slides.cjs'
-ENV WORKSPACE=/mnt/workspace AIO_SANDBOX_HOME=/mnt/workspace AIO_DEFAULT_USER=user \
+ENV WORKSPACE=/mnt/workspace \
     AGENT_BROWSER_CONFIG=/opt/aether/agent-browser.json \
     AGENT_BROWSER_SKILLS_DIR=/opt/aether/agent-browser-skills
 WORKDIR /mnt/workspace

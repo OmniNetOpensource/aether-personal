@@ -47,7 +47,7 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
-	// 进程中断时可能停在一批工具中间：未完成 bash 绝不重跑而是补写 interrupted 回执，其余过渡期工具沿用原补跑。
+	// 进程中断时可能停在一批工具中间：未完成 bash 绝不重跑而是补写 interrupted 回执，其余工具（如只读采集检索）沿用补跑。
 	rows, err := queries.ListAgentContextRows(ctx, r.userID)
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
@@ -64,7 +64,7 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 		}
 		var bashCalls, otherCalls []toolCall
 		for _, call := range calls {
-			if r.resolveToolCall(call, true).name == tools.BashToolName {
+			if call.Function.Name == tools.BashToolName {
 				bashCalls = append(bashCalls, call)
 			} else {
 				otherCalls = append(otherCalls, call)
@@ -76,7 +76,7 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 			}
 		}
 		if len(otherCalls) > 0 {
-			if err := r.executeToolCalls(ctx, stepID, otherCalls, sandbox.DisplayCapabilities{}, true); err != nil {
+			if err := r.executeToolCalls(ctx, stepID, otherCalls, sandbox.DisplayCapabilities{}); err != nil {
 				return modelRequest{}, uuid.Nil, err
 			}
 		}
@@ -146,11 +146,7 @@ func (r *Runner) writeInterruptedBashReceipts(ctx context.Context, stepID uuid.U
 			return err
 		}
 		for _, call := range calls {
-			content, err := json.Marshal(map[string]any{
-				"role":         "tool",
-				"tool_call_id": call.ID,
-				"content":      tools.InterruptedBashReceipt,
-			})
+			content, err := encodeToolResultMessage(call.ID, tools.InterruptedBashReceipt, false)
 			if err != nil {
 				return err
 			}
