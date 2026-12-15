@@ -1,4 +1,4 @@
-// 本文件提供助手消息朗读（Read Aloud）HTTP 接口：以 R2 确定性 WAV 对象为唯一事实，通过 Redis 短锁与 Pub/Sub 跨容器去重调用 Gemini TTS。
+// 本文件提供助手消息朗读（Read Aloud）HTTP 接口：以 R2 确定性 WAV 对象为唯一事实，按账号数据库配置通过 Redis 短锁与 Pub/Sub 跨容器去重调用 OpenRouter 或官方 Gemini TTS。
 
 package httpapi
 
@@ -14,6 +14,7 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/llm"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
 	"github.com/google/uuid"
@@ -41,7 +42,7 @@ type messageSpeechResponse struct {
 	Cached bool   `json:"cached"`
 }
 
-// messageSpeechHandler 处理 POST /api/messages/{id}/speech：校验归属并清洗正文后，优先命中 R2 缓存，未命中则去重调用 Gemini TTS 落盘再返回播放链接。
+// messageSpeechHandler 处理 POST /api/messages/{id}/speech：校验归属并读取个人朗读模型配置后，优先命中 R2 缓存，未命中则去重调用 TTS 落盘再返回播放链接。
 func (s *server) messageSpeechHandler(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	ctx := r.Context()
 	messageID, err := uuid.Parse(r.PathValue("id"))
@@ -72,34 +73,51 @@ func (s *server) messageSpeechHandler(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 
+	userSettings, err := modelsettings.LoadUser(ctx, s.queries, userID)
+	if err != nil {
+		internalError(w, r, "load user model settings for speech", err)
+		return
+	}
+
 	sum := sha256.Sum256([]byte(speechText))
 	textHash := hex.EncodeToString(sum[:8])
-	objectKey := storage.SpeechObjectKey(userID, messageID, llm.GeminiTTSModel, llm.GeminiTTSVoice, textHash)
+	objectKey := storage.SpeechObjectKey(userID, messageID, userSettings.TTSModel, userSettings.TTSVoice, textHash)
 
-	audioURL, cached, err := s.resolveMessageSpeech(ctx, userID, messageID, textHash, objectKey, speechText)
+	audioURL, cached, err := s.resolveMessageSpeech(ctx, objectKey, userSettings.TTSModel, userSettings.TTSVoice, speechText)
 	if err != nil {
-		s.writeSpeechError(w, userID, messageID, err)
+		s.writeSpeechError(w, userID, messageID, userSettings.TTSModel, err)
 		return
 	}
 	writeAdminJSON(w, messageSpeechResponse{URL: audioURL, Cached: cached})
 }
 
-// resolveMessageSpeech 先查 R2 缓存，未命中则以 Redis 短锁跨容器去重：抢到锁的请求生成并落盘，竞争者等待完成通知后直读 R2。
-func (s *server) resolveMessageSpeech(ctx context.Context, userID, messageID uuid.UUID, textHash, objectKey, speechText string) (string, bool, error) {
+// resolveMessageSpeech 先查 R2 缓存，未命中则按模型前缀解析渠道并用 Redis 短锁跨容器去重：抢到锁的请求生成并落盘，竞争者等待完成通知后直读 R2。
+func (s *server) resolveMessageSpeech(ctx context.Context, objectKey, ttsModel, ttsVoice, speechText string) (string, bool, error) {
 	if signedURL, exists, err := s.storage.SpeechURLIfExists(ctx, objectKey); err != nil {
 		return "", false, err
 	} else if exists {
 		return signedURL, true, nil
 	}
 
-	// 提前校验 Gemini 凭证，避免未配置服务时抢锁空转或让并发等待者白等。
-	geminiSettings, err := s.services.Load(services.Gemini)
+	// 提前校验所选 TTS 渠道凭证，避免未配置服务时抢锁空转或让并发等待者白等。
+	var (
+		ttsConfig     llm.Config
+		upstreamModel string
+		err           error
+	)
+	if geminiModel, ok := modelsettings.ParseGeminiModel(ttsModel); ok {
+		ttsConfig, err = s.services.GeminiConfig()
+		upstreamModel = geminiModel
+	} else {
+		ttsConfig, err = s.services.OpenRouterConfig()
+		upstreamModel = ttsModel
+	}
 	if err != nil {
 		return "", false, err
 	}
 
-	lockKey := fmt.Sprintf("tts:lock:%s:%s:%s", userID, messageID, textHash)
-	doneChannel := fmt.Sprintf("tts:done:%s:%s:%s", userID, messageID, textHash)
+	lockKey := "tts:lock:" + objectKey
+	doneChannel := "tts:done:" + objectKey
 
 	for attempt := 0; attempt < 2; attempt++ {
 		lockToken := uuid.NewString()
@@ -108,7 +126,7 @@ func (s *server) resolveMessageSpeech(ctx context.Context, userID, messageID uui
 			return "", false, fmt.Errorf("acquire speech lock: %w", err)
 		}
 		if acquired {
-			return s.synthesizeAndCacheSpeech(ctx, lockKey, lockToken, doneChannel, objectKey, geminiSettings, speechText)
+			return s.synthesizeAndCacheSpeech(ctx, lockKey, lockToken, doneChannel, objectKey, ttsConfig, upstreamModel, ttsVoice, speechText)
 		}
 
 		signedURL, ready, err := s.waitForPeerSpeech(ctx, doneChannel, objectKey)
@@ -123,12 +141,12 @@ func (s *server) resolveMessageSpeech(ctx context.Context, userID, messageID uui
 	return "", false, fmt.Errorf("concurrent speech synthesis did not complete")
 }
 
-// synthesizeAndCacheSpeech 脱离客户端取消完成本次 Gemini 合成与 R2 落盘（仍遵循停机排空与 90s 上限），避免用户刷新浪费上游调用。
+// synthesizeAndCacheSpeech 脱离客户端取消完成本次语音合成与 R2 落盘（仍遵循停机排空与 90s 上限），避免用户刷新浪费上游调用。
 func (s *server) synthesizeAndCacheSpeech(
 	reqCtx context.Context,
 	lockKey, lockToken, doneChannel, objectKey string,
-	geminiSettings services.Settings,
-	speechText string,
+	ttsConfig llm.Config,
+	upstreamModel, voice, speechText string,
 ) (string, bool, error) {
 	baseCtx := context.WithoutCancel(reqCtx)
 	workCtx, cancel := context.WithTimeout(baseCtx, speechSynthTimeout)
@@ -156,12 +174,7 @@ func (s *server) synthesizeAndCacheSpeech(
 		return signedURL, true, nil
 	}
 
-	config := llm.Config{
-		Protocol: llm.ProtocolGemini,
-		BaseURL:  geminiSettings.BaseURL,
-		APIKey:   geminiSettings.APIKey,
-	}
-	wavBytes, err := llm.SynthesizeGeminiSpeech(workCtx, s.speechHTTPClient, config, llm.GeminiTTSModel, llm.GeminiTTSVoice, speechText)
+	wavBytes, err := llm.SynthesizeSpeech(workCtx, s.speechHTTPClient, ttsConfig, upstreamModel, voice, speechText)
 	if err != nil {
 		return "", false, err
 	}
@@ -214,7 +227,7 @@ func (s *server) waitForPeerSpeech(ctx context.Context, doneChannel, objectKey s
 }
 
 // writeSpeechError 将服务未配置与上游合成失败翻译成清晰的 HTTP 状态码与面向用户的中文提示。
-func (s *server) writeSpeechError(w http.ResponseWriter, userID, messageID uuid.UUID, err error) {
+func (s *server) writeSpeechError(w http.ResponseWriter, userID, messageID uuid.UUID, ttsModel string, err error) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
@@ -223,9 +236,9 @@ func (s *server) writeSpeechError(w http.ResponseWriter, userID, messageID uuid.
 		return
 	}
 	if errors.Is(err, services.ErrNotConfigured) {
-		http.Error(w, "服务端尚未配置 Google Gemini 服务凭证", http.StatusServiceUnavailable)
+		http.Error(w, "服务端尚未配置语音合成服务凭证", http.StatusServiceUnavailable)
 		return
 	}
-	slog.Error("generate message speech failed", "user_id", userID, "message_id", messageID, "error", err)
+	slog.Error("generate message speech failed", "user_id", userID, "message_id", messageID, "tts_model", ttsModel, "error", err)
 	http.Error(w, "朗读语音生成失败，请稍后重试", http.StatusBadGateway)
 }

@@ -13,7 +13,7 @@ import (
 
 const getUserModelSettings = `-- name: GetUserModelSettings :one
 
-SELECT main_model, backup_model
+SELECT main_model, backup_model, tts_model, tts_voice
 FROM user_model_settings
 WHERE user_id = $1
 `
@@ -21,19 +21,26 @@ WHERE user_id = $1
 type GetUserModelSettingsRow struct {
 	MainModel   string
 	BackupModel *string
+	TtsModel    string
+	TtsVoice    string
 }
 
-// 本文件读取和初始化账号个人模型选择；每个账号创建时写入默认主对话模型与备用模型，后续按需直接在数据库中调整。
+// 本文件读取和初始化账号个人模型选择；每个账号创建时写入默认主对话、备用与朗读模型配置，后续按需直接在数据库中调整。
 func (q *Queries) GetUserModelSettings(ctx context.Context, userID uuid.UUID) (GetUserModelSettingsRow, error) {
 	row := q.db.QueryRow(ctx, getUserModelSettings, userID)
 	var i GetUserModelSettingsRow
-	err := row.Scan(&i.MainModel, &i.BackupModel)
+	err := row.Scan(
+		&i.MainModel,
+		&i.BackupModel,
+		&i.TtsModel,
+		&i.TtsVoice,
+	)
 	return i, err
 }
 
 const initUserModelSettings = `-- name: InitUserModelSettings :exec
-INSERT INTO user_model_settings (user_id, main_model, backup_model)
-VALUES ($1, $2, $3)
+INSERT INTO user_model_settings (user_id, main_model, backup_model, tts_model, tts_voice)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (user_id) DO NOTHING
 `
 
@@ -41,9 +48,17 @@ type InitUserModelSettingsParams struct {
 	UserID      uuid.UUID
 	MainModel   string
 	BackupModel *string
+	TtsModel    string
+	TtsVoice    string
 }
 
 func (q *Queries) InitUserModelSettings(ctx context.Context, arg InitUserModelSettingsParams) error {
-	_, err := q.db.Exec(ctx, initUserModelSettings, arg.UserID, arg.MainModel, arg.BackupModel)
+	_, err := q.db.Exec(ctx, initUserModelSettings,
+		arg.UserID,
+		arg.MainModel,
+		arg.BackupModel,
+		arg.TtsModel,
+		arg.TtsVoice,
+	)
 	return err
 }
