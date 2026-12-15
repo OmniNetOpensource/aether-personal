@@ -2,6 +2,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
 import { Cause, Exit, Option } from 'effect';
+import { Atom } from 'effect/reactivity';
 import { formatCauseError, HttpApiError } from '../../../lib/errors.js';
 import type { FormFieldValue } from '../../../lib/forms.js';
 import {
@@ -104,7 +105,9 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
   const token = useAtomValue(chatStateAtom, (state) => state.token);
   const submit = useAtomSet(submitFormRequestAtom, { mode: 'promiseExit' });
   const cancel = useAtomSet(cancelFormRequestAtom, { mode: 'promiseExit' });
-  const submitLogin = useAtomSet(submitCredentialRequestAtom, { mode: 'promiseExit' });
+  const loginAction = submitCredentialRequestAtom(login?.id ?? '');
+  const submitLogin = useAtomSet(loginAction, { mode: 'promiseExit' });
+  const resetLogin = useAtomSet(loginAction);
   const cancelLogin = useAtomSet(cancelCredentialRequestAtom, { mode: 'promiseExit' });
   const send = useAtomSet(sendMessageAtom, { mode: 'promiseExit' });
   const formState = useRequestState(request?.id);
@@ -144,8 +147,11 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
       ? {
           ...loginState.feedback,
           request: login,
+          // Atom.fn 会缓存最后一次入参和结果。成功或失败后都清除，不让密码留到聊天页卸载。
           submit: (input) =>
-            void loginState.resolve(() => submitLogin({ token, requestID: login.id, input })),
+            void loginState.resolve(() =>
+              submitLogin({ token, input }).finally(() => resetLogin(Atom.Reset)),
+            ),
           cancel: () => void loginState.resolve(() => cancelLogin({ token, requestID: login.id })),
         }
       : null;

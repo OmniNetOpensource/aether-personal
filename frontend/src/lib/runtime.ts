@@ -353,18 +353,20 @@ export const deleteCredentialAtom = appRuntime.fn<{
   readonly credentialID: string;
 }>()((args) => deleteCredentialEffect(args.token, args.credentialID));
 
-export const submitCredentialRequestAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly requestID: string;
-  readonly input: SubmitCredentialInput;
-}>()((args, get) =>
-  Effect.gen(function* () {
-    yield* submitCredentialRequestEffect(args.token, args.requestID, args.input);
-    trackEvent('resolve_credential_request', { action: 'submit' });
-    yield* withChatSession(get, (session) =>
-      session.resolveInteraction(args.token, args.requestID, 'submitted'),
-    );
-  }),
+// 每次登录使用独立动作，旧请求清理提交参数时不会中断下一张卡片。
+export const submitCredentialRequestAtom = Atom.family((requestID: string) =>
+  appRuntime.fn<{
+    readonly token: string;
+    readonly input: SubmitCredentialInput;
+  }>()((args, get) =>
+    Effect.gen(function* () {
+      yield* submitCredentialRequestEffect(args.token, requestID, args.input);
+      trackEvent('resolve_credential_request', { action: 'submit' });
+      yield* withChatSession(get, (session) =>
+        session.resolveInteraction(args.token, requestID, 'submitted'),
+      );
+    }),
+  ),
 );
 
 export const cancelCredentialRequestAtom = appRuntime.fn<{
