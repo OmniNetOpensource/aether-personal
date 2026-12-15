@@ -12,7 +12,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/google/uuid"
 )
@@ -92,12 +91,6 @@ var BashTool = Tool{
 			Required: []string{"command"},
 		},
 	),
-	OutsideTransaction: true,
-	ContentArray:       true,
-	NoSpill:            true,
-	Execute: func(_ context.Context, _ Dependencies, _ *database.Queries, _ uuid.UUID, _ string) (string, error) {
-		return "Error: bash must be dispatched through the agent runner", nil
-	},
 }
 
 // ExecuteBash 校验参数并经沙箱原生通道运行单次 Bash 命令；参数错误返回给模型改口，其余系统错误向上抛出由外层记日志。

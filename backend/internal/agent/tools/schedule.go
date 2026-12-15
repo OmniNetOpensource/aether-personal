@@ -1,4 +1,4 @@
-// 本文件实现 schedule 工具：让 Main 创建、查看、修改、暂停/恢复与删除一次性或周期定时安排，并集中维护系统级定时安排定义、新用户初始化与 cron 下次时间计算。
+// 本文件实现定时安排业务操作（list/create/update/delete），并集中维护系统级定时安排定义、新用户初始化与 cron 下次时间计算。
 
 package tools
 
@@ -62,56 +62,7 @@ func InitSystemSchedules(ctx context.Context, queries *database.Queries, userID 
 	})
 }
 
-// scheduleTool 登记 schedule：安排的读写与回执同一事务提交，所以不设 OutsideTransaction。
-var scheduleTool = Tool{
-	Name:       "schedule",
-	StatusText: "正在管理定时任务",
-	Definition: functionDefinition(
-		"schedule",
-		"Arrange for saved context to be delivered back to you later, once or on a recurring basis, for example a reminder or a periodic check. When due, the context arrives as a schedule_event message and you act on it then. create needs title, context and exactly one of at (one-time) or cron with timezone (recurring). list returns all of this user's schedules with their paused status, next run time and optional system_key for built-in system schedules. update needs id plus only the fields to change; giving at turns a schedule into one-time, giving cron turns it into recurring, and setting paused to true or false pauses or resumes delivery. Resuming a recurring schedule recalculates next_run_at from now (skipping runs missed while paused); resuming a one-time schedule whose next_run_at has already passed requires giving a new future at. delete needs id. Built-in system schedules (non-empty system_key) cannot be deleted or changed to one-time (at); use update with paused=true to disable them or adjust cron/timezone/title/context. A one-time schedule is removed once delivered. Recurring runs missed during downtime are combined into one delivery.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"action": {
-					Type: "string",
-					Enum: []string{"create", "list", "update", "delete"},
-				},
-				"id": {
-					Type:        "string",
-					Description: "Schedule ID for update or delete, from create or list.",
-				},
-				"title": {
-					Type:      "string",
-					MaxLength: 160,
-				},
-				"context": {
-					Type:        "string",
-					MaxLength:   24000,
-					Description: "Self-contained instructions for your future self: what to do, why, the background needed and how to deliver the result. When it fires you only have this context and the conversation.",
-				},
-				"at": {
-					Type:        "string",
-					Description: "One-time run time as an RFC3339 timestamp with an explicit offset, in the future. Mutually exclusive with cron.",
-				},
-				"cron": {
-					Type:        "string",
-					Description: "Recurring rule with five fields: minute hour day-of-month month day-of-week, e.g. 0 9 * * 1-5. Requires timezone. Mutually exclusive with at.",
-				},
-				"timezone": {
-					Type:        "string",
-					Description: "IANA timezone the cron rule is evaluated in, such as Asia/Shanghai.",
-				},
-				"paused": {
-					Type:        "boolean",
-					Description: "For update: set true to pause delivery or false to resume. Pausing freezes next_run_at; resuming a recurring schedule recalculates next_run_at from now, and resuming an expired one-time schedule requires a new future at.",
-				},
-			},
-			Required: []string{"action"},
-		},
-	),
-	Execute: ExecuteSchedule,
-}
-
-// scheduleInput 是工具参数；指针区分没给的字段与要改成的值，update 只改给出的字段。
+// scheduleInput 是业务参数；指针区分没给的字段与要改成的值，update 只改给出的字段。
 type scheduleInput struct {
 	Action   string  `json:"action"`
 	ID       string  `json:"id"`

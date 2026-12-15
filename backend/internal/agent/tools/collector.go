@@ -24,8 +24,8 @@ const (
 	maxCollectorBodyRunes = 4000
 )
 
-// searchCollectorEventsTool 登记只读采集消息检索工具，走连接池在事务外执行。
-var searchCollectorEventsTool = Tool{
+// SearchCollectorEventsTool 登记只读采集消息检索工具，走连接池直接查询。
+var SearchCollectorEventsTool = Tool{
 	Name:       SearchCollectorEventsToolName,
 	StatusText: "正在查看外部动态",
 	Definition: functionDefinition(
@@ -66,11 +66,6 @@ var searchCollectorEventsTool = Tool{
 			},
 		},
 	),
-	OutsideTransaction: true,
-	NoSpill:            true,
-	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {
-		return executeSearchCollectorEvents(ctx, deps, userID, arguments)
-	},
 }
 
 // collectorEventHit 是工具返回给模型的单条采集事件结构。
@@ -85,8 +80,8 @@ type collectorEventHit struct {
 	Status     string    `json:"status"`
 }
 
-// executeSearchCollectorEvents 解析查询参数并检索当前用户的 collector_events 记录。
-func executeSearchCollectorEvents(ctx context.Context, deps Dependencies, userID uuid.UUID, arguments string) (string, error) {
+// ExecuteSearchCollectorEvents 解析查询参数并检索当前用户的 collector_events 记录。
+func ExecuteSearchCollectorEvents(ctx context.Context, deps Dependencies, userID uuid.UUID, arguments string) (string, error) {
 	var parsed struct {
 		Keyword string `json:"keyword"`
 		Source  string `json:"source"`

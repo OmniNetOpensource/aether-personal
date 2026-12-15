@@ -149,9 +149,7 @@ func NewManager(pool *pgxpool.Pool, redisClient *redis.Client, settings config.C
 		modelClient:  &http.Client{Timeout: modelRequestTimeout},
 		toolDeps: tools.Dependencies{
 			DatabasePool: pool,
-			Services:     serviceSettings,
 			Storage:      objectStore,
-			HTTPClient:   &http.Client{Timeout: 120 * time.Second},
 			Sandbox:      sandbox.New(pool, redisClient, serviceSettings, objectStore, settings.Sandbox),
 			NotifyChat:   notifyChat,
 			NotifyPush:   notifyPush,
