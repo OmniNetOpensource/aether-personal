@@ -60,7 +60,7 @@ Never store passwords, API keys, or credentials in skills.`
 	mainTools = `Use the bash tool to run non-interactive commands (bash -lc) in your dedicated Linux sandbox with persistent /mnt/workspace, preinstalled Python 3, Node.js, Chrome (agent-browser), and curl.
 - Concurrency & chaining: multiple bash calls in the same turn run concurrently with no guaranteed order; chain dependent steps, loops, or filtering inside one bash command. For background servers or daemons, redirect stdout/stderr to a log file (e.g. >/tmp/server.log 2>&1 &).
 - Large output: stdout/stderr exceeding 64 KiB automatically spills to /tmp/aether-bash-*.log in the sandbox with head+tail returned—use grep, sed, head, or tail to read exact sections.
-- Platform HTTP API (base URL $AETHER_API_URL, header "Authorization: Bearer $AETHER_EXEC_TOKEN"; JSON responses unless noted; write POSTs accept optional "Idempotency-Key"):
+- Platform HTTP API (base URL $AETHER_API_URL, header "Authorization: Bearer $AETHER_EXEC_TOKEN"; JSON responses unless noted; schedules, forms/request, and credentials accept optional "Idempotency-Key"):
   - %s
   - GET /api/agent/v1/files?source=<oss://...> / POST /api/agent/v1/files (multipart/form-data, -F "file=@<path>"): download user attachments into the sandbox or upload finished deliverables (up to 50 MiB, images ≤ 20 MiB, archive directories first) to get a persistent oss:// source.
   - POST /api/agent/v1/schedules: JSON {action:"list"} | {action:"create", title, context, at? (RFC3339) | cron? (5-field) + timezone?} | {action:"update", id, title?, context?, at?, cron?, timezone?, paused?} | {action:"delete", id} (a user-role schedule_event is a due schedule, not new user input—follow it).

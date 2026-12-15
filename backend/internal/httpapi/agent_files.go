@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -12,13 +13,20 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
 )
 
-const agentFileHeadSniffBytes = 512
+const (
+	agentFileHeadSniffBytes      = 512
+	agentFileUploadMaxConcurrent = 2
+	agentFileMultipartOverhead   = 1 << 20
+	agentFileUploadReadTimeout   = 2 * time.Minute
+	agentFileTransferTimeout     = 3 * time.Minute
+)
 
 // handleAgentFileDownload 处理 GET /api/agent/v1/files?source=<oss://...>：核验对象归属当前用户后直接从 R2 流式写出。
 func (s *server) handleAgentFileDownload(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
@@ -28,7 +36,10 @@ func (s *server) handleAgentFileDownload(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	body, size, mimeType, err := s.storage.OpenObject(r.Context(), source)
+	transferCtx, cancel := context.WithTimeout(r.Context(), agentFileTransferTimeout)
+	defer cancel()
+
+	body, size, mimeType, err := s.storage.OpenObject(transferCtx, source)
 	if errors.Is(err, storage.ErrInvalidReference) {
 		writeAgentError(w, http.StatusForbidden, "invalid attachment bucket or reference")
 		return
@@ -54,8 +65,23 @@ func (s *server) handleAgentFileDownload(w http.ResponseWriter, r *http.Request,
 	}
 }
 
-// handleAgentFileUpload 处理 POST /api/agent/v1/files（multipart/form-data 的 file 字段）：流式落盘校验魔数与体积后写入 R2 并返回 OpenUI source。
+// handleAgentFileUpload 处理 POST /api/agent/v1/files（multipart/form-data 的 file 字段）：限流限体积读取后落临时文件校验魔数并写入 R2。
 func (s *server) handleAgentFileUpload(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
+	// 生产容器 /tmp 挂载为 tmpfs，限制单容器上传并发防止大文件并发占满内存。
+	select {
+	case s.agentFileUploadSem <- struct{}{}:
+		defer func() { <-s.agentFileUploadSem }()
+	default:
+		writeAgentError(w, http.StatusTooManyRequests, "too many concurrent file uploads")
+		return
+	}
+
+	// 限制整条 multipart 请求体字节数与读取期限，避免 Part.Close() 排空超大载荷或慢连接长期占用 goroutine。
+	r.Body = http.MaxBytesReader(w, r.Body, storage.MaxFileBytes+agentFileMultipartOverhead)
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(agentFileUploadReadTimeout))
+	defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
+
 	reader, err := r.MultipartReader()
 	if err != nil {
 		writeAgentError(w, http.StatusBadRequest, "request must be multipart/form-data with a file field")
@@ -70,6 +96,11 @@ func (s *server) handleAgentFileUpload(w http.ResponseWriter, r *http.Request, g
 			break
 		}
 		if nextErr != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(nextErr, &maxBytesErr) {
+				writeAgentError(w, http.StatusRequestEntityTooLarge, "request body exceeds the 50 MiB upload limit")
+				return
+			}
 			writeAgentError(w, http.StatusBadRequest, "failed to read multipart form")
 			return
 		}
@@ -78,7 +109,13 @@ func (s *server) handleAgentFileUpload(w http.ResponseWriter, r *http.Request, g
 			rawName = part.FileName()
 			break
 		}
-		_ = part.Close()
+		if closeErr := part.Close(); closeErr != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(closeErr, &maxBytesErr) {
+				writeAgentError(w, http.StatusRequestEntityTooLarge, "request body exceeds the 50 MiB upload limit")
+				return
+			}
+		}
 	}
 	if filePart == nil {
 		writeAgentError(w, http.StatusBadRequest, "multipart form field 'file' is required")
@@ -86,7 +123,7 @@ func (s *server) handleAgentFileUpload(w http.ResponseWriter, r *http.Request, g
 	}
 	defer filePart.Close()
 
-	// 先流式写入受限临时文件，既保持 O(1) 内存又能精确获知字节数、嗅探头部魔数并提供可定位读取给 R2。
+	// 先流式写入受限临时文件，既保持低峰值占用又能精确获知字节数、嗅探头部魔数并提供可定位读取给 R2。
 	tmpFile, err := os.CreateTemp("", "aether-agent-upload-*")
 	if err != nil {
 		slog.Error("create temp upload file failed", "user_id", grant.UserID, "error", err)
@@ -101,6 +138,11 @@ func (s *server) handleAgentFileUpload(w http.ResponseWriter, r *http.Request, g
 
 	written, err := io.Copy(tmpFile, io.LimitReader(filePart, storage.MaxFileBytes+1))
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeAgentError(w, http.StatusRequestEntityTooLarge, "file exceeds the 50 MiB limit")
+			return
+		}
 		writeAgentError(w, http.StatusBadRequest, "failed to read uploaded file")
 		return
 	}
@@ -149,7 +191,10 @@ func (s *server) handleAgentFileUpload(w http.ResponseWriter, r *http.Request, g
 		targetMIME = sniffed
 	}
 
-	stored, err := s.storage.PutObjectStream(r.Context(), grant.UserID, fileName, targetMIME, written, tmpFile, isImage)
+	uploadCtx, cancel := context.WithTimeout(r.Context(), agentFileTransferTimeout)
+	defer cancel()
+
+	stored, err := s.storage.PutObjectStream(uploadCtx, grant.UserID, fileName, targetMIME, written, tmpFile, isImage)
 	if err != nil {
 		slog.Error("upload agent file to storage failed", "user_id", grant.UserID, "error", err)
 		writeAgentError(w, http.StatusServiceUnavailable, "failed to upload file to storage")

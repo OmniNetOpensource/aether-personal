@@ -20,7 +20,7 @@ Use this workflow whenever a user shares a video link, uploads a video attachmen
 - Speech transcription: call OpenRouter `POST https://openrouter.ai/api/v1/audio/transcriptions` directly (sandbox egress gateway injects `Authorization: Bearer ...` on HTTPS port 443; model `qwen/qwen-audio-3.1-asr-flash`, raw audio bytes <= 10 MiB before base64 encoding per segment).
 
 ## 1. Acquire Video & Cheap Text Index First
-1. **Chat attachment (`oss://...`)**: Download it first via `curl -fsS -G "$AETHER_API_URL/api/agent/v1/files" -H "Authorization: Bearer $AETHER_EXEC_TOKEN" --data-urlencode "source=oss://..." -o /mnt/workspace/video/<slug>/source.mp4`, then run `python3 /opt/aether/skills/video/video_tool.py fetch /mnt/workspace/video/<slug>/source.mp4 --out /mnt/workspace/video/<slug>` to probe metadata.
+1. **Chat attachment (`oss://...`)**: Download it first via `curl -fsS --create-dirs -G "$AETHER_API_URL/api/agent/v1/files" -H "Authorization: Bearer $AETHER_EXEC_TOKEN" --data-urlencode "source=oss://..." -o /mnt/workspace/video/<slug>/source.mp4`, then run `python3 /opt/aether/skills/video/video_tool.py fetch /mnt/workspace/video/<slug>/source.mp4 --out /mnt/workspace/video/<slug>` to probe metadata.
 2. **External link**:
    - **Douyin / Bilibili / YouTube text-first shortcut**: if the user only needs what was said and does not need visual frame inspection, query EveryInfra via the `social-search` skill first to get platform subtitles/transcript directly.
    - Otherwise run `python3 /opt/aether/skills/video/video_tool.py fetch "<url>" --out /mnt/workspace/video/<slug>` (set bash timeout to `180`s for longer downloads).
