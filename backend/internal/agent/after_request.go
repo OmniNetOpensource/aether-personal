@@ -60,7 +60,7 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 			}
 			return roundDone, nil
 		}
-		if err := r.executeToolCalls(ctx, stepID, message.ToolCalls, DisplayCapabilitiesFor(activeModel)); err != nil {
+		if err := r.executeToolCalls(ctx, stepID, message.ToolCalls, DisplayCapabilitiesFor(activeModel), false); err != nil {
 			return r.failRun(ctx, through, err)
 		}
 		return roundDone, nil
@@ -377,10 +377,20 @@ type resolvedToolCall struct {
 	ok        bool
 }
 
-// resolveToolCall 解析一条模型工具调用；经 call_tool 发起的延迟调用会在此解包成真实目标工具。
-func (r *Runner) resolveToolCall(call toolCall) resolvedToolCall {
+// resolveToolCall 解析一条模型工具调用；新请求仅放行单工具 bash 与 search_collector_events，历史恢复路径（allowLegacy=true）保留 call_tool 解包与旧工具查找。
+func (r *Runner) resolveToolCall(call toolCall, allowLegacy bool) resolvedToolCall {
 	name := call.Function.Name
 	arguments := call.Function.Arguments
+	if !allowLegacy {
+		if name != tools.BashToolName && name != tools.SearchCollectorEventsToolName {
+			return resolvedToolCall{name: name, errText: "Error: tool not available: " + name}
+		}
+		tool, ok := tools.ByName(name)
+		if !ok {
+			return resolvedToolCall{name: name, errText: "Error: tool not available: " + name}
+		}
+		return resolvedToolCall{tool: tool, name: name, arguments: arguments, ok: true}
+	}
 	if name == tools.CallToolName {
 		targetName, targetArgs, err := tools.ParseDeferredCall(arguments)
 		if err != nil {
@@ -525,16 +535,17 @@ func (t *turnStatusTracker) enterCodeMode(label string) (func(string) func(), fu
 	return enterSubTool, leaveCodeMode
 }
 
-// executeToolCalls 并发执行同轮所有工具调用，全部工具默认无序；bash 调用会携带本轮生效模型的 $DISPLAY_DIR 能力清单与 callID。
-func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls []toolCall, displayCaps sandbox.DisplayCapabilities) error {
+// executeToolCalls 并发执行同轮所有工具调用，全部工具默认无序；bash 调用会携带本轮生效模型的 $DISPLAY_DIR 能力清单、callID 与同轮输出字符预算。
+func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls []toolCall, displayCaps sandbox.DisplayCapabilities, allowLegacy bool) error {
 	if len(calls) == 0 {
 		return nil
 	}
 	resolvedCalls := make([]resolvedToolCall, len(calls))
 	for index, call := range calls {
-		resolvedCalls[index] = r.resolveToolCall(call)
+		resolvedCalls[index] = r.resolveToolCall(call, allowLegacy)
 	}
 	budget := &turnOutputBudget{}
+	bashBudget := tools.NewBashOutputBudget()
 	tracker := newTurnStatusTracker(ctx, r)
 	toolErrors := make([]error, len(calls))
 	execute := func(index int) {
@@ -555,27 +566,14 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 			leave := tracker.enter(resolved.tool.StatusText)
 			defer leave()
 		}
-		if resolved.ok && resolved.name == tools.BashToolName {
-			result, err := tools.ExecuteBash(ctx, r.toolDeps, r.userID, call.ID, displayCaps, resolved.arguments)
-			if err != nil {
-				if ctx.Err() != nil {
-					toolErrors[index] = err
-					return
-				}
-				slog.Error("tool execution failed: "+resolved.name,
-					"user_id", r.userID,
-					"step_id", stepID,
-					"tool", resolved.name,
-					errorcollector.IncludeSelf(),
-					"error", err,
-				)
-				result = "Error: " + err.Error()
-			}
-			toolErrors[index] = r.saveToolResult(ctx, stepID, call, resolved, result, budget)
-			return
-		}
 		if resolved.ok && resolved.tool.OutsideTransaction {
-			result, err := resolved.tool.Execute(ctx, r.toolDeps, nil, r.userID, resolved.arguments)
+			var result string
+			var err error
+			if resolved.name == tools.BashToolName {
+				result, err = tools.ExecuteBash(ctx, r.toolDeps, r.userID, call.ID, displayCaps, bashBudget, resolved.arguments)
+			} else {
+				result, err = resolved.tool.Execute(ctx, r.toolDeps, nil, r.userID, resolved.arguments)
+			}
 			if err != nil {
 				if ctx.Err() != nil {
 					toolErrors[index] = err
@@ -754,11 +752,12 @@ func (r *Runner) failRun(ctx context.Context, through int64, cause error) (round
 		}
 		calls, stepID := pendingToolCalls(rows)
 		for _, call := range calls {
+			resolved := r.resolveToolCall(call, true)
 			fallback := "Error: execution was interrupted before this tool call completed."
-			if call.Function.Name == tools.BashToolName {
+			if resolved.name == tools.BashToolName {
 				fallback = tools.InterruptedBashReceipt
 			}
-			content, err := r.prepareToolResultMessage(cleanup, queries, stepID, call, r.resolveToolCall(call), fallback, nil)
+			content, err := r.prepareToolResultMessage(cleanup, queries, stepID, call, resolved, fallback, nil)
 			if err != nil {
 				return err
 			}

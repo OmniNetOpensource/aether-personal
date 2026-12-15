@@ -28,13 +28,13 @@ const (
 	dailyMorningBriefContext        = `每日早间主动晨报，请在一条简洁、易读、可直接行动的消息中完成以下两部分：
 
 1. 昨日复盘：
-- 结合当前对话上下文中的昨日记录；若存在已归档历史且触发事件标明昨日有消息（has_recent_messages=true），按事件提供的 yesterday_start 与 today_start 调用 search_message（必要时 read_message）补全昨日讨论。
+- 结合当前对话上下文中的昨日记录；若存在已归档历史且触发事件标明昨日有消息（has_recent_messages=true），按事件提供的 yesterday_start 与 today_start 在 bash 中用 aether sql 查询只读 history 视图补全昨日讨论。
 - 若触发事件标明有外部采集动态（has_recent_collector_events=true），调用 search_collector_events（since=yesterday_start, until=delivered_at）查看昨日消息。
-- 按需读取 /memories/memory.md 及相关主题文件，把握用户在手项目与长期目标。
+- 按需在 bash 中用 aether sql 查询只读 memories 视图（如 path = '/memories/memory.md' 及相关主题文件），把握用户在手项目与长期目标。
 - 提炼昨日真正推进的事、未收尾的卡点或遗留事项；只写有据可查的事实，不编造、不流水账。
 
 2. 今日最重要的三件事：
-- 若触发事件标明今天有其他定时安排（has_today_schedules=true），先调用 schedule(action="list") 核对今日日程与提醒。
+- 若触发事件标明今天有其他定时安排（has_today_schedules=true），先在 bash 中运行 aether schedule list 核对今日日程与提醒。
 - 综合昨日遗留事项、今日安排、外部待响应消息与长期目标，排出今天最值得优先推进的三件事，逐项写明具体下一步动作与关键节点；若实际高优事项不足三件，如实列出即可，不凑数。
 
 表达要求：

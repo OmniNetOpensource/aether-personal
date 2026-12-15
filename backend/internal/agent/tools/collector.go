@@ -5,16 +5,28 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/google/uuid"
 )
 
+const (
+	// SearchCollectorEventsToolName 是在 collector SQL 视图开放前暂保留的外部采集检索工具名。
+	SearchCollectorEventsToolName = "search_collector_events"
+
+	// maxCollectorOutputRunes 限制单次 search_collector_events 回执的总正文字符数，避免 50 条长消息撑爆上下文窗口。
+	maxCollectorOutputRunes = 24000
+	// maxCollectorBodyRunes 限制单条采集消息正文的展示字符数，防止单条超长推送挤占整批结果。
+	maxCollectorBodyRunes = 4000
+)
+
 // searchCollectorEventsTool 登记只读采集消息检索工具，走连接池在事务外执行。
 var searchCollectorEventsTool = Tool{
-	Name:       "search_collector_events",
+	Name:       SearchCollectorEventsToolName,
 	StatusText: "正在查看外部动态",
 	Definition: functionDefinition(
 		"search_collector_events",
@@ -131,25 +143,47 @@ func executeSearchCollectorEvents(ctx context.Context, deps Dependencies, userID
 	}
 
 	hits := make([]collectorEventHit, 0, len(rows))
+	usedRunes := 0
+	truncated := false
 	for _, row := range rows {
+		body := trimCollectorBody(row.Body)
+		rowCost := utf8.RuneCountInString(body) + utf8.RuneCountInString(row.Channel) + utf8.RuneCountInString(row.Sender) + 120
+		if len(hits) > 0 && usedRunes+rowCost > maxCollectorOutputRunes {
+			truncated = true
+			break
+		}
+		usedRunes += rowCost
 		hits = append(hits, collectorEventHit{
 			ID:         row.ID,
 			Source:     row.Source,
 			App:        row.App,
 			Channel:    row.Channel,
 			Sender:     row.Sender,
-			Body:       row.Body,
+			Body:       body,
 			OccurredAt: row.OccurredAt,
 			Status:     row.Status,
 		})
 	}
 	result := struct {
-		Events []collectorEventHit `json:"events"`
-		Note   string              `json:"note,omitempty"`
-	}{Events: hits}
+		Events    []collectorEventHit `json:"events"`
+		Truncated bool                `json:"truncated,omitempty"`
+		Note      string              `json:"note,omitempty"`
+	}{Events: hits, Truncated: truncated}
 	if len(hits) == 0 {
 		result.Note = "no matching collected events found"
+	} else if truncated {
+		oldest := hits[len(hits)-1].OccurredAt.UTC().Format(time.RFC3339Nano)
+		result.Note = fmt.Sprintf("returned %d of %d matched events within output budget; paginate earlier items with until=%s or narrow with keyword/channel/since", len(hits), len(rows), oldest)
 	}
 	encoded, err := json.Marshal(result)
 	return string(encoded), err
+}
+
+// trimCollectorBody 对超长单条外部采集正文做安全 UTF-8 截断，避免单条推送耗尽整批预算。
+func trimCollectorBody(body string) string {
+	runes := []rune(body)
+	if len(runes) <= maxCollectorBodyRunes {
+		return body
+	}
+	return fmt.Sprintf("%s... [truncated, %d chars total]", string(runes[:maxCollectorBodyRunes]), len(runes))
 }

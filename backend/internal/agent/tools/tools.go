@@ -1,4 +1,4 @@
-// 本文件登记 Main 可用的常驻核心工具与延迟加载工具集合，提供常驻定义输出与按名查找入口。
+// 本文件登记 Main 对外暴露的单工具 bash（及启用外部采集时的 search_collector_events）与过渡期历史工具查找表。
 
 package tools
 
@@ -43,7 +43,7 @@ type Tool struct {
 	Execute func(ctx context.Context, deps Dependencies, queries *database.Queries, userID uuid.UUID, arguments string) (string, error)
 }
 
-// eagerMainTools 是每次发给 Main 模型的常驻核心工具定义，顺序固定以保住前缀缓存。
+// eagerMainTools 是过渡期保留的旧版常驻工具表，仅用于滚动升级期间历史未回执工具的按名查找，不再下发给新请求（PR 5 统一清理）。
 var eagerMainTools = []Tool{
 	memoryTool,
 	searchMessageTool,

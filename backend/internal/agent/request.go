@@ -98,8 +98,11 @@ func (r *Runner) sendModelRequest(ctx context.Context, prepared modelRequest) (r
 	return r.sendModelRequestWithStream(ctx, prepared, nil, nil)
 }
 
-// sendModelRequestWithStream 发送一次已组装好的模型请求：先展开图片引用并解析供应商配置，边读 SSE 边回调可见正文与思考摘要增量，流结束后统一解码。
+// sendModelRequestWithStream 发送一次已组装好的模型请求：按当前模型能力降级不兼容的历史图片引用，再展开图片并解析供应商配置，边读 SSE 边回调可见正文与思考摘要增量，流结束后统一解码。
 func (r *Runner) sendModelRequestWithStream(ctx context.Context, prepared modelRequest, onTextDelta, onThoughtDelta func(string)) (response chatResponse, retryable bool, err error) {
+	if !DisplayCapabilitiesFor(prepared.Model).Image {
+		prepared.Messages = degradeImageBlocks(prepared.Messages)
+	}
 	resolved, err := r.toolDeps.Storage.ResolveMessages(ctx, prepared.Messages)
 	if err != nil {
 		return response, false, err
@@ -222,4 +225,47 @@ func (r *Runner) sendModelRequestWithStream(ctx context.Context, prepared modelR
 		return response, false, fmt.Errorf("model provider returned invalid assistant message")
 	}
 	return response, false, nil
+}
+
+// degradeImageBlocks 在当前生效模型不支持视觉输入时，将发往上游的消息副本里的 image_url 块降级为不可读取说明文本，数据库原始记录保持不变。
+func degradeImageBlocks(messages []json.RawMessage) []json.RawMessage {
+	out := make([]json.RawMessage, len(messages))
+	copy(out, messages)
+	for index, raw := range messages {
+		var message map[string]json.RawMessage
+		if json.Unmarshal(raw, &message) != nil {
+			continue
+		}
+		var blocks []map[string]json.RawMessage
+		if json.Unmarshal(message["content"], &blocks) != nil {
+			continue
+		}
+		changed := false
+		for blockIndex, block := range blocks {
+			var kind string
+			_ = json.Unmarshal(block["type"], &kind)
+			if kind != "image_url" {
+				continue
+			}
+			var image struct {
+				URL string `json:"url"`
+			}
+			_ = json.Unmarshal(block["image_url"], &image)
+			note := "[image omitted: active model/channel does not support image input]"
+			if image.URL != "" {
+				note = fmt.Sprintf("[image omitted: active model/channel does not support image input; source: %s]", image.URL)
+			}
+			blocks[blockIndex] = map[string]json.RawMessage{
+				"type": json.RawMessage(`"text"`),
+			}
+			blocks[blockIndex]["text"], _ = json.Marshal(note)
+			changed = true
+		}
+		if !changed {
+			continue
+		}
+		message["content"], _ = json.Marshal(blocks)
+		out[index], _ = json.Marshal(message)
+	}
+	return out
 }

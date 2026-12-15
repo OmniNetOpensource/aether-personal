@@ -26,44 +26,20 @@ const scheduleGuidelines = `Schedule rules:
 - Give one-time times with an explicit offset and recurring rules with an explicit IANA timezone. current_time markers are UTC; check memory for the person's timezone, or ask when unknown.
 - A user-role message named schedule_event is that saved context arriving when due, not a new message from the person; follow the instructions inside it.`
 
-// toolSearchDefinitionWithCollector 与 toolSearchDefinitionWithoutCollector 按用户是否启用外部采集提供对应的工具描述，
-// 未启用采集时不暴露 search_collector_events，避免模型在普通问答里误搜空表。
-var (
-	toolSearchDefinitionWithCollector = functionDefinition(
-		ToolSearchName,
-		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), collected external notifications/messages search (search_collector_events), saved website login credentials (credentials), structured user input forms / SMS verification codes (request_form), China maps/POI & route planning (amap), and travel search for flights, trains, hotels & attractions (fliggy). For Linux sandbox tools call launch_sandbox directly; for persistent Chrome browsing call launch_browser directly. Pass space-separated keywords (e.g. 'schedule', 'collector', 'credentials', 'form', 'amap', 'route', 'flight', 'train', 'hotel', 'attraction') or '*' to list all searchable deferred tools.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"query": {
-					Type:        "string",
-					Description: "Keywords, exact tool name, category ('schedule', 'collector', 'credentials', 'request_form', 'amap', 'fliggy', 'travel'), or '*' for a compact catalog of searchable deferred tools.",
-				},
+// toolSearchDefinitionWithCollector 是过渡期保留的 tool_search 定义。
+var toolSearchDefinitionWithCollector = functionDefinition(
+	ToolSearchName,
+	"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), collected external notifications/messages search (search_collector_events), saved website login credentials (credentials), structured user input forms / SMS verification codes (request_form), China maps/POI & route planning (amap), and travel search for flights, trains, hotels & attractions (fliggy). For Linux sandbox tools call launch_sandbox directly; for persistent Chrome browsing call launch_browser directly. Pass space-separated keywords (e.g. 'schedule', 'collector', 'credentials', 'form', 'amap', 'route', 'flight', 'train', 'hotel', 'attraction') or '*' to list all searchable deferred tools.",
+	toolParams{
+		Properties: map[string]toolParam{
+			"query": {
+				Type:        "string",
+				Description: "Keywords, exact tool name, category ('schedule', 'collector', 'credentials', 'request_form', 'amap', 'fliggy', 'travel'), or '*' for a compact catalog of searchable deferred tools.",
 			},
-			Required: []string{"query"},
 		},
-	)
-	toolSearchDefinitionWithoutCollector = functionDefinition(
-		ToolSearchName,
-		"Search deferred non-sandbox tools and return their full JSON parameter schemas plus usage rules so you can invoke them via call_tool. Available capabilities: reminders/recurring jobs (schedule), saved website login credentials (credentials), structured user input forms / SMS verification codes (request_form), China maps/POI & route planning (amap), and travel search for flights, trains, hotels & attractions (fliggy). For Linux sandbox tools call launch_sandbox directly; for persistent Chrome browsing call launch_browser directly. Pass space-separated keywords (e.g. 'schedule', 'credentials', 'form', 'amap', 'route', 'flight', 'train', 'hotel', 'attraction') or '*' to list all searchable deferred tools.",
-		toolParams{
-			Properties: map[string]toolParam{
-				"query": {
-					Type:        "string",
-					Description: "Keywords, exact tool name, category ('schedule', 'credentials', 'request_form', 'amap', 'fliggy', 'travel'), or '*' for a compact catalog of searchable deferred tools.",
-				},
-			},
-			Required: []string{"query"},
-		},
-	)
+		Required: []string{"query"},
+	},
 )
-
-// toolSearchDefinition 按用户是否启用采集返回对应的 tool_search 工具定义。
-func toolSearchDefinition(hasCollector bool) json.RawMessage {
-	if hasCollector {
-		return toolSearchDefinitionWithCollector
-	}
-	return toolSearchDefinitionWithoutCollector
-}
 
 // toolSearchTool 供 Main 按关键词检索非电脑低频延迟工具的完整参数 Schema，结果追加在对话尾部而不改动顶层 tools 前缀。
 var toolSearchTool = Tool{

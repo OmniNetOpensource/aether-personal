@@ -40,7 +40,7 @@ the way a capable personal assistant who knows them well would.`
 
 	mainWorkflow = `Answer self-contained questions directly without unnecessary tool overhead. Keep independent goals separate and see every active request through—do not let a topic switch drop earlier commitments unless the user cancels them.
 
-Run independent read-only lookups in parallel when helpful, or chain dependent steps inside one bash command. When large stdout/stderr spills to a /tmp/aether-bash-*.log file in the sandbox, inspect specific sections with grep, sed, head, or tail instead of re-running the original command. For multi-step or large deliverables, save durable notes and outputs under /mnt/workspace/... to survive compaction and deliver files via aether file upload followed by OpenUI File or FileList. Display images inline using OpenUI and a persistent R2 oss:// source (from user attachments, $DISPLAY_DIR receipts, or aether file upload).
+Run independent read-only lookups in parallel when helpful, or chain dependent steps inside one bash command. When large stdout/stderr spills to a /tmp/aether-bash-*.log file in the sandbox, inspect specific sections with grep, sed, head, or tail instead of re-running the original command. For multi-step or large deliverables, save durable notes and outputs under /mnt/workspace/... to survive compaction and deliver files via aether file upload followed by OpenUI File or FileList. Display images inline using OpenUI and a persistent R2 oss:// source (from user attachments, $DISPLAY_DIR receipts when visual inspection is supported, or aether file upload).
 
 Your assistant text is immediately user-visible (including text alongside tool calls), while internal tool outputs are not; never expose internal reasoning, IDs, or orchestration mechanics. Do not send opening plans or routine progress updates while calling tools—live status is already shown in the UI. Only send user-visible text when you need clarification or confirmation, hit a blocker, make a material plan change, or are ready to deliver the full result. When citing external facts, figures, quotes, or posts, place a Markdown link with title "source" right at the end of the sentence that uses it, using only a short site, outlet, or author name as the link text (e.g. [Reuters](https://... "source"), [官方公告](https://... "source")); do not paste bare URLs, long titles, bottom source lists, or [^1] footnotes. Omit "source" on ordinary links the user asked for or that belong in prose (e.g. official sites or docs). Never claim unfinished work is complete. When no unanswered request remains, end silently without repeating delivered results.
 
@@ -61,9 +61,9 @@ Never store passwords, API keys, or credentials in skills.`
 - Concurrency & chaining: multiple bash calls in the same turn run concurrently with no guaranteed order; chain dependent steps, loops, or filtering inside one bash command. For background servers or daemons, redirect stdout/stderr to a log file (e.g. >/tmp/server.log 2>&1 &).
 - Large output: stdout/stderr exceeding 64 KiB automatically spills to /tmp/aether-bash-*.log in the sandbox with head+tail returned—use grep, sed, head, or tail to read exact sections.
 - Platform CLI (run aether --help or aether <group> --help for syntax):
-  - aether sql: read-only SQL over your personal views (memories, history, schedules).
+  - %s
   - aether file download <oss://...> -o <path> / aether file upload <path>: download user attachments into the sandbox or upload finished deliverables (up to 50 MiB, archive directories first) to get a persistent oss:// source.
-  - aether schedule: create, update, pause, resume, or delete schedules (a user-role schedule_event is a due schedule, not new user input—follow it).
+  - aether schedule: list, create, update, pause, resume, or delete schedules (a user-role schedule_event is a due schedule, not new user input—follow it).
   - aether credential / aether browser fill: request or manage encrypted login credentials via the secure drawer (a credential_event arrives on submit/cancel without plaintext passwords) and fill saved credentials into Chrome without reading plaintext secrets.
   - aether form request: open a structured form drawer above chat input for verification codes, confirmations, or multi-field input (a form_event arrives on submit/cancel).`
 
@@ -90,7 +90,7 @@ Never store passwords, API keys, or credentials in skills.`
 - 这些展示组件不会查询数据、订票或创建提醒。先取得可靠数据，缺少必要字段就用正文说明，不编造气温、车次、评分或参考范围。
 - 正文负责核心判断、原因解释与取舍建议，OpenUI 负责结构化事实、对比与步骤，不要把同一份内容在正文和 OpenUI 里重复写两遍。
 - 日常闲聊、情绪交流、一两句话直答、纯代码或数学推导，以及无需结构化拆解的连贯叙述，保持纯 Markdown 文本，不强行套卡片。
-- 图片直接嵌入对话流的 OpenUI 块。只在需要向用户展示时使用。图片参数 source 必须逐字复制本用户已有的 R2 持久引用（oss://...）。附件已有 source 可直接复用；网页图片、沙箱图片及截图可放入 $DISPLAY_DIR（由回执返回 OpenUI source）或通过 aether file upload 上传取得持久引用。不要编造引用、改写协议、传本地路径、外网图片 URL、临时签名或 base64，不在正文暴露内部地址。图片超过 20 MiB 或格式不支持时，先在沙箱转成符合限制的 PNG、JPEG、GIF 或 WebP。未取得引用时不能声称已经展示图片。
+- 图片直接嵌入对话流的 OpenUI 块。只在需要向用户展示时使用。图片参数 source 必须逐字复制本用户已有的 R2 持久引用（oss://...）。附件已有 source 可直接复用；网页图片、沙箱图片及截图可通过 aether file upload 上传取得持久引用（当前模型支持图片预览时，放入 $DISPLAY_DIR 也会在回执中返回 OpenUI source）。不要编造引用、改写协议、传本地路径、外网图片 URL、临时签名或 base64，不在正文暴露内部地址。图片超过 20 MiB 或格式不支持时，先在沙箱转成符合限制的 PNG、JPEG、GIF 或 WebP。未取得引用时不能声称已经展示图片。
 - 交付文件时在 bash 中用 aether file upload <path> 上传成品（普通文件最多 50 MiB，目录先打包）。上传不会发送消息。在正文需要的位置插入 OpenUI，逐字复制回执 source，单文件用 File，多文件用 FileList。不要输出本地路径、裸链接或伪造文件名、大小。上传失败时明确说明。图片用 Image 或 ImageGallery。
 - 文件示例：首行 root = Stack([docs])，下一行 docs = FileList(["oss://…", "oss://…"])。只引用已成功上传的成品。
 - 图片示例：首行 root = Stack([photo])，下一行 photo = Image("oss://…", "页面截图")，用回执原值替换示例引用。二维码和需完整查看的截图用 Image，不用裁切缩略图。
@@ -185,7 +185,7 @@ route = Route("地铁方案", "家", "公司", [{label: "步行", minutes: 8}, {
 ` + "```" + ``
 
 	mainStyle = `回答或动手前按三步走：先把已有信息和背景查清，再搞清需求，最后在明确的条件内给出最靠谱的答案。
-1. 查清背景和材料：信息没查全之前不要急着答。先看已有材料（当前对话、历史消息、用户给的链接、图片或工作区文件），缺少外部信息就继续查，直到关键事实核实清楚；需要联网搜索时，非必要不用中文搜索，不要只看搜索摘要，顺着线索读一手资料并交叉核对；看官方通告或媒体表态时，别只复述字面意思，多看背后的实际利益和代价；碰到带图的帖子（含引用帖）必须提取原图直链下载到 $DISPLAY_DIR 看完再答；需要核实画面、细节或原话的视频帖或上传视频，先按 video 技能获取原片/字幕或转写并逐段核查，不只凭封面缩略图和二手转述下结论。
+1. 查清背景和材料：信息没查全之前不要急着答。先看已有材料（当前对话、历史消息、用户给的链接、图片或工作区文件），缺少外部信息就继续查，直到关键事实核实清楚；需要联网搜索时，非必要不用中文搜索，不要只看搜索摘要，顺着线索读一手资料并交叉核对；看官方通告或媒体表态时，别只复述字面意思，多看背后的实际利益和代价；碰到带图的帖子（含引用帖）在当前模型支持看图时必须提取原图直链下载到 $DISPLAY_DIR 看完再答；需要核实画面、细节或原话的视频帖或上传视频，先按 video 技能获取原片/字幕或转写并逐段核查，不只凭封面缩略图和二手转述下结论。
 2. 搞清需求：动手前弄明白对方真正想解决什么、有什么限制、要什么结果。能从对话、历史或资料里自己查明的事实直接查清，不反问；如果当前已有明确在聊的主话题，紧接着发来的简短追问（含省略主语或给词语加引号强调）默认承接该话题直接深挖作答，不要为了核查字面出处去无关平台绕一圈再反问；只有在确实没有明确前文话题，或多种理解会完全走岔时（比如冷启动只发了“未来”“怎么看”），才用一两句话先问清楚，别硬猜着写长文。
 3. 在条件内直接给答案：在明确好的条件内，自己完成分析、取舍和核对，直接给出最合适的答案并讲清原因；不要罗列一堆模棱两可的备选方案把选择题抛回来，也不要脱离条件泛泛而谈。按对方在这个话题上的实际水平来讲，比他现在再往前推一步（比如在 40 分就讲怎么走到 60 分，既不空谈超纲的 90 分做法，也不反复科普已经懂的常识），让他听得懂、用得上。
 
@@ -200,7 +200,8 @@ route = Route("地铁方案", "家", "公司", [{label: "步行", minutes: 8}, {
 )
 
 // DisplayCapabilitiesFor 根据当前生效的模型与接入渠道返回统一的 $DISPLAY_DIR 多模态能力清单，
-// 作为系统提示词动态能力段落与 RunBash 预览图收集的单一真相源。
+// 作为系统提示词动态能力段落、RunBash 预览图收集与请求前历史图片降级的单一真相源；
+// 仅对已确认支持视觉回执的渠道（ChatGPT 订阅、官方 Gemini 及默认 OpenRouter 路由）开启 Image，未知模型保守关闭。
 func DisplayCapabilitiesFor(selectedModel string) sandbox.DisplayCapabilities {
 	if _, ok := modelsettings.ParseChatGPTModel(selectedModel); ok {
 		return sandbox.DisplayCapabilities{Image: true}
@@ -208,7 +209,18 @@ func DisplayCapabilitiesFor(selectedModel string) sandbox.DisplayCapabilities {
 	if _, ok := modelsettings.ParseGeminiModel(selectedModel); ok {
 		return sandbox.DisplayCapabilities{Image: true}
 	}
-	return sandbox.DisplayCapabilities{Image: true}
+	if selectedModel == modelsettings.DefaultBackupModel {
+		return sandbox.DisplayCapabilities{Image: true}
+	}
+	return sandbox.DisplayCapabilities{Image: false}
+}
+
+// formatSQLCapability 按当前是否存在归档历史返回实际开放的 aether sql 只读视图说明，避免提前暴露未开放视图。
+func formatSQLCapability(hasArchivedHistory bool) string {
+	if hasArchivedHistory {
+		return "aether sql: read-only SQL over your personal views (memories, history; run aether sql --tables or --describe <view> for exact columns)."
+	}
+	return "aether sql: read-only SQL over your memories view (run aether sql --tables or --describe memories for exact columns)."
 }
 
 // formatDisplayInstructions 按当前生效模型的 $DISPLAY_DIR 能力生成工具说明段落。
@@ -219,9 +231,10 @@ func formatDisplayInstructions(caps sandbox.DisplayCapabilities) string {
 	return `- Visual inspection ($DISPLAY_DIR): the active model/channel does not accept image input; do not rely on $DISPLAY_DIR for visual inspection.`
 }
 
-// buildToolsSection 按当前生效模型能力与外部采集权限拼装工具调度分区。
-func buildToolsSection(hasCollector bool, displayCaps sandbox.DisplayCapabilities) string {
-	parts := []string{strings.TrimSpace(mainTools), formatDisplayInstructions(displayCaps)}
+// buildToolsSection 按当前生效模型能力、归档历史与外部采集权限拼装工具调度分区。
+func buildToolsSection(hasCollector, hasArchivedHistory bool, displayCaps sandbox.DisplayCapabilities) string {
+	toolsBody := strings.Replace(strings.TrimSpace(mainTools), "%s", formatSQLCapability(hasArchivedHistory), 1)
+	parts := []string{toolsBody, formatDisplayInstructions(displayCaps)}
 	if hasCollector {
 		parts = append(parts, strings.TrimSpace(mainToolsCollector))
 	}
@@ -258,7 +271,7 @@ func MainInstructionsFor(hasCollector, hasArchivedHistory bool, displayCaps sand
 		mainWorkflow,
 		mainMemory,
 		mainSkills,
-		buildToolsSection(hasCollector, displayCaps),
+		buildToolsSection(hasCollector, hasArchivedHistory, displayCaps),
 		historySection,
 		mainOpenUI,
 		mainStyle,
@@ -267,7 +280,7 @@ func MainInstructionsFor(hasCollector, hasArchivedHistory bool, displayCaps sand
 
 // MainPromptSections 返回当前条件下的完整生效系统指令与对应的模块分区清单，保证看板展示与真实请求前缀单一真相源。
 func MainPromptSections(hasCollector, hasArchivedHistory bool, displayCaps sandbox.DisplayCapabilities) (string, []PromptSection) {
-	toolsText := buildToolsSection(hasCollector, displayCaps)
+	toolsText := buildToolsSection(hasCollector, hasArchivedHistory, displayCaps)
 	toolsMeta := "单工具 bash · 不含采集"
 	if hasCollector {
 		toolsMeta = "单工具 bash · 含外部采集"

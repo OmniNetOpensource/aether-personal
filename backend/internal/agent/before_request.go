@@ -64,7 +64,7 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 		}
 		var bashCalls, otherCalls []toolCall
 		for _, call := range calls {
-			if call.Function.Name == tools.BashToolName {
+			if r.resolveToolCall(call, true).name == tools.BashToolName {
 				bashCalls = append(bashCalls, call)
 			} else {
 				otherCalls = append(otherCalls, call)
@@ -76,7 +76,7 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 			}
 		}
 		if len(otherCalls) > 0 {
-			if err := r.executeToolCalls(ctx, stepID, otherCalls, sandbox.DisplayCapabilities{}); err != nil {
+			if err := r.executeToolCalls(ctx, stepID, otherCalls, sandbox.DisplayCapabilities{}, true); err != nil {
 				return modelRequest{}, uuid.Nil, err
 			}
 		}
