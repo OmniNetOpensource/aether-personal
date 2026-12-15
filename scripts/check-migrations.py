@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# 本脚本校验 00097 及之后的新增数据库迁移文件，在剥离注释与单引号字面量后禁止任何 DROP 或 TRUNCATE 语句，作为 CI 与部署前的硬护栏。
+# 本脚本校验全部数据库迁移文件编号唯一（防止 goose 重复版本 panic），并对 00097 及之后的迁移在剥离注释与单引号字面量后禁止任何 DROP 或 TRUNCATE 语句，作为 CI 与部署前的硬护栏。
 
 import argparse
 from pathlib import Path
@@ -77,11 +77,12 @@ def strip_comments_and_single_quoted(sql: str) -> str:
     return "".join(out)
 
 
-# check_directory 扫描目录中编号大于等于 min_version 的迁移文件，遇到 DROP 或 TRUNCATE 立即汇总报错。
+# check_directory 校验全部迁移文件编号不重复，并对编号大于等于 min_version 的文件检查 -- +goose Up 与禁用 DROP/TRUNCATE。
 def check_directory(migrations_dir: Path, min_version: int) -> list[str]:
     if not migrations_dir.is_dir():
         return [f"migrations directory not found: {migrations_dir}"]
     errors: list[str] = []
+    seen_versions: dict[int, Path] = {}
     for path in sorted(migrations_dir.iterdir()):
         if not path.is_file():
             continue
@@ -89,6 +90,12 @@ def check_directory(migrations_dir: Path, min_version: int) -> list[str]:
         if not match:
             continue
         version = int(match.group(1))
+        if previous := seen_versions.get(version):
+            errors.append(
+                f"{path}: duplicate goose migration version {version} (already defined by {previous})"
+            )
+        else:
+            seen_versions[version] = path
         if version < min_version:
             continue
         raw = path.read_text(encoding="utf-8")
