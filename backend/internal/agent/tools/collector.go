@@ -55,6 +55,7 @@ var searchCollectorEventsTool = Tool{
 		},
 	),
 	OutsideTransaction: true,
+	NoSpill:            true,
 	Execute: func(ctx context.Context, deps Dependencies, _ *database.Queries, userID uuid.UUID, arguments string) (string, error) {
 		return executeSearchCollectorEvents(ctx, deps, userID, arguments)
 	},
