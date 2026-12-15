@@ -5,15 +5,12 @@ import { Cause, Effect, Exit, Option } from 'effect';
 import { Atom } from 'effect/reactivity';
 import { formatCauseError, HttpApiError } from '../../../lib/errors.js';
 import { ApiClient, ApiClientLive } from '../../../lib/api.js';
-import { latestMessageWindow } from '../../../lib/ChatController.js';
+import { listChatFilesEffect } from '../../../lib/chatApi.js';
 import { isFormAttachment, type FormAttachment } from '../../../lib/forms.js';
-import {
-  attachmentInfo,
-  uploadSingleAttachmentEffect,
-  type AttachmentPart,
-} from '../../../lib/messageAttachments.js';
+import { uploadSingleAttachmentEffect } from '../../../lib/messageAttachments.js';
 import { formDraft } from './draft.js';
 import {
+  appRuntime,
   cancelCredentialRequestAtom,
   cancelFormRequestAtom,
   chatStateAtom,
@@ -141,21 +138,14 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
   const [draft, setDraft] = useState(() => formDraft(request));
   if (draft.id !== request?.id) setDraft(formDraft(request));
 
-  // 只在存在文件字段时订阅聊天记录，复用最近附件不必重复下载再上传。
-  const withFiles = request?.fields.some((field) => field.type === 'file');
-  const messages = useAtomValue(chatStateAtom, (state) => (withFiles ? state.messages : null));
-  const recentFiles = useMemo(() => {
-    const files = new Map<string, AttachmentPart>();
-    for (const message of messages?.slice(-latestMessageWindow).reverse() ?? []) {
-      for (const part of message.parts) {
-        if (part.type !== 'file' && part.type !== 'image') continue;
-        if (part.type === 'file' && !sandboxAvailable) continue;
-        const source = attachmentInfo(part).storage_url;
-        if (!files.has(source)) files.set(source, part);
-      }
-    }
-    return [...files.values()];
-  }, [messages, sandboxAvailable]);
+  // 所有文件字段共享同一页账号附件，只有打开选择器才请求，包含助手在正文中交付的文件。
+  const recentFiles = useMemo(
+    () =>
+      token
+        ? appRuntime.atom(listChatFilesEffect(token, { kind: sandboxAvailable ? 'all' : 'image' }))
+        : null,
+    [token, sandboxAvailable],
+  );
 
   // 已完成的问答只追加更正，不会重新打开服务端请求或再次执行确认动作。
   async function correct(text: string, clientMessageID: string) {
@@ -165,7 +155,7 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
   }
 
   const active: FormSession | null =
-    request && token && draft.id === request.id
+    request && token && recentFiles && draft.id === request.id
       ? {
           ...formState.feedback,
           request,

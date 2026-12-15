@@ -1,9 +1,10 @@
 // 本文件定义对话和助手消息两层交互上下文。没有登录聊天页的提交能力时，分享与历史预览只读。
 import { createContext } from 'react';
+import type { AsyncResult, Atom } from 'effect/reactivity';
+import type { ChatSharedFilesResult } from '../../../lib/chatApi.js';
 import type { ChatMessage } from '../../../lib/ChatController.js';
 import type { SubmitCredentialInput } from '../../../lib/credentials.js';
 import type { FormFieldValue } from '../../../lib/forms.js';
-import type { AttachmentPart } from '../../../lib/messageAttachments.js';
 import type { FieldGroup, FormView } from './draft.js';
 import type {
   PendingCredentialRequest,
@@ -27,7 +28,7 @@ export interface FormSession extends RequestState {
   readonly groups: readonly FieldGroup[];
   readonly view: FormView;
   readonly navigate: (view: FormView) => void;
-  readonly recentFiles: readonly AttachmentPart[];
+  readonly recentFiles: Atom.Atom<AsyncResult.AsyncResult<ChatSharedFilesResult, unknown>>;
   readonly update: (name: string, value: FormFieldValue) => void;
   readonly submit: (values?: Readonly<Record<string, FormFieldValue>>) => void;
 }

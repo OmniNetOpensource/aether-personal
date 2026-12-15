@@ -83,6 +83,7 @@ export const ChatSharedFileSchema = Schema.Struct({
   part_index: Schema.Number,
   kind: Schema.Literals(['file', 'image']),
   sender: Schema.Literals(['user', 'main']),
+  storage_url: Schema.String,
   name: Schema.String,
   size: Schema.Number,
   mime_type: Schema.String,
