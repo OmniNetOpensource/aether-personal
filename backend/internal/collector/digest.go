@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	// maxDigestInlineEvents 限制单条汇总触发消息内联展示的最大事件条数，超量部分仍可通过 search_collector_events 检索。
+	// maxDigestInlineEvents 限制单条汇总触发消息内联展示的最大事件条数，超量部分仍可通过 GET /api/agent/v1/collector/events 检索。
 	maxDigestInlineEvents = 200
 	// maxDigestInlineRunes 限制单条汇总触发消息内联事件的总字符预算，避免超长群聊刷屏塞满主对话上下文。
 	maxDigestInlineRunes = 24000

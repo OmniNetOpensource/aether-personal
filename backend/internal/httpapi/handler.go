@@ -154,6 +154,7 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("GET /api/agent/v1/memories", s.requireAgentToken(s.handleAgentMemories))
 	mux.HandleFunc("GET /api/agent/v1/history", s.requireAgentToken(s.handleAgentHistorySearch))
 	mux.HandleFunc("GET /api/agent/v1/history/read", s.requireAgentToken(s.handleAgentHistoryRead))
+	mux.HandleFunc("GET /api/agent/v1/collector/events", s.requireAgentToken(s.handleAgentCollectorEvents))
 	// 兜底拦截未注册的 /api/* 路径，防止本地启用 FrontendDir 时落入下方静态文件服务器。
 	mux.Handle("/api/", http.NotFoundHandler())
 	if appConfig.FrontendDir != "" {
