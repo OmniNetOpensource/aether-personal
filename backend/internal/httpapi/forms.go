@@ -263,8 +263,11 @@ func (s *server) executeAgentFormRequest(ctx context.Context, userID uuid.UUID, 
 		if err := txQueries.LockUserMessages(ctx, userID); err != nil {
 			return err
 		}
+		if err := txQueries.SupersedePendingInteractions(ctx, userID); err != nil {
+			return err
+		}
 		var err error
-		created, err = forms.Register(ctx, txQueries, params)
+		created, err = txQueries.InsertFormRequest(ctx, params)
 		return err
 	})
 	if err != nil {

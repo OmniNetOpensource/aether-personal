@@ -103,6 +103,7 @@ type CredentialRequest struct {
 	Status     string
 	CreatedAt  time.Time
 	ResolvedAt *time.Time
+	MessageID  *uuid.UUID
 }
 
 type Deployment struct {

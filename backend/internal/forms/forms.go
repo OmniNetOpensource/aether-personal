@@ -69,7 +69,7 @@ func isValidFieldName(name string) bool {
 // isValidFieldType 判断字段类型是否在支持的泛化控件集合内。
 func isValidFieldType(fieldType string) bool {
 	switch fieldType {
-	case "text", "otp", "password", "textarea", "number", "select", "multiselect", "checkbox", "date":
+	case "text", "otp", "textarea", "number", "select", "multiselect", "checkbox", "date":
 		return true
 	default:
 		return false
@@ -99,6 +99,10 @@ func NormalizeAndValidate(rawFields []Field) ([]Field, error) {
 			return nil, fmt.Errorf("fields[%d].label is required and must be at most %d characters", index, MaxFieldLabelRunes)
 		}
 		raw.Type = strings.TrimSpace(raw.Type)
+		// 通用表单的真实答案会进入模型上下文，站点密码只允许走加密凭据接口。
+		if raw.Type == "password" {
+			return nil, fmt.Errorf("fields[%d]: use OpenUI Credential for site passwords", index)
+		}
 		if !isValidFieldType(raw.Type) {
 			return nil, fmt.Errorf("fields[%d].type %q is not supported", index, raw.Type)
 		}
@@ -111,10 +115,10 @@ func NormalizeAndValidate(rawFields []Field) ([]Field, error) {
 			return nil, fmt.Errorf("fields[%d].description must be at most %d characters", index, MaxFieldDescRunes)
 		}
 
-		// 验证码与密码都只进入独立抽屉，不能预填或出现在聊天摘要中。
+		// 验证码和保密字段只进入独立抽屉，不能预填或出现在聊天摘要中。
 		secret := raw.isSecret()
 		if secret && (raw.Type == "select" || raw.Type == "multiselect" || raw.Type == "checkbox" || raw.Type == "date") {
-			return nil, fmt.Errorf("fields[%d]: secret is only supported on text, otp, password, textarea, or number fields", index)
+			return nil, fmt.Errorf("fields[%d]: secret is only supported on text, otp, textarea, or number fields", index)
 		}
 
 		var options []string

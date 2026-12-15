@@ -179,16 +179,20 @@ func (q *Queries) ResolveFormRequest(ctx context.Context, arg ResolveFormRequest
 	return i, err
 }
 
-const supersedePendingFormRequests = `-- name: SupersedePendingFormRequests :exec
+const supersedePendingInteractions = `-- name: SupersedePendingInteractions :exec
 
-UPDATE form_requests
+WITH replaced_credentials AS (
+    UPDATE credential_requests c SET status = 'superseded', resolved_at = now()
+    WHERE c.user_id = $1 AND c.status = 'pending'
+)
+UPDATE form_requests f
 SET status = 'superseded', resolved_at = now()
-WHERE user_id = $1 AND status = 'pending'
+WHERE f.user_id = $1 AND f.status = 'pending'
 `
 
 // 本文件提供 Agent 待填通用表单请求的读写与终态推进查询，以及提交后写入用户可见脱敏消息的语句（sqlc 据此生成代码）。
-// 在新建待填表单请求前，将同一用户未处理的旧表单置为 superseded，守住单用户至多一条 pending 不变量。
-func (q *Queries) SupersedePendingFormRequests(ctx context.Context, userID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, supersedePendingFormRequests, userID)
+// 发起新交互前，在用户消息锁内同时收起普通表单和登录请求。
+func (q *Queries) SupersedePendingInteractions(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, supersedePendingInteractions, userID)
 	return err
 }

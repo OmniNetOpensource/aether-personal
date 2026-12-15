@@ -1,10 +1,14 @@
 -- 本文件提供 Agent 待填通用表单请求的读写与终态推进查询，以及提交后写入用户可见脱敏消息的语句（sqlc 据此生成代码）。
 
--- name: SupersedePendingFormRequests :exec
--- 在新建待填表单请求前，将同一用户未处理的旧表单置为 superseded，守住单用户至多一条 pending 不变量。
-UPDATE form_requests
+-- name: SupersedePendingInteractions :exec
+-- 发起新交互前，在用户消息锁内同时收起普通表单和登录请求。
+WITH replaced_credentials AS (
+    UPDATE credential_requests c SET status = 'superseded', resolved_at = now()
+    WHERE c.user_id = sqlc.arg(user_id) AND c.status = 'pending'
+)
+UPDATE form_requests f
 SET status = 'superseded', resolved_at = now()
-WHERE user_id = $1 AND status = 'pending';
+WHERE f.user_id = sqlc.arg(user_id) AND f.status = 'pending';
 
 -- name: InsertFormRequest :one
 -- 关联助手回复的请求由 OpenUI 展示，独立抽屉请求不带 message_id。
