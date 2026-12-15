@@ -54,6 +54,7 @@ def post_json(
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
         "Accept": "application/json",
+        "User-Agent": "aether-cli/1.0",
     }
     if idempotency_key:
         headers["Idempotency-Key"] = idempotency_key
