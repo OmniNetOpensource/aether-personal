@@ -1,4 +1,4 @@
--- 本文件是管理看板的查询集合：提供用户列表、步骤用量汇总、Main 状态、运行时间线及单条消息详情（sqlc 据此生成代码）。
+-- 本文件是管理看板的查询集合：提供用户列表、步骤用量汇总、Main 状态、运行时间线与发布记录（sqlc 据此生成代码）。
 
 -- name: GetAdminStepUsage :one
 -- 汇总筛选窗口内的步骤数、输入/缓存/输出 Token 与费用；未选用户时汇总全站，选用户后汇总该用户的全部步骤。
@@ -56,9 +56,6 @@ WHERE m.created_at >= sqlc.arg(from_at)::timestamptz AND m.created_at < sqlc.arg
 	AND (sqlc.narg(cursor_at)::timestamptz IS NULL
 		OR (m.order_at, m.sequence, m.id) < (sqlc.narg(cursor_at)::timestamptz, sqlc.arg(cursor_sequence)::bigint, sqlc.narg(cursor_id)::uuid))
 ORDER BY m.order_at DESC, m.sequence DESC, m.id DESC LIMIT sqlc.arg(page_limit)::integer;
-
--- name: GetAdminTimelineMessage :one
-SELECT role, content FROM messages WHERE id = $1;
 
 -- name: ListAdminDeployments :many
 -- 读取指定时间窗口内已完成的生产发布记录，按发布时间升序返回供运行时间线插入标记。

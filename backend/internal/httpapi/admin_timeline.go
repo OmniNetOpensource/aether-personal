@@ -1,4 +1,4 @@
-// 本文件实现管理看板的运行时间线：读取选中用户的 Main 消息时间线、单步用量与同时间段内的生产发布标记，并支持按条展开截断全文与签名截图、文件附件。
+// 本文件为管理看板按页返回 Main 消息全文、截图与附件链接、单步用量和同时间段内的生产发布标记。
 
 package httpapi
 
@@ -6,7 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,14 +14,10 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 )
 
-const (
-	timelinePageSize  = 100
-	timelineTextLimit = 4000
-)
+const timelinePageSize = 100
 
 // timelineCursor 指向当前页最早的消息节点。
 type timelineCursor struct {
@@ -42,13 +38,11 @@ type timelineItem struct {
 	IsSummary  bool               `json:"is_summary,omitempty"`
 	Name       string             `json:"name,omitempty"`
 	Text       string             `json:"text,omitempty"`
-	ImageCount int                `json:"image_count,omitempty"`
 	Images     []string           `json:"images,omitempty"`
 	Files      []timelineFile     `json:"files,omitempty"`
 	Reasoning  *timelineReasoning `json:"reasoning,omitempty"`
 	ToolCalls  []timelineToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string             `json:"tool_call_id,omitempty"`
-	Truncated  bool               `json:"truncated,omitempty"`
 	Usage      *timelineStepUsage `json:"usage,omitempty"`
 }
 
@@ -149,22 +143,14 @@ type storedMessage struct {
 	ToolCallID string `json:"tool_call_id"`
 }
 
-// timelineMessage 把一条消息整理成节点；limit 为 0 表示返回全文和图片，否则长文本截断、图片只计数。
-func timelineMessage(role string, content []byte, limit int) timelineItem {
+// timelineMessage 保留消息、推理和工具调用的完整文本，收集本页需要签名的图片与附件。
+func timelineMessage(role string, content []byte) timelineItem {
 	item := timelineItem{Type: "message", Role: role}
 	var message storedMessage
 	_ = json.Unmarshal(content, &message)
 	item.Name, item.ToolCallID = message.Name, message.ToolCallID
-	clip := func(text string) string {
-		characters := []rune(text)
-		if limit == 0 || len(characters) <= limit {
-			return text
-		}
-		item.Truncated = true
-		return string(characters[:limit])
-	}
 
-	// 提取消息 parts 中保存的用户上传与沙箱分享附件，并记录已收录图片引用避免与 content.image_url 重复计数。
+	// 提取用户上传和沙箱分享的附件，避免在 content.image_url 中重复展示同一张图。
 	var seenPartImages map[string]struct{}
 	for _, part := range message.Parts {
 		switch {
@@ -213,17 +199,12 @@ func timelineMessage(role string, content []byte, limit int) timelineItem {
 				if _, duplicated := seenPartImages[part.ImageURL.URL]; duplicated {
 					continue
 				}
-				item.ImageCount++
-				if limit == 0 {
-					item.Images = append(item.Images, part.ImageURL.URL)
-				} else {
-					item.Truncated = true
-				}
+				item.Images = append(item.Images, part.ImageURL.URL)
 			}
 		}
 		text = strings.Join(texts, "\n")
 	}
-	item.Text = clip(text)
+	item.Text = text
 
 	if role == "assistant" {
 		// OpenRouter 放在 reasoning / reasoning_details，Gemini 放在 thought parts，Claude 加密块为 redacted_thinking；只有加密内容时无法展示原文。
@@ -267,12 +248,12 @@ func timelineMessage(role string, content []byte, limit int) timelineItem {
 		}
 		item.Reasoning = &timelineReasoning{State: "none"}
 		if reasoning != "" {
-			item.Reasoning = &timelineReasoning{State: "text", Text: clip(reasoning)}
+			item.Reasoning = &timelineReasoning{State: "text", Text: reasoning}
 		} else if encrypted {
 			item.Reasoning.State = "encrypted"
 		}
 		for _, call := range message.ToolCalls {
-			item.ToolCalls = append(item.ToolCalls, timelineToolCall{ID: call.ID, Name: call.Function.Name, Arguments: clip(call.Function.Arguments)})
+			item.ToolCalls = append(item.ToolCalls, timelineToolCall{ID: call.ID, Name: call.Function.Name, Arguments: call.Function.Arguments})
 		}
 	}
 	return item
@@ -332,7 +313,7 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 	slices.Reverse(rows)
 	items := make([]timelineItem, 0, len(rows))
 	for _, row := range rows {
-		item := timelineMessage(row.Role, row.Content, timelineTextLimit)
+		item := timelineMessage(row.Role, row.Content)
 		item.ID, item.StepID, item.Sequence, item.At = &row.ID, row.StepID, row.Sequence, row.At
 		item.Sender, item.IsSummary = row.Sender, row.IsSummary
 		item.Usage = buildTimelineStepUsage(row.StepModel, row.StepPurpose, row.StepInputTokens, row.StepCachedInputTokens, row.StepOutputTokens, row.StepCost)
@@ -369,55 +350,28 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, "commit admin timeline failed", err)
 		return
 	}
-	// 事务提交释放连接后再本地签发 24 小时 R2 预览和下载链接，不产生外部网络往返。
-	for index := range items {
-		s.signTimelineFiles(ctx, items[index].Files)
+	// 释放数据库连接后再为整页签发 24 小时有效的 R2 链接，不下载文件或逐条查库。
+	for i := range items {
+		item := &items[i]
+		for j := range item.Files {
+			file := &item.Files[j]
+			file.URL, file.DownloadURL = s.signSharedFileURLs(ctx, file.Kind, file.storageURL, file.Name)
+		}
+		for j, reference := range item.Images {
+			if !strings.HasPrefix(reference, "oss://") {
+				continue
+			}
+			// 单张截图签名失败时保留该位置的不可用提示，整页文字和其他图片仍可读。
+			preview, err := s.storage.Preview(ctx, reference)
+			if err != nil {
+				slog.WarnContext(ctx, "sign timeline image failed", "message_id", item.ID, "error", err)
+			}
+			item.Images[j] = preview
+		}
 	}
 	writeAdminJSON(w, map[string]any{
 		"items":       items,
 		"deployments": deployments,
 		"next_cursor": nextCursor,
 	})
-}
-
-// signTimelineFiles 为时间线消息里的文件与图片附件现场签发 24 小时 R2 预览和原文件名下载链接。
-func (s *server) signTimelineFiles(ctx context.Context, files []timelineFile) {
-	for index := range files {
-		files[index].URL, files[index].DownloadURL = s.signSharedFileURLs(ctx, files[index].Kind, files[index].storageURL, files[index].Name)
-	}
-}
-
-// adminTimelineMessage 返回单条消息的全文与图片，供时间线展开被截断的节点。
-func (s *server) adminTimelineMessage(w http.ResponseWriter, r *http.Request) {
-	id, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		http.Error(w, "invalid message ID", http.StatusBadRequest)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-	message, err := s.queries.GetAdminTimelineMessage(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "message not found", http.StatusNotFound)
-		return
-	}
-	if err != nil {
-		internalError(w, r, "read admin timeline message failed", err)
-		return
-	}
-	item := timelineMessage(message.Role, message.Content, 0)
-	s.signTimelineFiles(ctx, item.Files)
-	// 库内图片是私有 OSS 引用；展开时重新签名，避免把过期链接持久化。
-	for index, reference := range item.Images {
-		if !strings.HasPrefix(reference, "oss://") {
-			continue
-		}
-		preview, err := s.storage.Preview(ctx, reference)
-		if err != nil {
-			internalError(w, r, "sign timeline image failed", err)
-			return
-		}
-		item.Images[index] = preview
-	}
-	writeAdminJSON(w, item)
 }

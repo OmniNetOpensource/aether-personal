@@ -108,8 +108,8 @@ export const TimelineFileSchema = Schema.Struct({
 });
 export type TimelineFile = typeof TimelineFileSchema.Type;
 
-// TimelineItemSchema 是运行过程的一个消息节点。
-export const TimelineItemSchema = Schema.Struct({
+// TimelineItemSchema 描述随时间线分页返回的完整消息和图片链接。
+const TimelineItemSchema = Schema.Struct({
   type: Schema.String,
   at: Schema.String,
   id: Schema.optional(Schema.String),
@@ -120,7 +120,6 @@ export const TimelineItemSchema = Schema.Struct({
   is_summary: Schema.optional(Schema.Boolean),
   name: Schema.optional(Schema.String),
   text: Schema.optional(Schema.String),
-  image_count: Schema.optional(Schema.Number),
   images: Schema.optional(Schema.Array(Schema.String)),
   files: Schema.optional(Schema.Array(TimelineFileSchema)),
   reasoning: Schema.optional(
@@ -131,7 +130,6 @@ export const TimelineItemSchema = Schema.Struct({
   ),
   tool_calls: Schema.optional(Schema.Array(TimelineToolCallSchema)),
   tool_call_id: Schema.optional(Schema.String),
-  truncated: Schema.optional(Schema.Boolean),
   usage: Schema.optional(TimelineUsageSchema),
 });
 export type TimelineItem = typeof TimelineItemSchema.Type;

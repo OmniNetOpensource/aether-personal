@@ -23,7 +23,6 @@ import {
   knownUsersAtom,
   loadEarlierCollectorAtom,
   loadEarlierTimelineAtom,
-  loadTimelineMessageAtom,
   memoryFileDataAtom,
   memoryFileLoadErrorAtom,
   memoryListDataAtom,
@@ -43,7 +42,6 @@ import {
   systemPromptLoadErrorAtom,
   timelineAutoRefreshAtom,
   timelineDataAtom,
-  timelineFullItemsAtom,
   timelineLoadErrorAtom,
   toastMessageAtom,
   type AdminTab,
@@ -79,7 +77,6 @@ export function AdminApp() {
   const knownUsers = useAtomValue(knownUsersAtom);
   const snapshot = useAtomValue(snapshotDataAtom);
   const timeline = useAtomValue(timelineDataAtom);
-  const fullItems = useAtomValue(timelineFullItemsAtom);
   const timelineLoadError = useAtomValue(timelineLoadErrorAtom);
   const analyticsData = useAtomValue(analyticsDataAtom);
   const analyticsLoadError = useAtomValue(analyticsLoadErrorAtom);
@@ -115,7 +112,6 @@ export function AdminApp() {
   const triggerRefreshCollector = useAtomSet(refreshCollectorAtom);
   const loadEarlierCollector = useAtomSet(loadEarlierCollectorAtom, { mode: 'promiseExit' });
   const loadEarlier = useAtomSet(loadEarlierTimelineAtom, { mode: 'promiseExit' });
-  const loadFullMessage = useAtomSet(loadTimelineMessageAtom, { mode: 'promiseExit' });
   const notify = useAtomSet(notifyToastAtom);
 
   // 超长内容展开状态属于纯界面记忆，跨 15 秒自动刷新保留。
@@ -147,19 +143,6 @@ export function AdminApp() {
     triggerRefreshCollector,
     triggerRefreshAnalytics,
   ]);
-
-  // handleLoadFull 按条读取时间线全文与截图，成功后按钮自动消失，失败时恢复按钮。
-  const handleLoadFull = useCallback(
-    async (id: string, button: HTMLButtonElement) => {
-      button.disabled = true;
-      const exit = await loadFullMessage(id);
-      if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
-        notify(formatAdminCause(exit.cause));
-        button.disabled = false;
-      }
-    },
-    [loadFullMessage, notify],
-  );
 
   // handleLoadEarlier 向前翻一页时间线，失败时提示并恢复按钮。
   const handleLoadEarlier = useCallback(
@@ -531,8 +514,6 @@ export function AdminApp() {
               user={selectedUser}
               timeline={timeline}
               openState={timelineOpen}
-              fullItems={fullItems}
-              onLoadFull={(id, button) => void handleLoadFull(id, button)}
               onLoadEarlier={(button) => void handleLoadEarlier(button)}
               notify={notify}
             />

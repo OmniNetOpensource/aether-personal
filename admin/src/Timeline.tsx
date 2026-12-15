@@ -1,4 +1,4 @@
-// 本文件是管理看板的轮次降序 Trace 阅读流：轮次之间最新在上并穿插生产重新发布标记，单轮内多步模型输出横向并列，默认直展、仅超长内容截断展开。
+// 本文件按轮次降序展示管理看板的完整运行记录和发布标记，单轮步骤横向排列，长内容在卡片内折叠。
 
 import {
   formatCacheRate,
@@ -43,13 +43,11 @@ const mutedNoteClass = 'my-[6px] text-[12.5px] text-ink-muted';
 const bashSectionNames = ['stdout', 'stderr', 'display'];
 const bashSectionSeparator = new RegExp(`\n\n\\[(${bashSectionNames.join('|')})\\]\n`);
 
-// TimelineViewProps 承载降序 Trace 渲染所需的外部状态与按需加载回调，自动刷新重绘后展开状态与全文不丢失。
+// TimelineViewProps 提供时间线数据和翻页回调，自动刷新时保留各卡片的展开状态。
 export interface TimelineViewProps {
   user: string;
   timeline: (Timeline & { key: string }) | null;
   openState: Map<string, boolean>;
-  fullItems: ReadonlyMap<string, TimelineItem>;
-  onLoadFull: (id: string, button: HTMLButtonElement) => void;
   onLoadEarlier: (button: HTMLButtonElement) => void;
   notify: (message: string) => void;
 }
@@ -83,7 +81,7 @@ function formatArguments(name: string, text: string) {
     }
     return JSON.stringify(parsed, null, 2);
   } catch {
-    // 时间线首屏可能只返回参数的前一段，加载完整内容前保留原文。
+    // 保留模型传入的非 JSON 参数，便于排查工具调用错误。
     return text;
   }
 }
@@ -483,25 +481,6 @@ function TurnSection({
   );
 }
 
-// fullView 优先使用已按需加载的全文版本。
-function fullView(item: TimelineItem, fullItems: ReadonlyMap<string, TimelineItem>): TimelineItem {
-  return (item.id ? fullItems.get(item.id) : undefined) ?? item;
-}
-
-// LoadFullButton 在后端返回截断内容或未附签名图片时提供按条加载全文与截图的入口。
-function LoadFullButton({ item, ...props }: { item: TimelineItem } & TimelineViewProps) {
-  if (!item.truncated || !item.id || props.fullItems.has(item.id)) return null;
-  return (
-    <button
-      type="button"
-      className="mt-2 inline-flex items-center bg-transparent py-[2px] text-[12.5px] font-medium text-accent-text hover:underline"
-      onClick={(event) => props.onLoadFull(item.id!, event.currentTarget)}
-    >
-      {item.image_count ? '加载全文与截图' : '加载完整内容'}
-    </button>
-  );
-}
-
 // TimelineFiles 在消息原位置展示用户上传或沙箱分享的文件与图片链接；图片附缩略图预览，链接缺失时降级提示。
 function TimelineFiles({ item, isUser = false }: { item: TimelineItem; isUser?: boolean }) {
   if (!item.files?.length) return null;
@@ -617,22 +596,28 @@ function TimelineFileRow({ file, isUser }: { file: TimelineFile; isUser: boolean
   );
 }
 
-// TimelineImages 统一展示输入与工具结果中的图片；尚未加载预览链接时先显示数量。
+// TimelineImages 直接使用随本页返回的截图链接，交给浏览器按可见范围加载图片。
 function TimelineImages({ item }: { item: TimelineItem }) {
-  return item.images?.length ? (
+  if (!item.images?.length) return null;
+  return (
     <div className="mt-2 flex flex-wrap gap-[10px]">
-      {item.images.map((url) => (
-        <img
-          key={url}
-          className="max-w-[min(100%,520px)] rounded-sm border border-line"
-          src={url}
-          alt="截图"
-        />
-      ))}
+      {item.images.map((url, index) =>
+        url ? (
+          <img
+            key={index}
+            className="max-w-[min(100%,520px)] rounded-sm border border-line"
+            src={url}
+            alt="截图"
+            loading="lazy"
+          />
+        ) : (
+          <span key={index} className="text-[12px] text-error">
+            截图链接暂不可用
+          </span>
+        ),
+      )}
     </div>
-  ) : item.image_count ? (
-    <p className={mutedNoteClass}>{`包含 ${item.image_count} 张截图`}</p>
-  ) : null;
+  );
 }
 
 // triggerTitles 区分落库的定时触发、外部消息汇总，以及历史保留的触发节点名称。
@@ -654,7 +639,6 @@ function InputNode({
   turnSummary,
   ...props
 }: { item: TimelineItem; turnSummary?: string | null } & TimelineViewProps) {
-  const view = fullView(item, props.fullItems);
   const triggerTitle = item.name ? triggerTitles[item.name] : undefined;
   const isUser =
     !item.is_summary && !triggerTitle && (item.sender === 'user' || item.sender === 'main');
@@ -709,7 +693,7 @@ function InputNode({
         ) : null}
       </header>
       <div className="flex flex-col gap-[14px]">
-        {view.text ? (
+        {item.text ? (
           <div>
             <Clampable
               storageKey={`${item.id ?? item.at}:text`}
@@ -719,14 +703,13 @@ function InputNode({
               <div
                 className={`whitespace-pre-wrap text-[14.5px] leading-[1.68] [overflow-wrap:anywhere] ${isUser ? 'text-user-text' : 'text-ink'}`}
               >
-                {view.text}
+                {item.text}
               </div>
             </Clampable>
           </div>
         ) : null}
-        <TimelineFiles item={view} isUser={isUser} />
-        <TimelineImages item={view} />
-        <LoadFullButton item={item} {...props} />
+        <TimelineFiles item={item} isUser={isUser} />
+        <TimelineImages item={item} />
       </div>
     </article>
   );
@@ -745,8 +728,7 @@ function AssistantNode({
   isSingle: boolean;
   results: Map<string | undefined, TimelineItem>;
 } & TimelineViewProps) {
-  const view = fullView(item, props.fullItems);
-  const hasReasoning = view.reasoning?.state === 'text' && Boolean(view.reasoning.text?.trim());
+  const hasReasoning = item.reasoning?.state === 'text' && Boolean(item.reasoning.text?.trim());
 
   return (
     <article className={isSingle ? stepCardSingleClass : stepCardMultiClass}>
@@ -772,23 +754,23 @@ function AssistantNode({
               openState={props.openState}
             >
               <div className="whitespace-pre-wrap text-[13.5px] leading-[1.65] text-ink-secondary [overflow-wrap:anywhere]">
-                {view.reasoning?.text ?? ''}
+                {item.reasoning?.text ?? ''}
               </div>
             </Clampable>
           </div>
         ) : null}
-        {view.text ? (
+        {item.text ? (
           <div>
             <Clampable
               storageKey={`${item.id ?? item.at}:text`}
               variant="prose"
               openState={props.openState}
             >
-              <Markdown text={view.text} notify={props.notify} />
+              <Markdown text={item.text} notify={props.notify} />
             </Clampable>
           </div>
         ) : null}
-        {(view.tool_calls ?? []).map((toolCall) => (
+        {(item.tool_calls ?? []).map((toolCall) => (
           <ToolCallBlock
             key={toolCall.id}
             toolCallId={toolCall.id}
@@ -798,7 +780,6 @@ function AssistantNode({
             {...props}
           />
         ))}
-        <LoadFullButton item={item} {...props} />
       </div>
     </article>
   );
@@ -898,8 +879,7 @@ function ToolResultBlock({
   storageKey,
   ...props
 }: { item: TimelineItem; name?: string; storageKey: string } & TimelineViewProps) {
-  const view = fullView(item, props.fullItems);
-  const text = view.text ?? '';
+  const text = item.text ?? '';
   const lines = text.split('\n').length;
   const isBash = name === 'bash';
 
@@ -918,7 +898,7 @@ function ToolResultBlock({
     <div className={codeWellClass}>
       <div className={blockLabelClass}>
         <span>结果</span>
-        {isBash && text && !view.truncated ? (
+        {isBash && text ? (
           <div className={toolActionsClass}>
             {lines > 1 ? <span>{`原文 ${lines} 行`}</span> : null}
             <CopyButton
@@ -961,9 +941,8 @@ function ToolResultBlock({
           )}
         </Clampable>
       ) : null}
-      <TimelineFiles item={view} />
-      <TimelineImages item={view} />
-      <LoadFullButton item={item} {...props} />
+      <TimelineFiles item={item} />
+      <TimelineImages item={item} />
     </div>
   );
 }
