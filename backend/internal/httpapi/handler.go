@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/agentsql"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/analytics"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/config"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
@@ -39,7 +38,6 @@ type server struct {
 	storage          *storage.Store
 	sandbox          *sandbox.Store
 	execTokens       *sandbox.ExecTokenStore
-	agentSQL         *agentsql.Executor
 	push             *push.Service
 	analytics        *analytics.Sink
 }
@@ -69,7 +67,6 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 		storage:     objectStore,
 		sandbox:     sandbox.New(databasePool, redisClient, serviceSettings, objectStore, appConfig.Sandbox),
 		execTokens:  sandbox.NewExecTokenStore(redisClient),
-		agentSQL:    agentsql.NewExecutor(databasePool),
 		push:        pushService,
 		analytics:   analyticsSink,
 	}
@@ -127,7 +124,8 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("POST /api/agent/v1/forms/request", s.requireAgentToken(s.handleAgentFormRequest))
 	mux.HandleFunc("POST /api/agent/v1/credentials", s.requireAgentToken(s.handleAgentCredentials))
 	mux.HandleFunc("POST /api/agent/v1/browser/fill", s.requireAgentToken(s.handleAgentBrowserFill))
-	mux.HandleFunc("POST /api/agent/v1/sql", s.requireAgentToken(s.handleAgentSQL))
+	mux.HandleFunc("POST /api/agent/v1/memories", s.requireAgentToken(s.handleAgentMemories))
+	mux.HandleFunc("POST /api/agent/v1/history", s.requireAgentToken(s.handleAgentHistory))
 	// 兜底拦截未注册的 /api/* 路径，防止本地启用 FrontendDir 时落入下方静态文件服务器。
 	mux.Handle("/api/", http.NotFoundHandler())
 	if appConfig.FrontendDir != "" {
