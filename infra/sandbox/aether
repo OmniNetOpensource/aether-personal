@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# 本文件是沙箱内预装的 aether 业务命令行工具：仅使用 Python 3 标准库与 curl，通过短期执行令牌调用后端自有业务接口（只读 SQL 查询、R2 文件直传下载、定时任务、表单抽屉、站点凭据与浏览器安全填密）。
+# 本文件是沙箱内预装的 aether 业务命令行工具：仅使用 Python 3 标准库与 curl，通过短期执行令牌调用后端自有业务接口（只读个人记忆与归档历史查询、R2 文件直传下载、定时任务、表单抽屉、站点凭据与浏览器安全填密）。
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ import urllib.request
 import uuid
 
 MAX_FILE_BYTES = 50 << 20
-MAX_SQL_STDIN_BYTES = 16 << 10
 HEAD_SNIFF_BYTES = 512
 API_TIMEOUT_SECONDS = 30
 BROWSER_FILL_TIMEOUT_SECONDS = 250
@@ -326,33 +325,46 @@ def cmd_browser_fill(args: argparse.Namespace) -> None:
     print_result(post_json("/api/agent/v1/browser/fill", payload, timeout=BROWSER_FILL_TIMEOUT_SECONDS))
 
 
-def cmd_sql(args: argparse.Namespace) -> None:
-    """查询当前用户授权只读视图（memories / history）：支持 --tables、--describe 与单条 SELECT（含 stdin '-'）。"""
-    modes = int(bool(args.tables)) + int(args.describe is not None) + int(args.query is not None)
-    if modes == 0:
-        raise CLIError("provide a SELECT query, '-', --tables, or --describe <view>")
-    if modes > 1:
-        raise CLIError("use only one of --tables, --describe, or a SQL query")
+def cmd_memory_list(_args: argparse.Namespace) -> None:
+    """列出当前用户的全部只读个人记忆文件路径与字节大小。"""
+    print_result(post_json("/api/agent/v1/memories", {"action": "list"}))
 
-    if args.tables:
-        print_result(post_json("/api/agent/v1/sql", {"action": "tables"}))
-        return
-    if args.describe is not None:
-        print_result(post_json("/api/agent/v1/sql", {"action": "describe", "view": args.describe}))
-        return
 
-    if args.query == "-":
-        sql_text = sys.stdin.read(MAX_SQL_STDIN_BYTES + 1)
-        if len(sql_text.encode("utf-8")) > MAX_SQL_STDIN_BYTES:
-            raise CLIError(f"SQL input exceeds {MAX_SQL_STDIN_BYTES} bytes limit")
-    else:
-        sql_text = args.query
-    if not sql_text.strip():
-        raise CLIError("SQL query is empty")
-    res = post_json("/api/agent/v1/sql", {"action": "query", "sql": sql_text})
-    if not isinstance(res, dict) or not isinstance(res.get("rows"), list):
-        raise CLIError("invalid SQL response from backend")
-    print_result(res["rows"])
+def cmd_memory_read(args: argparse.Namespace) -> None:
+    """按虚拟路径读取单份个人记忆文件正文。"""
+    print_result(post_json("/api/agent/v1/memories", {"action": "read", "path": args.path}))
+
+
+def cmd_history_search(args: argparse.Namespace) -> None:
+    """按关键词、发言方或时间范围检索或浏览已压缩归档的可见历史对话。"""
+    payload: dict = {"action": "search"}
+    if args.keyword is not None:
+        payload["keyword"] = args.keyword
+    if args.speaker is not None:
+        payload["speaker"] = args.speaker
+    if args.since is not None:
+        payload["since"] = args.since
+    if args.until is not None:
+        payload["until"] = args.until
+    if args.limit is not None:
+        payload["limit"] = args.limit
+    print_result(post_json("/api/agent/v1/history", payload))
+
+
+def cmd_history_read(args: argparse.Namespace) -> None:
+    """按消息 UUID 或 sequence 读回已归档可见对话原文及前后邻近上下文。"""
+    if (args.id is None) == (args.sequence is None):
+        raise CLIError("provide exactly one of --id or --sequence")
+    payload: dict = {"action": "read"}
+    if args.id is not None:
+        payload["id"] = args.id
+    if args.sequence is not None:
+        payload["sequence"] = args.sequence
+    if args.before is not None:
+        payload["before"] = args.before
+    if args.after is not None:
+        payload["after"] = args.after
+    print_result(post_json("/api/agent/v1/history", payload))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -361,13 +373,35 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--json", action="store_true", help="Output JSON (default for all subcommands).")
     sub = parser.add_subparsers(dest="group", required=True)
 
-    # sql
-    p_sql = sub.add_parser("sql", help="Run restricted read-only SQL queries against your authorized personal views.")
-    p_sql.add_argument("--json", action="store_true", help="Output JSON array of rows (default).")
-    p_sql.add_argument("--tables", action="store_true", help="List available read-only views for the current user.")
-    p_sql.add_argument("--describe", metavar="VIEW", help="Describe columns and types of an authorized view.")
-    p_sql.add_argument("query", nargs="?", help="Single-view SELECT statement, or '-' to read SQL from stdin.")
-    p_sql.set_defaults(func=cmd_sql)
+    # memory
+    p_mem = sub.add_parser("memory", help="Read personal memory files (read-only).")
+    sub_mem = p_mem.add_subparsers(dest="action", required=True)
+
+    p_ml = sub_mem.add_parser("list", help="List available personal memory file paths and sizes.")
+    p_ml.set_defaults(func=cmd_memory_list)
+
+    p_mr = sub_mem.add_parser("read", help="Read a personal memory file by path.")
+    p_mr.add_argument("path", help="Virtual memory path (e.g. /memories/memory.md).")
+    p_mr.set_defaults(func=cmd_memory_read)
+
+    # history
+    p_hist = sub.add_parser("history", help="Search and read archived visible conversation history (read-only).")
+    sub_hist = p_hist.add_subparsers(dest="action", required=True)
+
+    p_hs = sub_hist.add_parser("search", help="Search archived history by keyword or browse by speaker/time window.")
+    p_hs.add_argument("--keyword", help="Optional keyword substring to match (case-insensitive).")
+    p_hs.add_argument("--speaker", choices=("any", "user", "main"), help="Filter by speaker: any, user, or main.")
+    p_hs.add_argument("--since", help="Lower timestamp bound (RFC3339 or YYYY-MM-DD).")
+    p_hs.add_argument("--until", help="Upper timestamp bound (RFC3339 or YYYY-MM-DD).")
+    p_hs.add_argument("--limit", type=int, help="Maximum messages to return (1-50, default 20).")
+    p_hs.set_defaults(func=cmd_history_search)
+
+    p_hr = sub_hist.add_parser("read", help="Read an archived message and optional surrounding context.")
+    p_hr.add_argument("--id", help="Archived message UUID.")
+    p_hr.add_argument("--sequence", type=int, help="Archived message sequence number.")
+    p_hr.add_argument("--before", type=int, help="Archived messages before the anchor (0-20).")
+    p_hr.add_argument("--after", type=int, help="Archived messages after the anchor (0-20).")
+    p_hr.set_defaults(func=cmd_history_read)
 
     # file
     p_file = sub.add_parser("file", help="Download attachments from R2 or upload deliverables to R2.")

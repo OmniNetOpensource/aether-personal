@@ -13,7 +13,8 @@ RUN chmod -R go-w,a+rX /opt/aether/skills \
     && python3 -m json.tool /opt/aether/agent-browser.json >/dev/null \
     && su -s /bin/bash user -c 'node -e "const major=Number(process.versions.node.split(\".\")[0]); if (major < 18) process.exit(1)" \
         && aether --help >/dev/null \
-        && aether sql --help >/dev/null \
+        && aether memory --help >/dev/null \
+        && aether history --help >/dev/null \
         && flyai --help >/dev/null \
         && python3 /opt/aether/skills/slides/thumbnail.py --help >/dev/null \
         && python3 /opt/aether/skills/video/video_tool.py --help >/dev/null \
