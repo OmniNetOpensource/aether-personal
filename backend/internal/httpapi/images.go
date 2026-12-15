@@ -119,8 +119,8 @@ const (
 	maxInlineTextTotalBytes = 48 << 10
 )
 
-// checkMessageAttachments 在写入前并行核对图片与工作区文件的真实大小与图片魔数，并顺手内联小体积 UTF-8 纯文本附件；网络请求发生在数据库事务之外。
-func (s *server) checkMessageAttachments(ctx context.Context, userID uuid.UUID, input *sendMessageRequest) bool {
+// checkMessageAttachments 在事务外核对附件并清理展示地址。普通消息可内联小文本，表单只需要文件引用。
+func (s *server) checkMessageAttachments(ctx context.Context, userID uuid.UUID, input *sendMessageRequest, inlineText bool) bool {
 	if len(input.Files) > 0 {
 		available, err := s.sandbox.Available(ctx, userID)
 		if err != nil || !available {
@@ -142,6 +142,8 @@ func (s *server) checkMessageAttachments(ctx context.Context, userID uuid.UUID, 
 				}
 				// 用服务端魔数检测出的真实类型覆盖客户端声明，防止伪装文件入库并兼容后缀不符的合法图片。
 				image.MIMEType = mime
+				image.Name = storage.CleanFileName(image.Name)
+				image.URL = ""
 				input.Parts[index].Image = &image
 				sizes[index] = int64(size)
 				return nil
@@ -149,7 +151,10 @@ func (s *server) checkMessageAttachments(ctx context.Context, userID uuid.UUID, 
 		case part.File != nil:
 			file := *part.File
 			group.Go(func() error {
-				if file.Size <= maxInlineTextFileBytes {
+				file.Name = storage.CleanFileName(file.Name)
+				file.URL = ""
+				input.Parts[index].File = &file
+				if inlineText && file.Size <= maxInlineTextFileBytes {
 					size, text, isText, err := s.storage.ReadTextFile(checkCtx, file.StorageURL, maxInlineTextFileBytes)
 					if err != nil || size != file.Size {
 						return errors.New("invalid message file")

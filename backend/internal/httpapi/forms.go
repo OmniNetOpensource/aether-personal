@@ -76,10 +76,12 @@ func (s *server) submitFormRequest(w http.ResponseWriter, r *http.Request, userI
 		return
 	}
 	var input struct {
-		Values   map[string]any `json:"values"`
-		Timezone string         `json:"timezone,omitempty"`
+		Values      map[string]any         `json:"values"`
+		Attachments map[string]messagePart `json:"attachments,omitempty"`
+		Timezone    string                 `json:"timezone,omitempty"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&input); err != nil {
+	// 上限覆盖百项长表单的多行文本，附件仍只传对象引用。
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&input); err != nil {
 		http.Error(w, "请求格式无效", http.StatusBadRequest)
 		return
 	}
@@ -89,6 +91,33 @@ func (s *server) submitFormRequest(w http.ResponseWriter, r *http.Request, userI
 	timezone := normalizeTimezone(input.Timezone)
 
 	ctx := r.Context()
+	// 附件按字段名归位。复用聊天的归属、大小、文件类型与工作区检查，读对象时不持有消息锁。
+	if len(input.Attachments) > 0 {
+		names := make([]string, 0, len(input.Attachments))
+		parts := make([]messagePart, 0, len(input.Attachments))
+		for name, part := range input.Attachments {
+			if part.Type != "file" && part.Type != "image" {
+				http.Error(w, "表单附件类型无效", http.StatusBadRequest)
+				return
+			}
+			names = append(names, name)
+			parts = append(parts, part)
+		}
+		files, valid := normalizeMessageInput(sendMessageRequest{Parts: parts})
+		if !valid || !validMessageInput(files, userID) || !s.checkMessageAttachments(ctx, userID, &files, false) {
+			http.Error(w, "附件无效或已不可用，请重新选择。", http.StatusBadRequest)
+			return
+		}
+		for i, part := range files.Parts {
+			if part.Type == "image" {
+				input.Values[names[i]] = forms.Attachment{Name: part.Image.Name, Source: part.Image.StorageURL}
+			} else {
+				input.Values[names[i]] = forms.Attachment{Name: part.File.Name, Source: part.File.StorageURL}
+			}
+			input.Attachments[names[i]] = part
+		}
+	}
+
 	var saved database.InsertVisibleFormMessageRow
 	err = pgx.BeginFunc(ctx, s.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
@@ -132,14 +161,25 @@ func (s *server) submitFormRequest(w http.ResponseWriter, r *http.Request, userI
 		}
 
 		// content 携带真实表单值供模型使用，user_text 仅存保密字段脱敏后的精简摘要供聊天流、搜索与公开分享使用。
+		summary := forms.FormatUserSummary(resolved.Component, resolved.Title, resolved.SubmitLabel, fields, cleaned)
 		messageMap := map[string]any{
 			"role":      "user",
 			"name":      agent.FormEventMessageName,
 			"content":   agent.FormSubmittedPrompt + "\n" + string(eventPayload),
-			"user_text": forms.FormatUserSummary(resolved.Component, resolved.Title, resolved.SubmitLabel, fields, cleaned),
+			"user_text": summary,
 		}
 		if timezone != "" {
 			messageMap["timezone"] = timezone
+		}
+		// 聊天气泡只保留当前可见的文件，按表单顺序排列，正文始终使用脱敏摘要。
+		var parts []messagePart
+		for _, field := range fields {
+			if _, ok := cleaned[field.Name].(forms.Attachment); ok {
+				parts = append(parts, input.Attachments[field.Name])
+			}
+		}
+		if len(parts) > 0 {
+			messageMap["parts"] = append(parts, messagePart{Type: "text", Text: summary})
 		}
 		messageContent, err := json.Marshal(messageMap)
 		if err != nil {

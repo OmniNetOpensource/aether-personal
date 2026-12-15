@@ -115,7 +115,7 @@ func (s *server) createMessage(w http.ResponseWriter, r *http.Request, userID uu
 		return
 	}
 	input, valid := normalizeMessageInput(input)
-	if !valid || input.ClientMessageID == uuid.Nil || !validMessageInput(input, userID) || !s.checkMessageAttachments(ctx, userID, &input) {
+	if !valid || input.ClientMessageID == uuid.Nil || !validMessageInput(input, userID) || !s.checkMessageAttachments(ctx, userID, &input, true) {
 		http.Error(w, "消息内容或附件无效", http.StatusBadRequest)
 		return
 	}

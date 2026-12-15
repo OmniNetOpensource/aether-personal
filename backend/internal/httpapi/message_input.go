@@ -145,9 +145,7 @@ func normalizeMessageInput(input sendMessageRequest) (sendMessageRequest, bool) 
 // userMessageContent 将引用与工作区附件的持久 oss:// 引用写入模型可读文本块、视觉图片同时保留为 image_url 段；界面元信息单独保存在 parts 中。
 func userMessageContent(input sendMessageRequest) json.RawMessage {
 	blocks := []any{}
-	persisted := make([]messagePart, len(input.Parts))
 	for index, part := range input.Parts {
-		persisted[index] = part
 		switch part.Type {
 		case "text":
 			blocks = append(blocks, map[string]string{"type": "text", "text": part.Text})
@@ -158,19 +156,13 @@ func userMessageContent(input sendMessageRequest) json.RawMessage {
 			}
 			blocks = append(blocks, map[string]string{"type": "text", "text": quoted})
 		case "image":
-			image := *part.Image
-			image.URL = ""
-			image.Name = storage.CleanFileName(image.Name)
-			persisted[index].Image = &image
+			image := part.Image
 			blocks = append(blocks,
 				map[string]any{"type": "image_url", "image_url": map[string]string{"url": image.StorageURL}},
 				map[string]string{"type": "text", "text": fmt.Sprintf("[Attached image: %s (%d bytes, %s, source: %s)]", image.Name, image.Size, image.MIMEType, image.StorageURL)},
 			)
 		case "file":
-			file := *part.File
-			file.URL = ""
-			file.Name = storage.CleanFileName(file.Name)
-			persisted[index].File = &file
+			file := part.File
 			if inlineText, ok := input.InlineTexts[index]; ok {
 				blocks = append(blocks, map[string]string{
 					"type": "text",
@@ -188,7 +180,7 @@ func userMessageContent(input sendMessageRequest) json.RawMessage {
 	if len(input.Parts) == 1 && input.Parts[0].Type == "text" {
 		content = input.Text
 	}
-	payload := map[string]any{"role": "user", "content": content, "user_text": input.Text, "parts": persisted}
+	payload := map[string]any{"role": "user", "content": content, "user_text": input.Text, "parts": input.Parts}
 	if input.Timezone != "" {
 		payload["timezone"] = input.Timezone
 	}

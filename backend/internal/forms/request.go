@@ -97,6 +97,9 @@ func (in Interaction) PrepareInteraction(component string, userID, messageID uui
 		return empty, errors.New("unknown interaction component")
 	}
 	if component != "Form" {
+		if len(answer.Options) > MaxOptions {
+			return empty, fmt.Errorf("at most %d options are allowed for %s", MaxOptions, component)
+		}
 		in.Fields = []Field{answer}
 	}
 	return in.Definition.Prepare(component, userID, &messageID)
