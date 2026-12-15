@@ -1,4 +1,4 @@
-// 本文件提供沙箱 aether CLI 调用的后端业务 HTTP 接口：统一校验 ScopeAgent 短期令牌、支持带持有者校验的 Redis 写操作幂等，并承接定时任务、表单抽屉、站点凭据与浏览器安全填密。
+// 本文件提供沙箱直接调用的后端业务 HTTP 接口：统一校验 ScopeAgent 短期令牌、支持带持有者校验的 Redis 写操作幂等，并承接定时任务、表单抽屉、站点凭据与浏览器安全填密。
 
 package httpapi
 
@@ -68,7 +68,7 @@ end
 return 0
 `
 
-// requireAgentToken 校验沙箱 aether CLI 携带的 ScopeAgent 短期令牌，并将归属用户写入上下文。
+// requireAgentToken 校验沙箱请求携带的 ScopeAgent 短期令牌，并将归属用户写入上下文。
 func (s *server) requireAgentToken(next func(http.ResponseWriter, *http.Request, sandbox.ExecGrant)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -114,7 +114,7 @@ func (s *server) agentToolDependencies() tools.Dependencies {
 	}
 }
 
-// handleAgentSchedules 处理 aether schedule 的 list/create/update/delete 请求；写操作在事务内加行锁执行。
+// handleAgentSchedules 处理 POST /api/agent/v1/schedules 的 list/create/update/delete 请求；写操作在事务内加行锁执行。
 func (s *server) handleAgentSchedules(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
 	rawBody, ok := readAgentBody(w, r, agentBodyMaxBytes)
 	if !ok {
@@ -149,7 +149,7 @@ func (s *server) handleAgentSchedules(w http.ResponseWriter, r *http.Request, gr
 	})
 }
 
-// handleAgentFormRequest 处理 aether form request，在用户输入框上方弹出通用表单抽屉。
+// handleAgentFormRequest 处理 POST /api/agent/v1/forms/request，在用户输入框上方弹出通用表单抽屉。
 func (s *server) handleAgentFormRequest(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
 	rawBody, ok := readAgentBody(w, r, agentBodyMaxBytes)
 	if !ok {
@@ -165,7 +165,7 @@ func (s *server) handleAgentFormRequest(w http.ResponseWriter, r *http.Request, 
 	})
 }
 
-// handleAgentCredentials 处理 aether credential 的 list/request/delete 请求，绝不返回密码明文。
+// handleAgentCredentials 处理 POST /api/agent/v1/credentials 的 list/request/delete 请求，绝不返回密码明文。
 func (s *server) handleAgentCredentials(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
 	rawBody, ok := readAgentBody(w, r, agentBodyMaxBytes)
 	if !ok {
@@ -181,7 +181,7 @@ func (s *server) handleAgentCredentials(w http.ResponseWriter, r *http.Request, 
 	})
 }
 
-// handleAgentBrowserFill 处理 aether browser fill：由后端解密并校验站点与密码框后直接填入沙箱 Chrome，不支持自动重试。
+// handleAgentBrowserFill 处理 POST /api/agent/v1/browser/fill：由后端解密并校验站点与密码框后直接填入沙箱 Chrome，不支持自动重试。
 func (s *server) handleAgentBrowserFill(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
 	rawBody, ok := readAgentBody(w, r, agentBodyMaxBytes)
 	if !ok {

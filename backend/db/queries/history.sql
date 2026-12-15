@@ -1,4 +1,4 @@
--- 本文件提供已压缩归档历史消息的只读查询集合，供 aether history 接口与管理看板系统提示词还原共用。
+-- 本文件提供已压缩归档历史消息的只读查询集合，供 /api/agent/v1/history 接口与管理看板系统提示词还原共用。
 
 -- name: HasArchivedHistory :one
 -- 判断用户是否已有压缩归档的历史消息（命中 messages_summary_idx）。

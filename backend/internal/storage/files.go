@@ -188,51 +188,82 @@ func (s *Store) InspectFile(ctx context.Context, reference string) (int64, strin
 	return aws.ToInt64(result.ContentLength), mimeType, nil
 }
 
-// PresignObjectRead 为当前 Bucket 下任意聊天图片或文件签发短时效只读 GET 地址，供沙箱直连 R2 拉取并绕开 FC 网关请求体上限。
-func (s *Store) PresignObjectRead(ctx context.Context, reference string, ttl time.Duration) (string, error) {
+// OpenObject 按当前 Bucket 下已核验归属的 oss:// 引用流式打开图片或文件对象，供后端直接透传给沙箱。
+func (s *Store) OpenObject(ctx context.Context, reference string) (io.ReadCloser, int64, string, error) {
 	client, bucket, err := s.client()
 	if err != nil {
-		return "", err
+		return nil, 0, "", err
 	}
 	key, err := fileObjectKey(reference, bucket)
 	if err != nil {
 		key, err = objectKey(reference, bucket)
 		if err != nil {
-			return "", fmt.Errorf("%w: %v", ErrInvalidReference, err)
+			return nil, 0, "", fmt.Errorf("%w: %v", ErrInvalidReference, err)
 		}
 	}
-	result, err := s3.NewPresignClient(client).PresignGetObject(ctx, &s3.GetObjectInput{
+	result, err := client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(bucket),
 		Key:    aws.String(key),
-	}, func(o *s3.PresignOptions) { o.Expires = ttl })
+	})
 	if err != nil {
-		return "", fmt.Errorf("R2 附件直读签名生成失败: %w", err)
+		var noSuchKey *s3types.NoSuchKey
+		var notFound *s3types.NotFound
+		if errors.As(err, &noSuchKey) || errors.As(err, &notFound) {
+			return nil, 0, "", ErrObjectNotFound
+		}
+		return nil, 0, "", fmt.Errorf("读取 R2 附件失败: %w", err)
 	}
-	return result.URL, nil
+	mimeType := "application/octet-stream"
+	if result.ContentType != nil && *result.ContentType != "" {
+		mimeType = cleanMIMEType(*result.ContentType)
+	}
+	return result.Body, aws.ToInt64(result.ContentLength), mimeType, nil
 }
 
-// HeadObjectSize 向 R2 查询当前 Bucket 下指定图片或文件对象的真实字节长度，区分对象不存在与底层存储故障。
-func (s *Store) HeadObjectSize(ctx context.Context, reference string) (int64, error) {
+// PutObjectStream 将沙箱上传的临时文件流直接写入 R2：图片落用户图片前缀，其余落 files 子目录。
+func (s *Store) PutObjectStream(ctx context.Context, userID uuid.UUID, name, mimeType string, size int64, body io.ReadSeeker, isImage bool) (File, error) {
+	cleanName := CleanFileName(name)
+	cleanMIME := cleanMIMEType(mimeType)
+	var key string
+	var cacheControl *string
+	if isImage {
+		if size <= 0 || size > MaxImageBytes {
+			return File{}, fmt.Errorf("图片必须非空且不超过 20 MB")
+		}
+		ext, ok := ImageExtension(cleanMIME)
+		if !ok {
+			return File{}, fmt.Errorf("仅支持 PNG、JPEG、GIF 和 WebP 图片")
+		}
+		key = "aether-chat/" + userID.String() + "/" + uuid.NewString() + "." + ext
+		cacheControl = aws.String("private, max-age=86400")
+	} else {
+		if size <= 0 || size > MaxFileBytes {
+			return File{}, fmt.Errorf("文件必须非空且不超过 50 MB")
+		}
+		key = "aether-chat/" + userID.String() + "/files/" + uuid.NewString()
+	}
+
 	client, bucket, err := s.client()
 	if err != nil {
-		return 0, err
+		return File{}, err
 	}
-	key, err := fileObjectKey(reference, bucket)
-	if err != nil {
-		key, err = objectKey(reference, bucket)
-		if err != nil {
-			return 0, fmt.Errorf("%w: %v", ErrInvalidReference, err)
-		}
+	if _, err := client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:        aws.String(bucket),
+		Key:           aws.String(key),
+		Body:          body,
+		ContentLength: aws.Int64(size),
+		ContentType:   aws.String(cleanMIME),
+		CacheControl:  cacheControl,
+		IfNoneMatch:   aws.String("*"),
+	}); err != nil {
+		return File{}, fmt.Errorf("R2 上传失败: %w", err)
 	}
-	result, err := client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
-	if err != nil {
-		var notFound *s3types.NotFound
-		if errors.As(err, &notFound) {
-			return 0, ErrObjectNotFound
-		}
-		return 0, fmt.Errorf("R2 对象核验失败: %w", err)
-	}
-	return aws.ToInt64(result.ContentLength), nil
+	return File{
+		Name:       cleanName,
+		StorageURL: "oss://" + bucket + "/" + key,
+		Size:       size,
+		MIMEType:   cleanMIME,
+	}, nil
 }
 
 // isBinaryPrefix 快速判断头部字节是否属于明显二进制或 PDF 载荷，用于提前中止下载大文件。
