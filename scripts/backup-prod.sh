@@ -3,7 +3,7 @@
 set -eu
 umask 077
 
-project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+project_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 backup_dir=${1:-"$project_dir/infra/prod/.local/backups"}
 mkdir -p "$backup_dir"
 backup_file=$(mktemp "$backup_dir/aether-$(date -u +%Y%m%dT%H%M%SZ).dump.XXXXXX")

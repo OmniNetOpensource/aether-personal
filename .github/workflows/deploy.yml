@@ -1,4 +1,4 @@
-# 本工作流在 main push 后串行发布：检查并推送镜像到 GHCR，触发主机无损滚动更新，再原子发布 Cloudflare 并核验公网。
+# 本工作流在 main push 后按线上真实运行基线计算增量发布计划：仅构建与发布有变更的组件，支持手动强制指定目标，并在 Step Summary 输出完整发布报告。
 name: Deploy production
 run-name: Deploy ${{ github.sha }}
 
@@ -6,6 +6,19 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      target:
+        description: '发布范围（auto 按线上基线自动检测）'
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - all
+          - backend
+          - admin
+          - host_infra
+          - edge
 
 permissions:
   contents: read
@@ -28,10 +41,12 @@ jobs:
       run:
         shell: bash
     steps:
+      # 拉取完整提交历史以便基于线上各组件真实运行 SHA 计算精确增量 diff。
       - name: Check out the event commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       # 排队期间若 main 已推进到后续提交，直接跳过本次过时发布，避免把线上回退到旧版本。
@@ -50,97 +65,29 @@ jobs:
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Set up Go
-        if: steps.latest.outputs.skip == 'false'
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
-
-      - name: Set up pnpm
-        if: steps.latest.outputs.skip == 'false'
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: '10.32.1'
-
-      - name: Set up Node.js
-        if: steps.latest.outputs.skip == 'false'
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version-file: '.node-version'
-          cache: pnpm
-          cache-dependency-path: |
-            frontend/pnpm-lock.yaml
-            admin/pnpm-lock.yaml
-            infra/cloudflare/pnpm-lock.yaml
-
-      - name: Check backend and build frontend edge bundle
-        if: steps.latest.outputs.skip == 'false'
-        run: |
-          python3 scripts/check-migrations.py
-          (cd backend && go build ./... && go vet ./...)
-          make edge-dry-run
-
-      - name: Set up Docker Buildx
-        if: steps.latest.outputs.skip == 'false'
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - name: Log in to GitHub Container Registry
-        if: steps.latest.outputs.skip == 'false'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push backend image
-        if: steps.latest.outputs.skip == 'false'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: infra/prod/Dockerfile.backend
-          platforms: linux/amd64
-          push: true
-          tags: ghcr.io/omninetopensource/aether-personal/backend:${{ github.sha }}
-          labels: |
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          cache-from: type=gha,scope=backend
-          cache-to: type=gha,mode=max,scope=backend
-
-      - name: Build and push admin image
-        if: steps.latest.outputs.skip == 'false'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: infra/prod/Dockerfile.admin
-          platforms: linux/amd64
-          push: true
-          tags: ghcr.io/omninetopensource/aether-personal/admin:${{ github.sha }}
-          labels: |
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          cache-from: type=gha,scope=admin
-          cache-to: type=gha,mode=max,scope=admin
-
-      # 凭证只写入 runner 的私有临时目录；主机公钥来自已核对的 Secrets，不现场信任 keyscan。
-      - name: Deploy production host
+      # 准备 Runner 私有 SSH 凭据，并读取主机容器真实运行标签与 Cloudflare 当前生效版本，计算按组件发布计划。
+      - name: Probe production revisions and plan deployment
+        id: plan
         if: steps.latest.outputs.skip == 'false'
         env:
           SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
           SSH_USER: ${{ secrets.PROD_SSH_USER }}
           SSH_PRIVATE_KEY: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           REVISION: ${{ github.sha }}
+          FORCE_TARGET: ${{ inputs.target || 'auto' }}
         run: |
           umask 077
-          for var in SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS; do
+          for var in SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
             [[ -n ${!var} ]] || { echo "缺少部署凭证：$var" >&2; exit 1; }
           done
           [[ $SSH_HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $SSH_USER =~ ^[a-z_][a-z0-9_-]*$ ]] || {
             echo "SSH 主机或用户名格式无效" >&2
             exit 1
           }
+
           ssh_dir="$RUNNER_TEMP/aether-ssh"
           mkdir -p "$ssh_dir"
           printf '%s\n' "$SSH_PRIVATE_KEY" > "$ssh_dir/key"
@@ -156,39 +103,252 @@ jobs:
             -o ServerAliveCountMax=3
           )
           target="$SSH_USER@$SSH_HOST"
+
+          backend_base=''
+          admin_base=''
+          host_infra_base=''
+          edge_base=''
+
+          if [[ $FORCE_TARGET == auto ]]; then
+            probe_out=$(ssh "${ssh_opts[@]}" "$target" "sudo -n bash -s" <<'REMOTE'
+          set -euo pipefail
+          project=aether-personal-prod
+          prod_dir=/opt/aether-personal/prod
+
+          inspect_service() {
+            local svc=$1 id
+            id=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$svc")
+            [[ -n $id && $id != *$'\n'* ]] || return 0
+            docker inspect "$id" --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}'
+          }
+
+          api1=$(inspect_service api-1)
+          api2=$(inspect_service api-2)
+          adm=$(inspect_service admin)
+
+          backend_rev=''
+          if [[ $api1 == "$api2" && $api1 =~ ^([a-f0-9]{40})\ healthy$ ]]; then
+            backend_rev=${BASH_REMATCH[1]}
+          fi
+
+          admin_rev=''
+          if [[ $adm =~ ^([a-f0-9]{40})\ healthy$ ]]; then
+            admin_rev=${BASH_REMATCH[1]}
+          fi
+
+          host_infra_rev=''
+          if [[ -r $prod_dir/.host-infra-revision ]]; then
+            IFS= read -r host_infra_rev < "$prod_dir/.host-infra-revision" || true
+          elif [[ -r $prod_dir/.env ]]; then
+            while IFS='=' read -r k v; do
+              if [[ $k == RELEASE_TAG ]]; then
+                host_infra_rev=$v
+              fi
+            done < "$prod_dir/.env"
+          fi
+
+          printf 'backend=%s\nadmin=%s\nhost_infra=%s\n' "$backend_rev" "$admin_rev" "$host_infra_rev"
+          REMOTE
+            )
+            while IFS='=' read -r key val; do
+              case "$key" in
+                backend) backend_base=$val ;;
+                admin) admin_base=$val ;;
+                host_infra) host_infra_base=$val ;;
+              esac
+            done <<< "$probe_out"
+
+            edge_base=$(python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import urllib.request
+
+          account_id = os.environ["CLOUDFLARE_ACCOUNT_ID"]
+          token = os.environ["CLOUDFLARE_API_TOKEN"]
+          url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/workers/scripts/aether-personal-web/deployments"
+          req = urllib.request.Request(
+              url,
+              headers={
+                  "Authorization": f"Bearer {token}",
+                  "User-Agent": "aether-deploy/1.0",
+              },
+          )
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              body = json.loads(resp.read().decode("utf-8"))
+
+          if not body.get("success"):
+              raise SystemExit(f"Cloudflare deployments API 返回错误：{body.get('errors')}")
+
+          deployments = body["result"]["deployments"]
+          if not deployments:
+              print("")
+              raise SystemExit(0)
+
+          # Cloudflare Deployments API 约定首项即当前生效部署。
+          latest = deployments[0]
+          versions = latest.get("versions") or []
+          if len(versions) != 1 or versions[0].get("percentage") != 100:
+              print("")
+              raise SystemExit(0)
+
+          message = (latest.get("annotations") or {}).get("workers/message", "")
+          match = re.fullmatch(r"Deploy ([a-f0-9]{12,40})", message.strip())
+          if not match:
+              print("")
+              raise SystemExit(0)
+
+          resolved = subprocess.run(
+              ["git", "rev-parse", "--verify", f"{match.group(1)}^{{commit}}"],
+              stdout=subprocess.PIPE,
+              stderr=subprocess.DEVNULL,
+              text=True,
+              check=False,
+          )
+          print(resolved.stdout.strip() if resolved.returncode == 0 else "")
+          PY
+            )
+          fi
+
+          {
+            echo "backend_base=$backend_base"
+            echo "admin_base=$admin_base"
+            echo "host_infra_base=$host_infra_base"
+            echo "edge_base=$edge_base"
+          } >> "$GITHUB_OUTPUT"
+
+          python3 scripts/ci-changes.py deploy \
+            --head "$REVISION" \
+            --backend-base "$backend_base" \
+            --admin-base "$admin_base" \
+            --host-infra-base "$host_infra_base" \
+            --edge-base "$edge_base" \
+            --force "$FORCE_TARGET"
+
+      - name: Set up Go
+        if: steps.latest.outputs.skip == 'false' && steps.plan.outputs.backend == 'true'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Check backend
+        if: steps.latest.outputs.skip == 'false' && steps.plan.outputs.backend == 'true'
+        run: |
+          python3 scripts/check-migrations.py
+          (cd backend && go build ./... && go vet ./...)
+
+      - name: Set up pnpm
+        if: steps.latest.outputs.skip == 'false' && steps.plan.outputs.edge == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '10.32.1'
+
+      - name: Set up Node.js
+        if: steps.latest.outputs.skip == 'false' && steps.plan.outputs.edge == 'true'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: '.node-version'
+          cache: pnpm
+          cache-dependency-path: |
+            frontend/pnpm-lock.yaml
+            infra/cloudflare/pnpm-lock.yaml
+
+      - name: Build frontend edge bundle
+        if: steps.latest.outputs.skip == 'false' && steps.plan.outputs.edge == 'true'
+        run: make edge-dry-run
+
+      - name: Set up Docker Buildx
+        if: steps.latest.outputs.skip == 'false' && (steps.plan.outputs.backend == 'true' || steps.plan.outputs.admin == 'true')
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Log in to GitHub Container Registry
+        if: steps.latest.outputs.skip == 'false' && (steps.plan.outputs.backend == 'true' || steps.plan.outputs.admin == 'true')
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push backend image
+        if: steps.latest.outputs.skip == 'false' && steps.plan.outputs.backend == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: infra/prod/Dockerfile.backend
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/omninetopensource/aether-personal/backend:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: Build and push admin image
+        if: steps.latest.outputs.skip == 'false' && steps.plan.outputs.admin == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: infra/prod/Dockerfile.admin
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/omninetopensource/aether-personal/admin:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=admin
+          cache-to: type=gha,mode=max,scope=admin
+
+      # 仅在主机组件（backend / admin / host_infra）有变更时同步配置并按需滚动更新。
+      - name: Deploy production host
+        if: steps.latest.outputs.skip == 'false' && steps.plan.outputs.host == 'true'
+        env:
+          SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          SSH_USER: ${{ secrets.PROD_SSH_USER }}
+          REVISION: ${{ github.sha }}
+          HOST_TARGETS: ${{ steps.plan.outputs.host_targets }}
+        run: |
+          ssh_dir="$RUNNER_TEMP/aether-ssh"
+          ssh_opts=(
+            -i "$ssh_dir/key"
+            -o IdentitiesOnly=yes
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+            -o StrictHostKeyChecking=yes
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts"
+            -o ServerAliveInterval=15
+            -o ServerAliveCountMax=3
+          )
+          target="$SSH_USER@$SSH_HOST"
           staging="/tmp/aether-deploy-${REVISION:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           git log -1 --format='%s' "$REVISION" > "$ssh_dir/release-summary.txt"
           ssh "${ssh_opts[@]}" "$target" "mkdir -p -m 700 '$staging'"
-          scp "${ssh_opts[@]}" infra/prod/compose.yaml infra/prod/Caddyfile scripts/deploy-host.sh scripts/check-migrations.py "$ssh_dir/release-summary.txt" "$target:$staging/"
-          ssh "${ssh_opts[@]}" "$target" "sudo -n bash '$staging/deploy-host.sh' '$staging' '$REVISION'"
+          scp "${ssh_opts[@]}" infra/prod/compose.yaml infra/prod/caddy/Caddyfile scripts/deploy-host.sh scripts/check-migrations.py "$ssh_dir/release-summary.txt" "$target:$staging/"
+          ssh "${ssh_opts[@]}" "$target" "sudo -n bash '$staging/deploy-host.sh' '$staging' '$REVISION' '$HOST_TARGETS'"
 
-      # 后端健康后才原子发布 Cloudflare Worker 与前端静态产物，随后核验 100% 流量切换与公网端点。
-      - name: Deploy Cloudflare edge and verify public endpoints
-        if: steps.latest.outputs.skip == 'false'
+      # 后端健康后才原子发布 Cloudflare Worker 与前端静态产物，并核验 100% 流量切换。
+      - name: Deploy Cloudflare edge
+        id: edge_deploy
+        if: steps.latest.outputs.skip == 'false' && steps.plan.outputs.edge == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          PUBLIC_URL: https://aether.forkicks.fun
           REVISION: ${{ github.sha }}
         run: |
-          [[ -n $CLOUDFLARE_API_TOKEN && -n $CLOUDFLARE_ACCOUNT_ID ]] || {
-            echo "缺少 Cloudflare 部署凭证" >&2
-            exit 1
-          }
           python3 - <<'PY'
           import json
           import os
           from pathlib import Path
           import re
           import subprocess
-          import time
 
           edge = Path("infra/cloudflare")
-          public_url = os.environ["PUBLIC_URL"].rstrip("/")
           revision = os.environ["REVISION"]
 
           deploy = subprocess.run(
-              ["pnpm", "exec", "wrangler", "deploy", "--no-autoconfig", "--message", f"Deploy {revision[:12]}"],
+              ["pnpm", "exec", "wrangler", "deploy", "--no-autoconfig", "--message", f"Deploy {revision}"],
               cwd=edge, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
           )
           print(deploy.stdout, end="", flush=True)
@@ -203,9 +363,31 @@ jobs:
               ["pnpm", "exec", "wrangler", "deployments", "list", "--json"],
               cwd=edge, text=True,
           ))
-          latest = max(deployments, key=lambda item: item["created_on"])
+          latest = deployments[0]
           if latest["versions"] != [{"version_id": version_id, "percentage": 100}]:
               raise SystemExit(f"Cloudflare 当前流量未全部指向本次版本：{latest['versions']}")
+
+          output_path = os.environ.get("GITHUB_OUTPUT")
+          if output_path:
+              with Path(output_path).open("a", encoding="utf-8") as fh:
+                  fh.write(f"version_id={version_id}\n")
+          print(f"Cloudflare 发布完成：提交 {revision}，Worker 版本 {version_id}")
+          PY
+
+      # 无论本次是否跳过了构建与发布，只要非过时运行都核验公网关键端点，防止上次验收失败后重跑跳过校验误判成功。
+      - name: Verify public endpoints
+        if: steps.latest.outputs.skip == 'false'
+        env:
+          PUBLIC_URL: https://aether.forkicks.fun
+          REVISION: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import time
+
+          public_url = os.environ["PUBLIC_URL"].rstrip("/")
+          revision = os.environ["REVISION"]
 
           # 确认关键公网路径状态码、数据库健康与管理路径隔离（不做逐字节 SHA-256 比对，兼容 Cloudflare Fonts 等边缘改写）。
           checks = (("/", 200), ("/manifest.webmanifest", 200), ("/sw.js", 200), ("/healthz", 200), ("/admin", 404))
@@ -225,7 +407,73 @@ jobs:
                   if time.monotonic() >= deadline:
                       raise SystemExit(last_error)
                   time.sleep(3)
-          print(f"发布完成：{public_url}（提交 {revision}，Worker 版本 {version_id}）")
+          print(f"公网端到端核验通过：{public_url}（提交 {revision[:12]}）")
+          PY
+
+      - name: Write deployment summary
+        if: always()
+        env:
+          REVISION: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_TARGET: ${{ inputs.target || 'auto' }}
+          SKIP_STALE: ${{ steps.latest.outputs.skip }}
+          PLAN_ANY: ${{ steps.plan.outputs.any }}
+          PLAN_BACKEND: ${{ steps.plan.outputs.backend }}
+          PLAN_ADMIN: ${{ steps.plan.outputs.admin }}
+          PLAN_HOST_INFRA: ${{ steps.plan.outputs.host_infra }}
+          PLAN_EDGE: ${{ steps.plan.outputs.edge }}
+          BASE_BACKEND: ${{ steps.plan.outputs.backend_base }}
+          BASE_ADMIN: ${{ steps.plan.outputs.admin_base }}
+          BASE_HOST_INFRA: ${{ steps.plan.outputs.host_infra_base }}
+          BASE_EDGE: ${{ steps.plan.outputs.edge_base }}
+          REASON_BACKEND: ${{ steps.plan.outputs.backend_reason }}
+          REASON_ADMIN: ${{ steps.plan.outputs.admin_reason }}
+          REASON_HOST_INFRA: ${{ steps.plan.outputs.host_infra_reason }}
+          REASON_EDGE: ${{ steps.plan.outputs.edge_reason }}
+          EDGE_VERSION_ID: ${{ steps.edge_deploy.outputs.version_id }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          rev = os.environ["REVISION"]
+          lines = [
+              f"### 生产发布报告 `{rev[:12]}`",
+              "",
+              f"- 触发方式：`{os.environ['EVENT_NAME']}`（模式：`{os.environ['FORCE_TARGET']}`）",
+              f"- 执行结果：`{os.environ['JOB_STATUS']}`",
+          ]
+
+          if os.environ.get("SKIP_STALE") == "true":
+              lines.append("- 状态：⏭️ 排队期间 `main` 已推进到更新提交，已自动跳过过时发布。")
+          elif os.environ.get("PLAN_ANY") == "false":
+              lines.append("- 状态：⏭️ 所有生产组件均无变更，已跳过构建与线上重启。")
+          elif os.environ.get("EDGE_VERSION_ID"):
+              lines.append(f"- Cloudflare Worker 版本：`{os.environ['EDGE_VERSION_ID']}`")
+
+          if os.environ.get("SKIP_STALE") != "true" and os.environ.get("PLAN_ANY") in ("true", "false"):
+              lines.extend([
+                  "",
+                  "| 组件 | 上线前基线 | 动作 | 原因 |",
+                  "| --- | --- | --- | --- |",
+              ])
+              for key, label in (
+                  ("BACKEND", "backend"),
+                  ("ADMIN", "admin"),
+                  ("HOST_INFRA", "host_infra"),
+                  ("EDGE", "edge"),
+              ):
+                  base = os.environ.get(f"BASE_{key}") or "未知"
+                  action = "🚀 发布" if os.environ.get(f"PLAN_{key}") == "true" else "⏭️ 跳过"
+                  reason = os.environ.get(f"REASON_{key}") or "-"
+                  lines.append(f"| {label} | `{base[:12]}` | {action} | {reason} |")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with Path(summary_path).open("a", encoding="utf-8") as fh:
+                  fh.write("\n".join(lines) + "\n")
+          print("\n".join(lines))
           PY
 
       - name: Remove runner credentials
