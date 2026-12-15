@@ -36,6 +36,7 @@ export interface CredentialSession extends RequestState {
 export const InteractionContext = createContext<{
   readonly active: FormSession | null;
   readonly credential: CredentialSession | null;
+  readonly sandboxAvailable: boolean;
   readonly correct: (text: string, clientMessageID: string) => Promise<string>;
 } | null>(null);
 

@@ -401,6 +401,9 @@ function Interaction({ kind, spec }: { kind: ComponentName; spec: Presentation }
 
   // 站点和账号只从已登录用户的待填记录读取。历史、分享和其他消息都拿不到输入控件。
   const login = session.credential;
+  if (kind === 'Credential' && !status && !session.sandboxAvailable) {
+    return <div className="ui-note">当前账号暂时无法使用浏览器登录。</div>;
+  }
   if (kind === 'Credential' && status === 'pending' && login?.request.message_id === message.id) {
     return (
       <section className="openui-panel openui-card" data-credential="">

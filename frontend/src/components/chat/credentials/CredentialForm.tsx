@@ -1,10 +1,11 @@
 // 本文件在登录卡片和升级前的独立抽屉里复用账号选择与加密提交。密码草稿只属于当前挂载的表单。
-import { useId, useState } from 'react';
-import type { CredentialSession } from '../forms/context.js';
+import { useContext, useId, useState } from 'react';
+import { InteractionContext, type CredentialSession } from '../forms/context.js';
 import { FormFeedback } from '../forms/FormFields.js';
 
 // 已保存账号只提交 ID。手动输入同名账号时提示用户将更新密码。
 export function CredentialForm({ login }: { login: CredentialSession }) {
+  const sandboxAvailable = useContext(InteractionContext)?.sandboxAvailable;
   const { request, busy, needsSync } = login;
   const accounts = request.saved_accounts ?? [];
   const [selectedID, setSelectedID] = useState(accounts.length === 1 ? accounts[0].id : '');
@@ -19,6 +20,26 @@ export function CredentialForm({ login }: { login: CredentialSession }) {
     ? username.trim() !== '' && password !== ''
     : accounts.some((account) => account.id === selectedID);
   const submitLabel = manual ? (updating ? '更新并继续' : '保存并继续') : '使用此账号';
+
+  // 请求发出后浏览器可能已停用。仍然允许取消，但不再展示账号或收集密码。
+  if (!sandboxAvailable) {
+    return (
+      <div className="flex flex-col gap-3">
+        <div className="ui-note">
+          <span>当前账号暂时无法使用浏览器。</span>
+          <button
+            type="button"
+            className="ui-link"
+            disabled={busy || needsSync}
+            onClick={login.cancel}
+          >
+            取消登录
+          </button>
+        </div>
+        <FormFeedback form={login} />
+      </div>
+    );
+  }
 
   // 切换输入方式后清除手填内容，不能把旧密码带到另一个账号。
   function switchMode() {

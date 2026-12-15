@@ -193,6 +193,16 @@ func (s *server) submitCredentialRequest(w http.ResponseWriter, r *http.Request,
 		http.Error(w, "凭据请求标识无效", http.StatusBadRequest)
 		return
 	}
+	// 请求可跨部署保留。浏览器停用后不再接收登录信息，原请求仍可取消。
+	available, err := s.sandbox.Available(r.Context(), userID)
+	if err != nil {
+		internalError(w, r, "check sandbox before credential submission", err)
+		return
+	}
+	if !available {
+		http.Error(w, "当前账号暂时无法使用浏览器，未保存登录信息。", http.StatusBadRequest)
+		return
+	}
 	var input struct {
 		CredentialID string `json:"credential_id"`
 		Username     string `json:"username"`

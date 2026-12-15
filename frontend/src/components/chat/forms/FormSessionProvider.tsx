@@ -102,6 +102,7 @@ function useRequestState(id: string | undefined) {
 export function FormSessionProvider({ children }: { children: ReactNode }) {
   const request = useAtomValue(chatStateAtom, (state) => state.pendingFormRequest);
   const login = useAtomValue(chatStateAtom, (state) => state.pendingCredentialRequest);
+  const sandboxAvailable = useAtomValue(chatStateAtom, (state) => state.sandboxAvailable);
   const token = useAtomValue(chatStateAtom, (state) => state.token);
   const submit = useAtomSet(submitFormRequestAtom, { mode: 'promiseExit' });
   const cancel = useAtomSet(cancelFormRequestAtom, { mode: 'promiseExit' });
@@ -156,6 +157,8 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
         }
       : null;
   return (
-    <InteractionContext value={{ active, credential, correct }}>{children}</InteractionContext>
+    <InteractionContext value={{ active, credential, sandboxAvailable, correct }}>
+      {children}
+    </InteractionContext>
   );
 }

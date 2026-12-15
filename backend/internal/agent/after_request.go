@@ -145,6 +145,15 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 			slog.Warn("invalid OpenUI interaction", "reply_id", replyID, "error", err)
 		} else if interaction == nil {
 			pushText = replyText
+		} else if interaction.credential != nil {
+			// 声明登录不再需要先执行沙箱命令。没有浏览器可供代填时只展示回复，不创建凭据请求。
+			available, err := r.sandbox.Available(ctx, r.userID)
+			if err != nil {
+				return err
+			}
+			if !available {
+				interaction = nil
+			}
 		}
 	}
 	scheduleHotCompact := final && replyText != "" && response.Usage.PromptTokens != nil && *response.Usage.PromptTokens >= hotCompactAtTokens
