@@ -1,0 +1,436 @@
+// 本文件提供沙箱直接调用的只读个人记忆与归档历史 HTTP 接口：固定按当前令牌归属用户与归档水位线执行参数化 sqlc 查询。
+
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	agentHistoryDefaultLimit    = 20
+	agentHistoryMaxLimit        = 50
+	agentHistoryMaxContext      = 20
+	agentHistoryMaxConcurrent   = 2
+	agentHistoryKeywordMaxRunes = 200
+	agentReadonlyQueryTimeout   = 6 * time.Second
+)
+
+// agentMemoryFileItem 描述记忆清单中的单个虚拟文件路径与字节大小。
+type agentMemoryFileItem struct {
+	Path  string `json:"path"`
+	Bytes int64  `json:"bytes"`
+}
+
+// agentHistorySearchItem 描述归档历史检索结果中的单条命中摘录。
+type agentHistorySearchItem struct {
+	ID          uuid.UUID `json:"id"`
+	Sequence    int64     `json:"sequence"`
+	Speaker     string    `json:"speaker"`
+	CreatedAt   time.Time `json:"created_at"`
+	Excerpt     string    `json:"excerpt"`
+	KeywordHits *int64    `json:"keyword_hits,omitempty"`
+}
+
+// agentHistoryAttachment 描述归档消息中可再次下载或展示的 R2 附件元数据。
+type agentHistoryAttachment struct {
+	Source string `json:"source"`
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+}
+
+// agentHistoryMessageItem 描述归档历史原文读取中的单条完整可见消息。
+type agentHistoryMessageItem struct {
+	ID          uuid.UUID                `json:"id"`
+	Sequence    int64                    `json:"sequence"`
+	Speaker     string                   `json:"speaker"`
+	CreatedAt   time.Time                `json:"created_at"`
+	Content     string                   `json:"content"`
+	Attachments []agentHistoryAttachment `json:"attachments,omitempty"`
+}
+
+// handleAgentMemories 处理 GET /api/agent/v1/memories：不传 path 时列出全部记忆路径，传 path 时读取该文件正文。
+func (s *server) handleAgentMemories(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
+	queryCtx, cancel := context.WithTimeout(r.Context(), agentReadonlyQueryTimeout)
+	defer cancel()
+
+	path := strings.TrimSpace(r.URL.Query().Get("path"))
+	if path == "" {
+		rows, err := s.queries.ListMemoryFiles(queryCtx, grant.UserID)
+		if err != nil {
+			s.writeAgentReadonlyError(w, "memories.list", grant.UserID, err)
+			return
+		}
+		files := make([]agentMemoryFileItem, 0, len(rows))
+		for _, row := range rows {
+			files = append(files, agentMemoryFileItem{Path: row.Path, Bytes: row.Bytes})
+		}
+		writeAgentJSON(w, http.StatusOK, map[string]any{"files": files})
+		return
+	}
+
+	content, err := s.queries.GetMemoryFile(queryCtx, database.GetMemoryFileParams{
+		UserID: grant.UserID,
+		Path:   path,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeAgentError(w, http.StatusNotFound, "memory file not found")
+		return
+	}
+	if err != nil {
+		s.writeAgentReadonlyError(w, "memories.read", grant.UserID, err)
+		return
+	}
+	writeAgentJSON(w, http.StatusOK, map[string]any{
+		"path":    path,
+		"content": content,
+	})
+}
+
+// handleAgentHistorySearch 处理 GET /api/agent/v1/history：按关键词、发言方或时间窗口检索/浏览已归档可见对话。
+func (s *server) handleAgentHistorySearch(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
+	// 容器级并发上限保护共用 PostgreSQL 连接池，避免慢检索并发打满聊天请求。
+	select {
+	case s.agentHistorySem <- struct{}{}:
+		defer func() { <-s.agentHistorySem }()
+	default:
+		writeAgentError(w, http.StatusTooManyRequests, "too many concurrent history queries")
+		return
+	}
+
+	q := r.URL.Query()
+	keyword := strings.TrimSpace(q.Get("keyword"))
+	if utf8.RuneCountInString(keyword) > agentHistoryKeywordMaxRunes {
+		writeAgentError(w, http.StatusBadRequest, "keyword must be at most 200 characters")
+		return
+	}
+	speaker := strings.ToLower(strings.TrimSpace(q.Get("speaker")))
+	if speaker == "" {
+		speaker = "any"
+	}
+	if speaker != "any" && speaker != "user" && speaker != "main" {
+		writeAgentError(w, http.StatusBadRequest, "speaker must be any, user, or main")
+		return
+	}
+	since, err := parseAgentTimestamp(q.Get("since"), "since", false)
+	if err != nil {
+		writeAgentError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	until, err := parseAgentTimestamp(q.Get("until"), "until", true)
+	if err != nil {
+		writeAgentError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if since != nil && until != nil && since.After(*until) {
+		writeAgentError(w, http.StatusBadRequest, "since must not be after until")
+		return
+	}
+	limit, err := parseAgentQueryInt(q.Get("limit"), agentHistoryDefaultLimit, 1, agentHistoryMaxLimit, "limit")
+	if err != nil {
+		writeAgentError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	queryCtx, cancel := context.WithTimeout(r.Context(), agentReadonlyQueryTimeout)
+	defer cancel()
+
+	// 有关键词走三元组索引检索并按命中次数排序，无关键词按 sequence 倒序浏览时间窗口。
+	if keyword != "" {
+		rows, err := s.queries.SearchArchivedMessages(queryCtx, database.SearchArchivedMessagesParams{
+			UserID:     grant.UserID,
+			Keyword:    keyword,
+			Pattern:    escapeLikePattern(keyword),
+			Speaker:    speaker,
+			Since:      since,
+			Until:      until,
+			LimitCount: int32(limit),
+		})
+		if err != nil {
+			s.writeAgentReadonlyError(w, "history.search", grant.UserID, err)
+			return
+		}
+		messages := make([]agentHistorySearchItem, 0, len(rows))
+		for _, row := range rows {
+			hits := row.KeywordHits
+			messages = append(messages, agentHistorySearchItem{
+				ID:          row.ID,
+				Sequence:    row.Sequence,
+				Speaker:     historySpeakerLabel(row.Role),
+				CreatedAt:   row.CreatedAt,
+				Excerpt:     row.Excerpt,
+				KeywordHits: &hits,
+			})
+		}
+		writeAgentJSON(w, http.StatusOK, map[string]any{"messages": messages})
+		return
+	}
+
+	rows, err := s.queries.ListArchivedMessages(queryCtx, database.ListArchivedMessagesParams{
+		UserID:     grant.UserID,
+		Speaker:    speaker,
+		Since:      since,
+		Until:      until,
+		LimitCount: int32(limit),
+	})
+	if err != nil {
+		s.writeAgentReadonlyError(w, "history.list", grant.UserID, err)
+		return
+	}
+	messages := make([]agentHistorySearchItem, 0, len(rows))
+	for _, row := range rows {
+		messages = append(messages, agentHistorySearchItem{
+			ID:        row.ID,
+			Sequence:  row.Sequence,
+			Speaker:   historySpeakerLabel(row.Role),
+			CreatedAt: row.CreatedAt,
+			Excerpt:   row.Excerpt,
+		})
+	}
+	writeAgentJSON(w, http.StatusOK, map[string]any{"messages": messages})
+}
+
+// handleAgentHistoryRead 处理 GET /api/agent/v1/history/read：按 id 或 sequence 读回归档原文、附件与邻近上下文。
+func (s *server) handleAgentHistoryRead(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
+	select {
+	case s.agentHistorySem <- struct{}{}:
+		defer func() { <-s.agentHistorySem }()
+	default:
+		writeAgentError(w, http.StatusTooManyRequests, "too many concurrent history queries")
+		return
+	}
+
+	q := r.URL.Query()
+	rawID := strings.TrimSpace(q.Get("id"))
+	rawSeq := strings.TrimSpace(q.Get("sequence"))
+	hasID := rawID != ""
+	hasSeq := rawSeq != ""
+	if hasID == hasSeq {
+		writeAgentError(w, http.StatusBadRequest, "provide exactly one of id or sequence")
+		return
+	}
+	before, err := parseAgentQueryInt(q.Get("before"), 0, 0, agentHistoryMaxContext, "before")
+	if err != nil {
+		writeAgentError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	after, err := parseAgentQueryInt(q.Get("after"), 0, 0, agentHistoryMaxContext, "after")
+	if err != nil {
+		writeAgentError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	queryCtx, cancel := context.WithTimeout(r.Context(), agentReadonlyQueryTimeout)
+	defer cancel()
+
+	var anchor agentHistoryMessageItem
+	if hasID {
+		messageID, parseErr := uuid.Parse(rawID)
+		if parseErr != nil || messageID == uuid.Nil {
+			writeAgentError(w, http.StatusBadRequest, "invalid message id")
+			return
+		}
+		row, err := s.queries.GetArchivedMessage(queryCtx, database.GetArchivedMessageParams{
+			UserID:    grant.UserID,
+			MessageID: messageID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeAgentError(w, http.StatusNotFound, "archived message not found")
+			return
+		}
+		if err != nil {
+			s.writeAgentReadonlyError(w, "history.read", grant.UserID, err)
+			return
+		}
+		anchor = agentHistoryMessageItem{
+			ID:          row.ID,
+			Sequence:    row.Sequence,
+			Speaker:     historySpeakerLabel(row.Role),
+			CreatedAt:   row.CreatedAt,
+			Content:     row.Body,
+			Attachments: extractArchivedAttachments(row.Parts),
+		}
+	} else {
+		seq, parseErr := strconv.ParseInt(rawSeq, 10, 64)
+		if parseErr != nil || seq <= 0 {
+			writeAgentError(w, http.StatusBadRequest, "sequence must be a positive integer")
+			return
+		}
+		row, err := s.queries.GetArchivedMessageBySequence(queryCtx, database.GetArchivedMessageBySequenceParams{
+			UserID:   grant.UserID,
+			Sequence: seq,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeAgentError(w, http.StatusNotFound, "archived message not found")
+			return
+		}
+		if err != nil {
+			s.writeAgentReadonlyError(w, "history.read", grant.UserID, err)
+			return
+		}
+		anchor = agentHistoryMessageItem{
+			ID:          row.ID,
+			Sequence:    row.Sequence,
+			Speaker:     historySpeakerLabel(row.Role),
+			CreatedAt:   row.CreatedAt,
+			Content:     row.Body,
+			Attachments: extractArchivedAttachments(row.Parts),
+		}
+	}
+
+	// 按时间正序拼装锚点前文、锚点本身与锚点后文。
+	messages := make([]agentHistoryMessageItem, 0, before+1+after)
+	if before > 0 {
+		beforeRows, err := s.queries.ListArchivedContextBefore(queryCtx, database.ListArchivedContextBeforeParams{
+			UserID:         grant.UserID,
+			AnchorSequence: anchor.Sequence,
+			LimitCount:     int32(before),
+		})
+		if err != nil {
+			s.writeAgentReadonlyError(w, "history.read_before", grant.UserID, err)
+			return
+		}
+		slices.Reverse(beforeRows)
+		for _, row := range beforeRows {
+			messages = append(messages, agentHistoryMessageItem{
+				ID:          row.ID,
+				Sequence:    row.Sequence,
+				Speaker:     historySpeakerLabel(row.Role),
+				CreatedAt:   row.CreatedAt,
+				Content:     row.Body,
+				Attachments: extractArchivedAttachments(row.Parts),
+			})
+		}
+	}
+	messages = append(messages, anchor)
+	if after > 0 {
+		afterRows, err := s.queries.ListArchivedContextAfter(queryCtx, database.ListArchivedContextAfterParams{
+			UserID:         grant.UserID,
+			AnchorSequence: anchor.Sequence,
+			LimitCount:     int32(after),
+		})
+		if err != nil {
+			s.writeAgentReadonlyError(w, "history.read_after", grant.UserID, err)
+			return
+		}
+		for _, row := range afterRows {
+			messages = append(messages, agentHistoryMessageItem{
+				ID:          row.ID,
+				Sequence:    row.Sequence,
+				Speaker:     historySpeakerLabel(row.Role),
+				CreatedAt:   row.CreatedAt,
+				Content:     row.Body,
+				Attachments: extractArchivedAttachments(row.Parts),
+			})
+		}
+	}
+
+	writeAgentJSON(w, http.StatusOK, map[string]any{
+		"anchor_id":       anchor.ID,
+		"anchor_sequence": anchor.Sequence,
+		"messages":        messages,
+	})
+}
+
+// historySpeakerLabel 将数据库消息角色映射为面向模型统一的发言方标识（user 或 main）。
+func historySpeakerLabel(role string) string {
+	if role == "user" {
+		return "user"
+	}
+	return "main"
+}
+
+// parseAgentQueryInt 解析可选整数 query 参数并校验闭区间范围。
+func parseAgentQueryInt(raw string, defaultVal, minVal, maxVal int, field string) (int, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return defaultVal, nil
+	}
+	val, err := strconv.Atoi(trimmed)
+	if err != nil || val < minVal || val > maxVal {
+		return 0, errors.New(field + " must be between " + strconv.Itoa(minVal) + " and " + strconv.Itoa(maxVal))
+	}
+	return val, nil
+}
+
+// extractArchivedAttachments 从消息 parts JSON 数组提取可复用的文件/图片附件元数据。
+func extractArchivedAttachments(partsJSON []byte) []agentHistoryAttachment {
+	type attachmentPayload struct {
+		StorageURL string `json:"storage_url"`
+		Name       string `json:"name"`
+		Size       int64  `json:"size"`
+	}
+	var parts []struct {
+		Type  string             `json:"type"`
+		File  *attachmentPayload `json:"file"`
+		Image *attachmentPayload `json:"image"`
+	}
+	if len(partsJSON) == 0 || json.Unmarshal(partsJSON, &parts) != nil {
+		return nil
+	}
+	var attachments []agentHistoryAttachment
+	for _, part := range parts {
+		var payload *attachmentPayload
+		switch part.Type {
+		case "file":
+			payload = part.File
+		case "image":
+			payload = part.Image
+		}
+		if payload == nil || payload.StorageURL == "" {
+			continue
+		}
+		attachments = append(attachments, agentHistoryAttachment{
+			Source: payload.StorageURL,
+			Name:   payload.Name,
+			Size:   payload.Size,
+		})
+	}
+	return attachments
+}
+
+// parseAgentTimestamp 解析 RFC3339 或 YYYY-MM-DD（UTC 整天：since 取 00:00:00Z，until 取 23:59:59.999999Z）时间边界。
+func parseAgentTimestamp(raw, field string, endOfDay bool) (*time.Time, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	if parsed, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+		return &parsed, nil
+	}
+	if parsed, err := time.Parse("2006-01-02", trimmed); err == nil {
+		utc := parsed.UTC()
+		if endOfDay {
+			utc = utc.Add(24*time.Hour - time.Microsecond)
+		}
+		return &utc, nil
+	}
+	return nil, errors.New(field + " must be RFC3339 or YYYY-MM-DD")
+}
+
+// writeAgentReadonlyError 统一记录只读接口故障并返回脱敏状态码，不向沙箱暴露底层数据库细节。
+func (s *server) writeAgentReadonlyError(w http.ResponseWriter, action string, userID uuid.UUID, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		slog.Warn("agent readonly api timed out", "action", action, "user_id", userID)
+		writeAgentError(w, http.StatusGatewayTimeout, "query timed out")
+		return
+	}
+	slog.Error("agent readonly api failed", "action", action, "user_id", userID, "error", err)
+	writeAgentError(w, http.StatusInternalServerError, "internal server error")
+}

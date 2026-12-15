@@ -9,7 +9,7 @@ Use this workflow whenever creating, revising, or formatting a `.docx` deliverab
 
 ## 1. Choose the Right Approach
 - **New structured document**: Build programmatically with `python-docx` or convert clean Markdown via `pandoc` + a styled reference `.docx`.
-- **Editing an existing `.docx`**: Download the attachment via `aether file download "<oss://...>" -o /mnt/workspace/input.docx`, inspect structure with `python-docx` (or `markitdown`), and preserve existing styles, numbering, and layout.
+- **Editing an existing `.docx`**: Download the attachment via `curl -fsS -G "$AETHER_API_URL/api/agent/v1/files" -H "Authorization: Bearer $AETHER_EXEC_TOKEN" --data-urlencode "source=<oss://...>" -o /mnt/workspace/input.docx`, inspect structure with `python-docx` (or `markitdown`), and preserve existing styles, numbering, and layout.
 - **Reading / reviewing an existing `.docx`**: Extract text, tables, comments, and tracked changes cleanly (`python-docx` or `word/document.xml` / `word/comments.xml` via `zipfile`).
 
 ## 2. Document Design & CJK/Latin Typography
@@ -35,5 +35,5 @@ Use this workflow whenever creating, revising, or formatting a `.docx` deliverab
 5. Fix defects with targeted script edits, re-render, and re-inspect only affected pages.
 
 ## 5. Delivery
-- Upload **only the final `.docx`** via `aether file upload /mnt/workspace/output.docx` and embed the returned `source` in OpenUI `File` or `FileList`. Upload alone does not display it.
+- Upload **only the final `.docx`** via `curl -fsS -X POST "$AETHER_API_URL/api/agent/v1/files" -H "Authorization: Bearer $AETHER_EXEC_TOKEN" -F "file=@/mnt/workspace/output.docx"` and embed the returned `source` in OpenUI `File` or `FileList`. Upload alone does not display it.
 - Keep scripts, intermediate PDFs, and preview PNGs inside `/mnt/workspace`.

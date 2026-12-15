@@ -8,7 +8,7 @@ description: Create or edit native editable PowerPoint presentations (.pptx) usi
 Use this workflow when the user specifically wants an **editable `.pptx`** file or asks to revise an existing `.pptx`. For PDF slide decks without editability requirements, prefer the `slides` skill. Work under `/mnt/workspace/`.
 
 ## 1. Editing Existing `.pptx` vs Creating From Scratch
-- **Editing an existing `.pptx`**: Download via `aether file download "<oss://...>" -o /mnt/workspace/input.pptx`, inspect slides/layouts/placeholders with `python-pptx`, and preserve the existing slide master, theme colors, fonts, and geometry.
+- **Editing an existing `.pptx`**: Download via `curl -fsS -G "$AETHER_API_URL/api/agent/v1/files" -H "Authorization: Bearer $AETHER_EXEC_TOKEN" --data-urlencode "source=<oss://...>" -o /mnt/workspace/input.pptx`, inspect slides/layouts/placeholders with `python-pptx`, and preserve the existing slide master, theme colors, fonts, and geometry.
 - **Creating a new `.pptx`**:
   1. Widescreen 16:9 canvas: `prs.slide_width = Inches(13.333)`, `prs.slide_height = Inches(7.5)`.
   2. Outline slide by slide with varied layouts across consecutive slides and one clear takeaway per slide.
@@ -30,5 +30,5 @@ Use this workflow when the user specifically wants an **editable `.pptx`** file 
 4. Fix defects with targeted edits, re-export `.pptx` → PDF → PNG, and re-verify only affected slides.
 
 ## 4. Delivery
-- Upload **only the final `.pptx`** via `aether file upload /mnt/workspace/deck.pptx` and embed the returned `source` in OpenUI `File` or `FileList`. Upload alone does not display it.
+- Upload **only the final `.pptx`** via `curl -fsS -X POST "$AETHER_API_URL/api/agent/v1/files" -H "Authorization: Bearer $AETHER_EXEC_TOKEN" -F "file=@/mnt/workspace/deck.pptx"` and embed the returned `source` in OpenUI `File` or `FileList`. Upload alone does not display it.
 - Keep generator scripts, intermediate PDFs, and preview PNGs inside `/mnt/workspace`.

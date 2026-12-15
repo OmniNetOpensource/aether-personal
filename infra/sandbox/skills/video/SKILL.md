@@ -20,7 +20,7 @@ Use this workflow whenever a user shares a video link, uploads a video attachmen
 - Speech transcription: call OpenRouter `POST https://openrouter.ai/api/v1/audio/transcriptions` directly (sandbox egress gateway injects `Authorization: Bearer ...` on HTTPS port 443; model `qwen/qwen-audio-3.1-asr-flash`, raw audio bytes <= 10 MiB before base64 encoding per segment).
 
 ## 1. Acquire Video & Cheap Text Index First
-1. **Chat attachment (`oss://...`)**: Download it first via `aether file download "oss://..." -o /mnt/workspace/video/<slug>/source.mp4`, then run `python3 /opt/aether/skills/video/video_tool.py fetch /mnt/workspace/video/<slug>/source.mp4 --out /mnt/workspace/video/<slug>` to probe metadata.
+1. **Chat attachment (`oss://...`)**: Download it first via `curl -fsS --create-dirs -G "$AETHER_API_URL/api/agent/v1/files" -H "Authorization: Bearer $AETHER_EXEC_TOKEN" --data-urlencode "source=oss://..." -o /mnt/workspace/video/<slug>/source.mp4`, then run `python3 /opt/aether/skills/video/video_tool.py fetch /mnt/workspace/video/<slug>/source.mp4 --out /mnt/workspace/video/<slug>` to probe metadata.
 2. **External link**:
    - **Douyin / Bilibili / YouTube text-first shortcut**: if the user only needs what was said and does not need visual frame inspection, query EveryInfra via the `social-search` skill first to get platform subtitles/transcript directly.
    - Otherwise run `python3 /opt/aether/skills/video/video_tool.py fetch "<url>" --out /mnt/workspace/video/<slug>` (set bash timeout to `180`s for longer downloads).
@@ -59,5 +59,5 @@ Use `video_edit.py` directly—do not install PyTorch/CUDA at runtime or write a
 5. Copy `<dir>/compare.jpg` into `$DISPLAY_DIR/` to verify clean removal before delivery.
 
 ## 6. Delivery
-- Upload **only the final `.mp4` (or final edited image)** via `aether file upload <path>` and embed the returned `source` in OpenUI `File` / `FileList` / `Image`. Upload alone does not display it.
+- Upload **only the final `.mp4` (or final edited image)** via `curl -fsS -X POST "$AETHER_API_URL/api/agent/v1/files" -H "Authorization: Bearer $AETHER_EXEC_TOKEN" -F "file=@<path>"` and embed the returned `source` in OpenUI `File` / `FileList` / `Image`. Upload alone does not display it.
 - Cite concrete `[MM:SS]` timestamps and distinguish directly observed frames from audio/transcript and web corroboration.

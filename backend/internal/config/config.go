@@ -150,7 +150,7 @@ func Load() (Config, error) {
 		}
 	}
 
-	// 沙箱内 aether CLI 与高德代理回调地址：允许通过 SANDBOX_API_BASE_URL 单独覆盖，未配置时回退至 PUBLIC_ORIGIN。
+	// 沙箱内平台 HTTP API 与高德代理回调地址：允许通过 SANDBOX_API_BASE_URL 单独覆盖，未配置时回退至 PUBLIC_ORIGIN。
 	sandboxAPIBaseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("SANDBOX_API_BASE_URL")), "/")
 	if sandboxAPIBaseURL != "" {
 		if err := validateOriginURL(sandboxAPIBaseURL, appEnv == "dev"); err != nil {

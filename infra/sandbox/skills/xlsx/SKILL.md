@@ -14,7 +14,7 @@ Use this workflow whenever building, updating, or auditing an Excel workbook (`.
 - Guard realistic zero denominators with `IFERROR(..., 0)` or `IF(B5=0, 0, ...)`.
 
 ## 2. Library Choice & Editing Existing Workbooks
-- **Existing `.xlsx`**: Download via `aether file download "<oss://...>" -o /mnt/workspace/input.xlsx`, load with `openpyxl` (`data_only=False`) to preserve formulas, and open a second read-only handle (`data_only=True`) only when inspecting cached values.
+- **Existing `.xlsx`**: Download via `curl -fsS -G "$AETHER_API_URL/api/agent/v1/files" -H "Authorization: Bearer $AETHER_EXEC_TOKEN" --data-urlencode "source=<oss://...>" -o /mnt/workspace/input.xlsx`, load with `openpyxl` (`data_only=False`) to preserve formulas, and open a second read-only handle (`data_only=True`) only when inspecting cached values.
 - **New `.xlsx`**: Use `openpyxl` (or `xlsxwriter` for complex native charts/conditional formatting).
 
 ## 3. Formatting, Layout & Readability
@@ -35,4 +35,4 @@ Use this workflow whenever building, updating, or auditing an Excel workbook (`.
 4. Fix any issue with targeted edits, re-run checks, and re-verify affected pages.
 
 ## 5. Delivery
-- Upload **only the final `.xlsx`** via `aether file upload /mnt/workspace/model.xlsx` and embed the returned `source` in OpenUI `File` or `FileList`. Upload alone does not display it.
+- Upload **only the final `.xlsx`** via `curl -fsS -X POST "$AETHER_API_URL/api/agent/v1/files" -H "Authorization: Bearer $AETHER_EXEC_TOKEN" -F "file=@/mnt/workspace/model.xlsx"` and embed the returned `source` in OpenUI `File` or `FileList`. Upload alone does not display it.

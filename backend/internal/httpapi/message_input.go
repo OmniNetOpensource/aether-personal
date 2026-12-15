@@ -174,13 +174,13 @@ func userMessageContent(input sendMessageRequest) json.RawMessage {
 			if inlineText, ok := input.InlineTexts[index]; ok {
 				blocks = append(blocks, map[string]string{
 					"type": "text",
-					"text": fmt.Sprintf("[Attached file: %s (%d bytes, %s, source: %s) — UTF-8 text content inlined below; only download into /mnt/workspace via `aether file download %q -o <path>` in bash if you need to run code or modify it]\n%s", file.Name, file.Size, file.MIMEType, file.StorageURL, file.StorageURL, inlineText),
+					"text": fmt.Sprintf("[Attached file: %s (%d bytes, %s, source: %s) — UTF-8 text content inlined below; only download into /mnt/workspace via `curl -fsS --create-dirs -G \"$AETHER_API_URL/api/agent/v1/files\" -H \"Authorization: Bearer $AETHER_EXEC_TOKEN\" --data-urlencode \"source=%s\" -o <path>` if you need to run code or modify it]\n%s", file.Name, file.Size, file.MIMEType, file.StorageURL, file.StorageURL, inlineText),
 				})
 				continue
 			}
 			blocks = append(blocks, map[string]string{
 				"type": "text",
-				"text": fmt.Sprintf("[Attached file: %s (%d bytes, %s, source: %s) — download into /mnt/workspace via `aether file download %q -o <path>` in bash to inspect or process this file]", file.Name, file.Size, file.MIMEType, file.StorageURL, file.StorageURL),
+				"text": fmt.Sprintf("[Attached file: %s (%d bytes, %s, source: %s) — download into /mnt/workspace via `curl -fsS --create-dirs -G \"$AETHER_API_URL/api/agent/v1/files\" -H \"Authorization: Bearer $AETHER_EXEC_TOKEN\" --data-urlencode \"source=%s\" -o <path>` to inspect or process this file]", file.Name, file.Size, file.MIMEType, file.StorageURL, file.StorageURL),
 			})
 		}
 	}

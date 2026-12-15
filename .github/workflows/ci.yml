@@ -287,7 +287,7 @@ jobs:
       - name: Lint shell, Python, and Docker Compose configs
         run: |
           shellcheck -S warning scripts/*.sh infra/sandbox/*.sh start.sh collector/scripts/*.sh
-          python3 -m py_compile scripts/*.py infra/prod/*.py infra/sandbox/aether
+          python3 -m py_compile scripts/*.py infra/prod/*.py
           POSTGRES_PASSWORD=ci \
           SERVICE_ENCRYPTION_KEY=ci \
           CLOUDFLARED_TOKEN=ci \

@@ -8,7 +8,7 @@ description: Design, create, install, or refine reusable personal workflow skill
 Use this workflow whenever the user asks to create a new personal skill, turn a repeated workflow/template into a skill, install an external skill, or improve/disable an existing personal skill.
 
 ## 1. Confirm It Belongs in Skills (Not Memory)
-- **Memory (`aether sql` / `memories` view)** stores personal facts, preferences, relationships, and ongoing project context ("who / what").
+- **Memory (`/api/agent/v1/memories`)** stores personal facts, preferences, relationships, and ongoing project context ("who / what").
 - **Skills (`/mnt/workspace/.agents/skills/<slug>/SKILL.md`)** store repeatable **how-to workflows, output templates, checklists, or domain rubrics** ("how").
 - Check both system skills (`/opt/aether/skills/`) and personal skills (`/mnt/workspace/.agents/skills/`) first with `ls` to avoid duplicates or slug collisions. Never modify read-only system skills under `/opt/aether/skills/`; if customizing one, create a personal skill with a distinct slug.
 

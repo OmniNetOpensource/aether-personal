@@ -7,9 +7,104 @@ package database
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
+
+const getArchivedMessage = `-- name: GetArchivedMessage :one
+WITH latest_summary AS (
+    SELECT summary_through_sequence
+    FROM messages
+    WHERE user_id = $1 AND is_summary
+    ORDER BY sequence DESC LIMIT 1
+)
+SELECT m.id, m.role, m.sequence, m.created_at,
+    chat_message_text(m.content, m.role)::text AS body,
+    coalesce(m.content -> 'parts', '[]'::jsonb)::jsonb AS parts
+FROM messages AS m
+WHERE m.user_id = $1
+  AND m.id = $2
+  AND m.visible
+  AND m.sequence <= coalesce((SELECT summary_through_sequence FROM latest_summary), 0)
+  AND chat_message_text(m.content, m.role) <> ''
+`
+
+type GetArchivedMessageParams struct {
+	UserID    uuid.UUID
+	MessageID uuid.UUID
+}
+
+type GetArchivedMessageRow struct {
+	ID        uuid.UUID
+	Role      string
+	Sequence  int64
+	CreatedAt time.Time
+	Body      string
+	Parts     []byte
+}
+
+// 按 ID 读回一条已归档的可见对话原文；只限当前用户且不越过最新压缩水位线。
+func (q *Queries) GetArchivedMessage(ctx context.Context, arg GetArchivedMessageParams) (GetArchivedMessageRow, error) {
+	row := q.db.QueryRow(ctx, getArchivedMessage, arg.UserID, arg.MessageID)
+	var i GetArchivedMessageRow
+	err := row.Scan(
+		&i.ID,
+		&i.Role,
+		&i.Sequence,
+		&i.CreatedAt,
+		&i.Body,
+		&i.Parts,
+	)
+	return i, err
+}
+
+const getArchivedMessageBySequence = `-- name: GetArchivedMessageBySequence :one
+WITH latest_summary AS (
+    SELECT summary_through_sequence
+    FROM messages
+    WHERE user_id = $1 AND is_summary
+    ORDER BY sequence DESC LIMIT 1
+)
+SELECT m.id, m.role, m.sequence, m.created_at,
+    chat_message_text(m.content, m.role)::text AS body,
+    coalesce(m.content -> 'parts', '[]'::jsonb)::jsonb AS parts
+FROM messages AS m
+WHERE m.user_id = $1
+  AND m.sequence = $2::bigint
+  AND m.visible
+  AND m.sequence <= coalesce((SELECT summary_through_sequence FROM latest_summary), 0)
+  AND chat_message_text(m.content, m.role) <> ''
+`
+
+type GetArchivedMessageBySequenceParams struct {
+	UserID   uuid.UUID
+	Sequence int64
+}
+
+type GetArchivedMessageBySequenceRow struct {
+	ID        uuid.UUID
+	Role      string
+	Sequence  int64
+	CreatedAt time.Time
+	Body      string
+	Parts     []byte
+}
+
+// 按 sequence 读回一条已归档的可见对话原文；只限当前用户且不越过最新压缩水位线。
+func (q *Queries) GetArchivedMessageBySequence(ctx context.Context, arg GetArchivedMessageBySequenceParams) (GetArchivedMessageBySequenceRow, error) {
+	row := q.db.QueryRow(ctx, getArchivedMessageBySequence, arg.UserID, arg.Sequence)
+	var i GetArchivedMessageBySequenceRow
+	err := row.Scan(
+		&i.ID,
+		&i.Role,
+		&i.Sequence,
+		&i.CreatedAt,
+		&i.Body,
+		&i.Parts,
+	)
+	return i, err
+}
 
 const hasArchivedHistory = `-- name: HasArchivedHistory :one
 
@@ -19,11 +114,286 @@ SELECT EXISTS (
 )::boolean
 `
 
-// 本文件判断用户是否已产生压缩归档的历史消息，供 aether sql 视图开放判定与管理看板系统提示词还原共用。
+// 本文件提供已压缩归档历史消息的只读查询集合，供 /api/agent/v1/history 接口与管理看板系统提示词还原共用。
 // 判断用户是否已有压缩归档的历史消息（命中 messages_summary_idx）。
 func (q *Queries) HasArchivedHistory(ctx context.Context, userID uuid.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, hasArchivedHistory, userID)
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const listArchivedContextAfter = `-- name: ListArchivedContextAfter :many
+WITH latest_summary AS (
+    SELECT summary_through_sequence
+    FROM messages
+    WHERE user_id = $1 AND is_summary
+    ORDER BY sequence DESC LIMIT 1
+)
+SELECT m.id, m.role, m.sequence, m.created_at,
+    chat_message_text(m.content, m.role)::text AS body,
+    coalesce(m.content -> 'parts', '[]'::jsonb)::jsonb AS parts
+FROM messages AS m
+WHERE m.user_id = $1
+  AND m.visible
+  AND m.sequence > $2::bigint
+  AND m.sequence <= coalesce((SELECT summary_through_sequence FROM latest_summary), 0)
+  AND chat_message_text(m.content, m.role) <> ''
+ORDER BY m.sequence ASC
+LIMIT $3::integer
+`
+
+type ListArchivedContextAfterParams struct {
+	UserID         uuid.UUID
+	AnchorSequence int64
+	LimitCount     int32
+}
+
+type ListArchivedContextAfterRow struct {
+	ID        uuid.UUID
+	Role      string
+	Sequence  int64
+	CreatedAt time.Time
+	Body      string
+	Parts     []byte
+}
+
+// 读取锚点之后至归档水位线为止最近的 N 条可见对话（时间正序）。
+func (q *Queries) ListArchivedContextAfter(ctx context.Context, arg ListArchivedContextAfterParams) ([]ListArchivedContextAfterRow, error) {
+	rows, err := q.db.Query(ctx, listArchivedContextAfter, arg.UserID, arg.AnchorSequence, arg.LimitCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListArchivedContextAfterRow
+	for rows.Next() {
+		var i ListArchivedContextAfterRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Role,
+			&i.Sequence,
+			&i.CreatedAt,
+			&i.Body,
+			&i.Parts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listArchivedContextBefore = `-- name: ListArchivedContextBefore :many
+SELECT m.id, m.role, m.sequence, m.created_at,
+    chat_message_text(m.content, m.role)::text AS body,
+    coalesce(m.content -> 'parts', '[]'::jsonb)::jsonb AS parts
+FROM messages AS m
+WHERE m.user_id = $1
+  AND m.visible
+  AND m.sequence < $2::bigint
+  AND chat_message_text(m.content, m.role) <> ''
+ORDER BY m.sequence DESC
+LIMIT $3::integer
+`
+
+type ListArchivedContextBeforeParams struct {
+	UserID         uuid.UUID
+	AnchorSequence int64
+	LimitCount     int32
+}
+
+type ListArchivedContextBeforeRow struct {
+	ID        uuid.UUID
+	Role      string
+	Sequence  int64
+	CreatedAt time.Time
+	Body      string
+	Parts     []byte
+}
+
+// 读取锚点之前最近的 N 条归档可见对话（按 sequence 倒序取，调用方反转为时间正序）。
+func (q *Queries) ListArchivedContextBefore(ctx context.Context, arg ListArchivedContextBeforeParams) ([]ListArchivedContextBeforeRow, error) {
+	rows, err := q.db.Query(ctx, listArchivedContextBefore, arg.UserID, arg.AnchorSequence, arg.LimitCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListArchivedContextBeforeRow
+	for rows.Next() {
+		var i ListArchivedContextBeforeRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Role,
+			&i.Sequence,
+			&i.CreatedAt,
+			&i.Body,
+			&i.Parts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listArchivedMessages = `-- name: ListArchivedMessages :many
+WITH latest_summary AS (
+    SELECT summary_through_sequence
+    FROM messages
+    WHERE user_id = $1 AND is_summary
+    ORDER BY sequence DESC LIMIT 1
+)
+SELECT m.id, m.role, m.sequence, m.created_at,
+    left(chat_message_text(m.content, m.role), 600)::text AS excerpt
+FROM messages AS m
+WHERE m.user_id = $1
+  AND m.visible
+  AND m.sequence <= coalesce((SELECT summary_through_sequence FROM latest_summary), 0)
+  AND chat_message_text(m.content, m.role) <> ''
+  AND ($2::text = 'any'
+    OR ($2::text = 'user' AND m.role = 'user')
+    OR ($2::text = 'main' AND m.role <> 'user'))
+  AND ($3::timestamptz IS NULL OR m.created_at >= $3::timestamptz)
+  AND ($4::timestamptz IS NULL OR m.created_at <= $4::timestamptz)
+ORDER BY m.sequence DESC, m.id DESC
+LIMIT $5::integer
+`
+
+type ListArchivedMessagesParams struct {
+	UserID     uuid.UUID
+	Speaker    string
+	Since      *time.Time
+	Until      *time.Time
+	LimitCount int32
+}
+
+type ListArchivedMessagesRow struct {
+	ID        uuid.UUID
+	Role      string
+	Sequence  int64
+	CreatedAt time.Time
+	Excerpt   string
+}
+
+// 时间浏览：无关键词时按 sequence 倒序列举归档可见对话（走 messages_agent_sequence_idx），支持 since/until 与发言方筛选。
+func (q *Queries) ListArchivedMessages(ctx context.Context, arg ListArchivedMessagesParams) ([]ListArchivedMessagesRow, error) {
+	rows, err := q.db.Query(ctx, listArchivedMessages,
+		arg.UserID,
+		arg.Speaker,
+		arg.Since,
+		arg.Until,
+		arg.LimitCount,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListArchivedMessagesRow
+	for rows.Next() {
+		var i ListArchivedMessagesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Role,
+			&i.Sequence,
+			&i.CreatedAt,
+			&i.Excerpt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchArchivedMessages = `-- name: SearchArchivedMessages :many
+WITH latest_summary AS (
+    SELECT summary_through_sequence
+    FROM messages
+    WHERE user_id = $2 AND is_summary
+    ORDER BY sequence DESC LIMIT 1
+)
+SELECT m.id, m.role, m.sequence, m.created_at,
+    ((length(lower(chat_message_text(m.content, m.role))) - length(replace(lower(chat_message_text(m.content, m.role)), lower($1::text), ''))) / length($1::text))::bigint AS keyword_hits,
+    substring(
+        chat_message_text(m.content, m.role)
+        FROM greatest(1, strpos(lower(chat_message_text(m.content, m.role)), lower($1::text)) - 200)
+        FOR greatest(600, length($1::text) + 400)
+    )::text AS excerpt
+FROM messages AS m
+WHERE m.user_id = $2
+  AND m.visible
+  AND m.sequence <= coalesce((SELECT summary_through_sequence FROM latest_summary), 0)
+  AND chat_message_text(m.content, m.role) ILIKE $3::text
+  AND ($4::text = 'any'
+    OR ($4::text = 'user' AND m.role = 'user')
+    OR ($4::text = 'main' AND m.role <> 'user'))
+  AND ($5::timestamptz IS NULL OR m.created_at >= $5::timestamptz)
+  AND ($6::timestamptz IS NULL OR m.created_at <= $6::timestamptz)
+ORDER BY keyword_hits DESC, m.sequence DESC, m.id DESC
+LIMIT $7::integer
+`
+
+type SearchArchivedMessagesParams struct {
+	Keyword    string
+	UserID     uuid.UUID
+	Pattern    string
+	Speaker    string
+	Since      *time.Time
+	Until      *time.Time
+	LimitCount int32
+}
+
+type SearchArchivedMessagesRow struct {
+	ID          uuid.UUID
+	Role        string
+	Sequence    int64
+	CreatedAt   time.Time
+	KeywordHits int64
+	Excerpt     string
+}
+
+// 关键词检索：固定使用 chat_message_text ILIKE 命中部分 GIN 索引 messages_chat_text_trgm_idx，
+// 并以最新摘要的 summary_through_sequence 隔离活跃上下文，按命中次数与新旧排序。
+func (q *Queries) SearchArchivedMessages(ctx context.Context, arg SearchArchivedMessagesParams) ([]SearchArchivedMessagesRow, error) {
+	rows, err := q.db.Query(ctx, searchArchivedMessages,
+		arg.Keyword,
+		arg.UserID,
+		arg.Pattern,
+		arg.Speaker,
+		arg.Since,
+		arg.Until,
+		arg.LimitCount,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchArchivedMessagesRow
+	for rows.Next() {
+		var i SearchArchivedMessagesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Role,
+			&i.Sequence,
+			&i.CreatedAt,
+			&i.KeywordHits,
+			&i.Excerpt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
