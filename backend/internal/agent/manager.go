@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/config"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
@@ -115,7 +114,8 @@ type Manager struct {
 	databasePool *pgxpool.Pool
 	redisClient  *redis.Client
 	modelClient  *http.Client
-	toolDeps     tools.Dependencies
+	storage      *storage.Store
+	sandbox      *sandbox.Store
 	services     *services.Store
 	push         *push.Service
 	slots        chan struct{}
@@ -130,32 +130,16 @@ func NewManager(pool *pgxpool.Pool, redisClient *redis.Client, settings config.C
 	if capacity == 0 {
 		capacity = max(1, int(pool.Config().MaxConns)-4)
 	}
-	notifyChat := func(ctx context.Context, userID uuid.UUID) {
-		notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		defer cancel()
-		if err := NotifyChat(notifyCtx, redisClient, userID); err != nil {
-			slog.Error("notify chat failed", "user_id", userID, "error", err)
-		}
-	}
-	var notifyPush func(userID uuid.UUID, payload push.Payload)
-	if pushService != nil {
-		notifyPush = pushService.SendAsync
-	}
 	return &Manager{
 		databasePool: pool,
 		redisClient:  redisClient,
+		storage:      objectStore,
+		sandbox:      sandbox.New(pool, redisClient, serviceSettings, objectStore, settings.Sandbox),
 		services:     serviceSettings,
 		push:         pushService,
 		modelClient:  &http.Client{Timeout: modelRequestTimeout},
-		toolDeps: tools.Dependencies{
-			DatabasePool: pool,
-			Storage:      objectStore,
-			Sandbox:      sandbox.New(pool, redisClient, serviceSettings, objectStore, settings.Sandbox),
-			NotifyChat:   notifyChat,
-			NotifyPush:   notifyPush,
-		},
-		slots:   make(chan struct{}, capacity),
-		runners: map[uuid.UUID]*Runner{},
+		slots:        make(chan struct{}, capacity),
+		runners:      map[uuid.UUID]*Runner{},
 	}
 }
 
@@ -337,7 +321,8 @@ func (m *Manager) tryStartRunner(ctx context.Context, userID uuid.UUID) {
 		databasePool: m.databasePool,
 		redisClient:  m.redisClient,
 		modelClient:  m.modelClient,
-		toolDeps:     m.toolDeps,
+		storage:      m.storage,
+		sandbox:      m.sandbox,
 		services:     m.services,
 		userID:       userID,
 		leaseEpoch:   leaseEpoch,

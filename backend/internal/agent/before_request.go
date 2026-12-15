@@ -15,7 +15,6 @@ import (
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -47,7 +46,7 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
-	// 进程中断时可能停在一批工具中间：未完成 bash 绝不重跑而是补写 interrupted 回执，其余工具（如只读采集检索）沿用补跑。
+	// 进程中断时可能停在工具执行中间：未完成调用绝不盲目重跑，统一补写中断回执让模型先核对现场状态。
 	rows, err := queries.ListAgentContextRows(ctx, r.userID)
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
@@ -62,23 +61,8 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 				break
 			}
 		}
-		var bashCalls, otherCalls []toolCall
-		for _, call := range calls {
-			if call.Function.Name == tools.BashToolName {
-				bashCalls = append(bashCalls, call)
-			} else {
-				otherCalls = append(otherCalls, call)
-			}
-		}
-		if len(bashCalls) > 0 {
-			if err := r.writeInterruptedBashReceipts(ctx, stepID, bashCalls); err != nil {
-				return modelRequest{}, uuid.Nil, err
-			}
-		}
-		if len(otherCalls) > 0 {
-			if err := r.executeToolCalls(ctx, stepID, otherCalls, sandbox.DisplayCapabilities{}); err != nil {
-				return modelRequest{}, uuid.Nil, err
-			}
+		if err := r.writeInterruptedToolReceipts(ctx, stepID, calls); err != nil {
+			return modelRequest{}, uuid.Nil, err
 		}
 		rows, err = queries.ListAgentContextRows(ctx, r.userID)
 		if err != nil {
@@ -138,15 +122,19 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 	return request, stepID, nil
 }
 
-// writeInterruptedBashReceipts 在校验租约的单一事务内为上次中断残留的 bash 调用补写 interrupted 回执，防止崩溃重启后误重跑有副作用命令。
-func (r *Runner) writeInterruptedBashReceipts(ctx context.Context, stepID uuid.UUID, calls []toolCall) error {
+// writeInterruptedToolReceipts 在校验租约的单一事务内为上次中断残留的工具调用补写中断回执，防止崩溃重启后误重跑有副作用命令。
+func (r *Runner) writeInterruptedToolReceipts(ctx context.Context, stepID uuid.UUID, calls []toolCall) error {
 	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		txQueries := database.New(tx)
 		if err := r.lockAndVerifyLease(ctx, txQueries); err != nil {
 			return err
 		}
 		for _, call := range calls {
-			content, err := encodeToolResultMessage(call.ID, tools.InterruptedBashReceipt, false)
+			receipt := "Error: execution was interrupted before this tool call completed."
+			if call.Function.Name == tools.BashToolName {
+				receipt = tools.InterruptedBashReceipt
+			}
+			content, err := encodeToolResultMessage(call.ID, receipt, false)
 			if err != nil {
 				return err
 			}
@@ -274,7 +262,7 @@ func (r *Runner) buildAgentRequest(rows []database.ListAgentContextRowsRow, mode
 		SessionID:     r.requestSessionID(rows),
 		Model:         model,
 		Messages:      assembleMessages(rows),
-		Tools:         tools.Definitions(hasCollector),
+		Tools:         tools.Definitions(),
 	}
 }
 

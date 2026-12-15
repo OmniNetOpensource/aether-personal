@@ -1,4 +1,4 @@
-// 本文件提供沙箱直接调用的只读个人记忆与归档历史 HTTP 接口：固定按当前令牌归属用户与归档水位线执行参数化 sqlc 查询。
+// 本文件提供沙箱直接调用的只读个人记忆、归档历史与外部采集事件 HTTP 接口：固定按当前令牌归属用户与归档水位线执行参数化 sqlc 查询。
 
 package httpapi
 
@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -21,12 +22,17 @@ import (
 )
 
 const (
-	agentHistoryDefaultLimit    = 20
-	agentHistoryMaxLimit        = 50
-	agentHistoryMaxContext      = 20
-	agentHistoryMaxConcurrent   = 2
-	agentHistoryKeywordMaxRunes = 200
-	agentReadonlyQueryTimeout   = 6 * time.Second
+	agentHistoryDefaultLimit     = 20
+	agentHistoryMaxLimit         = 50
+	agentHistoryMaxContext       = 20
+	agentHistoryMaxConcurrent    = 2
+	agentHistoryKeywordMaxRunes  = 200
+	agentCollectorDefaultLimit   = 20
+	agentCollectorMaxLimit       = 50
+	agentCollectorFilterMaxRunes = 200
+	agentCollectorOutputMaxRunes = 24000
+	agentCollectorBodyMaxRunes   = 4000
+	agentReadonlyQueryTimeout    = 6 * time.Second
 )
 
 // agentMemoryFileItem 描述记忆清单中的单个虚拟文件路径与字节大小。
@@ -60,6 +66,18 @@ type agentHistoryMessageItem struct {
 	CreatedAt   time.Time                `json:"created_at"`
 	Content     string                   `json:"content"`
 	Attachments []agentHistoryAttachment `json:"attachments,omitempty"`
+}
+
+// agentCollectorEventItem 描述外部采集事件检索结果中的单条消息记录。
+type agentCollectorEventItem struct {
+	ID         uuid.UUID `json:"id"`
+	Source     string    `json:"source"`
+	App        string    `json:"app,omitempty"`
+	Channel    string    `json:"channel,omitempty"`
+	Sender     string    `json:"sender,omitempty"`
+	Body       string    `json:"body,omitempty"`
+	OccurredAt time.Time `json:"occurred_at"`
+	Status     string    `json:"status"`
 }
 
 // handleAgentMemories 处理 GET /api/agent/v1/memories：不传 path 时列出全部记忆路径，传 path 时读取该文件正文。
@@ -343,6 +361,119 @@ func (s *server) handleAgentHistoryRead(w http.ResponseWriter, r *http.Request, 
 		"anchor_sequence": anchor.Sequence,
 		"messages":        messages,
 	})
+}
+
+// handleAgentCollectorEvents 处理 GET /api/agent/v1/collector/events：按来源、应用、群名、关键词或时间窗口检索当前用户已采集的外部事件。
+func (s *server) handleAgentCollectorEvents(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
+	// 与归档检索共用只读查询并发上限，防止模糊匹配并发打满 PostgreSQL 连接池。
+	select {
+	case s.agentHistorySem <- struct{}{}:
+		defer func() { <-s.agentHistorySem }()
+	default:
+		writeAgentError(w, http.StatusTooManyRequests, "too many concurrent collector queries")
+		return
+	}
+
+	q := r.URL.Query()
+	keyword := strings.TrimSpace(q.Get("keyword"))
+	source := strings.TrimSpace(q.Get("source"))
+	app := strings.TrimSpace(q.Get("app"))
+	channel := strings.TrimSpace(q.Get("channel"))
+	for _, pair := range []struct {
+		name  string
+		value string
+	}{
+		{"keyword", keyword},
+		{"source", source},
+		{"app", app},
+		{"channel", channel},
+	} {
+		if utf8.RuneCountInString(pair.value) > agentCollectorFilterMaxRunes {
+			writeAgentError(w, http.StatusBadRequest, pair.name+" must be at most 200 characters")
+			return
+		}
+	}
+	since, err := parseAgentTimestamp(q.Get("since"), "since", false)
+	if err != nil {
+		writeAgentError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	until, err := parseAgentTimestamp(q.Get("until"), "until", true)
+	if err != nil {
+		writeAgentError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if since != nil && until != nil && since.After(*until) {
+		writeAgentError(w, http.StatusBadRequest, "since must not be after until")
+		return
+	}
+	limit, err := parseAgentQueryInt(q.Get("limit"), agentCollectorDefaultLimit, 1, agentCollectorMaxLimit, "limit")
+	if err != nil {
+		writeAgentError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	queryCtx, cancel := context.WithTimeout(r.Context(), agentReadonlyQueryTimeout)
+	defer cancel()
+
+	rows, err := s.queries.SearchCollectorEvents(queryCtx, database.SearchCollectorEventsParams{
+		UserID:     grant.UserID,
+		Source:     source,
+		App:        app,
+		Channel:    channel,
+		Keyword:    keyword,
+		Since:      since,
+		Until:      until,
+		LimitCount: int32(limit),
+	})
+	if err != nil {
+		s.writeAgentReadonlyError(w, "collector.events", grant.UserID, err)
+		return
+	}
+
+	events := make([]agentCollectorEventItem, 0, len(rows))
+	usedRunes := 0
+	truncated := false
+	for _, row := range rows {
+		body := trimCollectorEventBody(row.Body)
+		rowCost := utf8.RuneCountInString(body) + utf8.RuneCountInString(row.Channel) + utf8.RuneCountInString(row.Sender) + 120
+		if len(events) > 0 && usedRunes+rowCost > agentCollectorOutputMaxRunes {
+			truncated = true
+			break
+		}
+		usedRunes += rowCost
+		events = append(events, agentCollectorEventItem{
+			ID:         row.ID,
+			Source:     row.Source,
+			App:        row.App,
+			Channel:    row.Channel,
+			Sender:     row.Sender,
+			Body:       body,
+			OccurredAt: row.OccurredAt,
+			Status:     row.Status,
+		})
+	}
+	response := struct {
+		Events    []agentCollectorEventItem `json:"events"`
+		Truncated bool                      `json:"truncated,omitempty"`
+		Note      string                    `json:"note,omitempty"`
+	}{Events: events, Truncated: truncated}
+	if len(events) == 0 {
+		response.Note = "no matching collected events found"
+	} else if truncated {
+		oldest := events[len(events)-1].OccurredAt.UTC().Format(time.RFC3339Nano)
+		response.Note = fmt.Sprintf("returned %d of %d matched events within output budget; paginate earlier items with until=%s or narrow with keyword/channel/since", len(events), len(rows), oldest)
+	}
+	writeAgentJSON(w, http.StatusOK, response)
+}
+
+// trimCollectorEventBody 对超长单条外部采集正文做安全 UTF-8 截断，避免单条推送耗尽整批预算。
+func trimCollectorEventBody(body string) string {
+	runes := []rune(body)
+	if len(runes) <= agentCollectorBodyMaxRunes {
+		return body
+	}
+	return fmt.Sprintf("%s... [truncated, %d chars total]", string(runes[:agentCollectorBodyMaxRunes]), len(runes))
 }
 
 // historySpeakerLabel 将数据库消息角色映射为面向模型统一的发言方标识（user 或 main）。

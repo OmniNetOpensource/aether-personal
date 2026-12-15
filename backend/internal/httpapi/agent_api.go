@@ -3,24 +3,23 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
-	"github.com/google/uuid"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/scheduler"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 )
@@ -95,23 +94,21 @@ func (s *server) requireAgentToken(next func(http.ResponseWriter, *http.Request,
 	}
 }
 
-// agentToolDependencies 组装供日程、表单与凭据业务复用的外部依赖。
-func (s *server) agentToolDependencies() tools.Dependencies {
-	return tools.Dependencies{
-		DatabasePool: s.databasePool,
-		Storage:      s.storage,
-		Sandbox:      s.sandbox,
-		NotifyChat: func(ctx context.Context, userID uuid.UUID) {
-			if err := agent.NotifyChat(ctx, s.redisClient, userID); err != nil {
-				slog.Warn("notify chat after agent api action failed", "user_id", userID, "error", err)
-			}
-		},
-		NotifyPush: func(userID uuid.UUID, payload push.Payload) {
-			if s.push != nil {
-				s.push.SendAsync(userID, payload)
-			}
-		},
+// decodeAgentObject 严格解码 Agent HTTP 接口请求体：必须是单个 JSON 对象且不含未知字段，避免拼错字段名被静默忽略。
+func decodeAgentObject(raw []byte, result any) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return errors.New("request body must be a JSON object")
 	}
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(result); err != nil {
+		return fmt.Errorf("invalid request body: %w", err)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return errors.New("request body must contain one JSON object")
+	}
+	return nil
 }
 
 // handleAgentSchedules 处理 POST /api/agent/v1/schedules 的 list/create/update/delete 请求；写操作在事务内加行锁执行。
@@ -129,15 +126,14 @@ func (s *server) handleAgentSchedules(w http.ResponseWriter, r *http.Request, gr
 	}
 
 	s.runAgentIdempotent(w, r, grant, "schedules", rawBody, func() (int, []byte, agentOpOutcome) {
-		deps := s.agentToolDependencies()
 		var result string
 		var err error
 		if peek.Action == "list" {
-			result, err = tools.ExecuteSchedule(r.Context(), deps, s.queries, grant.UserID, string(rawBody))
+			result, err = scheduler.Execute(r.Context(), s.queries, grant.UserID, string(rawBody))
 		} else {
 			err = pgx.BeginFunc(r.Context(), s.databasePool, func(tx pgx.Tx) error {
 				var txErr error
-				result, txErr = tools.ExecuteSchedule(r.Context(), deps, database.New(tx), grant.UserID, string(rawBody))
+				result, txErr = scheduler.Execute(r.Context(), database.New(tx), grant.UserID, string(rawBody))
 				return txErr
 			})
 		}
@@ -156,7 +152,7 @@ func (s *server) handleAgentFormRequest(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	s.runAgentIdempotent(w, r, grant, "forms/request", rawBody, func() (int, []byte, agentOpOutcome) {
-		result, err := tools.ExecuteRequestForm(r.Context(), s.agentToolDependencies(), grant.UserID, string(rawBody))
+		result, err := s.executeAgentFormRequest(r.Context(), grant.UserID, rawBody)
 		if err != nil {
 			slog.Error("agent form request failed", "user_id", grant.UserID, "error", err)
 			return marshalAgentError(http.StatusInternalServerError, "internal server error", agentOpUnknown)
@@ -172,7 +168,7 @@ func (s *server) handleAgentCredentials(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	s.runAgentIdempotent(w, r, grant, "credentials", rawBody, func() (int, []byte, agentOpOutcome) {
-		result, err := tools.ExecuteCredentials(r.Context(), s.agentToolDependencies(), grant.UserID, string(rawBody))
+		result, err := s.executeAgentCredentials(r.Context(), grant.UserID, rawBody)
 		if err != nil {
 			slog.Error("agent credentials failed", "user_id", grant.UserID, "error", err)
 			return marshalAgentError(http.StatusInternalServerError, "internal server error", agentOpUnknown)

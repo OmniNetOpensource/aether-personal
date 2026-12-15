@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/forms"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -241,4 +243,51 @@ func (s *server) wakeAndNotifyAfterFormChange(ctx context.Context, userID uuid.U
 	if err := agent.NotifyChat(notifyCtx, s.redisClient, userID); err != nil {
 		slog.Error("publish form change chat notify failed", "user_id", userID, "error", err)
 	}
+}
+
+// executeAgentFormRequest 执行 POST /api/agent/v1/forms/request 的通用表单抽屉创建、参数校验与推送通知逻辑。
+func (s *server) executeAgentFormRequest(ctx context.Context, userID uuid.UUID, rawBody []byte) (string, error) {
+	var input forms.Definition
+	if err := decodeAgentObject(rawBody, &input); err != nil {
+		return "Error: " + err.Error(), nil
+	}
+	params, err := input.Prepare("Form", userID, nil)
+	if err != nil {
+		return "Error: " + err.Error(), nil
+	}
+
+	// 独立抽屉和消息内交互共用账号级待填请求，写入后再通知前端。
+	var created database.InsertFormRequestRow
+	err = pgx.BeginFunc(ctx, s.databasePool, func(tx pgx.Tx) error {
+		txQueries := database.New(tx)
+		if err := txQueries.LockUserMessages(ctx, userID); err != nil {
+			return err
+		}
+		var err error
+		created, err = forms.Register(ctx, txQueries, params)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := agent.NotifyChat(ctx, s.redisClient, userID); err != nil {
+		slog.Warn("notify chat after agent form request failed", "user_id", userID, "error", err)
+	}
+	if s.push != nil {
+		s.push.SendAsync(userID, push.Payload{
+			Title:   "aether",
+			Body:    fmt.Sprintf("需要你填写「%s」", created.Title),
+			URL:     "/",
+			Tag:     "aether-form",
+			Urgency: "high",
+		})
+	}
+	encoded, err := json.Marshal(map[string]any{
+		"status":      "pending",
+		"request_id":  created.ID.String(),
+		"title":       created.Title,
+		"field_count": len(input.Fields),
+		"next_step":   "Briefly tell the user to fill out the form drawer above the input box, then stop calling tools and wait for a form_event message.",
+	})
+	return string(encoded), err
 }

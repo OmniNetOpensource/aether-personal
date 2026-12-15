@@ -39,7 +39,7 @@ SELECT (
 )::boolean
 `
 
-// 判断用户是否配置过采集令牌或存有历史采集事件，用于决定是否向 Main 暴露采集检索工具。
+// 判断用户是否配置过采集令牌或存有历史采集事件，用于决定是否向 Main 系统提示词注入外部采集 API 说明。
 func (q *Queries) HasCollectorAccess(ctx context.Context, userID uuid.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, hasCollectorAccess, userID)
 	var column_1 bool

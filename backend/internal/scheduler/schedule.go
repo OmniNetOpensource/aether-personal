@@ -1,6 +1,6 @@
 // 本文件实现定时安排业务操作（list/create/update/delete），并集中维护系统级定时安排定义、新用户初始化与 cron 下次时间计算。
 
-package tools
+package scheduler
 
 import (
 	"context"
@@ -29,7 +29,7 @@ const (
 
 1. 昨日复盘：
 - 结合当前对话上下文中的昨日记录；若存在已归档历史且触发事件标明昨日有消息（has_recent_messages=true），按事件提供的 yesterday_start 与 today_start 在 bash 中调用 GET $AETHER_API_URL/api/agent/v1/history（必要时 GET /api/agent/v1/history/read）补全昨日讨论。
-- 若触发事件标明有外部采集动态（has_recent_collector_events=true），调用 search_collector_events（since=yesterday_start, until=delivered_at）查看昨日消息。
+- 若触发事件标明有外部采集动态（has_recent_collector_events=true），在 bash 中调用 GET $AETHER_API_URL/api/agent/v1/collector/events（since=yesterday_start, until=delivered_at）查看昨日消息。
 - 按需在 bash 中调用 GET $AETHER_API_URL/api/agent/v1/memories（如 ?path=/memories/memory.md 及相关主题文件），把握用户在手项目与长期目标。
 - 提炼昨日真正推进的事、未收尾的卡点或遗留事项；只写有据可查的事实，不编造、不流水账。
 
@@ -74,7 +74,7 @@ type scheduleInput struct {
 	Paused   *bool   `json:"paused"`
 }
 
-// scheduleView 是工具返回给模型的安排快照；一次性安排的 cron 与 timezone 为空，内置系统安排带有 system_key。
+// scheduleView 是返回给 Agent HTTP 接口的安排快照；一次性安排的 cron 与 timezone 为空，内置系统安排带有 system_key。
 type scheduleView struct {
 	ID        uuid.UUID `json:"id"`
 	SystemKey *string   `json:"system_key,omitempty"`
@@ -86,13 +86,13 @@ type scheduleView struct {
 	Paused    bool      `json:"paused"`
 }
 
-// newScheduleView 把数据库行转成工具返回的快照。
+// newScheduleView 把数据库行转成返回快照。
 func newScheduleView(item database.Schedule) scheduleView {
 	return scheduleView{ID: item.ID, SystemKey: item.SystemKey, Title: item.Title, Context: item.Context, Cron: item.Cron, Timezone: item.Timezone, NextRunAt: item.NextRunAt, Paused: item.Paused}
 }
 
-// ExecuteSchedule 按 action 读写当前用户的安排；供工具与 Agent HTTP 接口共用，写操作应由调用方包在事务内。
-func ExecuteSchedule(ctx context.Context, _ Dependencies, queries *database.Queries, userID uuid.UUID, arguments string) (string, error) {
+// Execute 按 action 读写当前用户的安排；供 Agent HTTP 接口调用，写操作应由调用方包在事务内。
+func Execute(ctx context.Context, queries *database.Queries, userID uuid.UUID, arguments string) (string, error) {
 	var input scheduleInput
 	if err := json.Unmarshal([]byte(arguments), &input); err != nil {
 		return "Error: schedule arguments must be valid JSON", nil
@@ -233,7 +233,7 @@ func ExecuteSchedule(ctx context.Context, _ Dependencies, queries *database.Quer
 }
 
 // NextCronTime 计算五段 cron 规则在指定时区里 after 之后的下一次触发时间（UTC）。
-// 工具保存周期安排、调度器投递后推进周期安排都用它；从投递时刻往后算，停机期间错过的多次触发因此合并成一次。
+// 保存周期安排与调度器投递后推进周期安排都用它；从投递时刻往后算，停机期间错过的多次触发因此合并成一次。
 func NextCronTime(expression, timezone string, after time.Time) (time.Time, error) {
 	if len(strings.Fields(expression)) != 5 {
 		return time.Time{}, errors.New("cron must have five fields: minute hour day-of-month month day-of-week")

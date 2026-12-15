@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -74,7 +73,7 @@ func deliverSchedule(ctx context.Context, pool *pgxpool.Pool, manager *agent.Man
 			eventPayload["system_key"] = *item.SystemKey
 		}
 		// 每日晨报触发前检查昨日消息、昨日外部采集与今日其他安排；三项全无时静默跳过并仅推进下一次触发时间。
-		if item.SystemKey != nil && *item.SystemKey == tools.SystemScheduleDailyMorningBrief {
+		if item.SystemKey != nil && *item.SystemKey == SystemScheduleDailyMorningBrief {
 			loc, err := time.LoadLocation(*item.Timezone)
 			if err != nil {
 				return err
@@ -95,7 +94,7 @@ func deliverSchedule(ctx context.Context, pool *pgxpool.Pool, manager *agent.Man
 				return err
 			}
 			if !activity.HasRecentMessages && !activity.HasRecentCollectorEvents && !activity.HasTodaySchedules {
-				next, err := tools.NextCronTime(*item.Cron, *item.Timezone, deliveredAt)
+				next, err := NextCronTime(*item.Cron, *item.Timezone, deliveredAt)
 				if err != nil {
 					return err
 				}
@@ -129,7 +128,7 @@ func deliverSchedule(ctx context.Context, pool *pgxpool.Pool, manager *agent.Man
 			_, err := queries.DeleteSchedule(ctx, database.DeleteScheduleParams{UserID: userID, ID: item.ID})
 			return err
 		}
-		next, err := tools.NextCronTime(*item.Cron, *item.Timezone, deliveredAt)
+		next, err := NextCronTime(*item.Cron, *item.Timezone, deliveredAt)
 		if err != nil {
 			return err
 		}

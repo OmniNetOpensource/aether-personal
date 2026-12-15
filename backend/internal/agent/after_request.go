@@ -475,7 +475,7 @@ func encodeToolResultMessage(callID, result string, allowContentArray bool) ([]b
 	return json.Marshal(map[string]any{"role": "tool", "tool_call_id": callID, "content": result})
 }
 
-// executeToolCalls 并发执行同轮所有工具调用（bash 与 search_collector_events），全部在事务外执行后各自在短事务内落库回执。
+// executeToolCalls 并发执行同轮所有 bash 工具调用，全部在事务外执行后各自在短事务内落库回执。
 func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls []toolCall, displayCaps sandbox.DisplayCapabilities) error {
 	if len(calls) == 0 {
 		return nil
@@ -495,11 +495,7 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 			leave := tracker.enter(tools.BashStatusText(call.Function.Arguments))
 			defer leave()
 			allowContentArray = true
-			result, err = tools.ExecuteBash(ctx, r.toolDeps, r.userID, call.ID, displayCaps, bashBudget, call.Function.Arguments)
-		case tools.SearchCollectorEventsToolName:
-			leave := tracker.enter(tools.SearchCollectorEventsTool.StatusText)
-			defer leave()
-			result, err = tools.ExecuteSearchCollectorEvents(ctx, r.toolDeps, r.userID, call.Function.Arguments)
+			result, err = tools.ExecuteBash(ctx, r.sandbox, r.userID, call.ID, displayCaps, bashBudget, call.Function.Arguments)
 		default:
 			result = "Error: tool not available: " + call.Function.Name
 		}

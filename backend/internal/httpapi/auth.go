@@ -16,9 +16,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/scheduler"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -160,7 +160,7 @@ func (s *server) registerAuthAccount(w http.ResponseWriter, r *http.Request) {
 		}); err != nil {
 			return err
 		}
-		if err := tools.InitSystemSchedules(ctx, queries, userID); err != nil {
+		if err := scheduler.InitSystemSchedules(ctx, queries, userID); err != nil {
 			return err
 		}
 		token, err = createSessionForUser(ctx, queries, userID)
@@ -357,7 +357,7 @@ func (s *server) devLogin(w http.ResponseWriter, r *http.Request) {
 		}); err != nil {
 			return err
 		}
-		if err := tools.InitSystemSchedules(ctx, queries, userID); err != nil {
+		if err := scheduler.InitSystemSchedules(ctx, queries, userID); err != nil {
 			return err
 		}
 		token, err = createSessionForUser(ctx, queries, userID)
