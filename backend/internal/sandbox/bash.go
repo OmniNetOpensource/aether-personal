@@ -22,9 +22,7 @@ import (
 )
 
 const (
-	defaultBashTimeout       = 120 * time.Second
-	minBashTimeout           = time.Second
-	maxBashTimeout           = 240 * time.Second
+	bashTimeout              = 120 * time.Second
 	bashEnsureTimeout        = 4 * time.Minute
 	bashTimeoutGrace         = 10 * time.Second
 	bashKillTimeout          = 5 * time.Second
@@ -38,7 +36,7 @@ const (
 	bashSpillPrefix    = "/tmp/aether-bash-"
 )
 
-// ErrInvalidBashRequest 表示模型或调用方传入了非法 Bash 参数（空命令、越界 cwd 或非法超时），无需唤醒沙箱。
+// ErrInvalidBashRequest 表示模型或调用方传入了非法 Bash 参数（空命令或越界 cwd），无需唤醒沙箱。
 var ErrInvalidBashRequest = errors.New("invalid bash request")
 
 // DisplayCapabilities 声明当前模型与接入渠道允许从 $DISPLAY_DIR 直接喂回的多模态类型。
@@ -50,7 +48,6 @@ type DisplayCapabilities struct {
 type BashRequest struct {
 	Command string
 	Cwd     string
-	Timeout time.Duration
 	CallID  string
 	Display DisplayCapabilities
 }
@@ -437,13 +434,6 @@ func (s *Store) RunBash(ctx context.Context, userID uuid.UUID, req BashRequest) 
 		}
 		cwd = cleaned
 	}
-	timeout := defaultBashTimeout
-	if req.Timeout != 0 {
-		if req.Timeout < minBashTimeout || req.Timeout > maxBashTimeout {
-			return BashResult{}, fmt.Errorf("%w: timeout must be between %s and %s", ErrInvalidBashRequest, minBashTimeout, maxBashTimeout)
-		}
-		timeout = req.Timeout
-	}
 
 	// 1. 登记同用户并发 Bash 引用计数，再恢复或新建 FC 实例并确认 /mnt/workspace 挂载就绪（不依赖 aiod）；仅最后一个在飞调用结束时归还空闲超时。
 	leaveBash := s.enterBashRun(userID)
@@ -491,10 +481,10 @@ func (s *Store) RunBash(ctx context.Context, userID uuid.UUID, req BashRequest) 
 		"AGENT_BROWSER_CONFIG":     "/opt/aether/agent-browser.json",
 		"AGENT_BROWSER_SKILLS_DIR": "/opt/aether/agent-browser-skills",
 		"AETHER_BASH_CMD":          req.Command,
-		"AETHER_BASH_TIMEOUT_SEC":  strconv.FormatInt(int64(timeout/time.Second), 10),
+		"AETHER_BASH_TIMEOUT_SEC":  strconv.FormatInt(int64(bashTimeout/time.Second), 10),
 		"AETHER_BASH_SPILL_PREFIX": bashSpillPrefix + runID,
 	}
-	tokenTTL := timeout + execTokenTTLBuffer
+	tokenTTL := bashTimeout + execTokenTTLBuffer
 	var revokeAgent, revokeAmap func() error
 	tokensRevoked := false
 	revokeTokens := func() error {
@@ -550,7 +540,7 @@ func (s *Store) RunBash(ctx context.Context, userID uuid.UUID, req BashRequest) 
 	}
 
 	// 4. 在沙箱端执行限流包装器；Go 侧超时留出宽限窗口让包装器优先按进程组强杀并回传头尾输出。
-	wrapperBudget := timeout + bashTimeoutGrace
+	wrapperBudget := bashTimeout + bashTimeoutGrace
 	cmdCtx, cmdCancel := context.WithTimeout(ctx, wrapperBudget)
 	defer cmdCancel()
 
