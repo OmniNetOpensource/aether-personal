@@ -1031,25 +1031,24 @@ export const makeChatSession: Effect.Effect<
         };
       }),
 
-    // 提交结果未知时只同步请求与消息，不移动推送游标，避免吞掉并发到达的下一问。
+    // 登录和普通交互可能互相取代，必须从同一快照恢复两类请求。推送已换题时舍弃迟到的快照。
     syncInteraction: (requestID) =>
       Effect.gen(function* () {
-        const current = yield* getState;
-        const { token } = current;
-        const key =
-          current.pendingCredentialRequest?.id === requestID
-            ? 'pendingCredentialRequest'
-            : 'pendingFormRequest';
-        if (!token || current[key]?.id !== requestID) return;
+        const { token, pendingFormRequest, pendingCredentialRequest } = yield* getState;
+        if (
+          !token ||
+          (pendingFormRequest?.id !== requestID && pendingCredentialRequest?.id !== requestID)
+        )
+          return;
         const initial = yield* provideApi(fetchInitialMessagesEffect(token));
         yield* updateState((state) =>
-          state.token === token && state[key]?.id === requestID
+          state.token === token &&
+          samePendingFormRequest(state.pendingFormRequest, pendingFormRequest) &&
+          samePendingCredentialRequest(state.pendingCredentialRequest, pendingCredentialRequest)
             ? {
                 ...state,
-                [key]:
-                  (key === 'pendingCredentialRequest'
-                    ? initial.pending_credential_request
-                    : initial.pending_form_request) ?? null,
+                pendingCredentialRequest: initial.pending_credential_request ?? null,
+                pendingFormRequest: initial.pending_form_request ?? null,
                 messages: mergeRows(state.messages, initial).messages,
               }
             : state,
