@@ -236,7 +236,7 @@ export function ShareMessageModal({
                   />
 
                   <div className="share-card-markdown">
-                    <Markdown text={message.text} isStreaming={false} />
+                    <Markdown text={message.text} mode="share" />
                   </div>
                 </article>
               </div>

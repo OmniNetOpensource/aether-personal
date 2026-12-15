@@ -173,7 +173,7 @@ export function AssistantMessageBubble({
                 data-message-id={message.id}
                 className="font-sans text-[16px] leading-[26px] font-normal text-ink [overflow-wrap:anywhere] data-[quote-target]:rounded-sm data-[quote-target]:outline-2 data-[quote-target]:outline-gold data-[quote-target]:outline-offset-4"
               >
-                <Markdown text={message.text} isStreaming={isStreaming} />
+                <Markdown text={message.text} mode={isStreaming ? 'streaming' : 'message'} />
               </div>
             ) : null}
             {images ? (
