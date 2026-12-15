@@ -159,7 +159,7 @@ const previewLayouts = {
   mixed:
     'w-fit max-w-full rounded-[14px] border border-bubble-border bg-surface-muted [&>img]:max-w-[min(280px,100%)] [&>img]:max-h-[260px]',
   inline: 'w-fit max-w-[min(468px,100%)] rounded-lg [&>img]:max-h-[312px]',
-  gallery: 'w-fit max-w-full rounded-lg [&>img]:max-h-[252px]',
+  gallery: 'w-fit max-w-full rounded-lg [&>img]:max-h-[66.6667cqw]',
   cover: 'w-full rounded-md [&>img]:aspect-[3.4] [&>img]:w-full [&>img]:object-cover',
 };
 

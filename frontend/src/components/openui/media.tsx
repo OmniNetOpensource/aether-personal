@@ -4,23 +4,42 @@ import { useRef, useState } from 'react';
 import { defineComponent, useIsStreaming } from '@openuidev/react-lang';
 import { z } from 'zod/v4';
 import { safeLink } from '../../lib/platform.js';
-import { ImagePreview } from '../chat/attachments/ImagePreview.js';
+import {
+  imageDownloadURL,
+  ImagePreview,
+  type PreviewGroup,
+} from '../chat/attachments/ImagePreview.js';
 
 // 独立图片、图集主图和封面可放大，缩略图由外层卡片或图集处理点击。
 type Picture = {
   source: string;
   alt: string;
   layout: 'inline' | 'gallery' | 'cover' | 'thumbnail';
+  getGroup?: () => PreviewGroup;
 };
 
 // 仅允许站内私有图片对象路径，防止流式半截字符串或外部地址触发无效请求。
 const PRIVATE_IMAGE_RE = /^oss:\/\/[^/]+\/aether-chat\/[^/]+\/[^/]+\.(png|jpg|gif|webp)$/;
 
-// 重试时重新挂载图片，每次读取由站内接口重新校验权限。
-function SitePicture({ source, alt, layout }: Picture) {
-  const [failed, setFailed] = useState(false);
+// 缩略图和大图始终从同一个站内接口读取。
+function imageURL(source: string) {
+  return '/api/media/image?source=' + encodeURIComponent(source);
+}
+
+// OpenUI 不含上传时的文件名。保存时从已校验的图片引用取扩展名，避免把图注当文件名。
+function previewImage(source: string, alt: string) {
+  return {
+    url: imageURL(source),
+    name: alt,
+    downloadURL: imageDownloadURL(source, '图片' + source.slice(source.lastIndexOf('.'))),
+  };
+}
+
+// 将加载失败绑定到原地址。图集切换时保留主图按钮，让弹窗关闭后能恢复焦点。
+function SitePicture({ source, alt, layout, getGroup }: Picture) {
+  const [failedSource, setFailedSource] = useState<string | null>(null);
   const isThumbnail = layout === 'thumbnail';
-  if (failed)
+  if (failedSource === source)
     return (
       <button
         type="button"
@@ -29,24 +48,28 @@ function SitePicture({ source, alt, layout }: Picture) {
             ? 'relative z-20 flex size-full items-center justify-center text-xs text-ink-muted transition-colors hover:text-ink motion-reduce:transition-none'
             : 'relative z-20 text-xs text-ink-muted'
         }
-        onClick={() => setFailed(false)}
+        onClick={() => setFailedSource(null)}
       >
         重试图片
       </button>
     );
-  const url = '/api/media/image?source=' + encodeURIComponent(source);
   if (isThumbnail)
     return (
       <img
         className="block size-full object-cover"
-        src={url}
+        src={imageURL(source)}
         alt={alt}
         loading="lazy"
-        onError={() => setFailed(true)}
+        onError={() => setFailedSource(source)}
       />
     );
   return (
-    <ImagePreview layout={layout} image={{ url, name: alt }} onError={() => setFailed(true)} />
+    <ImagePreview
+      layout={layout}
+      image={previewImage(source, alt)}
+      getGroup={getGroup}
+      onError={() => setFailedSource(source)}
+    />
   );
 }
 
@@ -57,10 +80,10 @@ function PrivateImage(props: Picture) {
     return (
       <span className="text-xs text-ink-muted">{streaming ? '等待图片' : '图片引用不可用'}</span>
     );
-  return <SitePicture key={props.source} {...props} />;
+  return <SitePicture {...props} />;
 }
 
-// 独立图片保留完整比例，避免截图和二维码被裁切。
+// 外层承接横向 Stack 的拉伸，内层让图片决定图注的居中范围，长图注不撑宽竖图。
 export const Image = defineComponent({
   name: 'Image',
   description: 'Full image from a private oss:// reference.',
@@ -71,18 +94,26 @@ export const Image = defineComponent({
     cover: z.boolean().optional(),
   }),
   component: ({ props }) => (
-    <figure>
-      <PrivateImage
-        source={props.source}
-        alt={props.alt}
-        layout={props.cover ? 'cover' : 'inline'}
-      />
-      {props.caption && (
-        <figcaption className="mt-2 text-[14px] leading-[21px] text-ink-secondary">
-          {props.caption}
-        </figcaption>
-      )}
-    </figure>
+    <div>
+      <figure
+        className={
+          props.cover
+            ? 'w-full'
+            : 'w-fit min-w-[min(174px,100%)] max-w-[min(468px,100%)] [&>button]:mx-auto'
+        }
+      >
+        <PrivateImage
+          source={props.source}
+          alt={props.alt}
+          layout={props.cover ? 'cover' : 'inline'}
+        />
+        {props.caption && (
+          <figcaption className="mt-1 text-center text-[13px] leading-5 text-ink-muted [contain:inline-size]">
+            {props.caption}
+          </figcaption>
+        )}
+      </figure>
+    </div>
   ),
 });
 
@@ -93,35 +124,74 @@ export const ImageGallery = defineComponent({
   props: z.object({ items: z.array(z.object({ source: z.string(), caption: z.string() })) }),
   component: function Gallery({ props }) {
     const [choice, select] = useState(0);
+    const strip = useRef<HTMLDivElement>(null);
     const items = props.items ?? [];
     if (!items.length) return null;
     const index = Math.min(choice, items.length - 1);
     const current = items[index];
-    // 让主图决定图集宽度。图注和缩略栏不参与宽度计算，窄屏和竖图下也能对齐两端。
+    // 只移动缩略栏，不让切图滚动外层对话。三像素的边距为选中轮廓留空。
+    function choose(next: number) {
+      select(next);
+      const row = strip.current;
+      const thumbnail = row?.children[next];
+      if (!row || !thumbnail) return;
+      const bounds = row.getBoundingClientRect();
+      const target = thumbnail.getBoundingClientRect();
+      if (target.left < bounds.left + 3) row.scrollLeft += target.left - bounds.left - 3;
+      else if (target.right > bounds.right - 3) row.scrollLeft += target.right - bounds.right + 3;
+    }
+
+    // 只把完整引用交给大图预览。流式生成的半截条目仍保留原位，关闭时映射回对应的缩略图。
+    function getGroup(): PreviewGroup {
+      const available = items.filter((item) => PRIVATE_IMAGE_RE.test(item.source));
+      return {
+        images: available.map((item) => previewImage(item.source, item.caption)),
+        index: available.indexOf(current),
+        onSelect: (next) => choose(items.indexOf(available[next])),
+      };
+    }
+
+    // 固定 3:2 展示区，图片按原比例靠下居中，横图、竖图与全景图的底边始终紧贴图注。
     return (
-      <div className="flex w-fit min-w-[min(174px,100%)] max-w-full flex-col gap-1.5">
+      <div className="@container w-full min-w-0 max-w-[378px]">
         <figure>
-          <PrivateImage source={current.source} alt={current.caption} layout="gallery" />
-          <figcaption className="mt-2 flex items-baseline justify-between gap-3 text-[14px] leading-[21px] text-ink-secondary [contain:inline-size]">
-            <span className="min-w-0">{current.caption}</span>
-            <span className="shrink-0 text-ink-muted">
-              {index + 1} / {items.length}
-            </span>
+          <div className="flex aspect-[3/2] w-full items-end justify-center">
+            <PrivateImage
+              source={current.source}
+              alt={current.caption}
+              layout="gallery"
+              getGroup={getGroup}
+            />
+          </div>
+          {/* 图注叠在同一格，只有当前项可见，整组按最高的图注预留空间。 */}
+          <figcaption className="mt-1 grid text-center text-[13px] leading-5 text-ink-muted [contain:inline-size]">
+            {items.map((item, i) => (
+              <span
+                key={i}
+                aria-hidden={i !== index}
+                className={`[grid-area:1/1] ${i === index ? '' : 'invisible'}`}
+              >
+                {item.caption}
+              </span>
+            ))}
           </figcaption>
         </figure>
-        {/* 三像素留给选中轮廓，四张以内并排，更多图片沿用原生水平滚动。 */}
-        <div className="flex gap-2 overflow-x-auto p-[3px] [contain:inline-size] scrollbar-thin-line">
+        {/* 短列表居中，超出时从第一张起横向滚动，内边距留给选中轮廓。 */}
+        <div
+          ref={strip}
+          className="mt-[7px] flex justify-center-safe gap-[7px] overflow-x-auto p-[3px] scrollbar-thin-line"
+        >
           {items.map((item, i) => (
             <div
               key={i}
-              className={`relative aspect-[1.42] w-[clamp(36px,calc(25%-6px),64px)] shrink-0 overflow-hidden rounded-sm bg-surface-muted [&>button]:size-full [&>button]:leading-none ${i === index ? 'outline-1 outline-offset-2 outline-gold' : ''}`}
+              className={`relative aspect-[1.23] w-[min(40px,20%)] shrink-0 overflow-hidden rounded-[7px] bg-surface-muted [&>button]:size-full [&>button]:leading-none ${i === index ? 'outline-1 outline-offset-2 outline-gold' : ''}`}
             >
               <button
                 type="button"
                 aria-pressed={i === index}
                 aria-label={item.caption}
-                className="absolute inset-0 z-10 rounded-sm focus-visible:-outline-offset-2"
-                onClick={() => select(i)}
+                className="absolute inset-0 z-10 rounded-[7px] focus-visible:-outline-offset-2"
+                onClick={() => choose(i)}
               />
               <PrivateImage source={item.source} alt={item.caption} layout="thumbnail" />
             </div>
