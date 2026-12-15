@@ -69,7 +69,9 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 		previewSlots: make(chan struct{}, 8),
 		previewClient: &http.Client{
 			Transport: &http.Transport{
+				// 连接池可能在原请求取消后继续建连，TCP 和 TLS 各自都要有超时。
 				DialContext:            (&net.Dialer{Timeout: 2 * time.Second, Control: checkPreviewAddress}).DialContext,
+				TLSHandshakeTimeout:    2 * time.Second,
 				MaxResponseHeaderBytes: 64 << 10,
 				MaxConnsPerHost:        4,
 				MaxIdleConns:           16,

@@ -29,6 +29,12 @@ type linkPreviewData struct {
 	Image       string `json:"image,omitempty"`
 }
 
+// 先收集文档基址和图片引用，读完 head 后再解析，避免依赖 base 和 meta 的先后顺序。
+type previewImageRef struct {
+	base   string
+	source string
+}
+
 // 除 Go 已识别的私网、本地和组播地址外，排除共享、文档、过渡和保留网段。
 // IPv6 只允许已分配给全球单播的 2000::/3，避免地址转换前缀绕过 IPv4 限制。
 var previewIPv6 = netip.MustParsePrefix("2000::/3")
@@ -109,27 +115,28 @@ func previewText(value string, limit int) string {
 }
 
 // readPreviewHead 只扫描文档头，优先采用分享元数据，普通网页仍可使用 title 和 description。
-func readPreviewHead(resp *http.Response) (linkPreviewData, string, error) {
+func readPreviewHead(resp *http.Response) (linkPreviewData, previewImageRef, error) {
 	defer resp.Body.Close()
 	contentType := resp.Header.Get("Content-Type")
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil || (mediaType != "text/html" && mediaType != "application/xhtml+xml") {
-		return linkPreviewData{}, "", errors.New("非 HTML 网页")
+		return linkPreviewData{}, previewImageRef{}, errors.New("非 HTML 网页")
 	}
 	reader, err := charset.NewReader(io.LimitReader(resp.Body, 256<<10), contentType)
 	if err != nil {
-		return linkPreviewData{}, "", err
+		return linkPreviewData{}, previewImageRef{}, err
 	}
 
 	// 跳过脚本和样式正文，遇到正文或读取上限就停止，不构建整棵 DOM。
 	tokens := html.NewTokenizer(reader)
+	var image previewImageRef
 	meta := make(map[string]string)
 scan:
 	for {
 		switch tokens.Next() {
 		case html.ErrorToken:
 			if tokens.Err() != io.EOF {
-				return linkPreviewData{}, "", tokens.Err()
+				return linkPreviewData{}, previewImageRef{}, tokens.Err()
 			}
 			break scan
 		case html.EndTagToken:
@@ -144,6 +151,12 @@ scan:
 			case "title":
 				if tokens.Next() == html.TextToken {
 					meta["title"] = string(tokens.Text())
+				}
+			case "base":
+				for _, attr := range tag.Attr {
+					if attr.Key == "href" && image.base == "" {
+						image.base = strings.TrimSpace(attr.Val)
+					}
 				}
 			case "meta":
 				var key, value string
@@ -162,15 +175,20 @@ scan:
 		}
 	}
 
+	image.source = cmp.Or(meta["og:image"], meta["twitter:image"])
 	return linkPreviewData{
 		Title:       previewText(cmp.Or(meta["og:title"], meta["twitter:title"], meta["title"]), 200),
 		Description: previewText(cmp.Or(meta["og:description"], meta["description"], meta["twitter:description"]), 400),
-	}, cmp.Or(meta["og:image"], meta["twitter:image"]), nil
+	}, image, nil
 }
 
-// previewImage 以最终网页地址解析相对路径，限制图片体积和格式，浏览器无需直连第三方。
-func (s *server) previewImage(ctx context.Context, page *url.URL, source string) (string, error) {
-	target, err := page.Parse(source)
+// previewImage 从最终网页地址和文档基址解析配图，限制图片体积和格式，浏览器无需直连第三方。
+func (s *server) previewImage(ctx context.Context, page *url.URL, image previewImageRef) (string, error) {
+	base, err := page.Parse(image.base)
+	if err != nil {
+		return "", err
+	}
+	target, err := base.Parse(image.source)
 	if err != nil {
 		return "", err
 	}
@@ -234,7 +252,7 @@ func (s *server) linkPreview(w http.ResponseWriter, r *http.Request, _ uuid.UUID
 	}
 
 	// 配图只占用剩余时间中的一小段，不让慢图拖住文字预览。
-	if image != "" {
+	if image.source != "" {
 		imageCtx, stop := context.WithTimeout(ctx, 1200*time.Millisecond)
 		defer stop()
 		if data, err := s.previewImage(imageCtx, resp.Request.URL, image); err == nil {
