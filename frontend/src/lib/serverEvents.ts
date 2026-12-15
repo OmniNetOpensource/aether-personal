@@ -12,6 +12,9 @@ export const ChatMessageRowSchema = Schema.Struct({
   created_at: Schema.String,
   position: Schema.String,
   client_message_id: Schema.optional(Schema.NullOr(Schema.String)),
+  form_status: Schema.optional(
+    Schema.Literals(['pending', 'submitted', 'cancelled', 'superseded']),
+  ),
 });
 export type ChatMessageRow = typeof ChatMessageRowSchema.Type;
 
@@ -73,12 +76,25 @@ export const PendingFormFieldSchema = Schema.Struct({
   description: Schema.optional(Schema.String),
   options: Schema.optional(Schema.Array(Schema.String)),
   default_value: Schema.optional(Schema.Unknown),
+  max_selected: Schema.optional(Schema.Number),
+  unit: Schema.optional(Schema.String),
+  min_date: Schema.optional(Schema.String),
+  max_date: Schema.optional(Schema.String),
 });
 export type PendingFormField = typeof PendingFormFieldSchema.Type;
 
-// PendingFormRequestSchema 描述当前账号唯一的待填通用表单请求，驱动输入框上方通用表单抽屉显隐。
+// PendingFormRequestSchema 绑定当前账号唯一可操作的请求和它所在的助手消息。
 export const PendingFormRequestSchema = Schema.Struct({
   id: Schema.String,
+  message_id: Schema.optional(Schema.String),
+  component: Schema.Literals([
+    'Form',
+    'Question',
+    'Choice',
+    'MultiChoice',
+    'Confirm',
+    'QuickReply',
+  ]),
   title: Schema.String,
   description: Schema.optional(Schema.String),
   submit_label: Schema.optional(Schema.String),

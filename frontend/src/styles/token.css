@@ -1063,6 +1063,261 @@
     @apply min-w-0 rounded-lg border border-line bg-surface p-5 shadow-card max-[540px]:p-[15px];
   }
 
+  /* 对话中的表单和保密抽屉共用输入控件。日期展开后只在空间足够时与其他字段并排。 */
+  .ui-fields {
+    @apply grid min-w-0 grid-cols-2 items-start gap-x-5 gap-y-4 max-[650px]:grid-cols-1;
+  }
+  .ui-remaining {
+    display: contents;
+  }
+  .ui-field,
+  .ui-wide,
+  .ui-day {
+    @apply min-w-0;
+  }
+  .ui-wide,
+  .ui-day[data-open='true'],
+  .ui-actions,
+  .ui-fields[data-single='true'] > :first-child {
+    grid-column: 1 / -1;
+  }
+  @media (min-width: 651px) {
+    .ui-fields[data-side='true']:has(> .ui-day[data-open='true']) {
+      grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+      column-gap: 0;
+      & > .ui-day {
+        grid-column: 1;
+        @apply border-r border-line pr-[22px] max-[720px]:pr-4;
+      }
+      & > .ui-remaining {
+        @apply flex min-w-0 flex-col gap-[18px] self-stretch pl-[22px] max-[720px]:pl-4;
+      }
+      & .ui-actions {
+        margin-top: auto;
+      }
+      & .ui-textarea {
+        min-height: 82px;
+      }
+    }
+  }
+  .ui-label {
+    @apply mb-1.5 block text-sm leading-5 font-medium text-ink-secondary;
+    & small {
+      @apply ml-[7px] text-[13px] font-normal text-ink-muted;
+    }
+  }
+  .ui-help {
+    @apply block text-[13px] leading-5 font-normal text-ink-muted;
+  }
+  .ui-help:not(:first-child) {
+    @apply mt-1;
+  }
+  .ui-control,
+  .ui-date-toggle {
+    @apply flex min-h-[42px] w-full min-w-0 items-center gap-1.5 rounded-[11px] border border-line-strong bg-surface px-[11px] text-left text-[16px] leading-6 font-normal text-ink focus-within:border-forest-border focus-within:shadow-focus-ring;
+  }
+  .ui-control input,
+  .ui-textarea {
+    @apply block w-full min-w-0 flex-1 resize-none border-0 bg-transparent py-[7px] text-[16px] leading-6 font-normal tabular-nums outline-0 placeholder:text-ink-muted/80 focus-visible:outline-0;
+  }
+  .ui-control input[type='number'] {
+    appearance: textfield;
+  }
+  .ui-control input::-webkit-inner-spin-button,
+  .ui-control input::-webkit-outer-spin-button {
+    appearance: none;
+  }
+  .ui-textarea {
+    @apply min-h-[66px] max-h-[140px] overflow-y-auto;
+  }
+  .ui-textarea[data-masked='true'] {
+    -webkit-text-security: disc;
+  }
+
+  /* 月历不使用浏览器的系统日期弹窗。今天用点标识，只有已选日填充琥珀色。 */
+  .ui-date-toggle {
+    @apply justify-between;
+    & svg {
+      @apply text-ink-muted;
+    }
+  }
+  .ui-day[data-open='true'] {
+    @apply max-[650px]:border-b max-[650px]:border-line max-[650px]:pb-[15px];
+    & .ui-day-head {
+      @apply flex flex-wrap items-center justify-between gap-2;
+    }
+    & .ui-label {
+      margin: 0;
+    }
+    & .ui-date-toggle {
+      @apply min-h-6 w-auto gap-[5px] rounded-[6px] border-0 bg-transparent p-0 text-sm leading-5 font-medium shadow-none;
+      & svg {
+        transform: rotate(180deg);
+      }
+    }
+  }
+  .ui-month {
+    @apply mx-auto w-full max-w-[368px] min-w-0 tabular-nums;
+  }
+  .ui-month-head {
+    @apply mt-3.5 mb-2 grid items-center justify-items-center text-[17px] leading-6 font-semibold tracking-[-0.02em] max-[650px]:mt-2.5;
+    grid-template-columns: 1fr 5fr 1fr;
+    & button {
+      @apply grid size-[30px] place-items-center rounded-full text-ink-secondary enabled:hover:bg-surface-muted disabled:text-ink-muted disabled:opacity-40 max-[650px]:size-[34px];
+    }
+  }
+  .ui-week,
+  .ui-days {
+    @apply grid grid-cols-7 items-center text-center;
+  }
+  .ui-week {
+    @apply mb-[5px] text-[13px] leading-5 text-ink-muted;
+  }
+  .ui-days {
+    @apply gap-y-px;
+    & button {
+      @apply grid h-9 place-items-center rounded-sm text-sm leading-5 font-medium tabular-nums text-ink outline-offset-0 disabled:font-normal disabled:text-ink-muted disabled:opacity-50 max-[650px]:h-[38px];
+    }
+    & button > span {
+      @apply relative grid size-8 place-items-center rounded-full max-[650px]:size-[34px] max-[350px]:size-[30px];
+    }
+    & button:enabled:is(:hover, :focus-visible) > span {
+      @apply bg-surface-muted;
+    }
+    & button[aria-current='date'] {
+      opacity: 1;
+    }
+    & button[aria-current='date']:not([aria-pressed='true']) > span::after {
+      @apply absolute bottom-0 size-1 rounded-full bg-gold;
+      content: '';
+    }
+    & button[aria-pressed='true'] > span {
+      @apply bg-gold font-semibold;
+      color: light-dark(var(--primary-action-bg), var(--primary-action-fg));
+    }
+  }
+  .ui-shortcuts {
+    @apply mt-3 flex flex-wrap gap-[7px] border-t border-line pt-3 max-[650px]:mt-2.5 max-[650px]:border-0 max-[650px]:pt-0;
+    & button {
+      @apply min-h-8 flex-auto rounded-full bg-surface-muted px-[7px] py-[5px] text-[13px] leading-5 font-medium text-ink-secondary hover:bg-forest-hover hover:text-ink max-[650px]:min-h-[34px];
+    }
+  }
+
+  /* 选项、动作和回执都在单层 OpenUI 面板内，长标签可折行。 */
+  .ui-pills,
+  .ui-replies {
+    @apply flex min-w-0 flex-wrap items-center gap-[7px] max-[600px]:gap-1.5;
+  }
+  .ui-pill,
+  .ui-suggestion {
+    @apply relative inline-flex min-h-[34px] max-w-full min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-line-strong bg-surface px-3 py-1.5 text-sm leading-5 font-medium text-ink-secondary [overflow-wrap:anywhere] hover:bg-surface-muted hover:text-ink max-[400px]:px-2.5 pointer-coarse:min-h-9;
+  }
+  .ui-pill {
+    & input {
+      @apply absolute inset-0 h-full w-full cursor-pointer text-[16px] opacity-0 disabled:cursor-default;
+    }
+    &:has(:checked) {
+      @apply border-primary-action bg-primary-action text-primary-action-fg;
+    }
+    &:has(:disabled) {
+      @apply cursor-default opacity-50;
+    }
+    &:has(:focus-visible) {
+      outline: 2px solid var(--forest-border);
+      outline-offset: 3px;
+    }
+  }
+  .ui-pills[data-multiple='true'] {
+    @apply gap-2;
+    & .ui-pill {
+      @apply min-h-9 px-[13px] py-[7px] max-[540px]:px-2.5;
+    }
+    @media (max-width: 650px) {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(88px, 100%), 1fr));
+      & .ui-pill {
+        @apply h-full gap-1 px-[5px];
+      }
+    }
+  }
+  .ui-actions {
+    @apply flex min-w-0 flex-wrap items-center justify-end gap-1.5 max-[600px]:gap-[3px];
+  }
+  .ui-primary,
+  .ui-link {
+    @apply inline-flex min-h-9 max-w-full items-center justify-center rounded-full px-4 py-2 text-sm leading-5 font-medium [overflow-wrap:anywhere] pointer-coarse:min-h-10;
+  }
+  .ui-primary {
+    @apply bg-primary-action text-primary-action-fg enabled:hover:bg-primary-action-hover max-[600px]:px-3.5;
+  }
+  .ui-link {
+    @apply px-3 text-ink-secondary enabled:hover:bg-surface-muted enabled:hover:text-ink max-[600px]:px-2.5;
+  }
+  .ui-note {
+    @apply flex flex-wrap items-center justify-between gap-1 rounded-md bg-surface-muted px-3 py-2.5 text-sm leading-5 text-ink-secondary;
+    &.ui-error {
+      @apply bg-error-soft text-error;
+    }
+  }
+  .ui-receipt {
+    @apply flex flex-wrap items-center justify-between gap-2.5 rounded-[14px] border border-line bg-surface px-3.5 py-3 text-[15px] leading-[22px] font-medium;
+  }
+  .ui-badge {
+    @apply max-w-full rounded-full bg-surface-muted px-[9px] py-0.5 text-xs leading-[18px] font-medium text-ink-secondary;
+  }
+  .ui-confirm {
+    @apply flex flex-wrap items-center gap-[18px] border-b border-line pb-3.5 max-[600px]:gap-[13px];
+    & > div + div {
+      @apply flex-1 border-l border-line pl-[18px] max-[600px]:pl-[13px];
+    }
+  }
+  .ui-choices {
+    @apply -mx-[7px] -my-[3px] grid min-w-0 gap-0.5;
+  }
+  .ui-choice {
+    @apply flex min-w-0 cursor-pointer items-center gap-3.5 rounded-md px-3 py-[13px] hover:bg-surface-muted has-checked:bg-surface-muted max-[600px]:gap-2.5 max-[600px]:px-2;
+    & input {
+      @apply size-[17px] shrink-0 cursor-pointer accent-primary-action;
+    }
+  }
+
+  /* 问答的数字键帽对应真实快捷键，正文和选项之间不再嵌套一层卡片。 */
+  .ui-answers {
+    @apply -mx-2 -mt-1 -mb-[5px] grid min-w-0;
+  }
+  .ui-answer {
+    @apply relative flex min-w-0 items-center gap-[13px] rounded-md px-[9px] py-3 text-left text-ink [overflow-wrap:anywhere] hover:bg-surface-muted focus-visible:bg-surface-muted max-[540px]:gap-[11px] max-[540px]:px-2;
+    & + &::before {
+      @apply absolute inset-x-[9px] top-0 left-[45px] h-px bg-line max-[540px]:left-[43px];
+      content: '';
+    }
+    &:is(:focus-visible, :hover)::before,
+    &:is(:focus-visible, :hover) + &::before {
+      opacity: 0;
+    }
+    & kbd {
+      @apply grid size-6 shrink-0 place-items-center rounded-[7px] border border-line-strong font-sans text-[13px] leading-5 font-medium tabular-nums text-ink-secondary;
+    }
+    &:is(:hover, :focus-visible) kbd {
+      @apply border-primary-action bg-primary-action text-primary-action-fg;
+    }
+  }
+  .ui-free {
+    @apply flex min-w-0 items-end gap-2 border-t border-line pt-2.5 focus-within:border-ink-muted;
+    & .ui-textarea {
+      @apply min-h-8 max-h-[120px] pt-1 pb-0.5 leading-[26px] pointer-coarse:py-[7px];
+    }
+    & .ui-link {
+      @apply min-h-8 px-1 py-1 text-[13px] text-ink-muted;
+    }
+  }
+  .ui-send {
+    @apply grid size-8 shrink-0 place-items-center rounded-full bg-primary-action text-primary-action-fg enabled:hover:bg-primary-action-hover disabled:bg-surface-muted disabled:text-ink-muted disabled:opacity-100 pointer-coarse:size-10;
+  }
+  .ui-suggestion {
+    @apply min-h-9 border-transparent bg-surface-muted py-[7px] text-ink enabled:hover:border-line-strong;
+  }
+
   .openui-tab,
   .openui-tabs {
     @apply flex min-w-0 flex-col gap-3;
