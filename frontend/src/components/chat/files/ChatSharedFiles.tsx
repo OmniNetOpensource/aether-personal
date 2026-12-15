@@ -9,6 +9,7 @@ import { formatCauseError } from '../../../lib/errors.js';
 import { formatFileSize } from '../../../lib/messageAttachments.js';
 import { chatSessionAtom, chatStateAtom, listChatFilesAtom } from '../../../lib/runtime.js';
 import { ModalDialog } from '../../ModalDialog.js';
+import { ImageLightbox } from '../attachments/ImagePreview.js';
 import { ChatHistoryContext } from '../history/ChatHistoryContext.js';
 
 // SharedFilesState 记录最近一次异步请求对应的列表、翻页与错误态，翻页或后台静默刷新出错时保留已展示的附件。
@@ -457,33 +458,7 @@ export function ChatSharedFiles({
         />
       )}
 
-      <ModalDialog
-        open={previewImage !== null}
-        className="max-w-[96vw] max-h-[94dvh] p-2 pt-1 border-0 rounded-md bg-surface text-ink"
-        backdropClassName="bg-lightbox-scrim"
-        ariaLabel={previewImage?.name ?? '图片预览'}
-        onClose={() => setPreviewImage(null)}
-      >
-        {previewImage && (
-          <>
-            <div className="flex justify-end mb-0.5">
-              <button
-                type="button"
-                className="grid place-items-center size-[30px] p-0 bg-transparent text-inherit text-2xl leading-none"
-                aria-label="关闭图片"
-                onClick={() => setPreviewImage(null)}
-              >
-                ×
-              </button>
-            </div>
-            <img
-              src={previewImage.url}
-              alt={previewImage.name}
-              className="block max-w-[90vw] max-h-[82dvh] object-contain"
-            />
-          </>
-        )}
-      </ModalDialog>
+      <ImageLightbox image={previewImage} onClose={() => setPreviewImage(null)} />
     </ModalDialog>
   );
 }
