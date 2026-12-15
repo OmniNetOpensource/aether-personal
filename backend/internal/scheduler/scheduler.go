@@ -1,4 +1,4 @@
-// 本文件是后台调度器入口：主循环每 5 秒投递到期的定时安排（schedule），并并行运行独立的采集事件决策与累积投递循环，避免外部网络调用阻塞定时提醒。
+// 本文件实现定时安排（schedule）后台调度器：每 5 秒扫描并投递到期的定时提醒、周期安排与每日晨报。
 
 package scheduler
 
@@ -7,30 +7,21 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/redis/go-redis/v9"
 )
 
 // scanInterval 是定时安排扫描间隔，触发精度就在这个量级。
 const scanInterval = 5 * time.Second
 
-// Run 启动定时安排扫描主循环，并拉起独立的采集事件后台循环；收到停机上下文取消后等待子协程安全收敛退出。
-func Run(ctx context.Context, pool *pgxpool.Pool, redisClient *redis.Client, serviceSettings *services.Store, manager *agent.Manager) {
-	var workers sync.WaitGroup
-	workers.Go(func() {
-		runCollectorLoop(ctx, pool, redisClient, serviceSettings, manager)
-	})
-	defer workers.Wait()
-
+// Run 启动定时安排扫描主循环；收到停机上下文取消后退出。
+func Run(ctx context.Context, pool *pgxpool.Pool, manager *agent.Manager) {
 	ticker := time.NewTicker(scanInterval)
 	defer ticker.Stop()
 	for {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/analytics"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/collector"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/config"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/errorcollector"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/httpapi"
@@ -108,7 +109,8 @@ func main() {
 		}
 		managerDone <- err
 	}()
-	go scheduler.Run(stopCtx, databasePool, redisClient, serviceSettings, manager)
+	go scheduler.Run(stopCtx, databasePool, manager)
+	go collector.Run(stopCtx, databasePool, redisClient, serviceSettings, manager)
 
 	address := ":" + appConfig.Port
 	slog.Info("server listening", "address", address, "app_env", appConfig.AppEnv)
