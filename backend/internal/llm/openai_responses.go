@@ -1,4 +1,4 @@
-// 本文件实现 OpenAI 原生 Responses API 协议：构造无状态流式请求（保留同模型原生输出与加密推理续接）并解码 SSE 响应。
+// 本文件实现 OpenAI 原生 Responses API 协议：构造无状态流式请求（保留同模型原生输出与加密推理续接）、解码 SSE 响应并按官方价目表估算 GPT-6 系列费用。
 
 package llm
 
@@ -10,6 +10,9 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/shopspring/decimal"
 )
 
 // prepareOpenAIResponsesRequest 将统一消息与工具定义转为 Responses API 的流式请求，同模型历史原样回放原生输出项以保住加密推理连续性。
@@ -240,12 +243,17 @@ func decodePlainTextContent(raw json.RawMessage) (string, error) {
 	return combined.String(), nil
 }
 
-// openAIResponsesUsage 接收 Responses API 完成事件里的输入、缓存与输出 Token 计数。
+// openAIResponsesUsage 接收 Responses API 完成事件里的输入、缓存读/写与输出 Token 计数。
 type openAIResponsesUsage struct {
 	InputTokens        *int32 `json:"input_tokens"`
 	OutputTokens       *int32 `json:"output_tokens"`
 	InputTokensDetails *struct {
-		CachedTokens *int32 `json:"cached_tokens"`
+		CachedTokens            *int32 `json:"cached_tokens"`
+		CacheWriteTokens        *int32 `json:"cache_write_tokens"`
+		CacheWriteTokensDetails *struct {
+			TTL30mTokens *int32 `json:"ttl_30m_tokens"`
+			TTL12hTokens *int32 `json:"ttl_12h_tokens"`
+		} `json:"cache_write_tokens_details"`
 	} `json:"input_tokens_details"`
 }
 
@@ -365,12 +373,12 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 				if len(event.Response.Output) > 0 {
 					completedOutput = event.Response.Output
 				}
-				applyResponsesUsage(&response, event.Response.Usage)
+				applyResponsesUsage(&response, event.Response.Usage, prepared.Model)
 			}
 		case "response.incomplete":
 			reason := "unknown"
 			if event.Response != nil {
-				applyResponsesUsage(&response, event.Response.Usage)
+				applyResponsesUsage(&response, event.Response.Usage, prepared.Model)
 				if event.Response.IncompleteDetails != nil && event.Response.IncompleteDetails.Reason != "" {
 					reason = event.Response.IncompleteDetails.Reason
 				}
@@ -515,8 +523,8 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 	return response, false, nil
 }
 
-// applyResponsesUsage 将 Responses API 的用量字段映射到统一的 llm.Response.Usage。
-func applyResponsesUsage(response *Response, usage *openAIResponsesUsage) {
+// applyResponsesUsage 将 Responses API 的用量字段映射到统一的 llm.Response.Usage，并按官方单价表估算 GPT-6 系列等效费用。
+func applyResponsesUsage(response *Response, usage *openAIResponsesUsage, model string) {
 	if usage == nil {
 		return
 	}
@@ -526,4 +534,110 @@ func applyResponsesUsage(response *Response, usage *openAIResponsesUsage) {
 	if usage.InputTokensDetails != nil {
 		response.Usage.CachedTokens = usage.InputTokensDetails.CachedTokens
 	}
+	response.Usage.Cost = estimateOpenAIResponsesCost(model, usage)
+}
+
+// openAIResponsesLongContextThreshold 是 OpenAI GPT-6 1M 上下文模型切换长上下文单价的输入 Token 阈值。
+const openAIResponsesLongContextThreshold = 272_000
+
+// openAIResponsesTokenRates 是单个 GPT-6 模型标准档位的每百万 Token 美元单价（输出单价已含推理 Token）。
+type openAIResponsesTokenRates struct {
+	inputPerMillion         decimal.Decimal
+	cachedPerMillion        decimal.Decimal
+	cacheWrite30mPerMillion decimal.Decimal
+	cacheWrite12hPerMillion decimal.Decimal
+	outputPerMillion        decimal.Decimal
+}
+
+// gpt6Rates 解析每百万 Token 的十进制单价字符串，并按官方倍率预计算 30 分钟（1.25×）与 12 小时（2.5×）缓存写入单价。
+func gpt6Rates(input, cached, output string) openAIResponsesTokenRates {
+	inputRate := decimal.RequireFromString(input)
+	return openAIResponsesTokenRates{
+		inputPerMillion:         inputRate,
+		cachedPerMillion:        decimal.RequireFromString(cached),
+		cacheWrite30mPerMillion: inputRate.Mul(openAIWrite30mMultiplier),
+		cacheWrite12hPerMillion: inputRate.Mul(openAIWrite12hMultiplier),
+		outputPerMillion:        decimal.RequireFromString(output),
+	}
+}
+
+var (
+	openAIWrite30mMultiplier   = decimal.RequireFromString("1.25")
+	openAIWrite12hMultiplier   = decimal.RequireFromString("2.5")
+	openAILongInputMultiplier  = decimal.NewFromInt(2)
+	openAILongOutputMultiplier = decimal.RequireFromString("1.5")
+
+	// openAIResponsesGPT6Pricing 对应 OpenAI 官方 API GPT-6 系列 Standard Tier 单价表（单次输入超过 272k 时整次请求输入/缓存 2×、输出 1.5×）。
+	openAIResponsesGPT6Pricing = map[string]openAIResponsesTokenRates{
+		"gpt-6.3-astra": gpt6Rates("8.00", "0.40", "40.00"),
+		"gpt-6.2-sol":   gpt6Rates("2.00", "0.10", "10.00"),
+		"gpt-6.1-sol":   gpt6Rates("2.00", "0.10", "10.00"),
+		"gpt-6.1-terra": gpt6Rates("1.00", "0.05", "5.00"),
+		"gpt-6-luna":    gpt6Rates("0.10", "0.01", "0.50"),
+		"gpt-6-astra":   gpt6Rates("10.00", "1.00", "50.00"),
+	}
+)
+
+// lookupOpenAIResponsesPricing 按上游模型名查表返回 GPT-6 官方单价；精确未命中时兼容剥离末尾 -YYYY-MM-DD 日期快照后缀再查。
+func lookupOpenAIResponsesPricing(model string) (openAIResponsesTokenRates, bool) {
+	if rates, ok := openAIResponsesGPT6Pricing[model]; ok {
+		return rates, true
+	}
+	if len(model) > 11 && model[len(model)-11] == '-' {
+		if _, err := time.Parse("2006-01-02", model[len(model)-10:]); err == nil {
+			rates, ok := openAIResponsesGPT6Pricing[model[:len(model)-11]]
+			return rates, ok
+		}
+	}
+	return openAIResponsesTokenRates{}, false
+}
+
+// estimateOpenAIResponsesCost 按 OpenAI 官方 API Standard Tier 单价表估算 GPT-6 单次调用的等效美元费用。
+// Responses API 只返回 Token 计数而不返回费用；缺少输入/输出计数、数值异常或模型不在 GPT-6 价目表时返回 nil，避免把未知误记为 0。
+func estimateOpenAIResponsesCost(model string, usage *openAIResponsesUsage) *decimal.Decimal {
+	if usage == nil || usage.InputTokens == nil || usage.OutputTokens == nil {
+		return nil
+	}
+	input := int64(*usage.InputTokens)
+	output := int64(*usage.OutputTokens)
+	var cached, write30m, write12h int64
+	if details := usage.InputTokensDetails; details != nil {
+		if details.CachedTokens != nil {
+			cached = int64(*details.CachedTokens)
+		}
+		if writeDetails := details.CacheWriteTokensDetails; writeDetails != nil {
+			if writeDetails.TTL30mTokens != nil {
+				write30m = int64(*writeDetails.TTL30mTokens)
+			}
+			if writeDetails.TTL12hTokens != nil {
+				write12h = int64(*writeDetails.TTL12hTokens)
+			}
+			if details.CacheWriteTokens != nil && int64(*details.CacheWriteTokens) != write30m+write12h {
+				return nil
+			}
+		} else if details.CacheWriteTokens != nil {
+			write30m = int64(*details.CacheWriteTokens)
+		}
+	}
+	if input < 0 || output < 0 || cached < 0 || write30m < 0 || write12h < 0 || cached+write30m+write12h > input {
+		return nil
+	}
+	rates, ok := lookupOpenAIResponsesPricing(model)
+	if !ok {
+		return nil
+	}
+	// input_tokens 已包含 cached_tokens 与 cache_write_tokens，三者互不重叠，因此未命中且未写入缓存的部分按普通输入单价计费；
+	// output_tokens 已包含推理 Token，直接按输出单价计费；Shift(-6) 等价于精确除以 1,000,000。
+	uncached := input - cached - write30m - write12h
+	inputCost := decimal.NewFromInt(uncached).Mul(rates.inputPerMillion).
+		Add(decimal.NewFromInt(cached).Mul(rates.cachedPerMillion)).
+		Add(decimal.NewFromInt(write30m).Mul(rates.cacheWrite30mPerMillion)).
+		Add(decimal.NewFromInt(write12h).Mul(rates.cacheWrite12hPerMillion))
+	outputCost := decimal.NewFromInt(output).Mul(rates.outputPerMillion)
+	if input > openAIResponsesLongContextThreshold {
+		inputCost = inputCost.Mul(openAILongInputMultiplier)
+		outputCost = outputCost.Mul(openAILongOutputMultiplier)
+	}
+	cost := inputCost.Add(outputCost).Shift(-6)
+	return &cost
 }
