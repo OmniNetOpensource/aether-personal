@@ -19,7 +19,7 @@ import {
   messageImageGroup,
   type PreviewGroup,
 } from '../attachments/ImagePreview.js';
-import { ChatHistoryContext } from '../history/ChatHistoryContext.js';
+import { SharedFileContext } from '../history/ChatHistoryContext.js';
 
 // SharedFilesState 记录最近一次异步请求对应的列表、翻页与错误态，翻页或后台静默刷新出错时保留已展示的附件。
 type SharedFilesState =
@@ -46,7 +46,7 @@ const kindTabs: readonly { readonly value: ChatSharedFileKind; readonly label: s
   { value: 'image', label: '图片' },
 ];
 
-// ChatSharedFiles 复用与历史搜索一致的模态浮层，集中查看当前用户对话中收发的全部文件与图片。
+// ChatSharedFiles 集中查看当前用户对话中收发的全部文件与图片。
 export function ChatSharedFiles({
   onClose,
   onLatest,
@@ -498,10 +498,8 @@ export function ChatSharedFiles({
       </section>
 
       {selected && (
-        <ChatHistoryContext
+        <SharedFileContext
           messageID={selected.messageID}
-          keyword=""
-          backLabel="返回文件列表"
           title={`原消息 · ${selected.name}`}
           onBack={() => {
             setSelected(null);

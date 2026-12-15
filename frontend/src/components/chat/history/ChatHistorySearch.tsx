@@ -1,29 +1,37 @@
-// 本文件展示历史聊天搜索浮层：用 Effect Fiber 自动防抖与取消旧请求，分页浏览结果并打开原文上下文窗口。
+// 本文件从最近消息进入历史搜索，维护关键词、分页和选中项，宽屏并排阅读原文，窄屏逐层返回。
 
-import { useEffect, useRef, useState } from 'react';
-import { useAtomSet } from '@effect/atom-react';
-import { Cause, Effect, Exit, Fiber } from 'effect';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { PreviewCard } from '@base-ui/react/preview-card';
+import { useAtomSuspense } from '@effect/atom-react';
+import { Cause, Effect, Exit } from 'effect';
 import { formatCauseError } from '../../../lib/errors.js';
-import { searchMessagesAtom } from '../../../lib/runtime.js';
+import type { MessageQuote } from '../../../lib/messageAttachments.js';
+import { chatSessionAtom } from '../../../lib/runtime.js';
 import type { ChatSearchHit } from '../../../lib/serverEvents.js';
-import { ModalDialog } from '../../ModalDialog.js';
-import { ChatHistoryContext } from './ChatHistoryContext.js';
+import {
+  BTN_SECONDARY_CLASS,
+  DIALOG_CLOSE_CLASS,
+  DIALOG_SURFACE_CLASS,
+  ModalDialog,
+} from '../../ModalDialog.js';
+import type { SourceLink } from '../../markdown/SourcePreviews.js';
+import { MessageTimestamp, messageDayLabel, sameDay } from '../messages/MessageTimestamp.js';
+import { HistoryMessages } from './ChatHistoryContext.js';
 
-// 搜索状态区分首次读取和已有结果的翻页，失败时保留已读的片段供继续查看。
-type SearchState =
-  | { readonly status: 'idle' }
-  | { readonly status: 'loading'; readonly keyword: string }
-  | { readonly status: 'error'; readonly keyword: string; readonly error: string }
-  | {
-      readonly status: 'ready';
-      readonly keyword: string;
-      readonly results: readonly ChatSearchHit[];
-      readonly nextBefore?: string;
-      readonly loadingMore: boolean;
-      readonly error: string | null;
-    };
+// 首次搜索与翻页共用一次请求。是否保留已有结果由本次查询的游标决定。
+type SearchState = {
+  readonly keyword: string;
+  readonly results: readonly ChatSearchHit[];
+  readonly before?: string;
+} & (
+  | { readonly status: 'waiting' | 'loading' | 'ready' | 'invalid' }
+  | { readonly status: 'error'; readonly error: string }
+);
 
-// ChatHistorySearch 使用模态对话框约束键盘焦点；搜索期间正常聊天继续收消息和保存草稿。
+// 引用是所选消息的下一级，返回时先重新定位原命中，再退出阅读区。
+type Selection = { readonly id: string; readonly quote: MessageQuote | null };
+
+// ChatHistorySearch 的生命周期与弹窗一致。关闭时不保存搜索词，也不改变实时聊天的历史断点。
 export function ChatHistorySearch({
   onClose,
   onLatest,
@@ -31,142 +39,214 @@ export function ChatHistorySearch({
   onClose: () => void;
   onLatest: () => void;
 }) {
-  const runSearch = useAtomSet(searchMessagesAtom, { mode: 'promiseExit' });
+  const { value: session } = useAtomSuspense(chatSessionAtom);
   const input = useRef<HTMLInputElement>(null);
-  const resultButton = useRef<HTMLButtonElement | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<{ button: HTMLButtonElement; top: number } | null>(null);
   const composing = useRef(false);
-  const activeKeyword = useRef('');
+  const [preview] = useState(() => PreviewCard.createHandle<SourceLink>());
   const [text, setText] = useState('');
-  const [keyword, setKeyword] = useState('');
-  const [retry, setRetry] = useState(0);
-  const [state, setState] = useState<SearchState>({ status: 'idle' });
-  const [selected, setSelected] = useState<{
-    readonly id: string;
-    readonly keyword: string;
-  } | null>(null);
+  const [selected, setSelected] = useState<Selection | null>(null);
 
-  // 关键词变更时中断上一次防抖与搜索 Fiber，迟到的回执无法覆盖新关键词结果。
-  useEffect(() => {
-    const trimmed = keyword.trim();
-    activeKeyword.current = trimmed;
-    if (!trimmed) {
-      setState({ status: 'idle' });
+  // 只截取打开时已落库的六条消息。后续推送不会把用户正在点的条目向下挤。
+  const [recent] = useState<readonly ChatSearchHit[]>(() =>
+    Effect.runSync(session.getState)
+      .messages.slice(-6)
+      .reverse()
+      .map((message) => {
+        // 只有附件或引用的消息也保留能辨认的内容。
+        let excerpt = message.text.trim();
+        if (!excerpt) {
+          const part = message.parts[0];
+          if (part?.type === 'quote') excerpt = part.quote.comment || part.quote.text;
+          else if (part?.type === 'file') excerpt = part.file.name;
+          else if (part?.type === 'image') excerpt = part.image.name;
+          else if (part?.type === 'text') excerpt = part.text;
+        }
+        return {
+          id: message.id,
+          sender: message.isUser ? 'user' : 'main',
+          created_at: message.createdAt.toISOString(),
+          excerpt: excerpt.slice(0, 240) || '消息',
+        };
+      }),
+  );
+  const [state, setState] = useState<SearchState>({
+    status: 'ready',
+    keyword: '',
+    results: recent,
+  });
+  const { keyword, results } = state;
+
+  // 在输入法确认选词之后更新查询。清空与超长输入都直接结束当前请求。
+  const changeKeyword = (value: string) => {
+    const next = value.trim();
+    if (next === keyword) return;
+    trigger.current = null;
+    setSelected(null);
+    if (!next) {
+      setState({ status: 'ready', keyword: '', results: recent });
       return;
     }
-    if (Array.from(trimmed).length > 200) {
-      setState({ status: 'error', keyword: trimmed, error: '搜索词不能超过 200 个字符' });
-      return;
-    }
-    setState({ status: 'loading', keyword: trimmed });
-
-    const fiber = Effect.runFork(
-      Effect.sleep('300 millis').pipe(
-        Effect.andThen(Effect.promise(() => runSearch({ keyword: trimmed }))),
-        Effect.tap((exit) =>
-          Effect.sync(() => {
-            if (activeKeyword.current !== trimmed) return;
-            if (Exit.isSuccess(exit)) {
-              setState({
-                status: 'ready',
-                keyword: trimmed,
-                results: exit.value.results,
-                nextBefore: exit.value.next_before,
-                loadingMore: false,
-                error: null,
-              });
-            } else if (!Cause.hasInterruptsOnly(exit.cause)) {
-              setState({
-                status: 'error',
-                keyword: trimmed,
-                error: formatCauseError(exit.cause, '搜索失败，请重试'),
-              });
-            }
-          }),
-        ),
-      ),
-    );
-
-    return () => {
-      Effect.runFork(Fiber.interrupt(fiber));
-    };
-  }, [runSearch, keyword, retry]);
-
-  // 翻页只在同一关键词的结果后追加，使用服务端返回的消息 ID 游标。
-  const loadMore = async () => {
-    if (state.status !== 'ready' || state.loadingMore || !state.nextBefore) return;
-    const targetKeyword = state.keyword;
-    setState({ ...state, loadingMore: true, error: null });
-    const exit = await runSearch({ keyword: targetKeyword, before: state.nextBefore });
-    if (activeKeyword.current !== targetKeyword) return;
-    if (Exit.isSuccess(exit)) {
-      setState((current) =>
-        current.status === 'ready' && current.keyword === targetKeyword
-          ? {
-              ...current,
-              results: [...current.results, ...exit.value.results],
-              nextBefore: exit.value.next_before,
-              loadingMore: false,
-              error: null,
-            }
-          : current,
-      );
-    } else if (!Cause.hasInterruptsOnly(exit.cause)) {
-      setState((current) =>
-        current.status === 'ready' && current.keyword === targetKeyword
-          ? {
-              ...current,
-              loadingMore: false,
-              error: formatCauseError(exit.cause, '搜索失败，请重试'),
-            }
-          : current,
-      );
-    }
+    setState({
+      status: Array.from(next).length > 200 ? 'invalid' : 'waiting',
+      keyword: next,
+      results: [],
+    });
   };
+
+  // 等待输入时允许回车直接发出。换词或卸载时同步取消定时器或中断这一轮的 Effect。
+  useEffect(() => {
+    if (state.status === 'waiting') {
+      const timer = setTimeout(() => {
+        setState((current) => (current === state ? { ...state, status: 'loading' } : current));
+      }, 300);
+      return () => clearTimeout(timer);
+    }
+    if (state.status !== 'loading') return;
+    return Effect.runCallback(session.searchMessages(state.keyword, state.before), {
+      onExit(exit) {
+        if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return;
+        setState((current) => {
+          // 即使连续输入相同的词，前一次翻页也不能写入另一轮查询。
+          if (current !== state) return current;
+          if (Exit.isFailure(exit)) {
+            return {
+              ...state,
+              status: 'error',
+              error: formatCauseError(exit.cause, '搜索失败，请重试'),
+            };
+          }
+          return {
+            status: 'ready',
+            keyword: state.keyword,
+            results: state.before ? [...state.results, ...exit.value.results] : exit.value.results,
+            before: exit.value.next_before,
+          };
+        });
+      },
+    });
+  }, [session, state]);
+
+  // 列表宽度随阅读区开合变化，按点击行在列表里的相对位置修正滚动，窄屏返回也能接着读。
+  useLayoutEffect(() => {
+    const origin = trigger.current;
+    const container = list.current;
+    if (!origin || !container) return;
+    const { button, top } = origin;
+    if (!selected?.quote && button.getClientRects().length) {
+      // 回车可能直接打开已滚出视口的第一行，换行也可能令选中行变高。
+      const rect = button.getBoundingClientRect();
+      const visibleTop = Math.max(0, Math.min(top, container.clientHeight - rect.height));
+      container.scrollTop += rect.top - container.getBoundingClientRect().top - visibleTop;
+      button.focus({ preventScroll: true });
+    }
+    if (selected) back.current?.focus({ preventScroll: true });
+    else trigger.current = null;
+  }, [selected]);
+
+  // 查询词按字面匹配。翻页时复用同一正则，避免原文重新定位、打断阅读。
+  const invalid = state.status === 'invalid';
+  const pattern = useMemo(() => {
+    if (!keyword || invalid) return null;
+    return new RegExp(`(${keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'giu');
+  }, [keyword, invalid]);
+  const pending = state.status === 'loading' || state.status === 'waiting';
+  const quote = selected?.quote;
+  const anchorID = quote?.message_id ?? selected?.id;
+
+  // 复用引用事件处理函数，让搜索结果翻页时已挂载的消息气泡能跳过重绘。
+  const navigateQuote = useCallback((source: MessageQuote) => {
+    setSelected((current) => current && { id: current.id, quote: source });
+  }, []);
+
+  // 返回只退出当前阅读层，关闭和回到最新聊天分别由主页面处理。
+  const goBack = () => {
+    setSelected(selected && quote ? { id: selected.id, quote: null } : null);
+  };
+  const closeButton = (
+    <button type="button" className={DIALOG_CLOSE_CLASS} aria-label="关闭搜索" onClick={onClose}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M6 6l12 12M18 6 6 18" />
+      </svg>
+    </button>
+  );
 
   return (
     <ModalDialog
-      className={`fixed m-0 p-0 overflow-hidden bg-surface text-ink shadow-dialog text-base [&_button:disabled]:cursor-wait [&_button:disabled]:opacity-65 [&_button:focus-visible]:outline-[3px] [&_button:focus-visible]:outline-gold [&_button:focus-visible]:outline-offset-2 ${
+      className={`${DIALOG_SURFACE_CLASS} origin-top-right motion-safe:animate-surface-pop max-[700px]:fixed max-[700px]:top-[var(--app-top,0px)] max-[700px]:inset-x-0 max-[700px]:h-app-screen max-[700px]:w-full max-[700px]:rounded-none max-[700px]:border-0 ${
         selected
-          ? 'top-0 inset-x-0 bottom-auto w-full max-w-full h-app-screen max-h-none border-0 rounded-none'
-          : 'top-[18px] right-[22px] bottom-auto left-auto w-[470px] h-[640px] max-w-[calc(100vw-44px)] max-h-[calc(100dvh-36px)] border border-line rounded-lg max-[600px]:top-0 max-[600px]:inset-x-0 max-[600px]:w-full max-[600px]:max-w-full max-[600px]:h-app-screen max-[600px]:max-h-none max-[600px]:border-0 max-[600px]:rounded-none'
+          ? 'min-[700px]:h-[min(684px,calc(var(--app-height,100dvh)-48px))] min-[700px]:w-[min(1000px,calc(100vw-48px))]'
+          : 'min-[700px]:h-[min(620px,calc(var(--app-height,100dvh)-48px))] min-[700px]:w-[620px]'
       }`}
       initialFocus={input}
-      ariaLabel={selected ? '查看历史消息上下文' : '搜索历史聊天'}
+      ariaLabel="搜索历史聊天"
       onClose={onClose}
     >
-      <section className="h-full flex flex-col [&[hidden]]:hidden" hidden={selected !== null}>
-        <header className="flex-none pt-[18px] px-[22px] pb-5 border-b border-line max-[600px]:pt-[calc(12px+env(safe-area-inset-top))] max-[600px]:px-[18px] max-[600px]:pb-[18px]">
-          <div className="flex items-center justify-between gap-3 mb-3.5 max-[600px]:mb-3">
-            <h2 className="m-0 text-lg leading-[26px] font-[650] tracking-[-0.01em]">
-              搜索历史聊天
-            </h2>
-            <button
-              type="button"
-              className="grid place-items-center flex-none size-9 p-0 border-0 rounded-[10px] bg-transparent text-ink-muted text-[22px] max-[600px]:text-[15px] transition-[background-color,color] duration-140 ease-in-out hover:bg-surface-muted hover:text-ink motion-reduce:transition-none"
-              onClick={onClose}
-              aria-label="关闭搜索"
-            >
-              <span className="max-[600px]:hidden" aria-hidden="true">
-                ×
-              </span>
-              <span className="hidden max-[600px]:inline" aria-hidden="true">
-                取消
-              </span>
-            </button>
-          </div>
-          <form
-            onSubmit={(event) => {
+      <div
+        className="flex h-full min-w-0"
+        onKeyDown={(event) => {
+          // 鼠标悬停链接时焦点可能还在左栏，先收起预览，再按引用、原文、搜索的顺序返回。
+          if (
+            event.key !== 'Escape' ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            composing.current ||
+            !selected
+          )
+            return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (preview.isOpen) preview.close();
+          else goBack();
+        }}
+      >
+        <section
+          className={`min-w-0 flex-col ${selected ? 'hidden w-[344px] shrink-0 bg-surface-muted min-[900px]:flex' : 'flex flex-1'}`}
+          aria-label="历史消息列表"
+          onKeyDown={(event) => {
+            // 使用原生按钮焦点浏览结果，只有回车或点击才读取原文。
+            if (
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229 ||
+              composing.current ||
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.shiftKey
+            )
+              return;
+            const target = event.target;
+            const fromInput = target === input.current;
+            if (fromInput && event.key === 'Enter') {
               event.preventDefault();
-              if (!composing.current) {
-                setKeyword(text);
-                setRetry((value) => value + 1);
-              }
-            }}
-          >
-            <div className="flex items-center gap-2.5 min-h-11 px-3 border border-line-strong rounded-md text-ink-muted bg-canvas transition-[border-color,box-shadow] duration-140 ease-in-out focus-within:border-forest-border focus-within:shadow-focus-ring motion-reduce:transition-none">
+              if (state.status === 'waiting' || (state.status === 'error' && !state.before)) {
+                setState({ ...state, status: 'loading' });
+              } else list.current?.querySelector<HTMLButtonElement>('[data-history-hit]')?.click();
+              return;
+            }
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+            const hit = target instanceof HTMLButtonElement ? target.dataset.historyHit : undefined;
+            if (!fromInput && hit === undefined) return;
+            event.preventDefault();
+            const current = fromInput ? -1 : Number(hit);
+            const next = current + (event.key === 'ArrowDown' ? 1 : -1);
+            if (next < 0) input.current?.focus();
+            else
+              list.current
+                ?.querySelector<HTMLButtonElement>(`[data-history-hit="${next}"]`)
+                ?.focus();
+          }}
+        >
+          <header className="flex h-[66px] shrink-0 items-center gap-3 border-b border-line pr-4 pl-5 text-ink-muted max-[700px]:h-[calc(60px+env(safe-area-inset-top))] max-[700px]:gap-2 max-[700px]:px-3.5 max-[700px]:pt-[env(safe-area-inset-top)]">
+            <div
+              role="search"
+              className="flex min-w-0 flex-1 items-center gap-2.5 focus-within:text-ink"
+            >
               <svg
                 viewBox="0 0 24 24"
-                className="flex-none size-5 fill-none stroke-current stroke-[1.8] [stroke-linecap:round] [stroke-linejoin:round]"
+                className="size-[18px] shrink-0 fill-none stroke-current stroke-[1.8] [stroke-linecap:round]"
                 aria-hidden="true"
               >
                 <circle cx="10.5" cy="10.5" r="6.5" />
@@ -174,172 +254,226 @@ export function ChatHistorySearch({
               </svg>
               <input
                 ref={input}
-                type="search"
-                className="w-full min-w-0 py-2.5 border-0 outline-none focus-visible:outline-none text-ink bg-transparent leading-[26px] placeholder:text-ink-muted [&::-webkit-search-cancel-button]:appearance-none"
-                aria-label="搜索关键词"
-                placeholder="搜索历史聊天"
-                value={text}
+                type="text"
+                role="searchbox"
+                className="h-11 w-full min-w-0 border-0 bg-transparent p-0 text-[16px] leading-[26px] text-ink outline-none placeholder:text-ink-muted focus-visible:outline-none"
+                aria-label="搜索聊天记录"
+                placeholder="搜索聊天记录"
+                autoComplete="off"
                 enterKeyHint="search"
+                value={text}
                 onChange={(event) => {
-                  setText(event.target.value);
-                  if (!composing.current) setKeyword(event.target.value);
+                  setText(event.currentTarget.value);
+                  if (!composing.current) changeKeyword(event.currentTarget.value);
                 }}
                 onCompositionStart={() => {
                   composing.current = true;
                 }}
                 onCompositionEnd={(event) => {
                   composing.current = false;
-                  setKeyword(event.currentTarget.value);
+                  changeKeyword(event.currentTarget.value);
                 }}
               />
               {text && (
                 <button
+                  className={DIALOG_CLOSE_CLASS}
                   type="button"
-                  className="grid place-items-center w-9 h-11 p-0 flex-none border-0 rounded-sm text-ink-muted bg-transparent text-2xl hover:bg-quote-surface"
                   aria-label="清空搜索"
                   onClick={() => {
                     setText('');
-                    setKeyword('');
+                    changeKeyword('');
                     input.current?.focus();
                   }}
                 >
-                  ×
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="m9 9 6 6m0-6-6 6" />
+                  </svg>
                 </button>
               )}
             </div>
-          </form>
-        </header>
-        <div
-          className="flex-1 min-h-0 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
-          key={keyword}
-          aria-busy={state.status === 'loading' || (state.status === 'ready' && state.loadingMore)}
-        >
-          {state.status === 'idle' ? (
-            <p className="m-0 py-12 px-6 text-center text-ink-muted text-base leading-7 wrap-anywhere">
-              输入关键词，找回之前聊过的内容
-            </p>
-          ) : state.status === 'loading' ? (
-            <p
-              className="m-0 py-12 px-6 text-center text-ink-muted text-base leading-7 wrap-anywhere"
-              role="status"
-            >
-              正在搜索…
-            </p>
-          ) : state.status === 'error' ? (
-            <div
-              className="m-0 py-12 px-6 text-center text-ink-muted text-base leading-7 wrap-anywhere"
-              role="alert"
-            >
-              <p>{state.error}</p>
-              <button
-                type="button"
-                className="mt-3.5 min-h-11 py-[7px] px-5 border border-line-strong rounded-md text-accent-text bg-surface"
-                onClick={() => setRetry((value) => value + 1)}
-              >
-                重试
-              </button>
-            </div>
-          ) : (
-            <>
-              <div className="flex justify-between items-baseline gap-4 pt-[18px] px-[22px] pb-[9px] text-ink-muted text-[14px] leading-[22px] max-[600px]:pt-4 max-[600px]:px-5 max-[600px]:pb-2 max-[600px]:text-xs">
-                <span className="wrap-anywhere">包含“{state.keyword}”的消息</span>
-                <span className="whitespace-nowrap">最新在前</span>
-              </div>
-              {state.results.length === 0 ? (
-                <p
-                  className="m-0 py-12 px-6 text-center text-ink-muted text-base leading-7 wrap-anywhere"
-                  role="status"
-                >
-                  没有找到相关消息，试试更短的关键词
-                </p>
-              ) : (
-                <ul className="m-0 px-2.5 list-none">
-                  {state.results.map((hit) => (
-                    <li key={hit.id}>
-                      <button
-                        type="button"
-                        className="block w-full py-3.5 px-3 max-[600px]:py-[18px] max-[600px]:px-2.5 border-0 border-b border-line rounded-none text-left text-ink bg-transparent transition-colors duration-140 ease-in-out hover:bg-surface-muted hover:rounded-md focus-visible:bg-surface-muted focus-visible:rounded-md motion-reduce:transition-none"
-                        onClick={(event) => {
-                          resultButton.current = event.currentTarget;
-                          setSelected({ id: hit.id, keyword: state.keyword });
-                        }}
-                      >
-                        <span className="flex items-baseline justify-between gap-3 mb-[7px] text-xs leading-[22px] text-ink-muted">
-                          <span className="inline-flex items-center gap-[7px] font-[650] flex-none before:content-[''] before:size-1.5 before:rounded-full before:bg-forest-border">
-                            {hit.sender === 'user' ? '你' : 'aether'}
-                          </span>
-                          <time dateTime={hit.created_at}>
-                            {new Date(hit.created_at).toLocaleString('zh-CN', {
-                              year: 'numeric',
-                              month: 'numeric',
-                              day: 'numeric',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                              hour12: false,
-                            })}
-                          </time>
-                        </span>
-                        <span className="block text-lg leading-[1.7] wrap-anywhere whitespace-pre-wrap">
-                          <SearchHighlight text={hit.excerpt} keyword={state.keyword} />
-                        </span>
-                        <span className="block mt-2 text-ink-secondary text-[14.5px] leading-[22px]">
-                          查看上下文{' '}
-                          <span className="ml-[3px]" aria-hidden="true">
-                            →
-                          </span>
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {state.error && (
-                <p className="py-2 px-[22px] text-error text-[16px]" role="alert">
-                  {state.error}
-                </p>
-              )}
-              {state.nextBefore && (
+            {!selected && (
+              <>
+                <div className="max-[700px]:hidden">{closeButton}</div>
                 <button
                   type="button"
-                  className="w-[calc(100%-40px)] min-h-12 mt-2 mx-5 mb-3 p-2.5 border-0 rounded-[10px] text-ink-secondary bg-transparent hover:bg-quote-surface"
-                  disabled={state.loadingMore}
-                  onClick={() => void loadMore()}
+                  className="h-11 bg-transparent pl-2 text-[15px] leading-5 font-medium text-ink-secondary min-[700px]:hidden"
+                  onClick={onClose}
                 >
-                  {state.loadingMore ? '正在加载…' : state.error ? '重试加载' : '加载更多结果'}
+                  取消
                 </button>
+              </>
+            )}
+          </header>
+          <div
+            ref={list}
+            key={keyword}
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-[calc(18px+env(safe-area-inset-bottom))]"
+            aria-busy={pending}
+          >
+            {results.length === 0 && state.status !== 'error' && (
+              <p
+                role="status"
+                className="mx-4 my-[72px] text-center text-sm leading-[22px] text-ink-muted"
+              >
+                {!keyword
+                  ? '输入关键词，查找聊天记录'
+                  : invalid
+                    ? '搜索词不能超过 200 个字符'
+                    : pending
+                      ? '正在搜索…'
+                      : '没有找到相关消息，试试更短的关键词'}
+              </p>
+            )}
+            {results.map((hit, index) => {
+              const createdAt = new Date(hit.created_at);
+              const startsDay =
+                index === 0 ||
+                (keyword !== '' && !sameDay(createdAt, new Date(results[index - 1].created_at)));
+              return (
+                <div key={hit.id}>
+                  {startsDay && (
+                    <div className="flex items-center gap-2.5 px-3 pt-[17px] pb-1.5 text-ink-muted">
+                      <h3 className="text-[13px] leading-[18px] font-medium">
+                        {keyword ? messageDayLabel(createdAt) : '最近消息'}
+                      </h3>
+                      <span className="h-px flex-1 bg-line" aria-hidden="true" />
+                      {keyword && index === 0 && (
+                        <span role="status" className="text-xs leading-4 tabular-nums">
+                          {state.before
+                            ? `已加载 ${results.length} 条`
+                            : `${results.length} 条结果`}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <button
+                    data-history-hit={index}
+                    type="button"
+                    aria-current={hit.id === selected?.id ? 'true' : undefined}
+                    className={`block w-full rounded-sm bg-transparent px-3 pt-2.5 pb-[11px] text-left text-ink transition-colors duration-160 motion-reduce:transition-none ${
+                      selected
+                        ? 'hover:bg-quote-surface aria-current:bg-surface aria-current:shadow-row'
+                        : 'hover:bg-surface-muted'
+                    }`}
+                    onClick={(event) => {
+                      const button = event.currentTarget;
+                      trigger.current = {
+                        button,
+                        top:
+                          button.getBoundingClientRect().top -
+                          list.current!.getBoundingClientRect().top,
+                      };
+                      setSelected({ id: hit.id, quote: null });
+                    }}
+                  >
+                    <span className="mb-1 flex items-baseline justify-between gap-3 text-[13px] leading-[18px] font-medium text-ink-secondary">
+                      <span>{hit.sender === 'user' ? '你' : 'aether'}</span>
+                      <MessageTimestamp createdAt={createdAt} timeOnly={Boolean(keyword)} />
+                    </span>
+                    <span className="line-clamp-2 text-[15px] leading-[22px] wrap-anywhere">
+                      {pattern ? (
+                        <SearchExcerpt text={hit.excerpt} pattern={pattern} />
+                      ) : (
+                        hit.excerpt
+                      )}
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+            {state.status === 'error' && (
+              <p
+                role="alert"
+                className="mx-3 mt-4 rounded-md bg-error-soft px-3 py-2.5 text-sm leading-5 wrap-anywhere text-error"
+              >
+                {state.error}
+              </p>
+            )}
+            {(state.before || state.status === 'error') && (
+              <div className="mt-3 text-center">
+                <button
+                  type="button"
+                  className={BTN_SECONDARY_CLASS}
+                  disabled={pending}
+                  onClick={() => setState({ ...state, status: 'loading' })}
+                >
+                  {pending ? '正在加载…' : state.status === 'error' ? '重试' : '加载更多结果'}
+                </button>
+              </div>
+            )}
+          </div>
+          <footer className="flex h-[43px] shrink-0 items-center gap-4 border-t border-line px-5 text-xs leading-4 text-ink-muted max-[700px]:hidden [&_kbd]:mr-1 [&_kbd]:rounded-xs [&_kbd]:border [&_kbd]:border-line-strong [&_kbd]:px-1 [&_kbd]:py-px [&_kbd]:font-sans">
+            <span>
+              <kbd>↑</kbd>
+              <kbd>↓</kbd>选择
+            </span>
+            <span>
+              <kbd>↵</kbd>查看原文
+            </span>
+            <span>
+              <kbd>Esc</kbd>
+              {selected ? '返回' : '关闭'}
+            </span>
+          </footer>
+        </section>
+
+        {selected && anchorID && (
+          <section className="flex min-w-0 flex-1 flex-col bg-island" aria-label="聊天原文">
+            <header className="flex h-[66px] shrink-0 items-center gap-2 border-b border-line pr-4 pl-6 max-[900px]:gap-1 max-[900px]:px-2.5 max-[700px]:h-[calc(60px+env(safe-area-inset-top))] max-[700px]:pt-[env(safe-area-inset-top)] [&_svg]:size-4 [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]">
+              <button
+                ref={back}
+                type="button"
+                className={`mr-auto inline-flex h-11 items-center gap-1 rounded-sm bg-transparent text-sm leading-5 font-medium text-ink-secondary hover:text-ink ${quote ? '' : 'min-[900px]:hidden'}`}
+                onClick={goBack}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m15 6-6 6 6 6" />
+                </svg>
+                {quote ? '返回原文' : '返回'}
+              </button>
+              {!quote && (
+                <h2 className="mr-auto text-[16px] leading-[22px] font-semibold max-[900px]:hidden">
+                  聊天原文
+                </h2>
               )}
-            </>
-          )}
-        </div>
-        <footer className="flex justify-between gap-3 flex-none py-3 px-[22px] border-t border-line text-ink-muted text-xs leading-5 max-[600px]:justify-center max-[600px]:pb-[calc(12px+env(safe-area-inset-bottom))]">
-          <span>仅搜索你可见的聊天内容</span>
-          <span className="max-[600px]:hidden">
-            <kbd className="py-px px-1 border border-line rounded-xs [font:inherit]">Esc</kbd> 关闭
-          </span>
-        </footer>
-      </section>
-      {selected && (
-        <ChatHistoryContext
-          messageID={selected.id}
-          keyword={selected.keyword}
-          onBack={() => {
-            setSelected(null);
-            requestAnimationFrame(() => resultButton.current?.focus({ preventScroll: true }));
-          }}
-          onClose={onClose}
-          onLatest={onLatest}
-        />
-      )}
+              <button
+                type="button"
+                className="mr-1 inline-flex h-9 shrink-0 items-center gap-1 rounded-sm bg-transparent px-2 text-sm leading-5 font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink"
+                onClick={onLatest}
+              >
+                回到最新聊天
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 4v15m-6-6 6 6 6-6" />
+                </svg>
+              </button>
+              {closeButton}
+            </header>
+            <HistoryMessages
+              key={anchorID}
+              messageID={anchorID}
+              quote={selected.quote}
+              onQuoteNavigate={navigateQuote}
+              preview={preview}
+              searchPattern={pattern}
+            />
+          </section>
+        )}
+      </div>
     </ModalDialog>
   );
 }
 
-// SearchHighlight 按字面关键词生成 mark，不把消息片段当作 HTML 执行。
-function SearchHighlight({ text, keyword }: { text: string; keyword: string }) {
-  const pattern = new RegExp(`(${keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
-  return text.split(pattern).map((part, index) =>
+// 短消息保留完整语境。长片段在第一次命中之前可能还有 70 个字，缩短前缀让命中词进入前两行。
+function SearchExcerpt({ text, pattern }: { text: string; pattern: RegExp }) {
+  const parts = text.split(pattern);
+  if (parts.length > 1 && text.length > 32) {
+    const prefix = Array.from(parts[0]);
+    if (prefix.length > 10) parts[0] = `…${prefix.slice(-10).join('')}`;
+  }
+  return parts.map((part, index) =>
     index % 2 ? (
-      <mark key={index} className="bg-gold text-on-gold rounded-[3px] px-px">
+      <mark key={index} className="rounded-[3px] bg-gold/25 text-ink">
         {part}
       </mark>
     ) : (

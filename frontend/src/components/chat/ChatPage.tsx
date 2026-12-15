@@ -177,7 +177,11 @@ export function ChatPage() {
                 className={`${actionButtonBaseClass} bg-transparent text-ink-muted`}
                 aria-label="搜索历史聊天"
                 title="搜索历史聊天"
-                onClick={() => {
+                aria-haspopup="dialog"
+                aria-expanded={searchOpen}
+                onClick={(event) => {
+                  // 触屏点击不一定会聚焦按钮，先让弹窗记住关闭时返回的位置。
+                  event.currentTarget.focus({ preventScroll: true });
                   setAccountOpen(false);
                   setSearchOpen(true);
                   trackEvent('open_history_search');
