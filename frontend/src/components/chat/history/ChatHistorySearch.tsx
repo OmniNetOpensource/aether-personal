@@ -7,7 +7,6 @@ import { formatCauseError } from '../../../lib/errors.js';
 import { searchMessagesAtom } from '../../../lib/runtime.js';
 import type { ChatSearchHit } from '../../../lib/serverEvents.js';
 import { ModalDialog } from '../../ModalDialog.js';
-import { SourcePreviews } from '../../markdown/SourcePreviews.js';
 import { ChatHistoryContext } from './ChatHistoryContext.js';
 
 // 搜索状态区分首次读取和已有结果的翻页，失败时保留已读的片段供继续查看。
@@ -320,18 +319,16 @@ export function ChatHistorySearch({
         </footer>
       </section>
       {selected && (
-        <SourcePreviews>
-          <ChatHistoryContext
-            messageID={selected.id}
-            keyword={selected.keyword}
-            onBack={() => {
-              setSelected(null);
-              requestAnimationFrame(() => resultButton.current?.focus({ preventScroll: true }));
-            }}
-            onClose={onClose}
-            onLatest={onLatest}
-          />
-        </SourcePreviews>
+        <ChatHistoryContext
+          messageID={selected.id}
+          keyword={selected.keyword}
+          onBack={() => {
+            setSelected(null);
+            requestAnimationFrame(() => resultButton.current?.focus({ preventScroll: true }));
+          }}
+          onClose={onClose}
+          onLatest={onLatest}
+        />
       )}
     </ModalDialog>
   );

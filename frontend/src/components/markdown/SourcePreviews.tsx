@@ -51,12 +51,15 @@ function SourcePreviewCard({
       description={preview?.description}
       thumbnail={
         preview?.image && !imageFailed ? (
-          <img
-            src={preview.image}
-            alt=""
-            className="block size-full object-cover"
-            onError={() => setImageFailed(true)}
-          />
+          // 配图不参与高度计算，竖版海报也只占用原卡的缩略图区域。
+          <span className="pointer-events-none relative block size-full">
+            <img
+              src={preview.image}
+              alt=""
+              className="absolute inset-0 size-full object-cover"
+              onError={() => setImageFailed(true)}
+            />
+          </span>
         ) : null
       }
     />
@@ -64,11 +67,17 @@ function SourcePreviewCard({
 }
 
 // Portal 避开折叠正文和表格的裁切，浮层不参与消息高度测量，也不进入引用选区。
-export function SourcePreviews({ children }: { children: ReactNode }) {
+export function SourcePreviews({
+  children,
+  handle,
+}: {
+  children: ReactNode;
+  handle?: PreviewCard.Handle<SourceLink>;
+}) {
   const token = useAtomValue(chatStateAtom, (state) => state.token);
   const [cache] = useState(() => createLruCache<LinkPreview>(24));
   return (
-    <PreviewCard.Root<SourceLink>>
+    <PreviewCard.Root<SourceLink> handle={handle}>
       {({ payload }) => (
         <>
           {children}
