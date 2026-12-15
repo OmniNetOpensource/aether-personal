@@ -21,6 +21,7 @@ export function ModalDialog({
   className,
   backdropClassName = 'bg-dialog-backdrop backdrop-blur-[2px]',
   initialFocus,
+  onKeyDown,
   ariaLabel,
   ariaLabelledBy,
   onClose,
@@ -32,6 +33,7 @@ export function ModalDialog({
   className?: string;
   backdropClassName?: string;
   initialFocus?: Dialog.Popup.Props['initialFocus'];
+  onKeyDown?: Dialog.Popup.Props['onKeyDown'];
   ariaLabel?: string;
   ariaLabelledBy?: string;
   onClose: () => void;
@@ -61,6 +63,7 @@ export function ModalDialog({
             aria-label={ariaLabel}
             aria-labelledby={ariaLabelledBy}
             initialFocus={initialFocus}
+            onKeyDown={onKeyDown}
           >
             {children}
           </Dialog.Popup>
