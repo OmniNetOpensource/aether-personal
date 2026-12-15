@@ -19,7 +19,7 @@ import {
   messageImageGroup,
   type PreviewGroup,
 } from '../attachments/ImagePreview.js';
-import { ChatHistoryContext } from '../history/ChatHistoryContext.js';
+import { SharedFileContext, useHistoryPreview } from '../history/ChatHistoryContext.js';
 
 // SharedFilesState 记录最近一次异步请求对应的列表、翻页与错误态，翻页或后台静默刷新出错时保留已展示的附件。
 type SharedFilesState =
@@ -46,7 +46,7 @@ const kindTabs: readonly { readonly value: ChatSharedFileKind; readonly label: s
   { value: 'image', label: '图片' },
 ];
 
-// ChatSharedFiles 复用与历史搜索一致的模态浮层，集中查看当前用户对话中收发的全部文件与图片。
+// ChatSharedFiles 集中查看当前用户对话中收发的全部文件与图片。
 export function ChatSharedFiles({
   onClose,
   onLatest,
@@ -83,6 +83,7 @@ export function ChatSharedFiles({
     readonly name: string;
   } | null>(null);
   const [preview, setPreview] = useState<PreviewGroup | null>(null);
+  const { preview: sourcePreview, onKeyDown } = useHistoryPreview();
 
   const trimmedKeyword = keyword.trim();
   const keywordTooLong = Array.from(trimmedKeyword).length > 200;
@@ -293,6 +294,7 @@ export function ChatSharedFiles({
           : 'top-[18px] right-[22px] bottom-auto left-auto w-[470px] h-[640px] max-w-[calc(100vw-44px)] max-h-[calc(100dvh-36px)] border border-line rounded-lg max-[600px]:top-0 max-[600px]:inset-x-0 max-[600px]:w-full max-[600px]:max-w-full max-[600px]:h-app-screen max-[600px]:max-h-none max-[600px]:border-0 max-[600px]:rounded-none'
       }`}
       ariaLabel={selected ? '查看原消息上下文' : '共享文件'}
+      onKeyDown={onKeyDown}
       onClose={onClose}
     >
       <section className="h-full flex flex-col [&[hidden]]:hidden" hidden={selected !== null}>
@@ -498,11 +500,10 @@ export function ChatSharedFiles({
       </section>
 
       {selected && (
-        <ChatHistoryContext
+        <SharedFileContext
           messageID={selected.messageID}
-          keyword=""
-          backLabel="返回文件列表"
           title={`原消息 · ${selected.name}`}
+          preview={sourcePreview}
           onBack={() => {
             setSelected(null);
             requestAnimationFrame(() => triggerButton.current?.focus({ preventScroll: true }));

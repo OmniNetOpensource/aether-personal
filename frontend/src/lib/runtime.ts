@@ -282,13 +282,6 @@ export const clearAttachmentsAtom = appRuntime.fn((_arg: void, get) =>
   withAttachmentUploadQueue(get, (queue) => queue.clear),
 );
 
-export const searchMessagesAtom = appRuntime.fn<{
-  readonly keyword: string;
-  readonly before?: string;
-}>()((args, get) =>
-  withChatSession(get, (session) => session.searchMessages(args.keyword, args.before)),
-);
-
 export const listChatFilesAtom = appRuntime.fn<{
   readonly kind: ChatSharedFileKind;
   readonly keyword?: string;
