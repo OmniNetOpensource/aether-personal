@@ -146,7 +146,7 @@ func Load() (Config, error) {
 	}
 	if publicOrigin != "" {
 		if err := validateOriginURL(publicOrigin, appEnv == "dev"); err != nil {
-			return Config{}, fmt.Errorf("invalid PUBLIC_ORIGIN %q", publicOrigin)
+			return Config{}, fmt.Errorf("invalid PUBLIC_ORIGIN: %w", err)
 		}
 	}
 
@@ -154,7 +154,7 @@ func Load() (Config, error) {
 	sandboxAPIBaseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("SANDBOX_API_BASE_URL")), "/")
 	if sandboxAPIBaseURL != "" {
 		if err := validateOriginURL(sandboxAPIBaseURL, appEnv == "dev"); err != nil {
-			return Config{}, fmt.Errorf("invalid SANDBOX_API_BASE_URL %q", sandboxAPIBaseURL)
+			return Config{}, fmt.Errorf("invalid SANDBOX_API_BASE_URL: %w", err)
 		}
 	} else {
 		sandboxAPIBaseURL = publicOrigin
@@ -263,12 +263,15 @@ func Load() (Config, error) {
 	}, nil
 }
 
-// validateOriginURL 校验纯 origin 格式的源地址（无用户信息、无路径、无查询参数），prod 下强制要求 https。
+// validateOriginURL 校验纯 origin 格式的源地址（无用户信息、无路径、无查询或片段标识），prod 下强制要求 https。
 func validateOriginURL(raw string, allowHTTP bool) error {
+	if strings.ContainsAny(raw, "?#") {
+		return fmt.Errorf("must not contain query or fragment")
+	}
 	parsed, err := url.Parse(raw)
 	validScheme := parsed != nil && (parsed.Scheme == "https" || (allowHTTP && parsed.Scheme == "http"))
-	if err != nil || !validScheme || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return fmt.Errorf("invalid origin url")
+	if err != nil || !validScheme || parsed.Hostname() == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return fmt.Errorf("must be a plain origin URL")
 	}
 	return nil
 }

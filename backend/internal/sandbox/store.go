@@ -167,16 +167,17 @@ func (s *Store) ensureInstanceWithReadyLocked(ctx context.Context, userID uuid.U
 			}
 			if err := readyCheck(ctx, instance, token); err == nil {
 				return instance, token, nil
-			} else if ctx.Err() != nil {
+			} else if ctx.Err() != nil || !shouldEvictReusedSandbox(err) {
 				return nil, "", err
 			} else {
-				// 复用实例在控制面仍存活但数据面失联或启动失败时，淘汰旧机并原地重建一次，避免重试反复给僵尸实例续命。
+				// 仅在确认实例失联或挂载失效时淘汰旧机；淘汰失败且非 404 时直接报错，严禁双机同时挂载同一工作区。
 				slog.Warn("evicting unresponsive reused sandbox", "user_id", userID, "sandbox_id", id, "error", err)
 				killCtx, cancel := context.WithTimeout(ctx, evictSandboxKillTimeout)
-				if _, killErr := client.KillSandbox(killCtx, id); killErr != nil {
-					slog.Warn("kill unresponsive sandbox failed", "user_id", userID, "sandbox_id", id, "error", killErr)
-				}
+				_, killErr := client.KillSandbox(killCtx, id)
 				cancel()
+				if killErr != nil && !isSandboxMissing(killErr) {
+					return nil, "", errors.Join(err, fmt.Errorf("kill unresponsive sandbox %s: %w", id, killErr))
+				}
 			}
 		}
 	}
@@ -236,23 +237,34 @@ func (s *Store) ensureInstanceWithReadyLocked(ctx context.Context, userID uuid.U
 	return instance, token, nil
 }
 
+// isSandboxMissing 判断错误是否表示目标沙箱实例在控制面已不存在。
+func isSandboxMissing(err error) bool {
+	var notFound *e2b.NotFoundError
+	var sandboxNotFound *e2b.SandboxNotFoundError
+	return errors.As(err, &notFound) || errors.As(err, &sandboxNotFound)
+}
+
+// shouldEvictReusedSandbox 仅对可确认的实例失联、启动或挂载失败允许淘汰重建，避免限流与鉴权错误误杀正常实例。
+func shouldEvictReusedSandbox(err error) bool {
+	if isSandboxMissing(err) {
+		return true
+	}
+	var timeoutErr *e2b.TimeoutError
+	var exitErr *e2b.CommandExitError
+	var sandboxErr *e2b.SandboxError
+	return errors.As(err, &timeoutErr) || errors.As(err, &exitErr) || errors.As(err, &sandboxErr)
+}
+
 // checkWorkspaceMounted 通过 SDK 原生 envd 校验 /mnt/workspace 已挂载且可访问，不依赖 aiod 守护进程。
 func checkWorkspaceMounted(ctx context.Context, instance *e2b.Sandbox, _ string) error {
-	result, err := instance.Commands.Run(ctx, "mountpoint -q /mnt/workspace",
+	_, err := instance.Commands.Run(ctx, "mountpoint -q /mnt/workspace",
 		e2b.WithCommandUser("user"),
 		e2b.WithCommandCwd(workspaceRoot),
 		e2b.WithCommandTimeout(workspaceProbeTimeout),
 		e2b.WithCommandRequestTimeout(workspaceProbeReqTimeout),
 	)
 	if err != nil {
-		var exitErr *e2b.CommandExitError
-		if errors.As(err, &exitErr) {
-			return fmt.Errorf("verify workspace mount: %s", formatCommandExit(exitErr.Result))
-		}
 		return fmt.Errorf("verify workspace mount: %w", err)
-	}
-	if result.ExitCode != 0 {
-		return fmt.Errorf("verify workspace mount: %s", formatCommandExit(result))
 	}
 	return nil
 }
@@ -292,7 +304,7 @@ func runStartService(ctx context.Context, instance *e2b.Sandbox, service, aioTok
 	if err != nil {
 		var exitErr *e2b.CommandExitError
 		if errors.As(err, &exitErr) {
-			return fmt.Errorf("start %s service: %s", service, formatCommandExit(exitErr.Result))
+			return fmt.Errorf("start %s service: %s: %w", service, formatCommandExit(exitErr.Result), err)
 		}
 		return fmt.Errorf("start %s service: %w", service, err)
 	}
