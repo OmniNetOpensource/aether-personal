@@ -17,6 +17,7 @@ export interface FormView {
   readonly collapsed?: readonly string[];
 }
 
+// 一份草稿对应一个待答请求，提交时只发送 values。
 interface FormDraft {
   readonly id?: string;
   readonly groups: readonly FieldGroup[];
@@ -40,8 +41,14 @@ export function usesGroupedForm(request: PendingFormRequest) {
 // 即使文件选填，用户选中后也要等到上传成功或明确移除才可提交。
 export function needsAnswer(field: PendingFormField, value: FormFieldValue) {
   if (isFormAttachment(value)) return value.status !== 'ready';
-  if (field.type === 'number' && typeof value === 'string' && value !== '') {
-    return value.length > 64 || !Number.isFinite(Number(value));
+  // 数字键盘配合文本输入保留负号、指数等中间状态，选填项也不能把无效输入当成空值。
+  if (field.type === 'number' && typeof value === 'string' && value.trim()) {
+    const number = value.trim();
+    return (
+      number.length > 64 ||
+      !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(number) ||
+      !Number.isFinite(Number(number))
+    );
   }
   if (!field.required) return false;
   if (typeof value === 'boolean') return !value;
@@ -90,8 +97,12 @@ export function formDraft(
       branch ? { ...field, options: branch.options } : field,
     );
 
+    // 条件隐藏期间上级可能已更换。级联重新出现时不能沿用最初分支的预填答案。
     const reset = Boolean(
-      cascade && previous && previous.values[cascade.field] !== values[cascade.field],
+      cascade &&
+      previous &&
+      (!Object.hasOwn(previous.values, name) ||
+        previous.values[cascade.field] !== values[cascade.field]),
     );
     if (change?.name === name) values[name] = change.value;
     else if (!reset && previous && Object.hasOwn(previous.values, name))

@@ -49,7 +49,9 @@ export function Options({
   const selected = Array.isArray(value) ? value : [];
   const full = field.max_selected !== undefined && selected.length >= field.max_selected;
   const keyword = query.trim().toLowerCase();
-  const choices = field.options?.filter((option) => option.toLowerCase().includes(keyword));
+  const choices = keyword
+    ? field.options?.filter((option) => option.toLowerCase().includes(keyword))
+    : field.options;
 
   // 收起搜索后还原所有候选项，焦点回到当前选值。
   function close() {
@@ -65,48 +67,49 @@ export function Options({
       role={multiple ? 'group' : 'radiogroup'}
       aria-label={field.label}
     >
-      {choices?.map((option) => {
-        const checked = multiple ? selected.includes(option) : value === option;
-        return (
-          <label
-            key={option}
-            className={
-              searchable
-                ? 'flex min-h-10 cursor-pointer items-center gap-2 rounded-sm px-2.5 py-2 text-[15px] leading-[22px] hover:bg-surface-muted has-disabled:cursor-default has-disabled:opacity-50'
-                : 'ui-pill'
-            }
-          >
-            <input
-              className={searchable ? 'size-4 shrink-0 accent-primary-action' : undefined}
-              type={multiple ? 'checkbox' : 'radio'}
-              name={form.request.id + '-' + field.name}
-              checked={checked}
-              disabled={!checked && full}
-              onChange={() => {
-                if (multiple)
-                  form.update(
-                    field.name,
-                    checked ? selected.filter((item) => item !== option) : [...selected, option],
-                  );
-                else {
-                  form.update(field.name, option);
-                  if (searchable) close();
-                }
-              }}
-            />
-            {!searchable && multiple && checked && (
-              <svg
-                className="size-[13px] shrink-0 fill-none stroke-current stroke-[2.4] [stroke-linecap:round] [stroke-linejoin:round]"
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-              >
-                <path d="M5 13l4 4L19 7" />
-              </svg>
-            )}
-            {option}
-          </label>
-        );
-      })}
+      {(!searchable || open) &&
+        choices?.map((option) => {
+          const checked = multiple ? selected.includes(option) : value === option;
+          return (
+            <label
+              key={option}
+              className={
+                searchable
+                  ? 'flex min-h-10 cursor-pointer items-center gap-2 rounded-sm px-2.5 py-2 text-[15px] leading-[22px] hover:bg-surface-muted has-disabled:cursor-default has-disabled:opacity-50'
+                  : 'ui-pill'
+              }
+            >
+              <input
+                className={searchable ? 'size-4 shrink-0 accent-primary-action' : undefined}
+                type={multiple ? 'checkbox' : 'radio'}
+                name={form.request.id + '-' + field.name}
+                checked={checked}
+                disabled={!checked && full}
+                onChange={() => {
+                  if (multiple)
+                    form.update(
+                      field.name,
+                      checked ? selected.filter((item) => item !== option) : [...selected, option],
+                    );
+                  else {
+                    form.update(field.name, option);
+                    if (searchable) close();
+                  }
+                }}
+              />
+              {!searchable && multiple && checked && (
+                <svg
+                  className="size-[13px] shrink-0 fill-none stroke-current stroke-[2.4] [stroke-linecap:round] [stroke-linejoin:round]"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                >
+                  <path d="M5 13l4 4L19 7" />
+                </svg>
+              )}
+              {option}
+            </label>
+          );
+        })}
       {searchable && choices?.length === 0 && (
         <p className="ui-help p-2" role="status">
           没有匹配的选项
@@ -271,19 +274,12 @@ function FieldInput({
         ) : (
           <input
             id={id}
-            type={
-              secret && !revealed
-                ? 'password'
-                : field.type === 'number' && !secret
-                  ? 'number'
-                  : 'text'
-            }
-            step={field.type === 'number' ? 'any' : undefined}
+            type={secret && !revealed ? 'password' : 'text'}
             inputMode={otp ? 'numeric' : field.type === 'number' ? 'decimal' : undefined}
             autoComplete={otp ? 'one-time-code' : 'off'}
             required={field.required}
             value={text}
-            maxLength={field.type === 'password' ? 1024 : 500}
+            maxLength={field.type === 'password' ? 1024 : field.type === 'number' ? 64 : 500}
             placeholder={placeholder}
             onChange={(e) => update(e.target.value)}
           />
