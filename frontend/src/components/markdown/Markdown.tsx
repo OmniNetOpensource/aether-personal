@@ -1,7 +1,8 @@
-// 本文件使用 Aether Start 同款 remark 管线渲染助手 Markdown，支持中文、公式、表格和可复制的高亮代码块。
+// 本文件使用 remark 渲染助手 Markdown，区分聊天中的来源预览和分享图片里的静态短签。
 
 import { createContext, memo, useContext, type ComponentProps } from 'react';
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
+import { PreviewCard } from '@base-ui/react/preview-card';
 import { toJsxRuntime, type Components } from 'hast-util-to-jsx-runtime';
 import type { Element, Root } from 'hast';
 import rehypeKatex from 'rehype-katex';
@@ -16,12 +17,14 @@ import { unified } from 'unified';
 import { createLruCache } from './cache.js';
 import { remarkLatexMath } from './latexMath.js';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock.js';
+import type { SourceLink } from './SourcePreviews.js';
 import { OpenUIBlock } from '../openui/OpenUIBlock.js';
 import { safeLink } from '../../lib/platform.js';
 import 'katex/dist/katex.min.css';
 
-// MarkdownStreamingContext 向围栏代码块透传当前消息是否仍在流式生成，避免重建组件映射表。
-const MarkdownStreamingContext = createContext(false);
+// 同一套渲染映射供流式回复、完整消息和分享图片共用，避免分享预览也发出网页请求。
+type MarkdownMode = 'streaming' | 'message' | 'share';
+const MarkdownModeContext = createContext<MarkdownMode>('message');
 
 // 在 rehype-sanitize 默认白名单基础上放行 math-inline/math-display 类名，供 rehype-katex 区分行内与段落内展示公式。
 const markdownSanitizeSchema: Parameters<typeof rehypeSanitize>[0] = {
@@ -70,9 +73,31 @@ function MarkdownLink({
   title,
   ...props
 }: ComponentProps<'a'> & { node?: unknown }) {
+  const mode = useContext(MarkdownModeContext);
   const url = href && safeLink(href);
   if (!url) return <span>{children}</span>;
   const isSource = title?.trim().toLowerCase() === 'source';
+  // Trigger 自身就是原生链接，保留新标签打开与触屏点击，不再叠加浏览器的域名提示。
+  if (isSource && mode !== 'share') {
+    return (
+      <PreviewCard.Trigger<SourceLink>
+        {...props}
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={joinClassNames(
+          className,
+          SOURCE_CHIP_CLASS,
+          'data-[popup-open]:bg-source-chip-hover-bg data-[popup-open]:text-source-chip-hover-fg',
+        )}
+        payload={{ href: url, label: children }}
+        delay={300}
+        closeDelay={160}
+      >
+        {children}
+      </PreviewCard.Trigger>
+    );
+  }
   const linkClassName = joinClassNames(
     className,
     isSource ? SOURCE_CHIP_CLASS : 'text-accent-text underline underline-offset-[0.18em]',
@@ -138,7 +163,7 @@ function MarkdownTable({
 
 // HAST 来自上方的解析管线，直接按其已确定的节点类型读取围栏语言和原始代码；openui 围栏交给 OpenUI 流式渲染器。
 function MarkdownPre({ node, children }: ComponentProps<'pre'> & { node?: Element }) {
-  const isStreaming = useContext(MarkdownStreamingContext);
+  const isStreaming = useContext(MarkdownModeContext) === 'streaming';
   const codeNode = node?.children[0];
   if (codeNode?.type !== 'element' || codeNode.tagName !== 'code') return <pre>{children}</pre>;
   const classes = codeNode.properties.className;
@@ -311,15 +336,15 @@ function parseMarkdownTree(text: string, isStreaming: boolean): Root {
 export const Markdown = memo(function Markdown({
   text,
   className,
-  isStreaming = false,
+  mode,
 }: {
   text: string;
   className?: string;
-  isStreaming?: boolean;
+  mode: MarkdownMode;
 }) {
-  const tree = parseMarkdownTree(text, isStreaming);
+  const tree = parseMarkdownTree(text, mode === 'streaming');
   return (
-    <MarkdownStreamingContext.Provider value={isStreaming}>
+    <MarkdownModeContext.Provider value={mode}>
       <div className={joinClassNames(MARKDOWN_ROOT_CLASS, className)}>
         {toJsxRuntime(tree, {
           Fragment,
@@ -329,6 +354,6 @@ export const Markdown = memo(function Markdown({
           passNode: true,
         })}
       </div>
-    </MarkdownStreamingContext.Provider>
+    </MarkdownModeContext.Provider>
   );
 });

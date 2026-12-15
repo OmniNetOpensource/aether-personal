@@ -1,4 +1,4 @@
-// 本文件提供轻量有界 LRU 缓存，供 Markdown 语法树与代码高亮结果在虚拟滚动重挂载时复用。
+// 本文件提供有界 LRU 缓存，供 Markdown 语法树、代码高亮和来源预览复用。
 
 // createLruCache 创建按最近访问顺序淘汰最旧条目的内存缓存。
 export function createLruCache<V>(maxSize: number) {

@@ -1,6 +1,7 @@
 // 本文件展示独立的历史上下文窗口：按消息 ID 定位、展开并高亮原文，使用 Effect Atom 请求上下文并自动中断过期请求。
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { PreviewCard } from '@base-ui/react/preview-card';
 import { useAtomSet } from '@effect/atom-react';
 import { Cause, Exit } from 'effect';
 import { chatMessageFromRow } from '../../../lib/ChatController.js';
@@ -8,6 +9,7 @@ import type { ChatMessage } from '../../../lib/ChatController.js';
 import { formatCauseError } from '../../../lib/errors.js';
 import type { MessageQuote } from '../../../lib/messageAttachments.js';
 import { loadMessageContextAtom } from '../../../lib/runtime.js';
+import { SourcePreviews, type SourceLink } from '../../markdown/SourcePreviews.js';
 import { ChatMessageEntry, getMessageGroupState } from '../messages/ChatMessageEntry.js';
 import { highlightQuote } from '../messages/QuoteSelection.js';
 
@@ -56,6 +58,7 @@ export function ChatHistoryContext({
   const [state, setState] = useState<ContextState>({ status: 'loading' });
   const [retry, setRetry] = useState(0);
   const [expanded, setExpanded] = useState(() => new Set([messageID]));
+  const [preview] = useState(() => PreviewCard.createHandle<SourceLink>());
 
   // 每次锚点切换发起新请求，AtomResultFn 自动中断上一条未完成的上下文加载。
   useEffect(() => {
@@ -203,7 +206,16 @@ export function ChatHistoryContext({
     'block mx-auto my-2 min-h-[44px] px-4 py-2.5 border-0 rounded-md bg-transparent text-on-forest-muted text-sm hover:bg-forest-hover';
 
   return (
-    <section className="relative flex h-full flex-col bg-forest text-on-forest">
+    <section
+      className="relative flex h-full flex-col bg-forest text-on-forest"
+      onKeyDown={(event) => {
+        // 鼠标悬停不移动键盘焦点，先关闭预览，避免 Esc 同时退出历史窗口。
+        if (event.key !== 'Escape' || event.nativeEvent.isComposing || !preview.isOpen) return;
+        event.preventDefault();
+        event.stopPropagation();
+        preview.close();
+      }}
+    >
       <header className="flex flex-none items-center justify-between gap-4 border-b border-line bg-surface px-6 pt-[max(10px,env(safe-area-inset-top))] pb-2.5 text-ink max-[600px]:grid max-[600px]:grid-cols-[1fr_44px] max-[600px]:gap-x-2 max-[600px]:gap-y-0 max-[600px]:border-forest-border max-[600px]:bg-forest max-[600px]:px-[18px] max-[600px]:pt-[max(8px,env(safe-area-inset-top))] max-[600px]:pb-3 max-[600px]:text-on-forest">
         <button
           ref={back}
@@ -279,35 +291,37 @@ export function ChatHistoryContext({
               </button>
             )}
           </div>
-          {state.messages.map((message, index) => {
-            const { joinedWithPrevious, endsGroup } = getMessageGroupState(state.messages, index);
-            const isAnchor = message.id === anchor.id;
-            return (
-              <div
-                key={message.id}
-                data-history-message={message.id}
-                className={
-                  isAnchor
-                    ? `${contextRowClass} pt-6 pb-[22px] [&_[data-chat-bubble]]:outline-2 [&_[data-chat-bubble]]:outline-gold [&_[data-chat-bubble]]:outline-offset-[5px]`
-                    : contextRowClass
-                }
-              >
-                {isAnchor && (
-                  <p className="m-0 mb-[9px] text-xs leading-[22px] text-on-forest">
-                    {anchor.quote ? '引用原文' : '找到的消息'}
-                  </p>
-                )}
-                <ChatMessageEntry
-                  message={message}
-                  joinedWithPrevious={joinedWithPrevious}
-                  endsGroup={endsGroup}
-                  expanded={expanded.has(message.id)}
-                  onExpandedChange={changeExpanded}
-                  onQuoteNavigate={handleQuoteNavigate}
-                />
-              </div>
-            );
-          })}
+          <SourcePreviews handle={preview}>
+            {state.messages.map((message, index) => {
+              const { joinedWithPrevious, endsGroup } = getMessageGroupState(state.messages, index);
+              const isAnchor = message.id === anchor.id;
+              return (
+                <div
+                  key={message.id}
+                  data-history-message={message.id}
+                  className={
+                    isAnchor
+                      ? `${contextRowClass} pt-6 pb-[22px] [&_[data-chat-bubble]]:outline-2 [&_[data-chat-bubble]]:outline-gold [&_[data-chat-bubble]]:outline-offset-[5px]`
+                      : contextRowClass
+                  }
+                >
+                  {isAnchor && (
+                    <p className="m-0 mb-[9px] text-xs leading-[22px] text-on-forest">
+                      {anchor.quote ? '引用原文' : '找到的消息'}
+                    </p>
+                  )}
+                  <ChatMessageEntry
+                    message={message}
+                    joinedWithPrevious={joinedWithPrevious}
+                    endsGroup={endsGroup}
+                    expanded={expanded.has(message.id)}
+                    onExpandedChange={changeExpanded}
+                    onQuoteNavigate={handleQuoteNavigate}
+                  />
+                </div>
+              );
+            })}
+          </SourcePreviews>
           <div className={`${contextRowClass} pb-[calc(100px+env(safe-area-inset-bottom))]`}>
             {state.error && (
               <p className="text-center text-on-forest-error" role="alert">

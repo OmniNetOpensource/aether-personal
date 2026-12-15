@@ -1,4 +1,4 @@
-// 本文件用 Effect Schema 与 ApiClient 封装认证和聊天 HTTP 接口：登录配置、用户名密码注册/登录、账号更新、会话校验、消息读写与历史搜索。
+// 本文件用 Effect Schema 与 ApiClient 封装认证、聊天消息、来源预览与附件等同源 HTTP 接口。
 
 import { Effect, Schema } from 'effect';
 import { HttpBody } from 'effect/http';
@@ -406,6 +406,27 @@ export function transcribeAudioEffect(
       body: HttpBody.uint8Array(wav, 'audio/wav'),
       timeout: '35 seconds',
       fallbackError: '语音识别失败，请稍后重试',
+    });
+  });
+}
+
+// 网页可能只提供部分元数据，配图由服务端读取并内嵌，浏览器无需请求外站。
+const LinkPreviewSchema = Schema.Struct({
+  title: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  image: Schema.optional(Schema.String),
+});
+export type LinkPreview = typeof LinkPreviewSchema.Type;
+
+// 来源预览只在悬浮卡展开后请求，网址放入请求体，避免写入访问日志的路径。
+export function fetchLinkPreviewEffect(token: string, url: string) {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    return yield* api.requestJson('/api/links/preview', token, LinkPreviewSchema, {
+      method: 'POST',
+      body: HttpBody.jsonUnsafe({ url }),
+      timeout: '5 seconds',
+      fallbackError: '无法读取网页信息',
     });
   });
 }

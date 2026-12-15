@@ -5,6 +5,7 @@ package httpapi
 import (
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -32,6 +33,8 @@ type server struct {
 	httpClient       *http.Client
 	speechHTTPClient *http.Client
 	amapHTTPClient   *http.Client
+	previewClient    *http.Client
+	previewSlots     chan struct{}
 	cfAccess         *cfAccessVerifier
 	connections      *chatConnections
 	services         *services.Store
@@ -61,6 +64,26 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 		amapHTTPClient: &http.Client{
 			Timeout:       amapRequestTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		// 网页与配图共用独立的直连连接池，逐次检查实际拨号地址，不沿用服务端代理。
+		previewSlots: make(chan struct{}, 8),
+		previewClient: &http.Client{
+			Transport: &http.Transport{
+				// 连接池可能在原请求取消后继续建连，TCP 和 TLS 各自都要有超时。
+				DialContext:            (&net.Dialer{Timeout: 2 * time.Second, Control: checkPreviewAddress}).DialContext,
+				TLSHandshakeTimeout:    2 * time.Second,
+				MaxResponseHeaderBytes: 64 << 10,
+				MaxConnsPerHost:        4,
+				MaxIdleConns:           16,
+				IdleConnTimeout:        30 * time.Second,
+			},
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				req.Header.Del("Referer")
+				if len(via) > 3 || !allowedPreviewURL(req.URL) {
+					return http.ErrUseLastResponse
+				}
+				return nil
+			},
 		},
 		cfAccess:    newCFAccessVerifier(appConfig.CFAccessTeamDomain, appConfig.CFAccessAUD, httpClient),
 		connections: newChatConnections(),
@@ -116,6 +139,7 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("POST /api/audio/transcribe", s.requireChatUser(s.transcribeAudioHandler))
 	mux.HandleFunc("GET /api/ws", s.chatWebSocket)
 	mux.HandleFunc("POST /api/files/resolve", s.requireChatUser(s.resolveFiles))
+	mux.HandleFunc("POST /api/links/preview", s.requireChatUser(s.linkPreview))
 	mux.HandleFunc("GET /api/media/{action}", s.readMedia)
 	mux.HandleFunc("POST /api/uploads/presign", s.requireChatUser(s.presignUpload))
 	mux.HandleFunc("POST /api/analytics/events", s.requireChatUser(s.ingestAnalyticsEvents))
