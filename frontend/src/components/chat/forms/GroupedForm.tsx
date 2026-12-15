@@ -1,5 +1,5 @@
 // 本文件承载分组填写、定位缺项和提交前核对。只有核对页的确认按钮会把整份答案交给助手。
-import { Fragment, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { isFormAttachment, type FormFieldValue } from '../../../lib/forms.js';
 import { attachmentInfo } from '../../../lib/messageAttachments.js';
 import type { PendingFormField } from '../../../lib/serverEvents.js';
@@ -59,6 +59,24 @@ export function GroupedForm({
   const firstMissing = groups.find((group) => group.missing.length);
   const active = groups.find((group) => group.id === view.group);
 
+  // 列表贴底时，过高的表单会把当前问题推到视口上方。首帧测量后只调整本次阅读位置，不抢焦点。
+  useEffect(() => {
+    const sheet = root.current!;
+    const viewport = sheet.closest('#messages');
+    if (!viewport) return;
+    const frame = requestAnimationFrame(() => {
+      if (Math.ceil(viewport.scrollTop + viewport.clientHeight) < viewport.scrollHeight) return;
+      const current = sheet.querySelector('[data-group][aria-expanded="true"]') ?? sheet;
+      const top = viewport.getBoundingClientRect().top;
+      const groupTop = current.getBoundingClientRect().top - top;
+      if (groupTop >= 64) return;
+      // 尽量带上助手的提问，前文太长时优先显示正在填写的分组。
+      const rowTop = sheet.closest('[data-chat-row]')!.getBoundingClientRect().top - top;
+      viewport.scrollBy({ top: Math.max(rowTop - 64, groupTop - viewport.clientHeight / 3) });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
   // 等列表中的分组完成切换再定位。只响应用户的导航操作，不在收到新问题时抢走输入焦点。
   function navigate(next: FormView, field?: PendingFormField) {
     setInvalid(field?.name ?? '');
@@ -98,7 +116,7 @@ export function GroupedForm({
     <form
       ref={root}
       data-form-draft
-      className={drawer ? 'min-w-0 pt-2' : 'openui-panel openui-card gap-0'}
+      className={drawer ? 'min-w-0 pt-2' : 'openui-panel openui-card scroll-mt-16 gap-0'}
       autoComplete="off"
       noValidate
       tabIndex={-1}
@@ -194,7 +212,7 @@ export function GroupedForm({
                   <button
                     type="button"
                     data-group={group.id}
-                    className="group flex w-full min-w-0 scroll-mt-4 items-center gap-2.5 py-[15px] text-left max-[650px]:py-3"
+                    className="flex w-full min-w-0 scroll-mt-16 items-center gap-2.5 py-[15px] text-left max-[650px]:py-3"
                     aria-expanded={review ? undefined : open}
                     aria-controls={bodyID}
                     onClick={toggle}
