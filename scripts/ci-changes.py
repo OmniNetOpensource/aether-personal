@@ -80,7 +80,7 @@ DEPLOY_RULES: dict[str, tuple[str, ...]] = {
     ),
     "host_infra": (
         "infra/prod/compose.yaml",
-        "infra/prod/Caddyfile",
+        "infra/prod/caddy/",
         "scripts/deploy-host.sh",
     ),
     "edge": (
@@ -132,14 +132,14 @@ def matches_any(path: str, patterns: tuple[str, ...]) -> bool:
     return False
 
 
-# git_diff_files 返回两个提交之间的变更文件列表，支持可选 diff-filter。
+# git_diff_files 返回两个提交之间的原始变更路径列表（禁用重命名合并与路径转义，避免跨模块移动或中文路径漏检）。
 def git_diff_files(base: str, head: str, diff_filter: str | None = None) -> list[str]:
-    cmd = ["git", "diff", "--name-only"]
+    cmd = ["git", "diff", "--no-renames", "--name-only", "-z"]
     if diff_filter:
         cmd.append(f"--diff-filter={diff_filter}")
     cmd.extend([base, head])
     out = subprocess.check_output(cmd, text=True)
-    return [line.strip() for line in out.splitlines() if line.strip()]
+    return [path for path in out.split("\0") if path]
 
 
 # is_valid_ancestor 检查给定 SHA 是否存在且是 head 的祖先提交（防止人工回滚或无效标签跳过发布）。

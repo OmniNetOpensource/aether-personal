@@ -119,12 +119,12 @@ jobs:
             local svc=$1 id
             id=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$svc")
             [[ -n $id && $id != *$'\n'* ]] || return 0
-            docker inspect "$id" --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{.State.Health.Status}}'
+            docker inspect "$id" --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}'
           }
 
-          api1=$(inspect_service api-1 || true)
-          api2=$(inspect_service api-2 || true)
-          adm=$(inspect_service admin || true)
+          api1=$(inspect_service api-1)
+          api2=$(inspect_service api-2)
+          adm=$(inspect_service admin)
 
           backend_rev=''
           if [[ $api1 == "$api2" && $api1 =~ ^([a-f0-9]{40})\ healthy$ ]]; then
@@ -186,7 +186,8 @@ jobs:
               print("")
               raise SystemExit(0)
 
-          latest = max(deployments, key=lambda item: item["created_on"])
+          # Cloudflare Deployments API 约定首项即当前生效部署。
+          latest = deployments[0]
           versions = latest.get("versions") or []
           if len(versions) != 1 or versions[0].get("percentage") != 100:
               print("")
@@ -324,33 +325,16 @@ jobs:
           staging="/tmp/aether-deploy-${REVISION:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           git log -1 --format='%s' "$REVISION" > "$ssh_dir/release-summary.txt"
           ssh "${ssh_opts[@]}" "$target" "mkdir -p -m 700 '$staging'"
-          scp "${ssh_opts[@]}" infra/prod/compose.yaml infra/prod/Caddyfile scripts/deploy-host.sh scripts/check-migrations.py "$ssh_dir/release-summary.txt" "$target:$staging/"
+          scp "${ssh_opts[@]}" infra/prod/compose.yaml infra/prod/caddy/Caddyfile scripts/deploy-host.sh scripts/check-migrations.py "$ssh_dir/release-summary.txt" "$target:$staging/"
           ssh "${ssh_opts[@]}" "$target" "sudo -n bash '$staging/deploy-host.sh' '$staging' '$REVISION' '$HOST_TARGETS'"
 
-      # 仅更新主机未更新 Cloudflare 时，依然核验公网健康链路畅通。
-      - name: Verify public health endpoint after host update
-        if: steps.latest.outputs.skip == 'false' && steps.plan.outputs.host == 'true' && steps.plan.outputs.edge == 'false'
-        run: |
-          for attempt in $(seq 1 10); do
-            status=$(curl --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' https://aether.forkicks.fun/healthz)
-            if [[ $status == 200 ]]; then
-              echo "公网 /healthz 核验通过（HTTP 200）"
-              exit 0
-            fi
-            echo "第 $attempt 次公网 /healthz 返回 $status，等待重试..."
-            sleep 3
-          done
-          echo "公网 /healthz 核验失败" >&2
-          exit 1
-
-      # 后端健康后才原子发布 Cloudflare Worker 与前端静态产物，随后核验 100% 流量切换与公网端点。
-      - name: Deploy Cloudflare edge and verify public endpoints
+      # 后端健康后才原子发布 Cloudflare Worker 与前端静态产物，并核验 100% 流量切换。
+      - name: Deploy Cloudflare edge
         id: edge_deploy
         if: steps.latest.outputs.skip == 'false' && steps.plan.outputs.edge == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          PUBLIC_URL: https://aether.forkicks.fun
           REVISION: ${{ github.sha }}
         run: |
           python3 - <<'PY'
@@ -359,10 +343,8 @@ jobs:
           from pathlib import Path
           import re
           import subprocess
-          import time
 
           edge = Path("infra/cloudflare")
-          public_url = os.environ["PUBLIC_URL"].rstrip("/")
           revision = os.environ["REVISION"]
 
           deploy = subprocess.run(
@@ -381,9 +363,31 @@ jobs:
               ["pnpm", "exec", "wrangler", "deployments", "list", "--json"],
               cwd=edge, text=True,
           ))
-          latest = max(deployments, key=lambda item: item["created_on"])
+          latest = deployments[0]
           if latest["versions"] != [{"version_id": version_id, "percentage": 100}]:
               raise SystemExit(f"Cloudflare 当前流量未全部指向本次版本：{latest['versions']}")
+
+          output_path = os.environ.get("GITHUB_OUTPUT")
+          if output_path:
+              with Path(output_path).open("a", encoding="utf-8") as fh:
+                  fh.write(f"version_id={version_id}\n")
+          print(f"Cloudflare 发布完成：提交 {revision}，Worker 版本 {version_id}")
+          PY
+
+      # 无论本次是否跳过了构建与发布，只要非过时运行都核验公网关键端点，防止上次验收失败后重跑跳过校验误判成功。
+      - name: Verify public endpoints
+        if: steps.latest.outputs.skip == 'false'
+        env:
+          PUBLIC_URL: https://aether.forkicks.fun
+          REVISION: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import time
+
+          public_url = os.environ["PUBLIC_URL"].rstrip("/")
+          revision = os.environ["REVISION"]
 
           # 确认关键公网路径状态码、数据库健康与管理路径隔离（不做逐字节 SHA-256 比对，兼容 Cloudflare Fonts 等边缘改写）。
           checks = (("/", 200), ("/manifest.webmanifest", 200), ("/sw.js", 200), ("/healthz", 200), ("/admin", 404))
@@ -403,12 +407,7 @@ jobs:
                   if time.monotonic() >= deadline:
                       raise SystemExit(last_error)
                   time.sleep(3)
-
-          output_path = os.environ.get("GITHUB_OUTPUT")
-          if output_path:
-              with Path(output_path).open("a", encoding="utf-8") as fh:
-                  fh.write(f"version_id={version_id}\n")
-          print(f"发布完成：{public_url}（提交 {revision}，Worker 版本 {version_id}）")
+          print(f"公网端到端核验通过：{public_url}（提交 {revision[:12]}）")
           PY
 
       - name: Write deployment summary

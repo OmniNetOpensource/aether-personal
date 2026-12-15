@@ -155,7 +155,7 @@ services:
     environment:
       ORIGIN_AUTH_SECRET: ${ORIGIN_AUTH_SECRET:?Set ORIGIN_AUTH_SECRET}
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy:/etc/caddy:ro
     depends_on:
       api-1: { condition: service_healthy }
       api-2: { condition: service_healthy }
