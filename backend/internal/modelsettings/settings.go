@@ -11,10 +11,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// 新账号创建时写入 user_model_settings 的默认主对话模型与备用模型。
+// 新账号创建时写入 user_model_settings 的默认主对话、备用与朗读模型配置。
 const (
 	DefaultMainModel   = "chatgpt:gpt-6.3-astra"
 	DefaultBackupModel = "openrouter/free"
+	DefaultTTSModel    = "google/gemini-3.8-flash-lite-tts"
+	DefaultTTSVoice    = "Kore"
 )
 
 // chatGPTModelPrefix 标识绑定到 ChatGPT 订阅渠道的模型引用，格式为 chatgpt:<upstream_model>。
@@ -45,6 +47,8 @@ func ParseChatGPTModel(model string) (string, bool) {
 type UserSettings struct {
 	MainModel   string
 	BackupModel string
+	TTSModel    string
+	TTSVoice    string
 }
 
 // LoadUser 从 user_model_settings 读取指定账号的模型配置；缺少记录时直接向上报错。
@@ -57,5 +61,10 @@ func LoadUser(ctx context.Context, queries *database.Queries, userID uuid.UUID) 
 	if row.BackupModel != nil {
 		backupModel = *row.BackupModel
 	}
-	return UserSettings{MainModel: row.MainModel, BackupModel: backupModel}, nil
+	return UserSettings{
+		MainModel:   row.MainModel,
+		BackupModel: backupModel,
+		TTSModel:    row.TtsModel,
+		TTSVoice:    row.TtsVoice,
+	}, nil
 }

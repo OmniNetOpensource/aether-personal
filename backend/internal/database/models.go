@@ -280,6 +280,8 @@ type UserModelSetting struct {
 	UserID      uuid.UUID
 	MainModel   string
 	BackupModel *string
+	TtsModel    string
+	TtsVoice    string
 }
 
 type UserSkill struct {
