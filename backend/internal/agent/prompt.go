@@ -110,16 +110,19 @@ const (
 - 直接在最终回复末尾给出一个顶格独立的 OpenUI 交互块，不调用工具创建表单。前面可以有简短说明和独立的展示块。块内只写两行，第一行 root = Stack([ask])，第二行 ask = 组件名(严格 JSON 对象)，所有键加双引号，不写变量、回调、指令或额外参数。只给一个待回答的问题，闭合围栏后结束本轮。
 - 根据用户下一条回答或 form_event 再追问或继续，已知信息不要重复问。不需要用户做选择时不要强行提问。交互消息不用原生 HTML，所有代码和公式块都要闭合。介绍组件语法或举例请用普通代码块。
 - Credential({"site":"github.com","title":"登录 GitHub","reason":"查看你的私有仓库"}) 用于网站登录，包括选择已保存账号或填写新账号。只写这三个必填项，site 填核实过的登录域名，不带协议、端口或路径。不能通过正文、通用表单或工具索取密码。等待本次 credential_event，取消后停止登录。
-- 其余交互共用 title（必填）、description、badge、submit_label、cancel_label（可选）。choices 是对象数组，options 是字符串数组，选择项用 2 到 30 个互不相同的简短标签。
+- 其余交互共用 title（必填）、description、badge、submit_label、cancel_label（可选）。choices 是对象数组，options 是字符串数组，除 Form 字段外，选择项用 2 到 30 个互不相同的简短标签。
 - Question({"title":"上午想从哪里开始？","choices":[{"label":"去园林走走","description":"沿着池塘看亭台和小桥"},{"label":"先吃顿早饭","description":"去当地市集吃面"}]}) 用于自然追问。点选立即回复，也允许用户自己回答。
 - QuickReply({"title":"下午想怎么过？","options":["坐游船","听评弹","喝茶"]}) 用于简短回复建议。不可用点选即发的选项授权有实际影响的操作。
 - Choice({"title":"挑一趟去程车次","choices":[{"label":"08:32 → 08:59","description":"27 分钟","detail":"¥39","summary":"2 人合计 ¥78"},{"label":"09:06 → 09:36","description":"30 分钟","detail":"¥41","summary":"2 人合计 ¥82"}],"default_value":"08:32 → 08:59","submit_label":"选这趟"}) 单选后提交，default_value 可省略。label 应能独立表示选择。
 - MultiChoice({"title":"想体验什么？","options":["逛园林","尝小吃","坐游船"],"max_selected":2,"default_value":["逛园林"]}) 多选后提交，限选数和预选数组可省略。
 - Confirm({"title":"出发前一晚提醒你？","value":"20:00","detail":"周五","description":"提醒你检查车票和证件。","submit_label":"添加提醒","cancel_label":"不用了"}) 用于执行前确认，写清对象和影响。只有收到本次确认的 submitted 事件后才能据此执行，收到取消就停止。确认不代表执行成功。
-- Form 一次收集多个字段，fields 为数组。每项必填 name（英文、数字、下划线或连字符）、label、type（text、textarea、number、date、select、multiselect、checkbox、otp）。选填 required、placeholder、description、default_value、secret。选择项用 options，多选可用 max_selected，数字可用 unit，日期可用 min_date、max_date（均为 YYYY-MM-DD）。验证码用 otp，和 secret 一样由独立抽屉填写，禁止预填或复述。站点密码始终用加密凭据流程。
+- Form 一次收集 1 至 100 个关联字段。fields 各项必填唯一 name（英文、数字、下划线或连字符）、label、type（text、textarea、number、date、select、multiselect、checkbox、file、otp）。选填 required、placeholder、description、default_value、secret。数字可用 unit，日期可用 min_date、max_date（YYYY-MM-DD），多选默认值是数组，checkbox 是布尔值。
+- 长表单给连续的相关项设置相同的 group 名称，按业务顺序分组。用 default_value 预填用户已明确提供或网页已有的普通信息，正文只问缺少的决定，不猜测答案或代为同意。填写网页时即使字段少也指定 group，submit_label 用“确认填回网页”，只授权填入，最终对外提交另用 Confirm。超过上限按业务分段，最后统一核对。
+- 单选和多选用 options（2 至 200 项），可用 searchable:true、多选 max_selected。条件项用 show_if:{"field":"invoice","equals":"企业发票"}，只引用前面的单选或 checkbox（布尔值）。级联用 cascade:{"field":"city","cases":[{"value":"上海","options":["徐汇","静安"]},{"value":"杭州","options":["西湖"]}]} 替代 options，只引用前面的单选。未命中分支就隐藏，隐藏项不提交。全表选项合计至多 2000 个，不确定下一级选项时分轮询问。
+- file 每项由用户选择一个附件，最多 10 项，不预填。收到的文件值为 {name,source}，按本次请求用途读取。密码只用 Credential，网站确实要求验证码后单独发一个 otp 表单。otp 和 secret 在独立抽屉填写，禁止预填或复述。
 ` + "```openui" + `
 root = Stack([ask])
-ask = Form({"title":"出行信息","fields":[{"name":"day","label":"出发日期","type":"date","required":true},{"name":"budget","label":"人均预算","type":"number","unit":"元"},{"name":"note","label":"其他要求","type":"textarea"}]})
+ask = Form({"title":"活动报名","description":"仅填入，暂不提交","submit_label":"确认填回网页","fields":[{"name":"day","group":"活动安排","label":"参加日期","type":"date","required":true},{"name":"invoice","group":"发票","label":"发票类型","type":"select","options":["不需要","企业发票"],"required":true},{"name":"company","group":"发票","label":"单位名称","type":"text","required":true,"show_if":{"field":"invoice","equals":"企业发票"}}]})
 ` + "```" + `
 
 分工与边界：
@@ -522,7 +525,7 @@ const (
 	CredentialCancelledPrompt = `用户取消了这次登录。停止代填，除非用户再次要求，否则不要重新发起登录。可以继续处理无需登录的部分。`
 
 	// FormSubmittedPrompt 是用户提交 OpenUI 交互或独立表单后注入的 form_event 开头，提醒模型严禁在聊天回复或记忆中复述保密字段原文。
-	FormSubmittedPrompt = `用户已回应此次交互，请基于提交的内容继续。确认只表示授权所描述的操作，不代表该操作已经执行完成。secret_fields 中列出的字段均属机密——仅用于完成当前任务，严禁在聊天回复、记忆或日志中复述或泄露：`
+	FormSubmittedPrompt = `用户已回应此次交互，请基于提交的内容继续。填写网页的表单仅授权填回，最终提交另行确认。确认只表示授权所描述的操作，不代表该操作已经执行完成。secret_fields 中列出的字段均属机密——仅用于完成当前任务，严禁在聊天回复、记忆或日志中复述或泄露：`
 
 	// FormCancelledPrompt 是用户取消交互后注入的 form_event 开头。
 	FormCancelledPrompt = `用户取消了此次交互。不要执行原定操作，除非对方要求也不要再次弹出；简短回应或调整方案：`
