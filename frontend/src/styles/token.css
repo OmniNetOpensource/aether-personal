@@ -1012,19 +1012,48 @@
     @apply max-w-[520px] rounded-lg border border-line bg-file-surface px-[15px] shadow-card;
   }
 
-  /* 独立网页链接卡与文件卡同宽，采用 16px/8px 同心圆角；嵌入卡片时去除外框和外边距。 */
+  /* 独立网页链接卡与文件卡同宽，采用 16px/8px 同心圆角与容器查询适配；嵌入卡片时去除外框和内边距并启用标题悬停下划线。 */
   .openui-link {
-    @apply rounded-md;
+    container-type: inline-size;
+    @apply w-full min-w-0 rounded-md;
   }
 
   .openui-link:not(.openui-body > *, .openui-rail > *) {
-    @apply max-w-[520px] rounded-lg border border-line bg-surface px-4 py-3 shadow-card transition-[background-color,border-color] duration-[160ms] ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-line-strong hover:bg-user-file-surface-hover motion-reduce:transition-none max-[440px]:px-3.5;
+    @apply max-w-[520px] rounded-lg border border-line bg-surface shadow-card transition-[background-color,border-color] duration-[160ms] ease-[cubic-bezier(0.32,0.72,0,1)] hover:border-line-strong hover:bg-user-file-surface-hover motion-reduce:transition-none;
 
-    &[data-has-thumb] {
-      @apply py-2 pr-2 pl-4 max-[440px]:pl-3.5;
+    & > .openui-link-inner {
+      @apply px-4 py-3;
+    }
+
+    &[data-has-thumb] > .openui-link-inner {
+      @apply py-2 pr-2 pl-4;
 
       & > a {
         @apply py-1;
+      }
+    }
+  }
+
+  .openui-body > .openui-link:hover .openui-link-title {
+    @apply underline decoration-line-strong underline-offset-[3px];
+  }
+
+  @container (width < 360px) {
+    .openui-link:not(.openui-body > *, .openui-rail > *) > .openui-link-inner {
+      @apply px-3.5;
+    }
+
+    .openui-link[data-has-thumb]:not(.openui-body > *, .openui-rail > *) > .openui-link-inner {
+      @apply pr-2 pl-3.5;
+    }
+  }
+
+  @container (width < 260px) {
+    .openui-link[data-has-thumb]:not(.openui-body > *, .openui-rail > *) > .openui-link-inner {
+      @apply px-3.5 py-3;
+
+      & > a {
+        @apply py-0;
       }
     }
   }

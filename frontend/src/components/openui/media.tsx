@@ -9,6 +9,9 @@ import { ImagePreview } from '../chat/attachments/ImagePreview.js';
 // 原图可放大，缩略图由外层卡片或图集处理点击。
 type Picture = { source: string; alt: string; thumbnail?: boolean; cover?: boolean };
 
+// 仅允许站内私有图片对象路径，防止流式半截字符串或外部地址触发无效请求。
+const PRIVATE_IMAGE_RE = /^oss:\/\/[^/]+\/aether-chat\/[^/]+\/[^/]+\.(png|jpg|gif|webp)$/;
+
 // 重试时重新挂载图片，每次读取由站内接口重新校验权限。
 function SitePicture({ source, alt, thumbnail, cover }: Picture) {
   const [failed, setFailed] = useState(false);
@@ -16,7 +19,11 @@ function SitePicture({ source, alt, thumbnail, cover }: Picture) {
     return (
       <button
         type="button"
-        className="relative z-20 text-xs text-ink-muted"
+        className={
+          thumbnail
+            ? 'relative z-20 flex size-full items-center justify-center text-xs text-ink-muted transition-colors hover:text-ink motion-reduce:transition-none'
+            : 'relative z-20 text-xs text-ink-muted'
+        }
         onClick={() => setFailed(false)}
       >
         重试图片
@@ -45,7 +52,7 @@ function SitePicture({ source, alt, thumbnail, cover }: Picture) {
 // 流式生成期间只在完整图片对象名出现后请求图片，权限检查始终由服务端完成。
 function PrivateImage(props: Picture) {
   const streaming = useIsStreaming();
-  if (!props.source?.match(/^oss:\/\/[^/]+\/aether-chat\/[^/]+\/[^/]+\.(png|jpg|gif|webp)$/))
+  if (!PRIVATE_IMAGE_RE.test(props.source))
     return (
       <span className="text-xs text-ink-muted">{streaming ? '等待图片' : '图片引用不可用'}</span>
     );
@@ -241,7 +248,7 @@ export const Carousel = defineComponent({
   },
 });
 
-// 链接仅在点击时打开，标题和摘要由模型给出，预览图不直接加载外部地址；整卡通过拉伸链接响应点击，同时保留图片重试按钮的独立交互。
+// 链接仅在点击时打开，标题和摘要由模型给出，预览图不直接加载外部地址；整卡通过拉伸链接响应点击，同时保留文字选择与图片重试交互。
 export const LinkCard = defineComponent({
   name: 'LinkCard',
   description: 'HTTP(S) link with an optional R2 thumbnail.',
@@ -252,45 +259,54 @@ export const LinkCard = defineComponent({
     source: z.string().optional(),
   }),
   component: ({ props }) => {
+    const streaming = useIsStreaming();
     const href = safeLink(props.url);
     if (!href) return null;
     const host = new URL(href).hostname.replace(/^www\./, '');
     const description = props.description?.trim();
+    const source = props.source?.trim();
+    // 流式阶段保留占位；流结束后若图片引用无效，直接退回无图布局避免窄框挤入报错文字。
+    const showThumb = Boolean(source && (streaming || PRIVATE_IMAGE_RE.test(source)));
     return (
       <div
-        data-has-thumb={props.source ? '' : undefined}
-        className="openui-link group relative flex min-w-0 items-center justify-between gap-3.5 has-[>a:focus-visible]:outline-2 has-[>a:focus-visible]:outline-offset-2 has-[>a:focus-visible]:outline-forest-border max-[440px]:gap-3"
+        data-has-thumb={showThumb ? '' : undefined}
+        className="openui-link group has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-forest-border"
       >
-        <a
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="min-w-0 flex-1 text-ink no-underline after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
-        >
-          <h3 className="m-0 line-clamp-2 text-[15px] leading-[21px] font-medium text-ink">
-            {props.title}
-          </h3>
-          {description && (
-            <p className="mt-[3px] line-clamp-1 text-[13px] leading-[19px] text-ink-secondary">
-              {description}
-            </p>
-          )}
-          <span className="mt-1.5 flex w-fit max-w-full items-center gap-1 text-[12px] leading-4 text-ink-muted transition-colors duration-[160ms] group-hover:text-ink motion-reduce:transition-none">
-            <span className="truncate">{host}</span>
-            <svg
-              viewBox="0 0 16 16"
-              aria-hidden="true"
-              className="size-3 shrink-0 fill-none stroke-current stroke-[1.6] [stroke-linecap:round] [stroke-linejoin:round] transition-transform duration-[160ms] group-hover:translate-x-[1px] group-hover:-translate-y-[1px] motion-reduce:transition-none"
+        <div className="openui-link-inner relative flex h-full min-w-0 items-stretch justify-between gap-3.5 @max-[360px]:gap-3">
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex min-w-0 flex-1 flex-col justify-center text-ink no-underline after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
+          >
+            <h3 className="openui-link-title relative z-10 m-0 line-clamp-2 text-[15px] leading-[21px] font-medium text-ink">
+              {props.title}
+            </h3>
+            {description && (
+              <p className="relative z-10 mt-[3px] line-clamp-1 text-[13px] leading-[19px] text-ink-secondary">
+                {description}
+              </p>
+            )}
+            <span
+              title={host}
+              className="relative z-10 mt-1.5 flex w-fit max-w-full items-center gap-1 text-[12px] leading-4 text-ink-muted transition-colors duration-[160ms] group-hover:text-ink motion-reduce:transition-none"
             >
-              <path d="M5 11 11 5M5.5 5H11v5.5" />
-            </svg>
-          </span>
-        </a>
-        {props.source && (
-          <div className="grid h-[72px] w-24 shrink-0 place-items-center overflow-hidden rounded-sm border border-line bg-surface-muted max-[440px]:size-[72px]">
-            <PrivateImage source={props.source} alt={props.title} thumbnail />
-          </div>
-        )}
+              <span className="truncate">{host}</span>
+              <svg
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+                className="size-3 shrink-0 fill-none stroke-current stroke-[1.6] [stroke-linecap:round] [stroke-linejoin:round] transition-transform duration-[160ms] group-hover:translate-x-[1px] group-hover:-translate-y-[1px] motion-reduce:transition-none"
+              >
+                <path d="M5 11 11 5M5.5 5H11v5.5" />
+              </svg>
+            </span>
+          </a>
+          {showThumb && source && (
+            <div className="grid min-h-[72px] w-24 shrink-0 place-items-center overflow-hidden rounded-sm border border-line bg-surface-muted @max-[360px]:w-[72px] @max-[260px]:hidden">
+              <PrivateImage source={source} alt={props.title} thumbnail />
+            </div>
+          )}
+        </div>
       </div>
     );
   },
