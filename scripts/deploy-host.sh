@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 本文件运行在生产主机上：从 GHCR 拉取目标提交镜像，完成在线热备、数据库迁移、双后端无损滚动切换、记录发布事件与旧备份/旧镜像清理。
+# 本文件运行在生产主机上：按传入组件列表从 GHCR 拉取目标提交镜像，按需完成在线热备、数据库迁移、无损滚动更新、验收诊断、记录发布事件与旧备份/旧镜像清理。
 set -euo pipefail
 umask 077
 
@@ -10,22 +10,65 @@ backup_dir=$publish_root/backups
 project=${PUBLISH_PROJECT:-aether-personal-prod}
 
 [[ $EUID == 0 ]] || { echo '请通过 sudo -n 执行主机部署脚本' >&2; exit 1; }
-[[ $# == 2 ]] || { echo '用法：deploy-host.sh <配置上传目录> <完整提交 SHA>' >&2; exit 1; }
+[[ $# == 2 || $# == 3 ]] || { echo '用法：deploy-host.sh <配置上传目录> <完整提交 SHA> [组件列表]' >&2; exit 1; }
 staging_dir=$1
 revision=$2
+targets_csv=${3:-backend,admin,host_infra}
 [[ $staging_dir == /tmp/aether-deploy-* && -f $staging_dir/compose.yaml && -f $staging_dir/Caddyfile && -f $staging_dir/check-migrations.py ]] || { echo '缺少待同步的生产配置文件' >&2; exit 1; }
 [[ $revision =~ ^[a-f0-9]{40}$ ]] || { echo '无效的提交 SHA' >&2; exit 1; }
 [[ $(uname -m) == x86_64 ]] || { echo '当前镜像仅支持 linux/amd64 应用主机' >&2; exit 1; }
 command -v flock >/dev/null
 docker compose version >/dev/null
 
-# 清理上传的临时配置目录；若中途失败则提示保留现场、不要自动回滚数据库。
+# 解析本次需要更新的主机组件子集（仅允许 backend、admin、host_infra）。
+deploy_backend=false
+deploy_admin=false
+deploy_host_infra=false
+IFS=',' read -r -a requested_targets <<< "$targets_csv"
+(( ${#requested_targets[@]} > 0 )) || { echo '组件列表不能为空' >&2; exit 1; }
+for target in "${requested_targets[@]}"; do
+    case "$target" in
+        backend) deploy_backend=true ;;
+        admin) deploy_admin=true ;;
+        host_infra) deploy_host_infra=true ;;
+        *)
+            printf '未知的主机部署目标：%s\n' "$target" >&2
+            exit 1
+            ;;
+    esac
+done
+
+# 固定项目名与环境变量文件，复用既有 PostgreSQL 数据卷。
+compose() {
+    docker compose --project-name "$project" --env-file "$prod_dir/.env" -f "$prod_dir/compose.yaml" "$@"
+}
+
+# 失败时输出容器状态与异常容器尾部日志，便于直接在 GitHub Actions 中定位根因，无需手工登录主机。
+dump_failure_diagnostics() {
+    [[ -f $prod_dir/.env && -f $prod_dir/compose.yaml ]] || return 0
+    echo '--- 生产容器状态诊断 ---' >&2
+    compose ps -a >&2 || true
+    local svc id state health
+    for svc in api-1 api-2 admin gateway redis postgres; do
+        id=$(compose ps -aq "$svc" 2>/dev/null || true)
+        [[ -n $id ]] || continue
+        state=$(docker inspect "$id" --format '{{.State.Status}}' 2>/dev/null || true)
+        health=$(docker inspect "$id" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' 2>/dev/null || true)
+        if [[ $state != running || ( $health != healthy && $health != none ) ]]; then
+            printf '--- 容器 %s (state=%s health=%s) 最近 50 行日志 ---\n' "$svc" "$state" "$health" >&2
+            docker logs --tail 50 "$id" >&2 || true
+        fi
+    done
+}
+
+# 清理上传的临时配置目录；若中途失败则打印诊断并保留现场，不要自动回滚数据库。
 cleanup() {
     local status=$?
-    rm -rf -- "$staging_dir"
     if (( status != 0 )); then
+        dump_failure_diagnostics
         echo '主机部署未完成；已保留备份与现场，请排查后重新运行部署，不要自动执行 goose down。' >&2
     fi
+    rm -rf -- "$staging_dir"
     exit "$status"
 }
 trap cleanup EXIT
@@ -59,84 +102,142 @@ if [[ ! -f $prod_dir/.env ]]; then
     install -m 600 "${previous_config%/*}/.env" "$prod_dir/.env"
 fi
 
-# 先在临时目录校验新配置与更新后的 .env，确认无误再落盘到固定生产目录，避免坏配置覆盖线上文件。
-unset RELEASE_TAG
-grep -v '^RELEASE_TAG=' "$prod_dir/.env" > "$staging_dir/.env" || true
-printf 'RELEASE_TAG=%s\n' "$revision" >> "$staging_dir/.env"
-chmod 600 "$staging_dir/.env"
-docker compose --project-name "$project" --env-file "$staging_dir/.env" -f "$staging_dir/compose.yaml" config --quiet
+# 从现有 .env 读取各组件当前镜像标签（兼容旧版单 RELEASE_TAG），未选中的组件保持原版本不变。
+current_backend_tag=''
+current_admin_tag=''
+current_release_tag=''
+while IFS='=' read -r key val; do
+    case "$key" in
+        BACKEND_TAG) current_backend_tag=$val ;;
+        ADMIN_TAG) current_admin_tag=$val ;;
+        RELEASE_TAG) current_release_tag=$val ;;
+    esac
+done < "$prod_dir/.env"
 
+if [[ $deploy_backend == true ]]; then
+    target_backend_tag=$revision
+else
+    target_backend_tag=${current_backend_tag:-$current_release_tag}
+    [[ $target_backend_tag =~ ^[a-f0-9]{40}$ ]] || { echo '无法确定未变更组件 backend 的现有有效标签' >&2; exit 1; }
+fi
+
+if [[ $deploy_admin == true ]]; then
+    target_admin_tag=$revision
+else
+    target_admin_tag=${current_admin_tag:-$current_release_tag}
+    [[ $target_admin_tag =~ ^[a-f0-9]{40}$ ]] || { echo '无法确定未变更组件 admin 的现有有效标签' >&2; exit 1; }
+fi
+
+# 在临时目录拼装并校验新 .env 与 compose.yaml，拉取全部待更新镜像成功后再落盘到固定生产目录。
+unset RELEASE_TAG BACKEND_TAG ADMIN_TAG
+grep -Ev '^(RELEASE_TAG|BACKEND_TAG|ADMIN_TAG)=' "$prod_dir/.env" > "$staging_dir/.env" || true
+printf 'BACKEND_TAG=%s\nADMIN_TAG=%s\n' "$target_backend_tag" "$target_admin_tag" >> "$staging_dir/.env"
+chmod 600 "$staging_dir/.env"
+staging_compose() {
+    docker compose --project-name "$project" --env-file "$staging_dir/.env" -f "$staging_dir/compose.yaml" "$@"
+}
+staging_compose config --quiet
+
+check_disk_space
+
+pull_services=()
+if [[ $deploy_backend == true ]]; then
+    pull_services+=(api-1 api-2)
+fi
+if [[ $deploy_admin == true ]]; then
+    pull_services+=(admin)
+fi
+if [[ $deploy_host_infra == true ]]; then
+    pull_services+=(postgres redis gateway cloudflared)
+fi
+staging_compose pull "${pull_services[@]}"
 check_disk_space
 
 install -m 644 "$staging_dir/compose.yaml" "$prod_dir/compose.yaml"
 install -m 644 "$staging_dir/Caddyfile" "$prod_dir/Caddyfile"
 mv "$staging_dir/.env" "$prod_dir/.env"
 
-# 固定项目名与环境变量文件，复用既有 PostgreSQL 数据卷。
-compose() {
-    docker compose --project-name "$project" --env-file "$prod_dir/.env" -f "$prod_dir/compose.yaml" "$@"
-}
+# 仅在 backend 变更时执行在线热备、未应用迁移防删检查、goose 迁移与双实例无损滚动切换。
+if [[ $deploy_backend == true ]]; then
+    backup=$backup_dir/pre-${revision:0:12}-$(date -u +%Y%m%dT%H%M%SZ).dump
+    compose exec -T postgres pg_dump -U aether -d aether -Fc > "$backup.partial"
+    compose exec -T postgres pg_restore --list < "$backup.partial" >/dev/null
+    chmod 600 "$backup.partial"
+    mv "$backup.partial" "$backup"
+    printf '在线热备完成：%s\n' "$backup"
 
-# 先按层拉取目标镜像再动数据库与容器，确保镜像不可达或网络故障时线上零影响。
-compose pull postgres redis api-1 api-2 admin gateway cloudflared
-check_disk_space
+    current_db_version=$(compose exec -T postgres psql -U aether -d aether -Atc 'SELECT coalesce(max(version_id), 0) FROM goose_db_version WHERE is_applied')
+    migrations_check_dir=$(mktemp -d "$staging_dir/migrations.XXXXXX")
+    compose run --rm --pull never --no-deps --entrypoint sh api-1 -c 'tar -C /app/db/migrations -cf - .' | tar -C "$migrations_check_dir" -xf -
+    python3 "$staging_dir/check-migrations.py" --min-version "$((current_db_version + 1))" "$migrations_check_dir"
 
-# 利用 PostgreSQL MVCC 一致性快照在线热备，不停止正在服务流量的后端容器。
-backup=$backup_dir/pre-${revision:0:12}-$(date -u +%Y%m%dT%H%M%SZ).dump
-compose exec -T postgres pg_dump -U aether -d aether -Fc > "$backup.partial"
-compose exec -T postgres pg_restore --list < "$backup.partial" >/dev/null
-chmod 600 "$backup.partial"
-mv "$backup.partial" "$backup"
-printf '在线热备完成：%s\n' "$backup"
+    compose run --rm --pull never migrate
+    compose up -d --wait --pull never --no-deps api-1
+    compose up -d --wait --pull never --no-deps api-2
+fi
 
-# 执行迁移前先核验镜像内尚未应用的迁移脚本，禁止包含任何 DROP 或 TRUNCATE，防止破坏性变更落库。
-current_db_version=$(compose exec -T postgres psql -U aether -d aether -Atc 'SELECT coalesce(max(version_id), 0) FROM goose_db_version WHERE is_applied')
-migrations_check_dir=$(mktemp -d "$staging_dir/migrations.XXXXXX")
-compose run --rm --pull never --no-deps --entrypoint sh api-1 -c 'tar -C /app/db/migrations -cf - .' | tar -C "$migrations_check_dir" -xf -
-python3 "$staging_dir/check-migrations.py" --min-version "$((current_db_version + 1))" "$migrations_check_dir"
+# 仅在 admin 变更时单独滚动重启管理看板，不惊动后端服务与数据库。
+if [[ $deploy_admin == true ]]; then
+    compose up -d --wait --pull never --no-deps admin
+fi
 
-# 先执行向后兼容的数据库迁移，再依次滚动替换 api-1 与 api-2，全程保证至少一个健康后端承接流量。
-compose run --rm --pull never migrate
-compose up -d --wait --pull never redis api-1
-compose up -d --wait --pull never api-2
-compose up -d --wait --pull never --remove-orphans api-1 api-2 admin gateway cloudflared
-# 固定路径挂载 Caddyfile 时配置变更不会自动重建容器，主动热重载确保最新网关规则生效。
-compose exec -T gateway caddy reload --config /etc/caddy/Caddyfile
+# 仅在主机编排或网关配置变更时统一应用基础服务并热重载 Caddy，后端容器仍保持依次滚动以确保零中断。
+if [[ $deploy_host_infra == true ]]; then
+    compose up -d --wait --pull never postgres redis
+    compose up -d --wait --pull never --no-deps api-1
+    compose up -d --wait --pull never --no-deps api-2
+    compose up -d --wait --pull never --remove-orphans admin gateway cloudflared
+    compose exec -T gateway caddy reload --config /etc/caddy/Caddyfile
+fi
 
-# 核对所有核心容器健康状态、运行镜像的提交标签以及数据库最新迁移版本。
+# 核对全部核心容器健康状态与各组件真实运行镜像标签，确保无半成品状态。
 redis_container=$(compose ps -q redis)
 [[ $(docker inspect "$redis_container" --format '{{.State.Health.Status}}') == healthy ]] || { echo 'redis 未处于健康状态' >&2; exit 1; }
-for service in api-1 api-2 admin; do
+for service in api-1 api-2; do
     container=$(compose ps -q "$service")
     actual=$(docker inspect "$container" --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{.State.Health.Status}}')
-    [[ $actual == "$revision healthy" ]] || { echo "$service 未运行目标提交的健康镜像（实际：$actual）" >&2; exit 1; }
+    [[ $actual == "$target_backend_tag healthy" ]] || { echo "$service 未运行目标提交的健康镜像（预期：$target_backend_tag healthy，实际：$actual）" >&2; exit 1; }
 done
-database_version=$(compose exec -T postgres psql -U aether -d aether -Atc 'SELECT max(version_id) FROM goose_db_version WHERE is_applied')
-latest_migration=$(compose exec -T api-1 sh -c 'ls /app/db/migrations/[0-9]*_*.sql | sort | tail -n 1')
-latest_migration=$(basename "$latest_migration")
-[[ $database_version -eq $((10#${latest_migration%%_*})) ]] || { echo "数据库版本（$database_version）与镜像迁移（$latest_migration）不一致" >&2; exit 1; }
+admin_container=$(compose ps -q admin)
+admin_actual=$(docker inspect "$admin_container" --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{.State.Health.Status}}')
+[[ $admin_actual == "$target_admin_tag healthy" ]] || { echo "admin 未运行目标提交的健康镜像（预期：$target_admin_tag healthy，实际：$admin_actual）" >&2; exit 1; }
 
-# 全部验收通过后写入一条生产发布记录，供管理看板运行过程展示重新发布标记；使用 psql stdin 变量转义防提交标题含引号。
+if [[ $deploy_backend == true ]]; then
+    database_version=$(compose exec -T postgres psql -U aether -d aether -Atc 'SELECT max(version_id) FROM goose_db_version WHERE is_applied')
+    latest_migration=$(compose exec -T api-1 sh -c 'ls /app/db/migrations/[0-9]*_*.sql | sort | tail -n 1')
+    latest_migration=$(basename "$latest_migration")
+    [[ $database_version -eq $((10#${latest_migration%%_*})) ]] || { echo "数据库版本（$database_version）与镜像迁移（$latest_migration）不一致" >&2; exit 1; }
+fi
+
+# 全部验收通过后再原子更新 host_infra 游标并写入生产发布记录，杜绝失败发布污染状态基线。
+if [[ $deploy_host_infra == true ]]; then
+    printf '%s\n' "$revision" > "$staging_dir/.host-infra-revision"
+    install -m 644 "$staging_dir/.host-infra-revision" "$prod_dir/.host-infra-revision"
+fi
+
 release_summary=''
 if [[ -f $staging_dir/release-summary.txt ]]; then
     IFS= read -r release_summary < "$staging_dir/release-summary.txt" || true
 fi
+tagged_summary="[$targets_csv] $release_summary"
 compose exec -T postgres psql -v ON_ERROR_STOP=1 -U aether -d aether \
     -v revision="$revision" \
-    -v summary="$release_summary" <<'SQL'
+    -v summary="$tagged_summary" <<'SQL'
 INSERT INTO deployments (revision, summary)
 VALUES (:'revision', :'summary');
 SQL
 
-# 全部验收通过后再自动保留最近 3 份数据库备份并清理未被容器引用的旧镜像，防止磁盘写满。
-find "$backup_dir" -maxdepth 1 -type f -name 'pre-*.dump' -printf '%T@ %p\n' |
-    sort -k1,1nr -k2,2 | tail -n +4 | cut -d ' ' -f2- |
-    while IFS= read -r old_backup; do
-        [[ -n $old_backup ]] || continue
-        rm -- "$old_backup"
-        printf '已清理旧备份：%s\n' "$old_backup"
-    done
+# 全部验收通过后再保留最近 3 份数据库备份并清理未被容器引用的旧镜像。
+if [[ $deploy_backend == true ]]; then
+    find "$backup_dir" -maxdepth 1 -type f -name 'pre-*.dump' -printf '%T@ %p\n' |
+        sort -k1,1nr -k2,2 | tail -n +4 | cut -d ' ' -f2- |
+        while IFS= read -r old_backup; do
+            [[ -n $old_backup ]] || continue
+            rm -- "$old_backup"
+            printf '已清理旧备份：%s\n' "$old_backup"
+        done
+fi
 docker image prune -af
 
 compose ps
-printf '主机部署完成：提交 %s\n' "$revision"
+printf '主机部署完成：提交 %s（组件：%s）\n' "$revision" "$targets_csv"
