@@ -15,7 +15,7 @@ flyai --help
 flyai search-flight --help
 flyai search-train --help
 flyai search-hotel --help
-flyai search-attraction --help
+flyai search-poi --help
 ```
 
 ## 2. Common Queries
@@ -27,10 +27,10 @@ flyai search-flight --origin "杭州" --destination "北京" --dep-date "2026-12
 flyai search-train --origin "杭州" --destination "上海" --dep-date "2026-12-18"
 
 # Hotels
-flyai search-hotel --city "杭州" --check-in "2026-12-18" --check-out "2026-12-20" --keyword "西湖"
+flyai search-hotel --dest-name "杭州" --check-in-date "2026-12-18" --check-out-date "2026-12-20" --key-words "西湖"
 
-# Attractions
-flyai search-attraction --city "杭州" --keyword "西湖"
+# Attractions / POIs
+flyai search-poi --city-name "杭州" --keyword "西湖"
 ```
 
 ## 3. Filtering & Presentation

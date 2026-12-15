@@ -5,10 +5,10 @@ description: Search places/POIs, reverse-geocode coordinates, and plan driving, 
 
 # Maps & Routing Skill
 
-Use this workflow for POI search, nearby search, coordinate reverse-geocoding, and route planning in China. Real Amap keys never enter the sandbox; call the backend transparent proxy using `$AETHER_API_URL` and the short-lived `$AMAP_TOKEN` (injected automatically when Amap is configured).
+Use this workflow for POI search, nearby search, coordinate reverse-geocoding, and route planning in China. Real Amap keys never enter the sandbox; call the backend transparent proxy using `$AETHER_API_URL` and the short-lived `$AMAP_TOKEN` (injected automatically only when both the backend callback URL and `AMAP_API_KEY` are configured).
 
 ## Allowed Endpoints (`GET $AETHER_API_URL/api/agent/v1/amap<path>`)
-Always pass `-H "Authorization: Bearer $AMAP_TOKEN"`. Do **not** pass `key`, `callback`, or `output` query parameters (the proxy injects `key` and forces JSON).
+Always pass `-H "Authorization: Bearer $AMAP_TOKEN"`. Do **not** pass `key`, `sig`, `callback`, or `output` query parameters, and do **not** send duplicate query parameter keys (the proxy injects `key`, forces JSON, and rejects duplicates).
 
 | Path | Purpose | Key Query Params |
 |---|---|---|

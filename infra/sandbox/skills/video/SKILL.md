@@ -10,21 +10,21 @@ Use this workflow whenever a user shares a video link, uploads a video attachmen
 ## Toolchain (Preinstalled in Sandbox)
 - Inspection helper CLI: `python3 /opt/aether/skills/video/video_tool.py <subcommand> ...`
   - `fetch <url_or_path> --out <dir> [--max-height 720] [--subs-only]`
-  - `extract-audio <video> --out <dir> [--start S] [--end E] [--segment-seconds 2700]`
+  - `extract-audio <video> --out <dir> [--start S] [--end E] [--segment-seconds 1500]`
   - `overview <video> --out <dir> [--mode uniform|scene] [--count 18] [--cols 3] [--max-per-grid 9]`
   - `inspect <video> --start S --end E --out <dir> [--fps 4] [--crop x,y,w,h] [--single]`
 - Inpainting helper CLI (OpenCV DIS optical flow + MI-GAN ONNX + PyAV VFR remux): `python3 /opt/aether/skills/video/video_edit.py <subcommand> ...`
   - `inpaint-video <video> --out <out.mp4> [--start S --end E] (--box x,y,w,h ... | --mask <mask.png>) [--auto-text-mask] [--flow-roi x,y,w,h] [--preview <cmp.jpg>]`
   - `inpaint-image <image> --out <out.png> (--box x,y,w,h ... | --mask <mask.png>)`
 - Visual inspection: copy target frames/contact sheets into `$DISPLAY_DIR/` (up to 4 images per Bash call, <= 20 MiB each).
-- Speech transcription: call OpenRouter `POST https://openrouter.ai/api/v1/audio/transcriptions` directly (sandbox egress gateway injects `Authorization: Bearer ...` on HTTPS port 443; model `qwen/qwen-audio-3.1-asr-flash`, base64 audio <= 10 MiB per segment).
+- Speech transcription: call OpenRouter `POST https://openrouter.ai/api/v1/audio/transcriptions` directly (sandbox egress gateway injects `Authorization: Bearer ...` on HTTPS port 443; model `qwen/qwen-audio-3.1-asr-flash`, raw audio bytes <= 10 MiB before base64 encoding per segment).
 
 ## 1. Acquire Video & Cheap Text Index First
 1. **Chat attachment (`oss://...`)**: Download it first via `aether file download "oss://..." -o /mnt/workspace/video/<slug>/source.mp4`, then run `python3 /opt/aether/skills/video/video_tool.py fetch /mnt/workspace/video/<slug>/source.mp4 --out /mnt/workspace/video/<slug>` to probe metadata.
 2. **External link**:
    - **Douyin / Bilibili / YouTube text-first shortcut**: if the user only needs what was said and does not need visual frame inspection, query EveryInfra via the `social-search` skill first to get platform subtitles/transcript directly.
    - Otherwise run `python3 /opt/aether/skills/video/video_tool.py fetch "<url>" --out /mnt/workspace/video/<slug>` (set bash timeout to `180`s for longer downloads).
-   - `fetch` probes metadata, downloads Chinese/English subtitles into `[MM:SS]` `transcript.txt`, and downloads the video capped at `<= 720p`. For X/Twitter links it falls back to `vxtwitter` automatically.
+   - `fetch` probes metadata, downloads Chinese/English subtitles into `[MM:SS]` `transcript.txt`, and prefers video formats capped at `<= 720p` (direct MP4 links or fallback streams may exceed 720p). For X/Twitter links it falls back to `vxtwitter` automatically.
    - For very long videos (`> 20 min`) where the question is purely about what was said, pass `--subs-only` first.
 
 ## 2. Audio Understanding (Do Not Watch Spoken Videos Mute)
@@ -39,7 +39,7 @@ If `has_audio: true` and spoken content matters:
 1. **Stage 1 — Macro Overview**:
    - Run `python3 /opt/aether/skills/video/video_tool.py overview <video> --out <dir>/overview`.
    - Use `--mode uniform --count 18` for short clips (`<= 2 min`) or action videos; `--mode scene` for tutorials, slides, or screen recordings.
-   - Copy generated `grid-*.jpg` (up to 4 per call) into `$DISPLAY_DIR/` to inspect timestamps (`[MM:SS.d]`).
+   - Copy generated `grid*.jpg` (up to 4 per call; single sheet is named `grid.jpg`) into `$DISPLAY_DIR/` to inspect timestamps (`[MM:SS.d]`).
 2. **Stage 2 — Targeted Fine Inspection**:
    - Drill into narrowed windows with `python3 /opt/aether/skills/video/video_tool.py inspect <video> --start <S> --end <E> --out <dir>/fine --fps 4` (add `--crop x,y,w,h` or `--single` for dense text/UI), and copy the resulting image(s) into `$DISPLAY_DIR/`.
 

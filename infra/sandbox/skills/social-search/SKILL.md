@@ -20,7 +20,7 @@ All calls use `POST https://api.everyinfra.com/api/v1/social` with:
 ```bash
 curl -fsSL --max-time 120 -X POST "https://api.everyinfra.com/api/v1/social" \
   -H "Content-Type: application/json" \
-  -d '{"platform":"xiaohongshu","action":"search","params":{"keyword":"杭州周末徒步","sort":"relevance"}}' | jq '.results[:10]'
+  -d '{"platform":"xiaohongshu","action":"search","params":{"keyword":"杭州周末徒步","sort":"newest"}}' | jq '.results[:10]'
 ```
 
 ## Platform & Action Reference
@@ -30,24 +30,44 @@ curl -fsSL --max-time 120 -X POST "https://api.everyinfra.com/api/v1/social" \
 - **Article detail**: `action: "article_detail"`, `params: {"url": "https://mp.weixin.qq.com/s/..."}` (strip `content_html`, read `content_text`).
 
 ### 2. Xiaohongshu / RedNote (`xiaohongshu`)
-- **Search**: `action: "search"`, `params: {"keyword": "...", "sort": "relevance|latest|most_liked", "date_range": "any_time|past_day|past_week|past_half_year", "content_type": "all|video|image", "page_token": "..."}`.
+- **Search**: `action: "search"`, `params`:
+  - `keyword` (required)
+  - `sort`: `relevance|newest|most_liked|most_commented|most_collected`
+  - `date_range`: `any_time|last_24_hours|last_7_days|last_30_days|last_6_months|last_1_year`
+  - `content_type`: `all|image|video`
+  - `page_token`: optional cursor
 - **Note detail**: `action: "note"`, `params: {"url": "<canonical xiaohongshu URL>"}` (resolve `xhslink.com` share redirects with `curl -fsSI` first).
 
 ### 3. Douyin (`douyin`)
-- **Search**: `action: "search"`, `params: {"keyword": "...", "sort": "relevance|most_liked|latest", "publish_time": "unlimited|past_day|past_week|past_half_year", "page_token": ""}` (pass `page_token: ""` on page 1 to receive `next_page_token`).
+- **Search**: `action: "search"`, `params`:
+  - `keyword` (required)
+  - `sort`: `relevance|newest|most_liked`
+  - `publish_time`: `unlimited|one_day|one_week|half_year`
+  - `page_token`: pass `""` on page 1 to receive `next_page_token`
 - **Video detail + spoken transcript**: call `action: "video"` and `action: "transcript"` in parallel with `params: {"url": "<canonical douyin video URL>"}` (resolve `v.douyin.com` redirects first).
 
 ### 4. Bilibili (`bilibili`)
-- **Search**: `action: "search"`, `params: {"keyword": "...", "sort": "relevance|most_played|latest|most_danmaku|most_favorited", "since": "YYYY-MM-DD", "until": "YYYY-MM-DD", "limit": 20, "page_token": "..."}`.
+- **Search**: `action: "search"`, `params`:
+  - `keyword` (required)
+  - `sort`: `relevance|newest|most_viewed|most_commented|most_liked`
+  - `since`, `until`: `YYYY-MM-DD` (cannot be combined with `sort: "most_commented"`)
+  - `limit`: optional integer; `page_token`: optional cursor
 - **Video detail + subtitles**: call `action: "video"` and `action: "subtitles"` in parallel with `params: {"url": "<canonical bilibili video URL>"}` (resolve `b23.tv` redirects first).
 
 ### 5. YouTube (`youtube`)
-- **Search**: `action: "search"`, `params: {"keyword": "...", "sort": "relevance|latest|most_viewed|rating", "limit": 20, "page_token": "..."}`.
-- **Video detail + subtitles**: call `action: "video"` and `action: "subtitles"` in parallel with `params: {"url": "<canonical youtube URL>"}`.
+- **Search**: `action: "search"`, `params`:
+  - `keyword` (required)
+  - `sort`: `relevance|newest|most_viewed|top_rated`
+  - `limit`: optional integer; `page_token`: optional cursor
+- **Video detail + transcript**: call `action: "video"` and `action: "transcript"` in parallel with `params: {"url": "<canonical youtube URL>"}`.
 
 ### 6. Reddit (`reddit`)
-- **Search**: `action: "search"`, `params: {"keyword": "...", "sort": "relevance|hot|top|new|comments", "date_range": "past_hour|past_day|past_week|past_month|past_year|all_time", "include_post_text": true, "limit": 20, "page_token": "..."}`.
-- **Post + comments**: call `action: "post"` (`{"url": "..."}`) and `action: "comments"` (`{"url": "...", "limit": 20}`).
+- **Search**: `action: "search"`, `params`:
+  - `keyword` (required)
+  - `sort`: `relevance|newest|top|popular|rising|controversial`
+  - `date_range`: `past_hour|past_day|past_week|past_month|past_year|all_time`
+  - `include_post_text`: optional boolean; `limit`: optional integer; `page_token`: optional cursor
+- **Post + comments**: call `action: "post_detail"` (`{"url": "..."}`) and `action: "comments"` (`{"url": "...", "limit": 20}`).
 
 ### 7. X / Twitter (`twitter`)
 - **Search**: `action: "search"`, `params: {"keyword": "...", "sort": "top|latest", "limit": 20, "page_token": "..."}`.

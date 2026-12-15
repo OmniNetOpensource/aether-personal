@@ -12,15 +12,15 @@ Use this workflow to search Chinese e-commerce platforms, compare prices/specs, 
 ### 1. Taobao / Tmall (`taobao`)
 - **Search**: `action: "search"`, `params`:
   - `keyword` (required)
-  - `sort` (optional, e.g. `sales`, `price_asc`, `price_desc`)
+  - `sort` (optional): `relevance` (default), `popular`, `price_desc`
   - `min_price`, `max_price` (optional numbers, CNY)
   - `tmall_only` (optional boolean)
-  - `page` (optional integer >= 1)
-- **Item detail**: `action: "item_detail"`, `params: {"url": "<canonical item URL>"}`.
+  - `page` (optional integer `1–50`; note that `page >= 2` only supports plain keyword search without `sort`, `min_price`, `max_price`, or `tmall_only`)
+- **Product detail**: `action: "product_detail"`, `params: {"url": "<canonical item URL>"}`.
 
 ### 2. JD (`jd`)
 - **Search**: `action: "search"`, `params: {"keyword": "...", "limit": 20, "page_token": "..."}`.
-- **Item detail**: `action: "item_detail"`, `params: {"url": "<canonical JD item URL>"}`.
+- **Product detail**: `action: "product_detail"`, `params: {"item_id": "<JD numeric item ID>"}`.
 
 ### 3. Xianyu (`xianyu`)
 - **Search**: `action: "search"`, `params: {"keyword": "...", "limit": 20}`.
