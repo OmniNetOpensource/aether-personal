@@ -185,6 +185,9 @@ func NormalizeAndValidate(rawFields []Field) ([]Field, error) {
 		if raw.Type == "password" {
 			return nil, fmt.Errorf("fields[%d]: use OpenUI Credential for site passwords", index)
 		}
+		if raw.Type == "otp" && len(rawFields) != 1 {
+			return nil, fmt.Errorf("fields[%d]: request the verification code alone after the site challenges the user", index)
+		}
 		if !isValidFieldType(raw.Type) {
 			return nil, fmt.Errorf("fields[%d].type %q is not supported", index, raw.Type)
 		}
