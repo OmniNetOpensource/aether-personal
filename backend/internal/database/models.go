@@ -122,6 +122,8 @@ type FormRequest struct {
 	Status      string
 	CreatedAt   time.Time
 	ResolvedAt  *time.Time
+	MessageID   *uuid.UUID
+	Component   string
 }
 
 type LoginRateLimit struct {

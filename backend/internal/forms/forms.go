@@ -1,4 +1,4 @@
-// 本文件定义通用表单抽屉的字段模型与共享规则：统一校验 Agent 定义的表单 Schema、校验用户提交值并生成聊天流脱敏摘要，供工具层与 HTTP 接口共用。
+// 本文件统一校验 OpenUI 和独立抽屉的表单字段与提交值，生成聊天、搜索和分享使用的脱敏摘要。
 
 package forms
 
@@ -40,6 +40,10 @@ type Field struct {
 	Description  string   `json:"description,omitempty"`
 	Options      []string `json:"options,omitempty"`
 	DefaultValue any      `json:"default_value,omitempty"`
+	MaxSelected  int      `json:"max_selected,omitempty"`
+	Unit         string   `json:"unit,omitempty"`
+	MinDate      string   `json:"min_date,omitempty"`
+	MaxDate      string   `json:"max_date,omitempty"`
 }
 
 // isValidFieldName 校验字段键名只包含 ASCII 字母、数字、下划线或连字符，避免前端 ID 或 JSON 键名歧义。
@@ -102,8 +106,8 @@ func NormalizeAndValidate(rawFields []Field) ([]Field, error) {
 			return nil, fmt.Errorf("fields[%d].description must be at most %d characters", index, MaxFieldDescRunes)
 		}
 
-		// password 类型天然保密，强制开启 secret 标记以保证输入掩码与聊天记录脱敏一致。
-		secret := raw.Secret || fieldType == "password"
+		// 验证码与密码都只进入独立抽屉，不能预填或出现在聊天摘要中。
+		secret := raw.Secret || fieldType == "password" || fieldType == "otp"
 		if secret && (fieldType == "select" || fieldType == "multiselect" || fieldType == "checkbox" || fieldType == "date") {
 			return nil, fmt.Errorf("fields[%d]: secret is only supported on text, otp, password, textarea, or number fields", index)
 		}
@@ -135,6 +139,31 @@ func NormalizeAndValidate(rawFields []Field) ([]Field, error) {
 			return nil, fmt.Errorf("fields[%d].default_value: %w", index, err)
 		}
 
+		// 限选数和日期边界既约束模型预填值，也约束后续用户提交。
+		if raw.MaxSelected != 0 {
+			selected, _ := defaultValue.([]string)
+			if fieldType != "multiselect" || raw.MaxSelected < 1 || raw.MaxSelected > len(options) || len(selected) > raw.MaxSelected {
+				return nil, fmt.Errorf("fields[%d].max_selected is invalid", index)
+			}
+		}
+		unit := strings.TrimSpace(raw.Unit)
+		if unit != "" && (fieldType != "number" || utf8.RuneCountInString(unit) > 12) {
+			return nil, fmt.Errorf("fields[%d].unit is invalid", index)
+		}
+		if raw.MinDate != "" || raw.MaxDate != "" {
+			for _, bound := range []string{raw.MinDate, raw.MaxDate} {
+				if bound != "" {
+					if _, err := time.Parse(time.DateOnly, bound); err != nil {
+						return nil, fmt.Errorf("fields[%d] date boundary: %w", index, err)
+					}
+				}
+			}
+			date, _ := defaultValue.(string)
+			if fieldType != "date" || (raw.MaxDate != "" && raw.MinDate > raw.MaxDate) || !raw.inDateRange(date) {
+				return nil, fmt.Errorf("fields[%d] date range is invalid", index)
+			}
+		}
+
 		normalized = append(normalized, Field{
 			Name:         name,
 			Label:        label,
@@ -145,9 +174,18 @@ func NormalizeAndValidate(rawFields []Field) ([]Field, error) {
 			Description:  description,
 			Options:      options,
 			DefaultValue: defaultValue,
+			MaxSelected:  raw.MaxSelected,
+			Unit:         unit,
+			MinDate:      raw.MinDate,
+			MaxDate:      raw.MaxDate,
 		})
 	}
 	return normalized, nil
+}
+
+// inDateRange 两端都包含在可选范围内。已验证的 YYYY-MM-DD 可以直接按字典序比较。
+func (f Field) inDateRange(date string) bool {
+	return date == "" || (date >= f.MinDate && (f.MaxDate == "" || date <= f.MaxDate))
 }
 
 // normalizeDefaultValue 校验字段预填默认值：保密字段禁止预填，其余类型按控件契约归一化。
@@ -275,6 +313,9 @@ func ValidateSubmission(fields []Field, rawValues map[string]any) (map[string]an
 			if field.Required && len(selected) == 0 {
 				return nil, nil, fmt.Errorf("请至少选择一项「%s」", field.Label)
 			}
+			if field.MaxSelected > 0 && len(selected) > field.MaxSelected {
+				return nil, nil, fmt.Errorf("「%s」最多选 %d 项", field.Label, field.MaxSelected)
+			}
 			cleaned[field.Name] = selected
 
 		case "select":
@@ -334,6 +375,9 @@ func ValidateSubmission(fields []Field, rawValues map[string]any) (map[string]an
 			if _, err := time.Parse("2006-01-02", value); err != nil {
 				return nil, nil, fmt.Errorf("「%s」日期格式无效", field.Label)
 			}
+			if !field.inDateRange(value) {
+				return nil, nil, fmt.Errorf("「%s」超出可选日期范围", field.Label)
+			}
 			cleaned[field.Name] = value
 
 		case "password":
@@ -387,7 +431,16 @@ func ValidateSubmission(fields []Field, rawValues map[string]any) (map[string]an
 }
 
 // FormatUserSummary 生成聊天界面、历史搜索与公开分享共用的精简用户气泡文本，保密字段统一脱敏为 ••••••。
-func FormatUserSummary(title string, fields []Field, values map[string]any) string {
+func FormatUserSummary(component, title, submitLabel string, fields []Field, values map[string]any) string {
+	// 单个回答在对话中读起来应当像用户自己说的话，不附加字段名和表单回执。
+	switch component {
+	case "Question", "Choice", "QuickReply":
+		return values["answer"].(string)
+	case "MultiChoice":
+		return strings.Join(values["answer"].([]string), "、")
+	case "Confirm":
+		return submitLabel
+	}
 	lines := make([]string, 0, len(fields)+1)
 	lines = append(lines, fmt.Sprintf("已提交表单「%s」", title))
 	for _, field := range fields {

@@ -1,4 +1,4 @@
-// 本文件是 agent loop 的请求后阶段：处理本轮的结局。成功就保存回复、必要时登记回复后延迟热压缩
+// 本文件是 agent loop 的请求后阶段：处理本轮的结局。成功就保存回复、登记 OpenUI 交互和必要的回复后延迟热压缩
 // 或执行工具；到期热压缩与共享的上下文压缩提交也位于本文件；被新输入取代或遇到临时故障就安排下一轮；其余失败在这里统一收尾。
 
 package agent
@@ -17,6 +17,7 @@ import (
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/errorcollector"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/forms"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/google/uuid"
@@ -50,12 +51,12 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 		_ = json.Unmarshal(response.Choices[0].Message, &message)
 		replyText := AssistantTextToUser(response.Choices[0].Message)
 		visible := replyText != ""
-		scheduleHotCompact := len(message.ToolCalls) == 0 && visible && response.Usage.PromptTokens != nil && *response.Usage.PromptTokens >= hotCompactAtTokens
-		if err := r.saveReply(ctx, stepID, replyID, response, replyText, scheduleHotCompact); err != nil {
+		final := len(message.ToolCalls) == 0
+		if err := r.saveReply(ctx, stepID, replyID, response, replyText, through, final); err != nil {
 			return r.failRun(ctx, through, err)
 		}
 		// 最终回复已落库并推送聊天：延迟热压缩待办已在同事务登记，先异步触发离线设备 Web Push 后直接结束本轮。
-		if len(message.ToolCalls) == 0 {
+		if final {
 			if visible {
 				r.notifyPushFinalReply(replyText)
 			}
@@ -136,10 +137,19 @@ func (r *Runner) abandonAttempt(ctx context.Context, stepID uuid.UUID, reason st
 	return nil
 }
 
-// saveReply 在一个校验租约的事务里完成助手记录、步骤记账与可选的延迟热压缩登记；非空回复对用户聊天可见并触发实时推送。
-func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, response chatResponse, replyText string, scheduleHotCompact bool) error {
-	// 提取引用不占用用户消息锁，普通文本直接跳过。
+// saveReply 在同一租约事务内发布助手消息、交互请求、步骤记账和延迟热压缩登记。
+func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, response chatResponse, replyText string, through int64, final bool) error {
+	// 在用户消息锁外处理模型输出。交互声明不合法时只展示正文，不让错误定义覆盖已有请求。
 	sources := inlineFileSources(replyText)
+	var interaction *database.InsertFormRequestParams
+	if final {
+		var err error
+		interaction, err = inlineInteraction(replyText, r.userID, replyID)
+		if err != nil {
+			slog.Warn("invalid OpenUI interaction", "reply_id", replyID, "error", err)
+		}
+	}
+	scheduleHotCompact := final && replyText != "" && response.Usage.PromptTokens != nil && *response.Usage.PromptTokens >= hotCompactAtTokens
 	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
 		if err := r.lockAndVerifyLease(ctx, queries); err != nil {
@@ -147,6 +157,18 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 		}
 		if err := queries.CompleteMainReply(ctx, database.CompleteMainReplyParams{ID: replyID, Content: response.Choices[0].Message, Visible: replyText != "", Sources: sources}); err != nil {
 			return err
+		}
+		// 模型请求发出后不会中断。若已有更新输入，保留原回复但不开放过时的按钮。
+		if interaction != nil {
+			newer, err := queries.HasNewMainInput(ctx, database.HasNewMainInputParams{UserID: r.userID, Through: through})
+			if err != nil {
+				return err
+			}
+			if !newer {
+				if _, err := forms.Register(ctx, queries, *interaction); err != nil {
+					return err
+				}
+			}
 		}
 		if err := queries.FinishStep(ctx, database.FinishStepParams{
 			ID:                stepID,

@@ -1,4 +1,4 @@
-// 本文件提供输入框上方通用表单抽屉的 HTTP 接口：提交时在用户消息锁内校验并原子落库，生成聊天可见脱敏气泡与模型可读载荷并唤醒 Main；取消时写入不可见事件通知 Main 停止等待。
+// 本文件处理 OpenUI 和独立抽屉共用的交互请求，在消息锁内校验并提交回答或取消事件，再唤醒 Main。
 
 package httpapi
 
@@ -17,9 +17,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// pendingFormRequest 描述当前用户唯一的待填通用表单请求，随首屏消息与 WebSocket 推送同步到前端抽屉。
+// pendingFormRequest 随首屏和推送下发，只有关联的助手消息才能展示可提交的交互。
 type pendingFormRequest struct {
 	ID          uuid.UUID     `json:"id"`
+	MessageID   *uuid.UUID    `json:"message_id,omitempty"`
+	Component   string        `json:"component"`
 	Title       string        `json:"title"`
 	Description string        `json:"description,omitempty"`
 	SubmitLabel string        `json:"submit_label,omitempty"`
@@ -54,6 +56,8 @@ func (s *server) loadPendingFormRequest(ctx context.Context, userID uuid.UUID) (
 	}
 	return &pendingFormRequest{
 		ID:          pending.ID,
+		MessageID:   pending.MessageID,
+		Component:   pending.Component,
 		Title:       pending.Title,
 		Description: pending.Description,
 		SubmitLabel: pending.SubmitLabel,
@@ -112,6 +116,7 @@ func (s *server) submitFormRequest(w http.ResponseWriter, r *http.Request, userI
 
 		eventMap := map[string]any{
 			"status":     "submitted",
+			"component":  resolved.Component,
 			"request_id": resolved.ID.String(),
 			"title":      resolved.Title,
 			"values":     cleaned,
@@ -129,7 +134,7 @@ func (s *server) submitFormRequest(w http.ResponseWriter, r *http.Request, userI
 			"role":      "user",
 			"name":      agent.FormEventMessageName,
 			"content":   agent.FormSubmittedPrompt + "\n" + string(eventPayload),
-			"user_text": forms.FormatUserSummary(resolved.Title, fields, cleaned),
+			"user_text": forms.FormatUserSummary(resolved.Component, resolved.Title, resolved.SubmitLabel, fields, cleaned),
 		}
 		if timezone != "" {
 			messageMap["timezone"] = timezone
@@ -194,6 +199,7 @@ func (s *server) cancelFormRequest(w http.ResponseWriter, r *http.Request, userI
 		}
 		eventPayload, err := json.Marshal(map[string]string{
 			"status":     "cancelled",
+			"component":  resolved.Component,
 			"request_id": resolved.ID.String(),
 			"title":      resolved.Title,
 		})

@@ -7,14 +7,14 @@ SET status = 'superseded', resolved_at = now()
 WHERE user_id = $1 AND status = 'pending';
 
 -- name: InsertFormRequest :one
--- 写入一条新的 pending 通用表单请求，供前端输入框上方抽屉展示。
-INSERT INTO form_requests (user_id, title, description, submit_label, fields, status)
-VALUES ($1, $2, $3, $4, $5, 'pending')
+-- 关联助手回复的请求由 OpenUI 展示，独立抽屉请求不带 message_id。
+INSERT INTO form_requests (user_id, title, description, submit_label, fields, status, message_id, component)
+VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7)
 RETURNING id, title, description, submit_label, fields, status, created_at;
 
 -- name: GetPendingFormRequest :one
 -- 按部分唯一索引点查当前用户唯一的 pending 通用表单请求，无待处理请求时返回 pgx.ErrNoRows。
-SELECT id, title, description, submit_label, fields, created_at
+SELECT id, title, description, submit_label, fields, created_at, message_id, component
 FROM form_requests
 WHERE user_id = $1 AND status = 'pending';
 
@@ -23,11 +23,11 @@ WHERE user_id = $1 AND status = 'pending';
 UPDATE form_requests
 SET status = $3, resolved_at = now()
 WHERE id = $1 AND user_id = $2 AND status = 'pending'
-RETURNING id, title, description, submit_label, fields, status, created_at, resolved_at;
+RETURNING id, title, description, submit_label, fields, status, created_at, resolved_at, component;
 
 -- name: InsertVisibleFormMessage :one
 -- 写入用户提交表单后的消息行：对聊天界面展示脱敏后的 user_text，同时将真实提交载荷保存在 content 中供 Main 继续执行。
 INSERT INTO messages (user_id, role, content, sender, visible)
 VALUES ($1, 'user', $2, 'user', true)
 RETURNING id, role, sender, client_message_id, content, created_at,
-    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor;
+    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor, ''::text AS form_status;
