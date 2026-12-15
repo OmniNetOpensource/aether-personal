@@ -50,14 +50,24 @@ export function ImageLightbox({
   );
 }
 
+// 单图按原始比例缩小。只有托盘、拼图缩略图和指定为封面的图片填满容器并裁切。
+const previewLayouts = {
+  thumbnail: 'size-full [&>img]:size-full [&>img]:object-cover',
+  user: 'w-fit max-w-full rounded-[14px] [&>img]:max-h-[232px]',
+  mixed:
+    'w-fit max-w-full rounded-[14px] border border-bubble-border bg-surface-muted [&>img]:max-w-[min(280px,100%)] [&>img]:max-h-[260px]',
+  inline: 'w-fit max-w-[min(468px,100%)] rounded-lg [&>img]:max-h-[312px]',
+  cover: 'w-full rounded-md [&>img]:aspect-[3.4] [&>img]:w-full [&>img]:object-cover',
+};
+
 // ImagePreview 使用受控模态对话框管理焦点，使键盘与触摸用户都能查看附件。
 export function ImagePreview({
   image,
-  layout = 'attachment',
+  layout = 'thumbnail',
   onError,
 }: {
   image: PreviewImage;
-  layout?: 'attachment' | 'inline' | 'cover';
+  layout?: keyof typeof previewLayouts;
   onError?: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -70,18 +80,12 @@ export function ImagePreview({
     <>
       <button
         type="button"
-        className={`block p-0 rounded-[10px] overflow-hidden bg-transparent ${layout === 'attachment' ? '' : 'w-full'}`}
+        className={`block cursor-zoom-in overflow-hidden p-0 focus-visible:outline-gold focus-visible:-outline-offset-2 ${previewLayouts[layout]}`}
         aria-label={`查看图片：${image.name}`}
         onClick={() => setOpen(true)}
       >
         <img
-          className={
-            layout === 'cover'
-              ? 'block w-full aspect-[3.4] object-cover'
-              : layout === 'inline'
-                ? 'block w-full max-h-[560px] object-contain'
-                : 'block w-[180px] h-[140px] object-contain'
-          }
+          className="block h-auto max-w-full"
           onError={onError}
           src={image.url}
           alt={image.name}
