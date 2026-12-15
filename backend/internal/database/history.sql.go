@@ -20,7 +20,8 @@ WITH latest_summary AS (
     ORDER BY sequence DESC LIMIT 1
 )
 SELECT m.id, m.role, m.sequence, m.created_at,
-    chat_message_text(m.content, m.role)::text AS body
+    chat_message_text(m.content, m.role)::text AS body,
+    coalesce(m.content -> 'parts', '[]'::jsonb)::jsonb AS parts
 FROM messages AS m
 WHERE m.user_id = $1
   AND m.id = $2
@@ -40,6 +41,7 @@ type GetArchivedMessageRow struct {
 	Sequence  int64
 	CreatedAt time.Time
 	Body      string
+	Parts     []byte
 }
 
 // 按 ID 读回一条已归档的可见对话原文；只限当前用户且不越过最新压缩水位线。
@@ -52,6 +54,7 @@ func (q *Queries) GetArchivedMessage(ctx context.Context, arg GetArchivedMessage
 		&i.Sequence,
 		&i.CreatedAt,
 		&i.Body,
+		&i.Parts,
 	)
 	return i, err
 }
@@ -64,7 +67,8 @@ WITH latest_summary AS (
     ORDER BY sequence DESC LIMIT 1
 )
 SELECT m.id, m.role, m.sequence, m.created_at,
-    chat_message_text(m.content, m.role)::text AS body
+    chat_message_text(m.content, m.role)::text AS body,
+    coalesce(m.content -> 'parts', '[]'::jsonb)::jsonb AS parts
 FROM messages AS m
 WHERE m.user_id = $1
   AND m.sequence = $2::bigint
@@ -84,6 +88,7 @@ type GetArchivedMessageBySequenceRow struct {
 	Sequence  int64
 	CreatedAt time.Time
 	Body      string
+	Parts     []byte
 }
 
 // 按 sequence 读回一条已归档的可见对话原文；只限当前用户且不越过最新压缩水位线。
@@ -96,6 +101,7 @@ func (q *Queries) GetArchivedMessageBySequence(ctx context.Context, arg GetArchi
 		&i.Sequence,
 		&i.CreatedAt,
 		&i.Body,
+		&i.Parts,
 	)
 	return i, err
 }
@@ -125,7 +131,8 @@ WITH latest_summary AS (
     ORDER BY sequence DESC LIMIT 1
 )
 SELECT m.id, m.role, m.sequence, m.created_at,
-    chat_message_text(m.content, m.role)::text AS body
+    chat_message_text(m.content, m.role)::text AS body,
+    coalesce(m.content -> 'parts', '[]'::jsonb)::jsonb AS parts
 FROM messages AS m
 WHERE m.user_id = $1
   AND m.visible
@@ -148,6 +155,7 @@ type ListArchivedContextAfterRow struct {
 	Sequence  int64
 	CreatedAt time.Time
 	Body      string
+	Parts     []byte
 }
 
 // 读取锚点之后至归档水位线为止最近的 N 条可见对话（时间正序）。
@@ -166,6 +174,7 @@ func (q *Queries) ListArchivedContextAfter(ctx context.Context, arg ListArchived
 			&i.Sequence,
 			&i.CreatedAt,
 			&i.Body,
+			&i.Parts,
 		); err != nil {
 			return nil, err
 		}
@@ -179,7 +188,8 @@ func (q *Queries) ListArchivedContextAfter(ctx context.Context, arg ListArchived
 
 const listArchivedContextBefore = `-- name: ListArchivedContextBefore :many
 SELECT m.id, m.role, m.sequence, m.created_at,
-    chat_message_text(m.content, m.role)::text AS body
+    chat_message_text(m.content, m.role)::text AS body,
+    coalesce(m.content -> 'parts', '[]'::jsonb)::jsonb AS parts
 FROM messages AS m
 WHERE m.user_id = $1
   AND m.visible
@@ -201,6 +211,7 @@ type ListArchivedContextBeforeRow struct {
 	Sequence  int64
 	CreatedAt time.Time
 	Body      string
+	Parts     []byte
 }
 
 // 读取锚点之前最近的 N 条归档可见对话（按 sequence 倒序取，调用方反转为时间正序）。
@@ -219,6 +230,7 @@ func (q *Queries) ListArchivedContextBefore(ctx context.Context, arg ListArchive
 			&i.Sequence,
 			&i.CreatedAt,
 			&i.Body,
+			&i.Parts,
 		); err != nil {
 			return nil, err
 		}

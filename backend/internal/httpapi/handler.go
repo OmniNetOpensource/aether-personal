@@ -38,6 +38,7 @@ type server struct {
 	storage          *storage.Store
 	sandbox          *sandbox.Store
 	execTokens       *sandbox.ExecTokenStore
+	agentHistorySem  chan struct{}
 	push             *push.Service
 	analytics        *analytics.Sink
 }
@@ -65,9 +66,10 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 		services:    serviceSettings,
 		agents:      agents,
 		storage:     objectStore,
-		sandbox:     sandbox.New(databasePool, redisClient, serviceSettings, objectStore, appConfig.Sandbox),
-		execTokens:  sandbox.NewExecTokenStore(redisClient),
-		push:        pushService,
+		sandbox:         sandbox.New(databasePool, redisClient, serviceSettings, objectStore, appConfig.Sandbox),
+		execTokens:      sandbox.NewExecTokenStore(redisClient),
+		agentHistorySem: make(chan struct{}, agentHistoryMaxConcurrent),
+		push:            pushService,
 		analytics:   analyticsSink,
 	}
 	go s.listenForUserMessages(wsCtx)

@@ -391,8 +391,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_hs = sub_hist.add_parser("search", help="Search archived history by keyword or browse by speaker/time window.")
     p_hs.add_argument("--keyword", help="Optional keyword substring to match (case-insensitive).")
     p_hs.add_argument("--speaker", choices=("any", "user", "main"), help="Filter by speaker: any, user, or main.")
-    p_hs.add_argument("--since", help="Lower timestamp bound (RFC3339 or YYYY-MM-DD).")
-    p_hs.add_argument("--until", help="Upper timestamp bound (RFC3339 or YYYY-MM-DD).")
+    p_hs.add_argument("--since", help="Inclusive lower bound: RFC3339 (preferred) or YYYY-MM-DD (UTC day start).")
+    p_hs.add_argument("--until", help="Inclusive upper bound: RFC3339 (preferred) or YYYY-MM-DD (UTC day end).")
     p_hs.add_argument("--limit", type=int, help="Maximum messages to return (1-50, default 20).")
     p_hs.set_defaults(func=cmd_history_search)
 

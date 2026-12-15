@@ -68,7 +68,8 @@ WITH latest_summary AS (
     ORDER BY sequence DESC LIMIT 1
 )
 SELECT m.id, m.role, m.sequence, m.created_at,
-    chat_message_text(m.content, m.role)::text AS body
+    chat_message_text(m.content, m.role)::text AS body,
+    coalesce(m.content -> 'parts', '[]'::jsonb)::jsonb AS parts
 FROM messages AS m
 WHERE m.user_id = sqlc.arg(user_id)
   AND m.id = sqlc.arg(message_id)
@@ -85,7 +86,8 @@ WITH latest_summary AS (
     ORDER BY sequence DESC LIMIT 1
 )
 SELECT m.id, m.role, m.sequence, m.created_at,
-    chat_message_text(m.content, m.role)::text AS body
+    chat_message_text(m.content, m.role)::text AS body,
+    coalesce(m.content -> 'parts', '[]'::jsonb)::jsonb AS parts
 FROM messages AS m
 WHERE m.user_id = sqlc.arg(user_id)
   AND m.sequence = sqlc.arg(sequence)::bigint
@@ -96,7 +98,8 @@ WHERE m.user_id = sqlc.arg(user_id)
 -- name: ListArchivedContextBefore :many
 -- 读取锚点之前最近的 N 条归档可见对话（按 sequence 倒序取，调用方反转为时间正序）。
 SELECT m.id, m.role, m.sequence, m.created_at,
-    chat_message_text(m.content, m.role)::text AS body
+    chat_message_text(m.content, m.role)::text AS body,
+    coalesce(m.content -> 'parts', '[]'::jsonb)::jsonb AS parts
 FROM messages AS m
 WHERE m.user_id = sqlc.arg(user_id)
   AND m.visible
@@ -114,7 +117,8 @@ WITH latest_summary AS (
     ORDER BY sequence DESC LIMIT 1
 )
 SELECT m.id, m.role, m.sequence, m.created_at,
-    chat_message_text(m.content, m.role)::text AS body
+    chat_message_text(m.content, m.role)::text AS body,
+    coalesce(m.content -> 'parts', '[]'::jsonb)::jsonb AS parts
 FROM messages AS m
 WHERE m.user_id = sqlc.arg(user_id)
   AND m.visible

@@ -23,6 +23,7 @@ const (
 	agentHistoryDefaultLimit    = 20
 	agentHistoryMaxLimit        = 50
 	agentHistoryMaxContext      = 20
+	agentHistoryMaxConcurrent   = 2
 	agentHistoryKeywordMaxRunes = 200
 	agentReadonlyQueryTimeout   = 6 * time.Second
 )
@@ -43,13 +44,21 @@ type agentHistorySearchItem struct {
 	KeywordHits *int64    `json:"keyword_hits,omitempty"`
 }
 
+// agentHistoryAttachment 描述归档消息中可再次下载或展示的 R2 附件元数据。
+type agentHistoryAttachment struct {
+	Source string `json:"source"`
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+}
+
 // agentHistoryMessageItem 描述归档历史原文读取中的单条完整可见消息。
 type agentHistoryMessageItem struct {
-	ID        uuid.UUID `json:"id"`
-	Sequence  int64     `json:"sequence"`
-	Speaker   string    `json:"speaker"`
-	CreatedAt time.Time `json:"created_at"`
-	Content   string    `json:"content"`
+	ID          uuid.UUID                `json:"id"`
+	Sequence    int64                    `json:"sequence"`
+	Speaker     string                   `json:"speaker"`
+	CreatedAt   time.Time                `json:"created_at"`
+	Content     string                   `json:"content"`
+	Attachments []agentHistoryAttachment `json:"attachments,omitempty"`
 }
 
 // handleAgentMemories 处理 aether memory 的 list 与 read 只读请求，严格限定在当前用户的 memory_files 范围内。
@@ -64,6 +73,15 @@ func (s *server) handleAgentMemories(w http.ResponseWriter, r *http.Request, gra
 	}
 	if err := json.Unmarshal(rawBody, &input); err != nil {
 		writeAgentError(w, http.StatusBadRequest, "request body must be valid JSON")
+		return
+	}
+
+	// 容器级并发上限保护共用 PostgreSQL 连接池，避免慢检索并发打满聊天请求。
+	select {
+	case s.agentHistorySem <- struct{}{}:
+		defer func() { <-s.agentHistorySem }()
+	default:
+		writeAgentError(w, http.StatusTooManyRequests, "too many concurrent history queries")
 		return
 	}
 
@@ -134,6 +152,15 @@ func (s *server) handleAgentHistory(w http.ResponseWriter, r *http.Request, gran
 		return
 	}
 
+	// 容器级并发上限保护共用 PostgreSQL 连接池，避免慢检索并发打满聊天请求。
+	select {
+	case s.agentHistorySem <- struct{}{}:
+		defer func() { <-s.agentHistorySem }()
+	default:
+		writeAgentError(w, http.StatusTooManyRequests, "too many concurrent history queries")
+		return
+	}
+
 	queryCtx, cancel := context.WithTimeout(r.Context(), agentReadonlyQueryTimeout)
 	defer cancel()
 
@@ -152,12 +179,12 @@ func (s *server) handleAgentHistory(w http.ResponseWriter, r *http.Request, gran
 			writeAgentError(w, http.StatusBadRequest, "speaker must be any, user, or main")
 			return
 		}
-		since, err := parseAgentTimestamp(input.Since, "since")
+		since, err := parseAgentTimestamp(input.Since, "since", false)
 		if err != nil {
 			writeAgentError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		until, err := parseAgentTimestamp(input.Until, "until")
+		until, err := parseAgentTimestamp(input.Until, "until", true)
 		if err != nil {
 			writeAgentError(w, http.StatusBadRequest, err.Error())
 			return
@@ -266,11 +293,12 @@ func (s *server) handleAgentHistory(w http.ResponseWriter, r *http.Request, gran
 				return
 			}
 			anchor = agentHistoryMessageItem{
-				ID:        row.ID,
-				Sequence:  row.Sequence,
-				Speaker:   historySpeakerLabel(row.Role),
-				CreatedAt: row.CreatedAt,
-				Content:   row.Body,
+				ID:          row.ID,
+				Sequence:    row.Sequence,
+				Speaker:     historySpeakerLabel(row.Role),
+				CreatedAt:   row.CreatedAt,
+				Content:     row.Body,
+				Attachments: extractArchivedAttachments(row.Parts),
 			}
 		} else {
 			if *input.Sequence <= 0 {
@@ -290,11 +318,12 @@ func (s *server) handleAgentHistory(w http.ResponseWriter, r *http.Request, gran
 				return
 			}
 			anchor = agentHistoryMessageItem{
-				ID:        row.ID,
-				Sequence:  row.Sequence,
-				Speaker:   historySpeakerLabel(row.Role),
-				CreatedAt: row.CreatedAt,
-				Content:   row.Body,
+				ID:          row.ID,
+				Sequence:    row.Sequence,
+				Speaker:     historySpeakerLabel(row.Role),
+				CreatedAt:   row.CreatedAt,
+				Content:     row.Body,
+				Attachments: extractArchivedAttachments(row.Parts),
 			}
 		}
 
@@ -313,11 +342,12 @@ func (s *server) handleAgentHistory(w http.ResponseWriter, r *http.Request, gran
 			slices.Reverse(beforeRows)
 			for _, row := range beforeRows {
 				messages = append(messages, agentHistoryMessageItem{
-					ID:        row.ID,
-					Sequence:  row.Sequence,
-					Speaker:   historySpeakerLabel(row.Role),
-					CreatedAt: row.CreatedAt,
-					Content:   row.Body,
+					ID:          row.ID,
+					Sequence:    row.Sequence,
+					Speaker:     historySpeakerLabel(row.Role),
+					CreatedAt:   row.CreatedAt,
+					Content:     row.Body,
+					Attachments: extractArchivedAttachments(row.Parts),
 				})
 			}
 		}
@@ -334,11 +364,12 @@ func (s *server) handleAgentHistory(w http.ResponseWriter, r *http.Request, gran
 			}
 			for _, row := range afterRows {
 				messages = append(messages, agentHistoryMessageItem{
-					ID:        row.ID,
-					Sequence:  row.Sequence,
-					Speaker:   historySpeakerLabel(row.Role),
-					CreatedAt: row.CreatedAt,
-					Content:   row.Body,
+					ID:          row.ID,
+					Sequence:    row.Sequence,
+					Speaker:     historySpeakerLabel(row.Role),
+					CreatedAt:   row.CreatedAt,
+					Content:     row.Body,
+					Attachments: extractArchivedAttachments(row.Parts),
 				})
 			}
 		}
@@ -362,8 +393,44 @@ func historySpeakerLabel(role string) string {
 	return "main"
 }
 
-// parseAgentTimestamp 解析 RFC3339 或 YYYY-MM-DD 格式的可选时间边界参数。
-func parseAgentTimestamp(raw, field string) (*time.Time, error) {
+// extractArchivedAttachments 从消息 parts JSON 数组提取可复用的文件/图片附件元数据。
+func extractArchivedAttachments(partsJSON []byte) []agentHistoryAttachment {
+	type attachmentPayload struct {
+		StorageURL string `json:"storage_url"`
+		Name       string `json:"name"`
+		Size       int64  `json:"size"`
+	}
+	var parts []struct {
+		Type  string             `json:"type"`
+		File  *attachmentPayload `json:"file"`
+		Image *attachmentPayload `json:"image"`
+	}
+	if len(partsJSON) == 0 || json.Unmarshal(partsJSON, &parts) != nil {
+		return nil
+	}
+	var attachments []agentHistoryAttachment
+	for _, part := range parts {
+		var payload *attachmentPayload
+		switch part.Type {
+		case "file":
+			payload = part.File
+		case "image":
+			payload = part.Image
+		}
+		if payload == nil || payload.StorageURL == "" {
+			continue
+		}
+		attachments = append(attachments, agentHistoryAttachment{
+			Source: payload.StorageURL,
+			Name:   payload.Name,
+			Size:   payload.Size,
+		})
+	}
+	return attachments
+}
+
+// parseAgentTimestamp 解析 RFC3339 或 YYYY-MM-DD（UTC 整天：since 取 00:00:00Z，until 取 23:59:59.999999Z）时间边界。
+func parseAgentTimestamp(raw, field string, endOfDay bool) (*time.Time, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return nil, nil
@@ -373,6 +440,9 @@ func parseAgentTimestamp(raw, field string) (*time.Time, error) {
 	}
 	if parsed, err := time.Parse("2006-01-02", trimmed); err == nil {
 		utc := parsed.UTC()
+		if endOfDay {
+			utc = utc.Add(24*time.Hour - time.Microsecond)
+		}
 		return &utc, nil
 	}
 	return nil, errors.New(field + " must be RFC3339 or YYYY-MM-DD")
