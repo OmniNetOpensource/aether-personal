@@ -8,9 +8,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/collector"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/scheduler"
 	"github.com/google/uuid"
 )
 
@@ -130,7 +130,7 @@ func (s *server) adminSystemPrompt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rawAux := agent.AuxiliaryPrompts()
-	triageText := scheduler.CollectorTriagePrompt()
+	triageText := collector.TriagePrompt()
 	auxiliary := make([]adminPromptSection, 0, len(rawAux)+1)
 	for _, item := range rawAux {
 		auxiliary = append(auxiliary, adminPromptSection{

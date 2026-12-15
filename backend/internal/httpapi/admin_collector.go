@@ -11,8 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/collector"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/scheduler"
 	"github.com/google/uuid"
 )
 
@@ -91,13 +91,13 @@ type adminCollectorEvent struct {
 
 // adminCollectorResponse 是 GET /admin/collector 返回的完整只读视图数据。
 type adminCollectorResponse struct {
-	GeneratedAt time.Time                     `json:"generated_at"`
-	Policy      scheduler.CollectorPolicyInfo `json:"policy"`
-	Summary     adminCollectorSummary         `json:"summary"`
-	Sources     []adminCollectorSource        `json:"sources"`
-	Tokens      []adminCollectorToken         `json:"tokens"`
-	Items       []adminCollectorEvent         `json:"items"`
-	NextCursor  *string                       `json:"next_cursor"`
+	GeneratedAt time.Time              `json:"generated_at"`
+	Policy      collector.PolicyInfo   `json:"policy"`
+	Summary     adminCollectorSummary  `json:"summary"`
+	Sources     []adminCollectorSource `json:"sources"`
+	Tokens      []adminCollectorToken  `json:"tokens"`
+	Items       []adminCollectorEvent  `json:"items"`
+	NextCursor  *string                `json:"next_cursor"`
 }
 
 // parseAdminCollectorCursor 解码 base64url 编码的事件分页游标。
@@ -302,7 +302,7 @@ func (s *server) adminCollector(w http.ResponseWriter, r *http.Request) {
 
 	writeAdminJSON(w, adminCollectorResponse{
 		GeneratedAt: now,
-		Policy:      scheduler.CollectorPolicy(),
+		Policy:      collector.Policy(),
 		Summary: adminCollectorSummary{
 			PendingCount:    pendingRow.PendingCount,
 			UntriagedCount:  pendingRow.UntriagedCount,
