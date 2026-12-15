@@ -70,7 +70,7 @@ var BashTool = Tool{
 	StatusText: "正在电脑上操作",
 	Definition: functionDefinition(
 		BashToolName,
-		"Run a non-interactive Bash command (bash -lc) in your dedicated Linux sandbox with persistent /mnt/workspace. Use it for shell scripts, Python/Node, file operations, reading skills in /opt/aether/skills and /mnt/workspace/.agents/skills, driving Chrome via agent-browser, and calling the aether CLI (aether --help). Save preview images to $DISPLAY_DIR (when supported) so they are fed back to you after exit 0.",
+		"Run a non-interactive Bash command (bash -lc) in your dedicated Linux sandbox with persistent /mnt/workspace. Use it for shell scripts, Python/Node, file operations, reading skills in /opt/aether/skills and /mnt/workspace/.agents/skills, driving Chrome via agent-browser, and calling platform HTTP APIs at $AETHER_API_URL with $AETHER_EXEC_TOKEN. Save preview images to $DISPLAY_DIR (when supported) so they are fed back to you after exit 0.",
 		toolParams{
 			Properties: map[string]toolParam{
 				"command": {

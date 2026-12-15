@@ -1,4 +1,4 @@
-// 本文件提供通用表单抽屉业务实现（供 aether form request HTTP 接口复用）：校验表单定义、落库 pending 表单并通知前端弹出。
+// 本文件提供通用表单抽屉业务实现（供 POST /api/agent/v1/forms/request 复用）：校验表单定义、落库 pending 表单并通知前端弹出。
 
 package tools
 

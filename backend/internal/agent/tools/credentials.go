@@ -1,4 +1,4 @@
-// 本文件提供站点凭据管理业务实现（供 aether credential HTTP 接口复用）：仅操作站点、账号与 ID 元数据，绝不暴露密码明文。
+// 本文件提供站点凭据管理业务实现（供 POST /api/agent/v1/credentials 复用）：仅操作站点、账号与 ID 元数据，绝不暴露密码明文。
 
 package tools
 

@@ -119,7 +119,7 @@ func (s *Store) FillBrowserCredential(ctx context.Context, userID uuid.UUID, req
 		}
 	}
 
-	// 本方法仅由运行中 RunBash 内的 aether browser fill 回调，不单独归还空闲超时（由外层 RunBash 统一管理）。
+	// 本方法仅由运行中 RunBash 内对 POST /api/agent/v1/browser/fill 的回调触发，不单独归还空闲超时（由外层 RunBash 统一管理）。
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	instance, err := s.ensureBrowser(ctx, userID)
