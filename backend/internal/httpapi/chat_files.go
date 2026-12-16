@@ -1,9 +1,8 @@
-// 本文件负责聊天共享文件与图片列表 HTTP 接口：支持按类型筛选、文件名搜索与复合游标分页，并生成站内预览与下载地址。
+// 本文件负责对话最近附件列表与工作区文件元数据解析 HTTP 接口：供表单附件选择器与 OpenUI 内联文件卡片读取可信名称、大小与站内链接。
 
 package httpapi
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -17,10 +16,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// chatFilesPageSize 是单页返回的共享附件条数，查询多取一条用于判断是否存在下一页。
+// chatFilesPageSize 是单页返回的对话附件条数，查询多取一条用于判断是否存在下一页。
 const chatFilesPageSize = 30
 
-// chatSharedFile 描述聊天中双向收发的单个文件或图片附件，供共享文件浮层渲染、预览、下载与回溯原消息。
+// chatSharedFile 描述对话中双方收发的单个文件或图片附件及其站内预览和下载地址。
 type chatSharedFile struct {
 	MessageID   uuid.UUID `json:"message_id"`
 	PartIndex   int32     `json:"part_index"`
@@ -119,27 +118,6 @@ func (s *server) listChatFilesHandler(w http.ResponseWriter, r *http.Request, us
 		return preview, mediaURL(storageURL, name)
 	})
 	writeAdminJSON(w, response)
-}
-
-// signSharedFileURLs 仅为独立鉴权的管理看板附件签发 R2 预览和下载链接；单条签名失败时置空链接而不阻断整页展示。
-func (s *server) signSharedFileURLs(ctx context.Context, kind, storageURL, name string) (previewURL string, downloadURL string) {
-	if s.storage == nil || storageURL == "" {
-		return "", ""
-	}
-	switch kind {
-	case "image":
-		if preview, err := s.storage.Preview(ctx, storageURL); err == nil {
-			previewURL = preview
-		}
-		if download, err := s.storage.DownloadImageURL(ctx, storageURL, name); err == nil {
-			downloadURL = download
-		}
-	case "file":
-		if download, err := s.storage.DownloadURL(ctx, storageURL, name); err == nil {
-			downloadURL = download
-		}
-	}
-	return previewURL, downloadURL
 }
 
 // chatSharedFilesPage 截断多取的探路行、生成下一页复合游标，并把数据库行转换为前端展示结构。

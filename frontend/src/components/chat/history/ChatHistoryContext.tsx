@@ -1,4 +1,4 @@
-// 本文件为搜索和共享文件提供独立的原文阅读区，按消息定位、双向翻页并保留引用与链接预览。
+// 本文件为历史搜索提供独立的原文阅读区，按消息定位、双向翻页并保留引用与链接预览。
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Dialog } from '@base-ui/react/dialog';
@@ -17,7 +17,7 @@ import { highlightQuote } from '../messages/QuoteSelection.js';
 // id 保留最初选中的消息，quote 指向正在读的引用。即使两者指向同一条消息，每次定位也有独立的选择。
 export type HistorySelection = { readonly id: string; readonly quote: MessageQuote | null };
 
-// 翻页按钮卸载后焦点可能回到弹窗本身，两个入口都在 Popup 上先收起链接预览，再处理返回。
+// 翻页按钮卸载后焦点可能回到弹窗本身，在 Popup 上先收起链接预览，再处理返回。
 export function useHistoryPreview(onBack?: () => void) {
   const [preview] = useState(() => PreviewCard.createHandle<SourceLink>());
   const onKeyDown: Dialog.Popup.Props['onKeyDown'] = (event) => {
@@ -32,82 +32,6 @@ export function useHistoryPreview(onBack?: () => void) {
     dismiss();
   };
   return { preview, onKeyDown };
-}
-
-// 共享文件保留全屏原消息窗口。搜索在自己的弹窗中直接嵌入同一个阅读区。
-export function SharedFileContext({
-  messageID,
-  title,
-  preview,
-  onBack,
-  onClose,
-  onLatest,
-}: {
-  messageID: string;
-  title: string;
-  preview: PreviewCard.Handle<SourceLink>;
-  onBack: () => void;
-  onClose: () => void;
-  onLatest: () => void;
-}) {
-  const back = useRef<HTMLButtonElement>(null);
-  const [selected, setSelected] = useState<HistorySelection>({ id: messageID, quote: null });
-
-  // 重新点击同一张引用卡片时也要重新定位。
-  const navigateQuote = useCallback(
-    (quote: MessageQuote) => setSelected({ id: messageID, quote }),
-    [messageID],
-  );
-
-  // 打开原文和跳转引用时都把焦点落到全屏窗口的返回按钮。
-  useLayoutEffect(() => {
-    back.current?.focus({ preventScroll: true });
-  }, [selected]);
-
-  return (
-    <section className="relative flex h-full flex-col bg-forest text-on-forest">
-      <header className="flex flex-none items-center justify-between gap-4 border-b border-line bg-surface px-6 pt-[max(10px,env(safe-area-inset-top))] pb-2.5 text-ink max-[600px]:grid max-[600px]:grid-cols-[1fr_44px] max-[600px]:gap-x-2 max-[600px]:gap-y-0 max-[600px]:border-forest-border max-[600px]:bg-forest max-[600px]:px-[18px] max-[600px]:pt-[max(8px,env(safe-area-inset-top))] max-[600px]:pb-3 max-[600px]:text-on-forest">
-        <button
-          ref={back}
-          type="button"
-          className="inline-flex flex-none items-center gap-2 min-h-[44px] py-2 border-0 bg-transparent text-accent-text max-[600px]:col-start-1 max-[600px]:row-start-1 max-[600px]:text-on-forest max-[600px]:text-[16px]"
-          onClick={onBack}
-        >
-          <span aria-hidden="true" className="text-[28px] font-normal">
-            ‹
-          </span>{' '}
-          返回文件列表
-        </button>
-        <p className="m-0 text-sm leading-6 text-ink-muted [overflow-wrap:anywhere] max-[600px]:col-start-1 max-[600px]:row-start-2 max-[600px]:pl-[22px] max-[600px]:text-xs max-[600px]:text-on-forest-muted">
-          {title}
-        </p>
-        <button
-          type="button"
-          className="grid flex-none size-9 place-items-center p-0 border-0 rounded-[10px] bg-transparent text-[22px] text-ink-muted transition-[background-color,color] duration-140 ease-in-out hover:bg-surface-muted hover:text-ink motion-reduce:transition-none max-[600px]:col-start-2 max-[600px]:row-span-2 max-[600px]:row-start-1 max-[600px]:text-[27px] max-[600px]:text-on-forest-muted"
-          onClick={onClose}
-          aria-label="关闭历史浏览"
-        >
-          ×
-        </button>
-      </header>
-      <HistoryMessages
-        key={selected.quote?.message_id ?? selected.id}
-        selected={selected}
-        onQuoteNavigate={navigateQuote}
-        preview={preview}
-      />
-      <button
-        type="button"
-        className="absolute left-1/2 bottom-[calc(20px+env(safe-area-inset-bottom))] -translate-x-1/2 flex items-center gap-3 min-h-[48px] px-5 py-2.5 border border-line-strong rounded-[30px] bg-surface text-accent-text shadow-popover whitespace-nowrap" // enter-guard-allow: 回到最新聊天悬浮胶囊叠加在历史滚动列表底部
-        onClick={onLatest}
-      >
-        回到最新聊天{' '}
-        <span aria-hidden="true" className="text-[23px]">
-          ↓
-        </span>
-      </button>
-    </section>
-  );
 }
 
 // 首次围绕目标加载，之后分别从两端接着读。
@@ -134,8 +58,8 @@ export function HistoryMessages({
   selected: HistorySelection;
   onQuoteNavigate: (quote: MessageQuote) => void;
   preview: PreviewCard.Handle<SourceLink>;
-  // 搜索入口传入关键词正则，查看最近消息时传 null。共享文件入口不传此项。
-  searchPattern?: RegExp | null;
+  // 传入关键词正则用于高亮定位，查看最近消息时传 null。
+  searchPattern: RegExp | null;
 }) {
   const { value: session } = useAtomSuspense(chatSessionAtom);
   const viewport = useRef<HTMLDivElement>(null);
@@ -152,7 +76,6 @@ export function HistoryMessages({
     hasMoreBefore: false,
     hasMoreAfter: false,
   });
-  const fromSearch = searchPattern !== undefined;
 
   // 服务端按时间正序返回不含边界消息的前页和后页，可直接拼接。每次只加载一个方向。
   useEffect(() => {
@@ -212,14 +135,13 @@ export function HistoryMessages({
 
     const highlighted = searchPattern ? highlightSearchKeyword(bubble, searchPattern) : null;
     const rect = (highlighted?.firstRange ?? row).getBoundingClientRect();
-    const offset = fromSearch ? element.clientHeight / 3 : 90;
-    element.scrollTop += rect.top - element.getBoundingClientRect().top - offset;
-    if (fromSearch && !highlighted?.firstRange) row.setAttribute('data-located', '');
+    element.scrollTop += rect.top - element.getBoundingClientRect().top - element.clientHeight / 3;
+    if (!highlighted?.firstRange) row.setAttribute('data-located', '');
     return () => {
       row.removeAttribute('data-located');
       highlighted?.cleanup();
     };
-  }, [loaded, selected, searchPattern, fromSearch]);
+  }, [loaded, selected, searchPattern]);
 
   // 普通消息按 ID 记录展开状态，收起时由 CollapsibleMessage 维持按钮在视口中的位置。
   const changeExpanded = useCallback((id: string, value: boolean) => {
@@ -257,9 +179,7 @@ export function HistoryMessages({
           className={
             direction === 'around'
               ? BTN_SECONDARY_CLASS
-              : fromSearch
-                ? 'my-2 inline-flex min-h-11 items-center rounded-sm bg-transparent px-3 text-[13px] leading-5 text-ink-muted hover:bg-surface-muted hover:text-ink'
-                : 'block mx-auto my-2 min-h-[44px] px-4 py-2.5 border-0 rounded-md bg-transparent text-on-forest-muted text-sm hover:bg-forest-hover'
+              : 'my-2 inline-flex min-h-11 items-center rounded-sm bg-transparent px-3 text-[13px] leading-5 text-ink-muted hover:bg-surface-muted hover:text-ink'
           }
           type="button"
           disabled={state.status === 'loading'}
@@ -289,35 +209,18 @@ export function HistoryMessages({
           )}
         </div>
       )}
-      <div
-        className={
-          fromSearch
-            ? 'mx-auto w-full max-w-[800px] px-7 pb-[calc(18px+env(safe-area-inset-bottom))] max-[700px]:px-3.5'
-            : 'mx-auto w-full max-w-[800px] px-8 pt-4 pb-[calc(100px+env(safe-area-inset-bottom))] max-[600px]:px-[18px] max-[600px]:pt-3'
-        }
-      >
-        {state.hasMoreBefore &&
-          pageControl('older', fromSearch ? '更早的消息' : '查看更早的消息 ↑')}
+      <div className="mx-auto w-full max-w-[800px] px-7 pb-[calc(18px+env(safe-area-inset-bottom))] max-[700px]:px-3.5">
+        {state.hasMoreBefore && pageControl('older', '更早的消息')}
         <SourcePreviews handle={preview}>
           {state.messages.map((message, index) => {
             const isAnchor = message.id === messageID;
-            const fileTarget = isAnchor && !fromSearch;
             return (
               <div
                 key={message.id}
                 ref={isAnchor ? target : undefined}
                 data-history-message={message.id}
-                className={
-                  fileTarget
-                    ? 'flow-root pt-6 pb-[22px] text-ink [&_[data-chat-bubble]]:outline-2 [&_[data-chat-bubble]]:outline-gold [&_[data-chat-bubble]]:outline-offset-[5px]'
-                    : 'flow-root text-ink data-[located]:rounded-md data-[located]:bg-surface-muted/60'
-                }
+                className="flow-root text-ink data-[located]:rounded-md data-[located]:bg-surface-muted/60"
               >
-                {fileTarget && (
-                  <p className="mb-[9px] text-xs leading-[22px] text-on-forest">
-                    {selected.quote ? '引用原文' : '找到的消息'}
-                  </p>
-                )}
                 <ChatMessageEntry
                   message={message}
                   {...getMessageGroupState(state.messages, index)}
@@ -329,8 +232,7 @@ export function HistoryMessages({
             );
           })}
         </SourcePreviews>
-        {state.hasMoreAfter &&
-          pageControl('newer', fromSearch ? '后面的消息' : '继续查看后面的消息 ↓')}
+        {state.hasMoreAfter && pageControl('newer', '后面的消息')}
       </div>
     </div>
   );

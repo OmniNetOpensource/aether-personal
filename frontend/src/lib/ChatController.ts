@@ -10,7 +10,6 @@ import {
   fetchOlderMessagesEffect,
   getAuthConfigEffect,
   getAuthSessionEffect,
-  listChatFilesEffect,
   loginAccountEffect,
   logoutAuthSessionEffect,
   registerAccountEffect,
@@ -22,9 +21,6 @@ import type {
   AuthAccount,
   AuthToken,
   ChatSearchResults,
-  ChatSharedFile,
-  ChatSharedFileKind,
-  ChatSharedFilesResult,
   MessageContextResult,
   UpdateAccountInput,
 } from './chatApi.js';
@@ -65,20 +61,6 @@ export interface StreamingDraft {
   readonly startedAt: Date;
 }
 
-// ChatSharedFilesCacheEntry 保存单个筛选条件已拉取的共享附件页、翻页游标、拉取时间与对应附件版本号。
-export interface ChatSharedFilesCacheEntry {
-  readonly files: readonly ChatSharedFile[];
-  readonly nextBefore?: string;
-  readonly fetchedAt: number;
-  readonly version: number;
-}
-
-// ChatSharedFilesCacheLookup 表示同步查询共享文件会话缓存的结果：命中新鲜、命中但待后台刷新，或未命中。
-export type ChatSharedFilesCacheLookup =
-  | { readonly status: 'miss' }
-  | { readonly status: 'fresh'; readonly entry: ChatSharedFilesCacheEntry }
-  | { readonly status: 'stale'; readonly entry: ChatSharedFilesCacheEntry };
-
 // ChatState 是对外发布的不可变界面状态快照，供 SubscriptionRef 与细粒度 Atom 订阅。
 export interface ChatState {
   readonly messages: readonly ChatMessage[];
@@ -92,7 +74,6 @@ export interface ChatState {
   readonly pendingFormRequest: PendingFormRequest | null;
   readonly loadingHistory: boolean;
   readonly hasMoreHistory: boolean;
-  readonly filesVersion: number;
   readonly username: string;
   readonly iconURL: string;
   readonly devLoginAvailable: boolean;
@@ -115,7 +96,6 @@ export const initialChatState: ChatState = {
   pendingFormRequest: null,
   loadingHistory: false,
   hasMoreHistory: true,
-  filesVersion: 0,
   username: '',
   iconURL: '/app-icon.png',
   devLoginAvailable: false,
@@ -127,20 +107,6 @@ export const initialChatState: ChatState = {
 
 // 位于最新底部时主列表保留的最近消息条数；超出部分的旧历史会从头部回收，再次上翻时按游标向后端重新拉取。
 export const latestMessageWindow = 30;
-
-// 共享文件会话缓存上限与有效期：远短于后端 24 小时 R2 预签名有效期，避免点击预览或下载时遇到过期链接。
-const chatFilesCacheMaxEntries = 24;
-const chatFilesCacheTTLMs = 6 * 60 * 60 * 1000;
-
-// sharedFilesCacheKey 把类型筛选与去首尾空白的关键词组合成唯一缓存键。
-function sharedFilesCacheKey(kind: ChatSharedFileKind, keyword?: string): string {
-  return `${kind}\0${(keyword ?? '').trim()}`;
-}
-
-// hasSharedAttachment 判断消息分段中是否包含会展示在共享文件弹窗中的文件或图片附件。
-function hasSharedAttachment(parts: readonly MessagePart[] | undefined): boolean {
-  return (parts ?? []).some((part) => part.type === 'file' || part.type === 'image');
-}
 
 // 断线自动重连退避阶梯（秒），推送连接完成 ready 握手后重置为首项。
 const reconnectDelaysSeconds = [1, 2, 4, 8, 15] as const;
@@ -244,15 +210,6 @@ export interface ChatSession {
     keyword: string,
     before?: string,
   ) => Effect.Effect<ChatSearchResults, ChatCommandError>;
-  readonly getCachedChatFiles: (
-    kind: ChatSharedFileKind,
-    keyword?: string,
-  ) => ChatSharedFilesCacheLookup;
-  readonly listChatFiles: (options: {
-    readonly kind: ChatSharedFileKind;
-    readonly keyword?: string;
-    readonly before?: string;
-  }) => Effect.Effect<ChatSharedFilesResult, ChatCommandError>;
   readonly loadMessageContext: (
     messageID: string,
     direction: 'around' | 'older' | 'newer',
@@ -264,34 +221,23 @@ export interface ChatSession {
   ) => Effect.Effect<boolean, ChatCommandError>;
 }
 
-// mergeRows 把服务器发来的一页消息合并到已有列表并按 position 排序；无变化时返回原数组引用，并标记是否合入了新附件。
+// mergeRows 把服务器发来的一页消息合并到已有列表并按 position 排序；无变化时返回原数组引用。
 function mergeRows(
   current: readonly ChatMessage[],
   page: ChatPage,
 ): {
   readonly messages: readonly ChatMessage[];
   readonly changed: boolean;
-  readonly hasNewAttachment: boolean;
 } {
   const rows = page.messages ?? [];
-  if (rows.length === 0) return { messages: current, changed: false, hasNewAttachment: false };
+  if (rows.length === 0) return { messages: current, changed: false };
   const next = current.slice();
-  let hasNewAttachment = false;
   for (const row of rows) {
     const message = chatMessageFromRow(row);
     const index = next.findIndex((existing) => existing.id === row.id);
     if (index < 0) {
-      // 内联文件只在正文中渲染，和历史附件一样让共享列表缓存失效。
-      if (
-        hasSharedAttachment(message.parts) ||
-        (!message.isUser && /\bFile(?:List)?\s*\(/.test(message.text))
-      )
-        hasNewAttachment = true;
       next.push(message);
     } else {
-      if (!hasSharedAttachment(next[index].parts) && hasSharedAttachment(message.parts)) {
-        hasNewAttachment = true;
-      }
       // HTTP 历史页可能晚于终态推送返回，同一消息的交互不能从终态退回待填。
       const previousStatus = next[index].formStatus;
       if (message.formStatus === 'pending' && previousStatus && previousStatus !== 'pending')
@@ -300,7 +246,7 @@ function mergeRows(
     }
   }
   next.sort((a, b) => a.position.localeCompare(b.position));
-  return { messages: next, changed: true, hasNewAttachment };
+  return { messages: next, changed: true };
 }
 
 // makeChatSession 在调用方 Scope 内创建独立聊天会话；Scope 关闭时自动中断后台推送连接与初始化协程。
@@ -338,44 +284,14 @@ export const makeChatSession: Effect.Effect<
   // 重连按变更序号续推，历史分页只按已读取的历史页推进；迟到的旧回复不应跳过中间一页。
   let lastChangeCursor: string | undefined;
   let oldestHistoryPosition: string | undefined;
-  // 按筛选条件保存当前登录会话内的共享文件列表缓存（有界 LRU），切换账号或退登时清空。
-  const sharedFilesCache = new Map<string, ChatSharedFilesCacheEntry>();
 
   const getState = SubscriptionRef.get(stateRef);
   const updateState = (f: (state: ChatState) => ChatState) => SubscriptionRef.update(stateRef, f);
-
-  // readSharedFilesCache 纯同步读取指定筛选条件的缓存条目（无副作用，便于 React 渲染期直接命中），按 TTL 与版本号区分 miss、fresh 与 stale。
-  const readSharedFilesCache = (
-    kind: ChatSharedFileKind,
-    keyword?: string,
-  ): ChatSharedFilesCacheLookup => {
-    const key = sharedFilesCacheKey(kind, keyword);
-    const entry = sharedFilesCache.get(key);
-    if (!entry || Date.now() - entry.fetchedAt >= chatFilesCacheTTLMs) {
-      return { status: 'miss' };
-    }
-    const currentVersion = Effect.runSync(getState).filesVersion;
-    return entry.version === currentVersion
-      ? { status: 'fresh', entry }
-      : { status: 'stale', entry };
-  };
-
-  // writeSharedFilesCache 按 LRU 顺序写入缓存条目，超出上限时淘汰最久未访问的筛选结果。
-  const writeSharedFilesCache = (key: string, entry: ChatSharedFilesCacheEntry) => {
-    if (sharedFilesCache.has(key)) {
-      sharedFilesCache.delete(key);
-    } else if (sharedFilesCache.size >= chatFilesCacheMaxEntries) {
-      const oldestKey = sharedFilesCache.keys().next().value;
-      if (oldestKey !== undefined) sharedFilesCache.delete(oldestKey);
-    }
-    sharedFilesCache.set(key, entry);
-  };
 
   const clearLocalSession = Effect.gen(function* () {
     historyLoaded = false;
     lastChangeCursor = undefined;
     oldestHistoryPosition = undefined;
-    sharedFilesCache.clear();
     yield* FiberHandle.clear(connectionHandle);
     yield* FiberHandle.clear(readyTimeoutHandle);
     yield* storage.clearSession;
@@ -392,17 +308,12 @@ export const makeChatSession: Effect.Effect<
       streamingDraft: null,
       loadingHistory: false,
       hasMoreHistory: true,
-      filesVersion: 0,
       messages: [],
     }));
   });
 
-  // applyHistory 记住连续翻过的最早位置；首屏超过窗口条数时只保留最新窗口并允许继续上翻，非首屏刷新到新附件时递增附件版本。
-  const applyHistory = (
-    state: ChatState,
-    page: ChatPage,
-    checkNewAttachments = false,
-  ): ChatState => {
+  // applyHistory 记住连续翻过的最早位置；首屏超过窗口条数时只保留最新窗口并允许继续上翻。
+  const applyHistory = (state: ChatState, page: ChatPage): ChatState => {
     const rows = page.messages ?? [];
     const initialLoad = !historyLoaded;
     const first = rows[0]?.position;
@@ -422,10 +333,6 @@ export const makeChatSession: Effect.Effect<
       ...state,
       messages,
       hasMoreHistory: trimmed || rows.length > 0,
-      filesVersion:
-        checkNewAttachments && !initialLoad && merged.hasNewAttachment
-          ? state.filesVersion + 1
-          : state.filesVersion,
     };
   };
 
@@ -499,7 +406,6 @@ export const makeChatSession: Effect.Effect<
               error: null,
               messages: merged.messages,
               streamingDraft: nextDraft,
-              filesVersion: merged.hasNewAttachment ? state.filesVersion + 1 : state.filesVersion,
             };
           });
           return;
@@ -819,12 +725,10 @@ export const makeChatSession: Effect.Effect<
       lastChangeCursor = undefined;
       oldestHistoryPosition = undefined;
       reconnectAttempt = 0;
-      sharedFilesCache.clear();
       yield* updateState((state) => ({
         ...state,
         token: auth.token,
         username: auth.username,
-        filesVersion: 0,
         error: null,
         initializing: true,
       }));
@@ -1019,14 +923,13 @@ export const makeChatSession: Effect.Effect<
           state.pendingCredentialRequest?.id === requestID ? state.pendingCredentialRequest : null;
         const merged = submittedMessage
           ? mergeRows(state.messages, { messages: [submittedMessage] })
-          : { messages: state.messages, changed: false, hasNewAttachment: false };
+          : { messages: state.messages, changed: false };
         if (!form && !login && !merged.changed) return state;
         const messageID = form?.message_id ?? login?.message_id;
         return {
           ...state,
           pendingFormRequest: form ? null : state.pendingFormRequest,
           pendingCredentialRequest: login ? null : state.pendingCredentialRequest,
-          filesVersion: merged.hasNewAttachment ? state.filesVersion + 1 : state.filesVersion,
           messages: messageID
             ? merged.messages.map((message) =>
                 message.id === messageID ? { ...message, formStatus: status } : message,
@@ -1058,7 +961,6 @@ export const makeChatSession: Effect.Effect<
             pendingCredentialRequest: initial.pending_credential_request ?? null,
             pendingFormRequest: initial.pending_form_request ?? null,
             messages: merged.messages,
-            filesVersion: merged.hasNewAttachment ? state.filesVersion + 1 : state.filesVersion,
           };
         });
       }),
@@ -1096,7 +998,6 @@ export const makeChatSession: Effect.Effect<
                     error: null,
                   },
                   initial,
-                  true,
                 )
               : state,
           );
@@ -1135,52 +1036,6 @@ export const makeChatSession: Effect.Effect<
             error instanceof AuthError ? handleAuthExpired('登录已过期，请重新登录') : Effect.void,
           ),
         );
-      }),
-
-    getCachedChatFiles: readSharedFilesCache,
-
-    listChatFiles: (options) =>
-      Effect.gen(function* () {
-        const current = yield* getState;
-        if (!current.token) {
-          return yield* Effect.fail(new AuthError({ message: '登录已过期，请重新登录' }));
-        }
-        const token = current.token;
-        // 请求发出前记录当前附件版本：若在途期间收到新附件，旧响应写回后仍会被判定为 stale 并续刷。
-        const requestVersion = current.filesVersion;
-        const trimmedKeyword = options.keyword?.trim();
-        const requestOptions = {
-          kind: options.kind,
-          keyword: trimmedKeyword ? trimmedKeyword : undefined,
-          before: options.before,
-        };
-        const result = yield* provideApi(listChatFilesEffect(token, requestOptions)).pipe(
-          Effect.tapError((error) =>
-            error instanceof AuthError ? handleAuthExpired('登录已过期，请重新登录') : Effect.void,
-          ),
-        );
-        const latest = yield* getState;
-        if (latest.token === token) {
-          const key = sharedFilesCacheKey(options.kind, trimmedKeyword);
-          if (!options.before) {
-            writeSharedFilesCache(key, {
-              files: result.files,
-              nextBefore: result.next_before,
-              fetchedAt: Date.now(),
-              version: requestVersion,
-            });
-          } else {
-            const existing = sharedFilesCache.get(key);
-            if (existing && existing.nextBefore === options.before) {
-              writeSharedFilesCache(key, {
-                ...existing,
-                files: [...existing.files, ...result.files],
-                nextBefore: result.next_before,
-              });
-            }
-          }
-        }
-        return result;
       }),
 
     loadMessageContext: (messageID, direction) =>
@@ -1238,7 +1093,6 @@ export const makeChatSession: Effect.Effect<
           return {
             ...state,
             messages: merged.messages,
-            filesVersion: merged.hasNewAttachment ? state.filesVersion + 1 : state.filesVersion,
             error: null,
           };
         });

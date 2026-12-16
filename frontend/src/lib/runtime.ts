@@ -5,7 +5,6 @@ import { AsyncResult, Atom } from 'effect/reactivity';
 import { flushAndResetAnalytics, trackEvent } from './analytics.js';
 import { ApiClientLive } from './api.js';
 import { resolveFilesEffect, transcribeAudioEffect } from './chatApi.js';
-import type { ChatSharedFileKind } from './chatApi.js';
 import { initialChatState, makeChatSession } from './ChatController.js';
 import type { ChatSession, ChatState } from './ChatController.js';
 import { makeAttachmentUploadQueue } from './messageAttachments.js';
@@ -24,7 +23,6 @@ import {
 import type { SubmitCredentialInput } from './credentials.js';
 import { cancelFormRequestEffect, submitFormRequestEffect } from './forms.js';
 import type { FormFieldValue } from './forms.js';
-import { fetchSchedulesEffect } from './schedules.js';
 import { SessionStorageLive } from './platform.js';
 import { completeDefaultPushEffect } from './push.js';
 import { initialSpeechPlayerState, makeSpeechPlayer } from './speechPlayer.js';
@@ -282,19 +280,6 @@ export const clearAttachmentsAtom = appRuntime.fn((_arg: void, get) =>
   withAttachmentUploadQueue(get, (queue) => queue.clear),
 );
 
-export const listChatFilesAtom = appRuntime.fn<{
-  readonly kind: ChatSharedFileKind;
-  readonly keyword?: string;
-  readonly before?: string;
-}>()((args, get) => withChatSession(get, (session) => session.listChatFiles(args)));
-
-export const loadMessageContextAtom = appRuntime.fn<{
-  readonly messageID: string;
-  readonly direction: 'around' | 'older' | 'newer';
-}>()((args, get) =>
-  withChatSession(get, (session) => session.loadMessageContext(args.messageID, args.direction)),
-);
-
 // withSpeechPlayer 在动作 Atom 中获取当前活跃的朗读播放器并执行对应 Effect。
 function withSpeechPlayer<A, E>(
   get: Atom.FnContext,
@@ -415,12 +400,6 @@ export const cancelFormRequestAtom = appRuntime.fn<{
 
 export const syncInteractionAtom = appRuntime.fn<string>()((requestID, get) =>
   withChatSession(get, (session) => session.syncInteraction(requestID)),
-);
-
-// ---- 定时安排（schedule）只读看板 Atom ----
-
-export const schedulesAtom = Atom.family((token: string) =>
-  appRuntime.atom(fetchSchedulesEffect(token)),
 );
 
 // ---- Web Push 设备通知 Atom ----
