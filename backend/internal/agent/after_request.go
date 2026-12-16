@@ -17,7 +17,6 @@ import (
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/errorcollector"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/forms"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/google/uuid"
@@ -209,7 +208,7 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 	// 在用户消息锁外处理模型输出。交互声明不合法时只展示正文，不让错误定义覆盖已有请求。
 	sources := inlineFileSources(replyText)
 	var pushText string
-	var interaction *database.InsertFormRequestParams
+	var interaction *inlineRequest
 	if final {
 		var err error
 		interaction, err = inlineInteraction(replyText, r.userID, replyID)
@@ -217,6 +216,15 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 			slog.Warn("invalid OpenUI interaction", "reply_id", replyID, "error", err)
 		} else if interaction == nil {
 			pushText = replyText
+		} else if interaction.credential != nil {
+			// 声明登录不再需要先执行沙箱命令。没有浏览器可供代填时只展示回复，不创建凭据请求。
+			available, err := r.sandbox.Available(ctx, r.userID)
+			if err != nil {
+				return err
+			}
+			if !available {
+				interaction = nil
+			}
 		}
 	}
 	scheduleHotCompact := final && replyText != "" && response.Usage.PromptTokens != nil && *response.Usage.PromptTokens >= hotCompactAtTokens
@@ -235,11 +243,21 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 				return err
 			}
 			if !newer {
-				if _, err := forms.Register(ctx, queries, *interaction); err != nil {
+				if err := queries.SupersedePendingInteractions(ctx, r.userID); err != nil {
 					return err
 				}
-				// 交互通知只展示问题，避免把声明和字段默认值发到锁屏。
-				pushText = interaction.Title
+				// 登录通知只展示登记的域名，普通交互只展示问题，避免把声明或默认值发到锁屏。
+				if login := interaction.credential; login != nil {
+					if err := queries.InsertCredentialRequest(ctx, *login); err != nil {
+						return err
+					}
+					pushText = "请确认登录 " + login.Site
+				} else {
+					if _, err := queries.InsertFormRequest(ctx, *interaction.form); err != nil {
+						return err
+					}
+					pushText = interaction.form.Title
+				}
 			}
 		}
 		if err := queries.FinishStep(ctx, database.FinishStepParams{

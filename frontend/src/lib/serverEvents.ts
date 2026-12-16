@@ -1,7 +1,7 @@
 // 本文件用 Effect Schema 集中定义聊天消息共享结构与 WebSocket 实时推送事件，与后端 events.go 一一对应。
 
 import { Schema } from 'effect';
-import { MessagePartSchema } from './messageAttachments.js';
+import { AttachmentPartSchema, MessagePartSchema } from './messageAttachments.js';
 
 // ChatMessageRowSchema 描述后端返回的一条用户或助手聊天消息行。
 export const ChatMessageRowSchema = Schema.Struct({
@@ -33,16 +33,17 @@ export const ChatSearchHitSchema = Schema.Struct({
 });
 export type ChatSearchHit = typeof ChatSearchHitSchema.Type;
 
-// PendingCredentialAccountSchema 描述待填凭据抽屉中同站点已保存账号的快选项（仅含 ID 与账号名）。
+// PendingCredentialAccountSchema 描述同站点已保存账号的快选项，仅含 ID 与账号名。
 export const PendingCredentialAccountSchema = Schema.Struct({
   id: Schema.String,
   username: Schema.String,
 });
 export type PendingCredentialAccount = typeof PendingCredentialAccountSchema.Type;
 
-// PendingCredentialRequestSchema 描述当前账号唯一的待填站点凭据请求，驱动输入框上方抽屉显隐。
+// PendingCredentialRequestSchema 绑定登录卡片所属的助手消息，未关联消息的旧请求仍使用抽屉。
 export const PendingCredentialRequestSchema = Schema.Struct({
   id: Schema.String,
+  message_id: Schema.optional(Schema.String),
   site: Schema.String,
   site_name: Schema.String,
   reason: Schema.String,
@@ -51,7 +52,7 @@ export const PendingCredentialRequestSchema = Schema.Struct({
 });
 export type PendingCredentialRequest = typeof PendingCredentialRequestSchema.Type;
 
-// PendingFormFieldTypeSchema 枚举通用表单抽屉支持的全部控件类型。
+// 消息中的表单与抽屉共用字段类型，保留旧请求的密码字段。
 export const PendingFormFieldTypeSchema = Schema.Literals([
   'text',
   'otp',
@@ -62,6 +63,7 @@ export const PendingFormFieldTypeSchema = Schema.Literals([
   'multiselect',
   'checkbox',
   'date',
+  'file',
 ]);
 export type PendingFormFieldType = typeof PendingFormFieldTypeSchema.Type;
 
@@ -70,6 +72,22 @@ export const PendingFormFieldSchema = Schema.Struct({
   name: Schema.String,
   label: Schema.String,
   type: PendingFormFieldTypeSchema,
+  group: Schema.optional(Schema.String),
+  show_if: Schema.optional(
+    Schema.Struct({
+      field: Schema.String,
+      equals: Schema.Union([Schema.String, Schema.Boolean]),
+    }),
+  ),
+  cascade: Schema.optional(
+    Schema.Struct({
+      field: Schema.String,
+      cases: Schema.Array(
+        Schema.Struct({ value: Schema.String, options: Schema.Array(Schema.String) }),
+      ),
+    }),
+  ),
+  searchable: Schema.optional(Schema.Boolean),
   required: Schema.optional(Schema.Boolean),
   secret: Schema.optional(Schema.Boolean),
   placeholder: Schema.optional(Schema.String),
@@ -95,6 +113,21 @@ export const PendingFormRequestSchema = Schema.Struct({
   description: Schema.optional(Schema.String),
   submit_label: Schema.optional(Schema.String),
   fields: Schema.Array(PendingFormFieldSchema),
+  // 手动暂存只随首屏加载。未完成的数字仍是字符串，附件只含已上传的引用。
+  draft: Schema.optional(
+    Schema.Struct({
+      current_group: Schema.String,
+      values: Schema.Record(
+        Schema.String,
+        Schema.Union([
+          Schema.String,
+          Schema.Boolean,
+          Schema.Array(Schema.String),
+          AttachmentPartSchema,
+        ]),
+      ),
+    }),
+  ),
   created_at: Schema.String,
 });
 export type PendingFormRequest = typeof PendingFormRequestSchema.Type;

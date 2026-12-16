@@ -8,7 +8,7 @@ WHERE user_id = $1
 ORDER BY updated_at DESC, id DESC;
 
 -- name: ListUserCredentialsBySite :many
--- 按归一化站点标识列出用户的已保存账号，供 Agent 检查已有凭据与抽屉快选使用。
+-- 按归一化站点标识列出用户的已保存账号，供 Agent 查询和登录卡片选用。
 SELECT id, site, site_name, username, created_at, updated_at
 FROM user_credentials
 WHERE user_id = $1 AND site = $2
@@ -19,6 +19,13 @@ ORDER BY updated_at DESC, id DESC;
 SELECT id, user_id, site, site_name, username, password_ciphertext, created_at, updated_at
 FROM user_credentials
 WHERE id = $1 AND user_id = $2;
+
+-- name: GetCredentialAccountForRequest :one
+-- 提交时按请求的站点重新核对账号归属，持有行锁直到回执写入，无需读取密码密文。
+SELECT id, username
+FROM user_credentials
+WHERE id = $1 AND user_id = $2 AND site = $3
+FOR SHARE;
 
 -- name: FindUserCredentialIDBySiteUsername :one
 -- 在写入前查找同站点同账号是否已存在，以便复用原主键保持 AES-GCM AAD 一致。
@@ -33,9 +40,9 @@ VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING id, site, site_name, username, created_at, updated_at;
 
 -- name: UpdateUserCredentialPassword :one
--- 覆盖已有凭据的站点展示名与密码密文，并刷新更新时间。
+-- 更新密码时保留账号原有的站点展示名。
 UPDATE user_credentials
-SET site_name = $3, password_ciphertext = $4, updated_at = now()
+SET password_ciphertext = $3, updated_at = now()
 WHERE id = $1 AND user_id = $2
 RETURNING id, site, site_name, username, created_at, updated_at;
 
@@ -44,21 +51,14 @@ RETURNING id, site, site_name, username, created_at, updated_at;
 DELETE FROM user_credentials
 WHERE id = $1 AND user_id = $2;
 
--- name: SupersedePendingCredentialRequests :exec
--- 在新建待填凭据请求前，将同一用户未处理的旧请求置为 superseded，守住单用户至多一条 pending 不变量。
-UPDATE credential_requests
-SET status = 'superseded', resolved_at = now()
-WHERE user_id = $1 AND status = 'pending';
-
--- name: InsertCredentialRequest :one
--- 写入一条新的 pending 凭据请求，供前端输入框上方抽屉读取并展示。
-INSERT INTO credential_requests (user_id, site, site_name, reason, status)
-VALUES ($1, $2, $3, $4, 'pending')
-RETURNING id, site, site_name, reason, status, created_at;
+-- name: InsertCredentialRequest :exec
+-- 在发布助手回复的同一事务中登记登录请求，账号列表仅在推送给本人时读取。
+INSERT INTO credential_requests (user_id, site, site_name, reason, message_id, status)
+VALUES ($1, $2, $3, $4, $5, 'pending');
 
 -- name: GetPendingCredentialRequest :one
 -- 按部分唯一索引点查当前用户唯一的 pending 凭据请求，无待处理请求时返回 pgx.ErrNoRows。
-SELECT id, site, site_name, reason, created_at
+SELECT id, site, site_name, reason, created_at, message_id
 FROM credential_requests
 WHERE user_id = $1 AND status = 'pending';
 

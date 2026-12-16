@@ -1,4 +1,4 @@
-// 本文件封装 OpenUI 交互与独立抽屉的提交和取消接口，界面只接收后端生成的脱敏消息。
+// 本文件封装表单的手动暂存、提交和取消。暂存只写入表单记录，正式回答才返回消息。
 
 import { Effect } from 'effect';
 import { HttpBody } from 'effect/http';
@@ -7,11 +7,51 @@ import type { ApiError } from './api.js';
 import { CreateMessageResponseSchema } from './chatApi.js';
 import type { CreateMessageResponse } from './chatApi.js';
 import type { AuthError, HttpApiError, NetworkError } from './errors.js';
+import type { AttachmentKind, AttachmentPart } from './messageAttachments.js';
 
-// FormFieldValue 表示通用表单中单个字段提交给后端的合法值形态。
-export type FormFieldValue = string | boolean | readonly string[];
+// 本地 File 只用于上传和重试，暂存或提交时只发送已上传的附件。
+export type FormAttachment =
+  | { readonly status: 'uploading'; readonly file: File; readonly kind: AttachmentKind }
+  | { readonly status: 'failed'; readonly file: File; readonly error: string }
+  | { readonly status: 'ready'; readonly part: AttachmentPart };
 
-// submitFormRequestEffect 提交通用表单抽屉的填写内容并立即拿回脱敏后的用户可见消息行。
+export type FormFieldValue = string | boolean | readonly string[] | FormAttachment;
+
+// 多选数组与附件都属于对象，只有附件带有上传状态。
+export function isFormAttachment(value: FormFieldValue): value is FormAttachment {
+  return typeof value === 'object' && 'status' in value;
+}
+
+// 表单附件单独交给后端核验。暂存需要区分主动清空与尚未填写，正式提交沿用省略空串的约定。
+function formInput(values: Readonly<Record<string, FormFieldValue>>, keepEmpty: boolean) {
+  const answers: Record<string, FormFieldValue> = Object.create(null);
+  const attachments: Record<string, AttachmentPart> = Object.create(null);
+  for (const [name, value] of Object.entries(values)) {
+    if (isFormAttachment(value)) {
+      if (value.status === 'ready') attachments[name] = value.part;
+    } else if (keepEmpty || value !== '') answers[name] = value;
+  }
+  return { values: answers, attachments };
+}
+
+// 用户点击暂存时覆盖服务端快照，同一张表单仍可继续编辑。
+export function saveFormDraftEffect(
+  token: string,
+  requestID: string,
+  values: Readonly<Record<string, FormFieldValue>>,
+  group: string | null,
+) {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    yield* api.requestVoid(`/api/form-requests/${encodeURIComponent(requestID)}/draft`, token, {
+      method: 'PUT',
+      body: HttpBody.jsonUnsafe({ ...formInput(values, true), current_group: group ?? '' }),
+      fallbackError: '暂存失败，请重试。',
+    });
+  });
+}
+
+// submitFormRequestEffect 提交当前的完整回答并立即拿回脱敏后的用户可见消息行。
 export function submitFormRequestEffect(
   token: string,
   requestID: string,
@@ -28,7 +68,7 @@ export function submitFormRequestEffect(
         method: 'POST',
         headers: { Accept: 'application/json' },
         body: HttpBody.jsonUnsafe({
-          values,
+          ...formInput(values, false),
           ...(timezone ? { timezone } : {}),
         }),
         fallbackError: '提交表单失败，请稍后重试',

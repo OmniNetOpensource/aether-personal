@@ -33,8 +33,8 @@ function dayLabel(value: string, today: string) {
   );
 }
 
-// 日期按钮使用与消息操作一致的单线方向标记。
-function Chevron({ direction }: { direction: 'down' | 'left' | 'right' }) {
+// 日期、分组与搜索选择共用同一条单线方向标记。
+export function Chevron({ direction }: { direction: 'down' | 'left' | 'right' }) {
   return (
     <svg
       aria-hidden="true"
@@ -131,6 +131,7 @@ export function CalendarField({
   return (
     <div
       className="ui-day"
+      data-form-field={field.name}
       data-open={open}
       onKeyDown={(event) => {
         if (open && event.key === 'Escape') {

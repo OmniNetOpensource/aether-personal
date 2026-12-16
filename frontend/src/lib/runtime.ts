@@ -336,7 +336,7 @@ export const transcribeAudioAtom = appRuntime.fn<{
   readonly wav: Uint8Array;
 }>()((args) => transcribeAudioEffect(args.token, args.wav));
 
-// ---- 已保存站点账号与凭据抽屉 Atom ----
+// ---- 已保存站点账号与登录请求 Atom ----
 
 export const savedCredentialsAtom = Atom.family((token: string) =>
   appRuntime.atom(fetchCredentialsEffect(token)),
@@ -353,18 +353,20 @@ export const deleteCredentialAtom = appRuntime.fn<{
   readonly credentialID: string;
 }>()((args) => deleteCredentialEffect(args.token, args.credentialID));
 
-export const submitCredentialRequestAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly requestID: string;
-  readonly input: SubmitCredentialInput;
-}>()((args, get) =>
-  Effect.gen(function* () {
-    yield* submitCredentialRequestEffect(args.token, args.requestID, args.input);
-    trackEvent('resolve_credential_request', { action: 'submit' });
-    yield* withChatSession(get, (session) =>
-      session.dismissPendingCredentialRequest(args.requestID),
-    );
-  }),
+// 每次登录使用独立动作，旧请求清理提交参数时不会中断下一张卡片。
+export const submitCredentialRequestAtom = Atom.family((requestID: string) =>
+  appRuntime.fn<{
+    readonly token: string;
+    readonly input: SubmitCredentialInput;
+  }>()((args, get) =>
+    Effect.gen(function* () {
+      yield* submitCredentialRequestEffect(args.token, requestID, args.input);
+      trackEvent('resolve_credential_request', { action: 'submit' });
+      yield* withChatSession(get, (session) =>
+        session.resolveInteraction(args.token, requestID, 'submitted'),
+      );
+    }),
+  ),
 );
 
 export const cancelCredentialRequestAtom = appRuntime.fn<{
@@ -375,29 +377,27 @@ export const cancelCredentialRequestAtom = appRuntime.fn<{
     yield* cancelCredentialRequestEffect(args.token, args.requestID);
     trackEvent('resolve_credential_request', { action: 'cancel' });
     yield* withChatSession(get, (session) =>
-      session.dismissPendingCredentialRequest(args.requestID),
+      session.resolveInteraction(args.token, args.requestID, 'cancelled'),
     );
   }),
-);
-
-export const dismissPendingCredentialRequestAtom = appRuntime.fn<string>()((requestID, get) =>
-  withChatSession(get, (session) => session.dismissPendingCredentialRequest(requestID)),
 );
 
 // ---- 消息内交互和独立抽屉共用的提交、取消与状态同步 ----
 
-export const submitFormRequestAtom = appRuntime.fn<{
-  readonly token: string;
-  readonly requestID: string;
-  readonly values: Readonly<Record<string, FormFieldValue>>;
-}>()((args, get) =>
-  Effect.gen(function* () {
-    const created = yield* submitFormRequestEffect(args.token, args.requestID, args.values);
-    trackEvent('resolve_form_request', { action: 'submit' });
-    yield* withChatSession(get, (session) =>
-      session.dismissPendingFormRequest(args.token, args.requestID, created.message),
-    );
-  }),
+// 按请求隔离表单动作，回执后清理验证码和附件入参时不会重置后一张卡片。
+export const submitFormRequestAtom = Atom.family((requestID: string) =>
+  appRuntime.fn<{
+    readonly token: string;
+    readonly values: Readonly<Record<string, FormFieldValue>>;
+  }>()((args, get) =>
+    Effect.gen(function* () {
+      const created = yield* submitFormRequestEffect(args.token, requestID, args.values);
+      trackEvent('resolve_form_request', { action: 'submit' });
+      yield* withChatSession(get, (session) =>
+        session.resolveInteraction(args.token, requestID, 'submitted', created.message),
+      );
+    }),
+  ),
 );
 
 export const cancelFormRequestAtom = appRuntime.fn<{
@@ -408,13 +408,13 @@ export const cancelFormRequestAtom = appRuntime.fn<{
     yield* cancelFormRequestEffect(args.token, args.requestID);
     trackEvent('resolve_form_request', { action: 'cancel' });
     yield* withChatSession(get, (session) =>
-      session.dismissPendingFormRequest(args.token, args.requestID),
+      session.resolveInteraction(args.token, args.requestID, 'cancelled'),
     );
   }),
 );
 
-export const syncFormRequestAtom = appRuntime.fn<string>()((requestID, get) =>
-  withChatSession(get, (session) => session.syncFormRequest(requestID)),
+export const syncInteractionAtom = appRuntime.fn<string>()((requestID, get) =>
+  withChatSession(get, (session) => session.syncInteraction(requestID)),
 );
 
 // ---- 定时安排（schedule）只读看板 Atom ----

@@ -1,4 +1,4 @@
-// 本文件提供站点凭据管理与输入框上方凭据抽屉的 HTTP 接口：密码仅在后端以 AES-GCM 加密落库且永不回显，提交/取消后通过不可见 credential_event 唤醒 Main。
+// 本文件提供站点凭据管理与登录卡片的 HTTP 接口。密码只在后端加密落库，提交和取消通过不可见的 credential_event 唤醒 Main。
 
 package httpapi
 
@@ -14,7 +14,6 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -35,15 +34,16 @@ type savedCredentialSummary struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// pendingCredentialAccount 是待填凭据抽屉中同站点已保存账号的快选项，仅暴露 ID 与账号名。
+// pendingCredentialAccount 是同站点已保存账号的快选项，仅暴露 ID 与账号名。
 type pendingCredentialAccount struct {
 	ID       uuid.UUID `json:"id"`
 	Username string    `json:"username"`
 }
 
-// pendingCredentialRequest 描述当前用户唯一的待填凭据请求，随首屏消息与 WebSocket 推送同步到前端抽屉。
+// pendingCredentialRequest 随首屏消息与 WebSocket 同步，只有关联的助手消息可以展开账号列表。
 type pendingCredentialRequest struct {
 	ID            uuid.UUID                  `json:"id"`
+	MessageID     *uuid.UUID                 `json:"message_id,omitempty"`
 	Site          string                     `json:"site"`
 	SiteName      string                     `json:"site_name"`
 	Reason        string                     `json:"reason"`
@@ -76,6 +76,7 @@ func (s *server) loadPendingCredentialRequest(ctx context.Context, userID uuid.U
 	}
 	return &pendingCredentialRequest{
 		ID:            pending.ID,
+		MessageID:     pending.MessageID,
 		Site:          pending.Site,
 		SiteName:      pending.SiteName,
 		Reason:        pending.Reason,
@@ -141,7 +142,6 @@ func (s *server) updateUserCredential(w http.ResponseWriter, r *http.Request, us
 	updated, err := s.queries.UpdateUserCredentialPassword(r.Context(), database.UpdateUserCredentialPasswordParams{
 		ID:                 existing.ID,
 		UserID:             userID,
-		SiteName:           existing.SiteName,
 		PasswordCiphertext: ciphertext,
 	})
 	if err != nil {
@@ -180,10 +180,10 @@ func (s *server) deleteUserCredential(w http.ResponseWriter, r *http.Request, us
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// errCredentialRequestConflict 表示凭据请求已被提交、取消或取代，向前端返回 409 以便静默收起抽屉。
+// errCredentialRequestConflict 表示凭据请求已被提交、取消或取代，前端收到 409 后重新同步。
 var errCredentialRequestConflict = errors.New("credential request is no longer pending")
 
-// errSavedCredentialNotFound 表示用户选择的已有凭据已不存在。
+// errSavedCredentialNotFound 表示当前用户在请求站点下没有这个账号。
 var errSavedCredentialNotFound = errors.New("saved credential not found")
 
 // submitCredentialRequest 处理 POST /api/credential-requests/{id}/submit：支持提交新账号密码（自动加密保存/覆盖）或一键选用同站已保存账号。
@@ -191,6 +191,16 @@ func (s *server) submitCredentialRequest(w http.ResponseWriter, r *http.Request,
 	requestID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, "凭据请求标识无效", http.StatusBadRequest)
+		return
+	}
+	// 请求可跨部署保留。浏览器停用后不再接收登录信息，原请求仍可取消。
+	available, err := s.sandbox.Available(r.Context(), userID)
+	if err != nil {
+		internalError(w, r, "check sandbox before credential submission", err)
+		return
+	}
+	if !available {
+		http.Error(w, "当前账号暂时无法使用浏览器，未保存登录信息。", http.StatusBadRequest)
 		return
 	}
 	var input struct {
@@ -209,7 +219,7 @@ func (s *server) submitCredentialRequest(w http.ResponseWriter, r *http.Request,
 	var selectedCredentialID uuid.UUID
 	if rawCredID != "" {
 		parsed, err := uuid.Parse(rawCredID)
-		if err != nil {
+		if err != nil || parsed == uuid.Nil || username != "" || password != "" {
 			http.Error(w, "已保存账号标识无效", http.StatusBadRequest)
 			return
 		}
@@ -245,10 +255,12 @@ func (s *server) submitCredentialRequest(w http.ResponseWriter, r *http.Request,
 
 		var finalCredID uuid.UUID
 		var finalUsername string
+		// 账号列表可能已经过期，提交时以服务端登记的站点为准。
 		if selectedCredentialID != uuid.Nil {
-			saved, err := queries.GetUserCredential(ctx, database.GetUserCredentialParams{
+			saved, err := queries.GetCredentialAccountForRequest(ctx, database.GetCredentialAccountForRequestParams{
 				ID:     selectedCredentialID,
 				UserID: userID,
+				Site:   resolved.Site,
 			})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errSavedCredentialNotFound
@@ -291,7 +303,6 @@ func (s *server) submitCredentialRequest(w http.ResponseWriter, r *http.Request,
 				updated, err := queries.UpdateUserCredentialPassword(ctx, database.UpdateUserCredentialPasswordParams{
 					ID:                 existingID,
 					UserID:             userID,
-					SiteName:           resolved.SiteName,
 					PasswordCiphertext: ciphertext,
 				})
 				if err != nil {
@@ -344,7 +355,7 @@ func (s *server) submitCredentialRequest(w http.ResponseWriter, r *http.Request,
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// cancelCredentialRequest 处理 POST /api/credential-requests/{id}/cancel：取消待填抽屉并通知 Main 停止等待。
+// cancelCredentialRequest 取消登录请求并通知 Main 停止等待。
 func (s *server) cancelCredentialRequest(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	requestID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
@@ -405,7 +416,7 @@ func (s *server) cancelCredentialRequest(w http.ResponseWriter, r *http.Request,
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// wakeAndNotifyAfterCredentialChange 在凭据抽屉状态变更提交后唤醒 Main 并向该用户所有在线端广播关闭抽屉。
+// wakeAndNotifyAfterCredentialChange 在事务提交后唤醒 Main 并向该用户所有在线端广播登录请求的终态。
 func (s *server) wakeAndNotifyAfterCredentialChange(ctx context.Context, userID uuid.UUID) {
 	s.agents.Wake(ctx, userID)
 	notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
@@ -415,14 +426,12 @@ func (s *server) wakeAndNotifyAfterCredentialChange(ctx context.Context, userID 
 	}
 }
 
-// executeAgentCredentials 执行 POST /api/agent/v1/credentials 的查询、抽屉请求与删除逻辑，绝不暴露密码明文。
+// executeAgentCredentials 执行 POST /api/agent/v1/credentials 的查询与删除逻辑，绝不暴露密码明文。
 func (s *server) executeAgentCredentials(ctx context.Context, userID uuid.UUID, rawBody []byte) (string, error) {
 	var input struct {
-		Action   string `json:"action"`
-		Site     string `json:"site"`
-		SiteName string `json:"site_name"`
-		Reason   string `json:"reason"`
-		ID       string `json:"id"`
+		Action string `json:"action"`
+		Site   string `json:"site"`
+		ID     string `json:"id"`
 	}
 	if err := decodeAgentObject(rawBody, &input); err != nil {
 		return "Error: " + err.Error(), nil
@@ -430,12 +439,10 @@ func (s *server) executeAgentCredentials(ctx context.Context, userID uuid.UUID, 
 	switch strings.TrimSpace(input.Action) {
 	case "list":
 		return s.listCredentialsForAgent(ctx, userID, input.Site)
-	case "request":
-		return s.requestCredentialsForAgent(ctx, userID, input.Site, input.SiteName, input.Reason)
 	case "delete":
 		return s.deleteCredentialForAgent(ctx, userID, input.ID)
 	default:
-		return "Error: action must be list, request, or delete", nil
+		return "Error: action must be list or delete. Use OpenUI Credential to request a login.", nil
 	}
 }
 
@@ -487,70 +494,6 @@ func (s *server) listCredentialsForAgent(ctx context.Context, userID uuid.UUID, 
 	encoded, err := json.Marshal(map[string]any{
 		"site_filter": site,
 		"credentials": items,
-	})
-	return string(encoded), err
-}
-
-// requestCredentialsForAgent 在用户消息锁内写入新的 pending 请求取代旧请求，提交后再广播聊天更新唤起前端抽屉。
-func (s *server) requestCredentialsForAgent(ctx context.Context, userID uuid.UUID, rawSite, rawSiteName, rawReason string) (string, error) {
-	site := services.NormalizeCredentialSite(rawSite)
-	if site == "" || len(site) > 200 {
-		return "Error: site is required and must be a valid domain or site identifier", nil
-	}
-	siteName := strings.TrimSpace(rawSiteName)
-	if siteName == "" {
-		siteName = site
-	}
-	if len([]rune(siteName)) > 80 {
-		return "Error: site_name must be at most 80 characters", nil
-	}
-	reason := strings.TrimSpace(rawReason)
-	if reason == "" {
-		return "Error: reason is required", nil
-	}
-	if len([]rune(reason)) > 240 {
-		return "Error: reason must be at most 240 characters", nil
-	}
-
-	var created database.InsertCredentialRequestRow
-	err := pgx.BeginFunc(ctx, s.databasePool, func(tx pgx.Tx) error {
-		txQueries := database.New(tx)
-		if err := txQueries.LockUserMessages(ctx, userID); err != nil {
-			return err
-		}
-		if err := txQueries.SupersedePendingCredentialRequests(ctx, userID); err != nil {
-			return err
-		}
-		var err error
-		created, err = txQueries.InsertCredentialRequest(ctx, database.InsertCredentialRequestParams{
-			UserID:   userID,
-			Site:     site,
-			SiteName: siteName,
-			Reason:   reason,
-		})
-		return err
-	})
-	if err != nil {
-		return "", err
-	}
-	if err := agent.NotifyChat(ctx, s.redisClient, userID); err != nil {
-		slog.Warn("notify chat after agent credential request failed", "user_id", userID, "error", err)
-	}
-	if s.push != nil {
-		s.push.SendAsync(userID, push.Payload{
-			Title:   "aether",
-			Body:    fmt.Sprintf("需要你填写「%s」的登录凭据", created.SiteName),
-			URL:     "/",
-			Tag:     "aether-credential",
-			Urgency: "high",
-		})
-	}
-	encoded, err := json.Marshal(map[string]any{
-		"status":     "pending",
-		"request_id": created.ID.String(),
-		"site":       created.Site,
-		"site_name":  created.SiteName,
-		"next_step":  "Tell the user briefly to enter credentials in the drawer above the input box, then stop calling tools and wait for a credential_event message.",
 	})
 	return string(encoded), err
 }

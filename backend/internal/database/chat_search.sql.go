@@ -14,9 +14,10 @@ import (
 
 const getChatMessage = `-- name: GetChatMessage :one
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
-    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, '')::text AS form_status
+    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, c.status, '')::text AS form_status
 FROM messages AS m
 LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
+LEFT JOIN credential_requests c ON c.message_id = m.id AND c.user_id = m.user_id
 WHERE m.user_id = $1 AND m.visible AND m.id = $2
     AND (m.role <> 'assistant' OR chat_message_text(m.content, m.role) <> '')
 `
@@ -56,9 +57,10 @@ func (q *Queries) GetChatMessage(ctx context.Context, arg GetChatMessageParams) 
 
 const listChatContextAfter = `-- name: ListChatContextAfter :many
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
-    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, '')::text AS form_status
+    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, c.status, '')::text AS form_status
 FROM messages AS m
 LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
+LEFT JOIN credential_requests c ON c.message_id = m.id AND c.user_id = m.user_id
 WHERE m.user_id = $1 AND m.visible AND m.id > $2
     AND (m.role <> 'assistant' OR chat_message_text(m.content, m.role) <> '')
 ORDER BY m.id LIMIT 21
@@ -111,9 +113,10 @@ func (q *Queries) ListChatContextAfter(ctx context.Context, arg ListChatContextA
 
 const listChatContextBefore = `-- name: ListChatContextBefore :many
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
-    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, '')::text AS form_status
+    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, c.status, '')::text AS form_status
 FROM messages AS m
 LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
+LEFT JOIN credential_requests c ON c.message_id = m.id AND c.user_id = m.user_id
 WHERE m.user_id = $1 AND m.visible AND m.id < $2
     AND (m.role <> 'assistant' OR chat_message_text(m.content, m.role) <> '')
 ORDER BY m.id DESC LIMIT 21

@@ -29,6 +29,7 @@ type chatSharedFile struct {
 	Name        string    `json:"name"`
 	Size        int64     `json:"size"`
 	MIMEType    string    `json:"mime_type"`
+	StorageURL  string    `json:"storage_url"`
 	URL         string    `json:"url"`
 	DownloadURL string    `json:"download_url"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -164,6 +165,7 @@ func chatSharedFilesPage(rows []database.ListChatFilesRow, sign func(kind, stora
 			Name:        row.Name,
 			Size:        row.Size,
 			MIMEType:    row.MimeType,
+			StorageURL:  row.StorageUrl,
 			URL:         previewURL,
 			DownloadURL: downloadURL,
 			CreatedAt:   row.CreatedAt,
