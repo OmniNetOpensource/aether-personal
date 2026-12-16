@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/errorcollector"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
@@ -486,7 +485,7 @@ func (t *turnStatusTracker) enter(label string) func() {
 func encodeToolResultMessage(callID, result string, allowContentArray bool) ([]byte, error) {
 	if allowContentArray {
 		trimmed := strings.TrimSpace(result)
-		if _, ok := tools.ParseContentBlocks([]byte(trimmed)); ok {
+		if isValidContentBlocks([]byte(trimmed)) {
 			return json.Marshal(map[string]any{"role": "tool", "tool_call_id": callID, "content": json.RawMessage(trimmed)})
 		}
 	}
@@ -498,7 +497,7 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 	if len(calls) == 0 {
 		return nil
 	}
-	bashBudget := tools.NewBashOutputBudget()
+	bashBudget := &bashOutputBudget{}
 	tracker := newTurnStatusTracker(ctx, r)
 	toolErrors := make([]error, len(calls))
 	execute := func(index int) {
@@ -509,11 +508,11 @@ func (r *Runner) executeToolCalls(ctx context.Context, stepID uuid.UUID, calls [
 			allowContentArray bool
 		)
 		switch call.Function.Name {
-		case tools.BashToolName:
-			leave := tracker.enter(tools.BashStatusText(call.Function.Arguments))
+		case bashToolName:
+			leave := tracker.enter(bashStatusText(call.Function.Arguments))
 			defer leave()
 			allowContentArray = true
-			result, err = tools.ExecuteBash(ctx, r.sandbox, r.userID, call.ID, displayCaps, bashBudget, call.Function.Arguments)
+			result, err = r.executeBash(ctx, call.ID, displayCaps, bashBudget, call.Function.Arguments)
 		default:
 			result = "Error: tool not available: " + call.Function.Name
 		}
@@ -601,8 +600,8 @@ func (r *Runner) failRun(ctx context.Context, through int64, cause error) (round
 		calls, stepID := pendingToolCalls(rows)
 		for _, call := range calls {
 			fallback := "Error: execution was interrupted before this tool call completed."
-			if call.Function.Name == tools.BashToolName {
-				fallback = tools.InterruptedBashReceipt
+			if call.Function.Name == bashToolName {
+				fallback = interruptedBashReceipt
 			}
 			content, err := encodeToolResultMessage(call.ID, fallback, false)
 			if err != nil {

@@ -12,7 +12,6 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
 	"github.com/google/uuid"
@@ -131,8 +130,8 @@ func (r *Runner) writeInterruptedToolReceipts(ctx context.Context, stepID uuid.U
 		}
 		for _, call := range calls {
 			receipt := "Error: execution was interrupted before this tool call completed."
-			if call.Function.Name == tools.BashToolName {
-				receipt = tools.InterruptedBashReceipt
+			if call.Function.Name == bashToolName {
+				receipt = interruptedBashReceipt
 			}
 			content, err := encodeToolResultMessage(call.ID, receipt, false)
 			if err != nil {
@@ -262,7 +261,7 @@ func (r *Runner) buildAgentRequest(rows []database.ListAgentContextRowsRow, mode
 		SessionID:     r.requestSessionID(rows),
 		Model:         model,
 		Messages:      assembleMessages(rows),
-		Tools:         tools.Definitions(),
+		Tools:         bashToolDefinitions,
 	}
 }
 
