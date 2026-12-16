@@ -161,7 +161,7 @@ func (s *server) handleAgentFormRequest(w http.ResponseWriter, r *http.Request, 
 	})
 }
 
-// handleAgentCredentials 处理 POST /api/agent/v1/credentials 的 list/request/delete 请求，绝不返回密码明文。
+// handleAgentCredentials 处理 POST /api/agent/v1/credentials 的查询与删除请求，绝不返回密码明文。
 func (s *server) handleAgentCredentials(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
 	rawBody, ok := readAgentBody(w, r, agentBodyMaxBytes)
 	if !ok {

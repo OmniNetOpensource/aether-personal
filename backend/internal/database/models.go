@@ -103,6 +103,7 @@ type CredentialRequest struct {
 	Status     string
 	CreatedAt  time.Time
 	ResolvedAt *time.Time
+	MessageID  *uuid.UUID
 }
 
 type Deployment struct {
@@ -124,6 +125,7 @@ type FormRequest struct {
 	ResolvedAt  *time.Time
 	MessageID   *uuid.UUID
 	Component   string
+	Draft       []byte
 }
 
 type LoginRateLimit struct {

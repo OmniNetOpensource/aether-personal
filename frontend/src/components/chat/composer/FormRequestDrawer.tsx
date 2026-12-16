@@ -1,7 +1,9 @@
 // 本文件只承载保密字段与未关联消息的独立表单，沿用输入框上方的可折叠抽屉。
 import { useContext, useState } from 'react';
 import { InteractionContext, isSecretField } from '../forms/context.js';
-import { FormFields, FormFeedback, canSubmit } from '../forms/FormFields.js';
+import { FormDraftButton, FormFields, FormFeedback, canSubmit } from '../forms/FormFields.js';
+import { usesGroupedForm } from '../forms/draft.js';
+import { GroupedForm } from '../forms/GroupedForm.js';
 
 // 抽屉和正文共用同一条待填请求。保密内容只在这里输入，不会出现在 Markdown 和分享截图中。
 export function FormRequestDrawer() {
@@ -9,8 +11,12 @@ export function FormRequestDrawer() {
   const [collapsed, setCollapsed] = useState(false);
   if (!form) return null;
   const { request, busy: submitting } = form;
+  const grouped = usesGroupedForm(request);
   const requiredCount = request.fields.filter((field) => field.required).length;
   const hasSecretField = request.fields.some(isSecretField);
+  const secretHint = request.fields.every(isSecretField)
+    ? '保密内容会交给助手处理，聊天记录仅显示掩码。'
+    : '保密内容不暂存。提交后会交给助手处理，聊天记录仅显示掩码。';
   const badgeText =
     requiredCount === request.fields.length
       ? requiredCount + ' 项必填'
@@ -54,9 +60,11 @@ export function FormRequestDrawer() {
             <span className="m-0 text-[16px] leading-6 font-semibold text-ink">
               {request.title}
             </span>
-            <span className="text-[12.5px] leading-4 px-2 py-px rounded-full bg-surface border border-line text-ink-secondary">
-              {badgeText}
-            </span>
+            {!grouped && (
+              <span className="text-[12.5px] leading-4 px-2 py-px rounded-full bg-surface border border-line text-ink-secondary">
+                {badgeText}
+              </span>
+            )}
             {collapsed && <span className="text-xs text-ink-muted">· 已收起，点击展开填写</span>}
           </span>
         </button>
@@ -98,39 +106,47 @@ export function FormRequestDrawer() {
         inert={collapsed}
       >
         <div className="overflow-hidden">
-          <form
-            className="flex flex-col gap-2.5 pt-2.5"
-            autoComplete="off"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (canSubmit(form)) form.submit();
-            }}
-          >
-            {request.description && (
-              <p className="m-0 text-sm text-ink-muted">{request.description}</p>
-            )}
-            <fieldset
-              className="min-w-0 max-h-[min(320px,42dvh)] overflow-y-auto scrollbar-thin-line p-1"
-              disabled={submitting || form.needsSync}
+          {grouped ? (
+            <>
+              <GroupedForm key={request.id} form={form} drawer />
+              {hasSecretField && <p className="ui-help">{secretHint}</p>}
+            </>
+          ) : (
+            <form
+              className="flex flex-col gap-2.5 pt-2.5"
+              autoComplete="off"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (canSubmit(form)) form.submit();
+              }}
             >
-              <FormFields form={form} drawer />
-            </fieldset>
-            <FormFeedback form={form} />
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <span className="text-xs text-ink-muted">
-                {hasSecretField
-                  ? '保密内容会交给助手处理，聊天记录仅显示掩码。'
-                  : '提交后助手会继续处理。'}
-              </span>
-              <button
-                className="ui-primary"
-                type="submit"
-                disabled={submitting || form.needsSync || !canSubmit(form)}
+              {request.description && (
+                <p className="m-0 text-sm text-ink-muted">{request.description}</p>
+              )}
+              <fieldset
+                className="min-w-0 max-h-[min(320px,42dvh)] overflow-y-auto scrollbar-thin-line p-1"
+                disabled={submitting || form.needsSync}
               >
-                {submitting ? '处理中…' : request.submit_label || '提交'}
-              </button>
-            </div>
-          </form>
+                <FormFields form={form} drawer />
+              </fieldset>
+              <FormFeedback form={form} />
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <span className="text-xs text-ink-muted">
+                  {hasSecretField ? secretHint : '提交后助手会继续处理。'}
+                </span>
+                <div className="ui-actions ml-auto gap-[9px]">
+                  <FormDraftButton form={form} />
+                  <button
+                    className="ui-primary"
+                    type="submit"
+                    disabled={submitting || form.needsSync || !canSubmit(form)}
+                  >
+                    {submitting && !form.saving ? '处理中…' : request.submit_label || '提交'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
         </div>
       </div>
     </section>

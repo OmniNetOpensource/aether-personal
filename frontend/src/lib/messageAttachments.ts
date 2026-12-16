@@ -48,16 +48,26 @@ const PresignedUploadSchema = Schema.Struct({
   attachment: MessageFileSchema,
 });
 
+// 已上传的图片和文件在聊天消息与表单暂存中使用同一份结构。
+export const AttachmentPartSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal('image'), image: MessageImageSchema }),
+  Schema.Struct({ type: Schema.Literal('file'), file: MessageFileSchema }),
+]);
+export type AttachmentPart = typeof AttachmentPartSchema.Type;
+export type AttachmentKind = AttachmentPart['type'];
+
 // MessagePartSchema 保留文字、引用、图片与工作区文件在消息中的顺序，发送和历史展示共用同一结构。
 export const MessagePartSchema = Schema.Union([
   Schema.Struct({ type: Schema.Literal('text'), text: Schema.String }),
   Schema.Struct({ type: Schema.Literal('quote'), quote: MessageQuoteSchema }),
-  Schema.Struct({ type: Schema.Literal('image'), image: MessageImageSchema }),
-  Schema.Struct({ type: Schema.Literal('file'), file: MessageFileSchema }),
+  AttachmentPartSchema,
 ]);
 export type MessagePart = typeof MessagePartSchema.Type;
 
-export type AttachmentKind = 'image' | 'file';
+// 图片和普通文件使用相同的名称、大小与存储引用，展示与配额统计均按附件实际类型取值。
+export function attachmentInfo(part: AttachmentPart) {
+  return part.type === 'image' ? part.image : part.file;
+}
 
 let traySequence = 0;
 
@@ -161,18 +171,20 @@ function measureActiveQuota(
   return quota;
 }
 
-// validateAttachmentFile 对单个已插入托盘的文件执行类型、数量与总体积校验，并确定最终上传通道。
-function validateAttachmentFile(
-  file: File,
+// 新文件按类型与配额选择上传通道。复用聊天附件时保持原通道，不改写已经签发的引用。
+export function validateAttachmentFile(
+  input: File | AttachmentPart,
   quota: AttachmentQuota,
   workspaceEnabled: boolean,
 ): ValidationResult {
+  const stored = 'image' in input || 'file' in input;
+  const file = stored ? attachmentInfo(input) : input;
   if (file.size === 0) {
     return { ok: false, error: '空文件，无法上传' };
   }
 
-  const canBeInlineImage =
-    supportedImageTypes.has(file.type) && file.size <= maxImageBytes && quota.imageCount < 8;
+  const image = stored ? input.type === 'image' : supportedImageTypes.has(input.type);
+  const canBeInlineImage = image && file.size <= maxImageBytes && quota.imageCount < 8;
 
   if (canBeInlineImage) {
     if (quota.totalBytes + file.size > maxFileBytes) {
@@ -184,8 +196,8 @@ function validateAttachmentFile(
     return { ok: true, kind: 'image' };
   }
 
-  if (!workspaceEnabled) {
-    if (!supportedImageTypes.has(file.type)) {
+  if (!workspaceEnabled || (stored && image)) {
+    if (!image) {
       return { ok: false, error: '仅支持 PNG、JPEG、GIF 或 WebP 图片' };
     }
     if (file.size > maxImageBytes) {
@@ -207,12 +219,12 @@ function validateAttachmentFile(
 }
 
 // uploadSingleAttachmentEffect 为单个文件向后端申请预签名 PUT 链接并直传至私有对象存储。
-function uploadSingleAttachmentEffect(
+export function uploadSingleAttachmentEffect(
   api: ApiClient['Service'],
   token: string,
   file: File,
   kind: AttachmentKind,
-): Effect.Effect<Extract<MessagePart, { readonly type: 'image' | 'file' }>, ApiError> {
+): Effect.Effect<AttachmentPart, ApiError> {
   const fallbackError = kind === 'image' ? '图片上传失败' : '文件上传失败';
   return Effect.gen(function* () {
     const presigned = yield* api.requestJson('/api/uploads/presign', token, PresignedUploadSchema, {

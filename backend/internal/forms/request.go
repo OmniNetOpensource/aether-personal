@@ -1,9 +1,8 @@
-// 本文件把六种 OpenUI 交互归为同一份可信提交约束，和独立抽屉共用待填请求的创建事务。
+// 本文件把六种普通 OpenUI 交互归为同一份可信提交约束，与独立抽屉共用表单校验。
 
 package forms
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,11 +62,7 @@ func (in Interaction) PrepareInteraction(component string, userID, messageID uui
 	answer := Field{Name: "answer", Label: "回答", Required: true}
 	switch component {
 	case "Form":
-		for _, field := range in.Fields {
-			if strings.TrimSpace(field.Type) == "password" {
-				return empty, errors.New("use the credential drawer for site passwords")
-			}
-		}
+		// 多字段表单直接使用下方的共用校验。
 	case "Choice", "Question":
 		// 两者都展示带说明的候选项，只有提问允许自由输入候选项以外的答案。
 		if len(in.Choices) < 2 || len(in.Choices) > MaxOptions {
@@ -102,6 +97,9 @@ func (in Interaction) PrepareInteraction(component string, userID, messageID uui
 		return empty, errors.New("unknown interaction component")
 	}
 	if component != "Form" {
+		if len(answer.Options) > MaxOptions {
+			return empty, fmt.Errorf("at most %d options are allowed for %s", MaxOptions, component)
+		}
 		in.Fields = []Field{answer}
 	}
 	return in.Definition.Prepare(component, userID, &messageID)
@@ -128,12 +126,4 @@ func (d Definition) Prepare(component string, userID uuid.UUID, messageID *uuid.
 	}
 	params.Fields, err = json.Marshal(fields)
 	return params, err
-}
-
-// Register 在调用方持有用户消息锁的事务中取代旧请求，任何一步失败都由同一事务回滚。
-func Register(ctx context.Context, q *database.Queries, params database.InsertFormRequestParams) (database.InsertFormRequestRow, error) {
-	if err := q.SupersedePendingFormRequests(ctx, params.UserID); err != nil {
-		return database.InsertFormRequestRow{}, err
-	}
-	return q.InsertFormRequest(ctx, params)
 }

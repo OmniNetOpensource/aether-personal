@@ -385,7 +385,7 @@ func (s *server) pushChatMessages(ctx context.Context, relay *eventRelay, userID
 		slog.Error("load pending credential request failed", "user_id", userID, "error", err)
 		return err
 	}
-	pendingForm, err := s.loadPendingFormRequest(ctx, userID)
+	pendingForm, err := s.loadPendingFormRequest(ctx, userID, false)
 	if err != nil {
 		slog.Error("load pending form request failed", "user_id", userID, "error", err)
 		return err

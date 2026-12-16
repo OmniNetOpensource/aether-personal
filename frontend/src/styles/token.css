@@ -1120,13 +1120,6 @@
   .ui-textarea {
     @apply block w-full min-w-0 flex-1 resize-none border-0 bg-transparent py-[7px] text-[16px] leading-6 font-normal tabular-nums outline-0 placeholder:text-ink-muted/80 focus-visible:outline-0;
   }
-  .ui-control input[type='number'] {
-    appearance: textfield;
-  }
-  .ui-control input::-webkit-inner-spin-button,
-  .ui-control input::-webkit-outer-spin-button {
-    appearance: none;
-  }
   .ui-textarea {
     @apply min-h-[66px] max-h-[140px] overflow-y-auto;
   }

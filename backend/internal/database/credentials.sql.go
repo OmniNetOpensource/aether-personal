@@ -51,8 +51,34 @@ func (q *Queries) FindUserCredentialIDBySiteUsername(ctx context.Context, arg Fi
 	return id, err
 }
 
+const getCredentialAccountForRequest = `-- name: GetCredentialAccountForRequest :one
+SELECT id, username
+FROM user_credentials
+WHERE id = $1 AND user_id = $2 AND site = $3
+FOR SHARE
+`
+
+type GetCredentialAccountForRequestParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+	Site   string
+}
+
+type GetCredentialAccountForRequestRow struct {
+	ID       uuid.UUID
+	Username string
+}
+
+// 提交时按请求的站点重新核对账号归属，持有行锁直到回执写入，无需读取密码密文。
+func (q *Queries) GetCredentialAccountForRequest(ctx context.Context, arg GetCredentialAccountForRequestParams) (GetCredentialAccountForRequestRow, error) {
+	row := q.db.QueryRow(ctx, getCredentialAccountForRequest, arg.ID, arg.UserID, arg.Site)
+	var i GetCredentialAccountForRequestRow
+	err := row.Scan(&i.ID, &i.Username)
+	return i, err
+}
+
 const getPendingCredentialRequest = `-- name: GetPendingCredentialRequest :one
-SELECT id, site, site_name, reason, created_at
+SELECT id, site, site_name, reason, created_at, message_id
 FROM credential_requests
 WHERE user_id = $1 AND status = 'pending'
 `
@@ -63,6 +89,7 @@ type GetPendingCredentialRequestRow struct {
 	SiteName  string
 	Reason    string
 	CreatedAt time.Time
+	MessageID *uuid.UUID
 }
 
 // 按部分唯一索引点查当前用户唯一的 pending 凭据请求，无待处理请求时返回 pgx.ErrNoRows。
@@ -75,6 +102,7 @@ func (q *Queries) GetPendingCredentialRequest(ctx context.Context, userID uuid.U
 		&i.SiteName,
 		&i.Reason,
 		&i.CreatedAt,
+		&i.MessageID,
 	)
 	return i, err
 }
@@ -107,46 +135,29 @@ func (q *Queries) GetUserCredential(ctx context.Context, arg GetUserCredentialPa
 	return i, err
 }
 
-const insertCredentialRequest = `-- name: InsertCredentialRequest :one
-INSERT INTO credential_requests (user_id, site, site_name, reason, status)
-VALUES ($1, $2, $3, $4, 'pending')
-RETURNING id, site, site_name, reason, status, created_at
+const insertCredentialRequest = `-- name: InsertCredentialRequest :exec
+INSERT INTO credential_requests (user_id, site, site_name, reason, message_id, status)
+VALUES ($1, $2, $3, $4, $5, 'pending')
 `
 
 type InsertCredentialRequestParams struct {
-	UserID   uuid.UUID
-	Site     string
-	SiteName string
-	Reason   string
-}
-
-type InsertCredentialRequestRow struct {
-	ID        uuid.UUID
+	UserID    uuid.UUID
 	Site      string
 	SiteName  string
 	Reason    string
-	Status    string
-	CreatedAt time.Time
+	MessageID *uuid.UUID
 }
 
-// 写入一条新的 pending 凭据请求，供前端输入框上方抽屉读取并展示。
-func (q *Queries) InsertCredentialRequest(ctx context.Context, arg InsertCredentialRequestParams) (InsertCredentialRequestRow, error) {
-	row := q.db.QueryRow(ctx, insertCredentialRequest,
+// 在发布助手回复的同一事务中登记登录请求，账号列表仅在推送给本人时读取。
+func (q *Queries) InsertCredentialRequest(ctx context.Context, arg InsertCredentialRequestParams) error {
+	_, err := q.db.Exec(ctx, insertCredentialRequest,
 		arg.UserID,
 		arg.Site,
 		arg.SiteName,
 		arg.Reason,
+		arg.MessageID,
 	)
-	var i InsertCredentialRequestRow
-	err := row.Scan(
-		&i.ID,
-		&i.Site,
-		&i.SiteName,
-		&i.Reason,
-		&i.Status,
-		&i.CreatedAt,
-	)
-	return i, err
+	return err
 }
 
 const insertUserCredential = `-- name: InsertUserCredential :one
@@ -262,7 +273,7 @@ type ListUserCredentialsBySiteRow struct {
 	UpdatedAt time.Time
 }
 
-// 按归一化站点标识列出用户的已保存账号，供 Agent 检查已有凭据与抽屉快选使用。
+// 按归一化站点标识列出用户的已保存账号，供 Agent 查询和登录卡片选用。
 func (q *Queries) ListUserCredentialsBySite(ctx context.Context, arg ListUserCredentialsBySiteParams) ([]ListUserCredentialsBySiteRow, error) {
 	rows, err := q.db.Query(ctx, listUserCredentialsBySite, arg.UserID, arg.Site)
 	if err != nil {
@@ -329,21 +340,9 @@ func (q *Queries) ResolveCredentialRequest(ctx context.Context, arg ResolveCrede
 	return i, err
 }
 
-const supersedePendingCredentialRequests = `-- name: SupersedePendingCredentialRequests :exec
-UPDATE credential_requests
-SET status = 'superseded', resolved_at = now()
-WHERE user_id = $1 AND status = 'pending'
-`
-
-// 在新建待填凭据请求前，将同一用户未处理的旧请求置为 superseded，守住单用户至多一条 pending 不变量。
-func (q *Queries) SupersedePendingCredentialRequests(ctx context.Context, userID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, supersedePendingCredentialRequests, userID)
-	return err
-}
-
 const updateUserCredentialPassword = `-- name: UpdateUserCredentialPassword :one
 UPDATE user_credentials
-SET site_name = $3, password_ciphertext = $4, updated_at = now()
+SET password_ciphertext = $3, updated_at = now()
 WHERE id = $1 AND user_id = $2
 RETURNING id, site, site_name, username, created_at, updated_at
 `
@@ -351,7 +350,6 @@ RETURNING id, site, site_name, username, created_at, updated_at
 type UpdateUserCredentialPasswordParams struct {
 	ID                 uuid.UUID
 	UserID             uuid.UUID
-	SiteName           string
 	PasswordCiphertext []byte
 }
 
@@ -364,14 +362,9 @@ type UpdateUserCredentialPasswordRow struct {
 	UpdatedAt time.Time
 }
 
-// 覆盖已有凭据的站点展示名与密码密文，并刷新更新时间。
+// 更新密码时保留账号原有的站点展示名。
 func (q *Queries) UpdateUserCredentialPassword(ctx context.Context, arg UpdateUserCredentialPasswordParams) (UpdateUserCredentialPasswordRow, error) {
-	row := q.db.QueryRow(ctx, updateUserCredentialPassword,
-		arg.ID,
-		arg.UserID,
-		arg.SiteName,
-		arg.PasswordCiphertext,
-	)
+	row := q.db.QueryRow(ctx, updateUserCredentialPassword, arg.ID, arg.UserID, arg.PasswordCiphertext)
 	var i UpdateUserCredentialPasswordRow
 	err := row.Scan(
 		&i.ID,

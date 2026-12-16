@@ -7,21 +7,33 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/forms"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 	"github.com/google/uuid"
+	"golang.org/x/net/publicsuffix"
 )
 
 // 只识别根 Stack 唯一引用的声明，避免把展示组件的字符串或未引用的定义当作请求。
 var interactionRoot = regexp.MustCompile(`^root\s*=\s*Stack\(\s*\[\s*([a-zA-Z_]\w*)\s*\]\s*\)$`)
-var interactionCall = regexp.MustCompile(`^([a-zA-Z_]\w*)\s*=\s*(Form|Question|Choice|MultiChoice|Confirm|QuickReply)\s*\((.*)\)$`)
+var interactionCall = regexp.MustCompile(`^([a-zA-Z_]\w*)\s*=\s*(Form|Question|Choice|MultiChoice|Confirm|QuickReply|Credential)\s*\((.*)\)$`)
+
+// 登录只接受裸域名。拒绝带账号的 URL、端口、路径、IP 和无效的域名标签。
+var credentialDomain = regexp.MustCompile(`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 
 // Markdown 会吞掉原生 HTML 块中的围栏。含原生 HTML 的回复只作展示，不接收隐藏的填表请求。
 var rawHTMLBlock = regexp.MustCompile(`^<(?:!|\?|/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$))`)
 
+// inlineRequest 只登记其中一种请求。登录使用独立的凭据表，密码不会进入通用表单的答案。
+type inlineRequest struct {
+	form       *database.InsertFormRequestParams
+	credential *database.InsertCredentialRequestParams
+}
+
 // inlineInteraction 扫描完整围栏，跳过其他语言或更长围栏里的代码示例。同一回复只允许一个交互。
-func inlineInteraction(text string, userID, messageID uuid.UUID) (*database.InsertFormRequestParams, error) {
+func inlineInteraction(text string, userID, messageID uuid.UUID) (*inlineRequest, error) {
 	if !strings.Contains(text, "openui") {
 		return nil, nil
 	}
@@ -97,25 +109,56 @@ func inlineInteraction(text string, userID, messageID uuid.UUID) (*database.Inse
 		return nil, nil
 	}
 
-	// JSON 校验拒绝尾随第二个参数；只允许契约内的键，客户端不能指定请求 ID 或终态。
 	raw := strings.TrimSpace(call[3])
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.DisallowUnknownFields()
+	if call[2] == "Credential" {
+		// 声明仅描述登录目的，不能指定账号、密码或提交地址。
+		var login struct {
+			Site   string `json:"site"`
+			Title  string `json:"title"`
+			Reason string `json:"reason"`
+		}
+		if err := decodeInteraction(raw, &login); err != nil {
+			return nil, errors.New("expected only site, title and reason for Credential")
+		}
+		title, reason := strings.TrimSpace(login.Title), strings.TrimSpace(login.Reason)
+		if title == "" || utf8.RuneCountInString(title) > 80 || reason == "" || utf8.RuneCountInString(reason) > 240 {
+			return nil, errors.New("invalid credential title or reason")
+		}
+		// 代填允许站点的子域名，因此不能把公共后缀或多租户平台的公共域当作登录站点。
+		if len(login.Site) > 200 || !credentialDomain.MatchString(login.Site) {
+			return nil, errors.New("expected a login hostname")
+		}
+		site := services.NormalizeCredentialSite(login.Site)
+		if _, err := publicsuffix.EffectiveTLDPlusOne(site); err != nil {
+			return nil, errors.New("login site cannot be a public suffix")
+		}
+		return &inlineRequest{credential: &database.InsertCredentialRequestParams{
+			UserID: userID, MessageID: &messageID, Site: site, SiteName: site, Reason: reason,
+		}}, nil
+	}
+
 	var input forms.Interaction
-	if err := decoder.Decode(&input); err != nil {
-		return nil, err
-	}
-	if decoder.InputOffset() != int64(len(raw)) {
-		return nil, errors.New("expected a single JSON argument")
-	}
-	if err := validateInteractionKeys(raw); err != nil {
+	if err := decodeInteraction(raw, &input); err != nil {
 		return nil, err
 	}
 	params, err := input.PrepareInteraction(call[2], userID, messageID)
 	if err != nil {
 		return nil, err
 	}
-	return &params, nil
+	return &inlineRequest{form: &params}, nil
+}
+
+// decodeInteraction 只接受一个符合组件契约的 JSON 参数，拒绝重复键和尾随参数。
+func decodeInteraction(raw string, target any) error {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	if decoder.InputOffset() != int64(len(raw)) {
+		return errors.New("expected a single JSON argument")
+	}
+	return validateInteractionKeys(raw)
 }
 
 // Go 的结构体解码会忽略键名大小写并合并重复键，OpenUI 不会。逐层校验原始对象，避免展示与登记不一致。
