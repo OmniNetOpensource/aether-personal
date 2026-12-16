@@ -133,11 +133,11 @@ func prepareOpenAIResponsesRequest(ctx context.Context, config Config, prepared 
 			bodyFields["tool_choice"] = "auto"
 		}
 	}
-	// 启用推理时统一默认 medium 档位并开启自动摘要，保证前端实时思考标题与管理看板推理轨迹可见；普通回复与上下文压缩沿用同一配置以维持前缀缓存。
+	// 启用推理时统一默认 high 档位并开启自动摘要，避免工具链与调查步骤跳过思考；普通回复与上下文压缩沿用同一配置以维持前缀缓存。
 	if config.EnableReasoning {
 		if prepared.Reasoning == nil {
 			prepared.Reasoning = map[string]any{
-				"effort":  "medium",
+				"effort":  "high",
 				"summary": "auto",
 			}
 		}

@@ -38,7 +38,7 @@ func retryBackoff(attempt int) time.Duration {
 
 // afterRequest 是请求后阶段的入口：err 是本轮在请求前或请求阶段遇到的错误，为空表示拿到了完整回复。
 // 返回值告诉循环主体下一步：本轮完成、原样重来一轮，或结束本次运行；只有失败收尾本身出错才返回错误。
-func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through int64, stepID, replyID uuid.UUID, response chatResponse, retryable bool, err error) (roundEnd, error) {
+func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through int64, request modelRequest, stepID, replyID uuid.UUID, response chatResponse, retryable bool, err error) (roundEnd, error) {
 	if err == nil {
 		activeModel := retry.mainModel
 		if retry.usingBackup && retry.backupModel != "" {
@@ -49,6 +49,18 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 		_ = json.Unmarshal(response.Choices[0].Message, &message)
 		replyText := AssistantTextToUser(response.Choices[0].Message)
 		final := len(message.ToolCalls) == 0
+		if final && replyText != "" {
+			review, reviewErr := r.reviewFinalReply(ctx, request, replyText)
+			if reviewErr != nil {
+				return roundStop, nil
+			}
+			if review.rejected {
+				if err := r.rejectReply(ctx, stepID, replyID, response, through, review.feedback); err != nil {
+					return r.failRun(ctx, through, err)
+				}
+				return roundDone, nil
+			}
+		}
 		if err := r.saveReply(ctx, stepID, replyID, response, replyText, through, final); err != nil {
 			return r.failRun(ctx, through, err)
 		}
@@ -126,7 +138,66 @@ func (r *Runner) abandonAttempt(ctx context.Context, stepID uuid.UUID, reason st
 	}); err != nil {
 		return err
 	}
-	r.resetStream(uuid.Nil)
+	r.setStatus(DefaultThinkingStatus)
+	return nil
+}
+
+// rejectReply 在租约锁事务内处理决策模型打回的候选最终回复：
+// 若审稿期间已有用户新输入，则丢弃未发出的废稿且不插入过时返工提示，让下一轮直接响应新输入；
+// 否则将废稿以不可见消息落库并紧跟写入 review_event，同时完成本步记账，由 main_work 驱动主模型继续重做。
+func (r *Runner) rejectReply(ctx context.Context, stepID, replyID uuid.UUID, response chatResponse, through int64, feedback string) error {
+	reviewContent, err := json.Marshal(map[string]string{
+		"role":    "user",
+		"name":    ReviewEventMessageName,
+		"content": feedback,
+	})
+	if err != nil {
+		return err
+	}
+	systemSender := "system"
+	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
+		queries := database.New(tx)
+		if err := r.lockAndVerifyLease(ctx, queries); err != nil {
+			return err
+		}
+		newer, err := queries.HasNewMainInput(ctx, database.HasNewMainInputParams{UserID: r.userID, Through: through})
+		if err != nil {
+			return err
+		}
+		if newer {
+			if err := queries.DiscardGeneratingReply(ctx, r.userID); err != nil {
+				return err
+			}
+		} else {
+			if err := queries.CompleteMainReply(ctx, database.CompleteMainReplyParams{
+				ID:      replyID,
+				Content: response.Choices[0].Message,
+				Visible: false,
+				Sources: []string{},
+			}); err != nil {
+				return err
+			}
+			if err := queries.InsertAgentMessage(ctx, database.InsertAgentMessageParams{
+				UserID:  r.userID,
+				Role:    "user",
+				Content: reviewContent,
+				Sender:  &systemSender,
+				Visible: false,
+			}); err != nil {
+				return err
+			}
+		}
+		return queries.FinishStep(ctx, database.FinishStepParams{
+			ID:                stepID,
+			InputTokens:       response.Usage.PromptTokens,
+			CachedInputTokens: response.Usage.CachedTokens,
+			OutputTokens:      response.Usage.CompletionTokens,
+			Cost:              response.Usage.Cost,
+		})
+	})
+	if err != nil {
+		return err
+	}
 	r.setStatus(DefaultThinkingStatus)
 	return nil
 }
@@ -210,7 +281,6 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 	if err != nil {
 		return err
 	}
-	r.clearStreamDraft()
 	r.notifyChat()
 	if pushText != "" {
 		r.notifyPushFinalReply(pushText)
@@ -333,13 +403,17 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 	if err != nil {
 		return err
 	}
+	memoryRoot, err := loadMemoryRoot(ctx, queries, r.userID)
+	if err != nil {
+		return err
+	}
 	prompt := runtimeCompactPrompt
 	summaryPrefix := runtimeContextSummaryPrompt
 	if purpose == "hot_compact" {
 		prompt = hotCompactPrompt
 		summaryPrefix = hotContextSummaryPrompt
 	}
-	request := r.buildAgentRequest(rows, model, hasCollector)
+	request := r.buildAgentRequest(rows, model, hasCollector, memoryRoot)
 	request.Messages = append(request.Messages, runtimeMessage("compaction", compactInstructions+"\n\n"+prompt))
 	var compactStepID uuid.UUID
 	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
@@ -573,7 +647,6 @@ func (r *Runner) saveToolResult(ctx context.Context, stepID uuid.UUID, callID, r
 	if err != nil {
 		return err
 	}
-	r.clearStreamDraft()
 	r.notifyChat()
 	return nil
 }
@@ -633,7 +706,6 @@ func (r *Runner) failRun(ctx context.Context, through int64, cause error) (round
 	if err != nil {
 		return roundStop, fmt.Errorf("save agent failure: %w", err)
 	}
-	r.resetStream(uuid.Nil)
 	r.notifyChat()
 	return roundStop, nil
 }
