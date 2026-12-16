@@ -316,13 +316,17 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 	if err != nil {
 		return err
 	}
+	memoryRoot, err := loadMemoryRoot(ctx, queries, r.userID)
+	if err != nil {
+		return err
+	}
 	prompt := runtimeCompactPrompt
 	summaryPrefix := runtimeContextSummaryPrompt
 	if purpose == "hot_compact" {
 		prompt = hotCompactPrompt
 		summaryPrefix = hotContextSummaryPrompt
 	}
-	request := r.buildAgentRequest(rows, model, hasCollector)
+	request := r.buildAgentRequest(rows, model, hasCollector, memoryRoot)
 	request.Messages = append(request.Messages, runtimeMessage("compaction", compactInstructions+"\n\n"+prompt))
 	var compactStepID uuid.UUID
 	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
