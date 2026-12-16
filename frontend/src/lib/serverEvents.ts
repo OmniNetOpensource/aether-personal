@@ -1,7 +1,7 @@
 // 本文件用 Effect Schema 集中定义聊天消息共享结构与 WebSocket 实时推送事件，与后端 events.go 一一对应。
 
 import { Schema } from 'effect';
-import { MessagePartSchema } from './messageAttachments.js';
+import { AttachmentPartSchema, MessagePartSchema } from './messageAttachments.js';
 
 // ChatMessageRowSchema 描述后端返回的一条用户或助手聊天消息行。
 export const ChatMessageRowSchema = Schema.Struct({
@@ -113,6 +113,21 @@ export const PendingFormRequestSchema = Schema.Struct({
   description: Schema.optional(Schema.String),
   submit_label: Schema.optional(Schema.String),
   fields: Schema.Array(PendingFormFieldSchema),
+  // 手动暂存只随首屏加载。未完成的数字仍是字符串，附件只含已上传的引用。
+  draft: Schema.optional(
+    Schema.Struct({
+      current_group: Schema.String,
+      values: Schema.Record(
+        Schema.String,
+        Schema.Union([
+          Schema.String,
+          Schema.Boolean,
+          Schema.Array(Schema.String),
+          AttachmentPartSchema,
+        ]),
+      ),
+    }),
+  ),
   created_at: Schema.String,
 });
 export type PendingFormRequest = typeof PendingFormRequestSchema.Type;

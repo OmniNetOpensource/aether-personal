@@ -1,4 +1,4 @@
-// 本文件在聊天页统一管理待填请求的内存草稿、提交互斥与回执同步，避免离屏卸载、跨端操作或迟到响应串到下一问。
+// 本文件管理当前表单的编辑、手动暂存和提交回执。列表行卸载不影响填写，旧回执不会修改下一问。
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
 import { Cause, Effect, Exit, Option } from 'effect';
@@ -6,7 +6,12 @@ import { Atom } from 'effect/reactivity';
 import { formatCauseError, HttpApiError } from '../../../lib/errors.js';
 import { ApiClient, ApiClientLive } from '../../../lib/api.js';
 import { listChatFilesEffect } from '../../../lib/chatApi.js';
-import { isFormAttachment, type FormAttachment } from '../../../lib/forms.js';
+import {
+  isFormAttachment,
+  saveFormDraftEffect,
+  type FormAttachment,
+  type FormFieldValue,
+} from '../../../lib/forms.js';
 import { uploadSingleAttachmentEffect } from '../../../lib/messageAttachments.js';
 import { formDraft } from './draft.js';
 import {
@@ -19,7 +24,12 @@ import {
   submitFormRequestAtom,
   syncInteractionAtom,
 } from '../../../lib/runtime.js';
-import { InteractionContext, type CredentialSession, type FormSession } from './context.js';
+import {
+  InteractionContext,
+  isSecretField,
+  type CredentialSession,
+  type FormSession,
+} from './context.js';
 
 // 把上传放在列表外。切组或消息离屏继续上传，移除文件、隐藏字段或替换请求时中断上传。
 function FormUpload({
@@ -58,7 +68,7 @@ function FormUpload({
 function useRequestState(id: string | undefined) {
   const sync = useAtomSet(syncInteractionAtom, { mode: 'promiseExit' });
   const inFlight = useRef<string | null>(null);
-  const initial = { id, error: '', busy: false, needsSync: false };
+  const initial = { id, error: '', busy: false, saving: false, needsSync: false };
   const [state, setState] = useState(initial);
   if (state.id !== id) setState(initial);
 
@@ -83,28 +93,35 @@ function useRequestState(id: string | undefined) {
     change({ busy: false, needsSync: false, error: '' });
   }
 
-  // 账号已删除或请求已被处理时刷新待填记录。只有明确的字段错误允许直接修改重试。
-  async function resolve(execute: () => Promise<Exit.Exit<void, unknown>>) {
+  // 暂存是可重复的覆盖写入，失败后可以直接重试。正式提交或取消结果未知时必须先同步。
+  async function resolve(execute: () => Promise<Exit.Exit<void, unknown>>, onSaved?: () => void) {
     if (!id || state.busy || state.needsSync || inFlight.current === id) return;
     inFlight.current = id;
-    change({ busy: true, error: '' });
+    change({ busy: true, saving: !!onSaved, error: '' });
     try {
       const result = await execute();
-      if (Exit.isSuccess(result)) return;
+      if (Exit.isSuccess(result)) {
+        onSaved?.();
+        return;
+      }
       const error = Option.getOrNull(Cause.findErrorOption(result.cause));
       if (error instanceof HttpApiError && (error.status === 404 || error.status === 409)) {
         await resync();
+      } else if (onSaved) {
+        change({ error: formatCauseError(result.cause, '暂存失败，请重试。') });
       } else if (error instanceof HttpApiError && error.status === 400) {
         change({ busy: false, error: error.message });
       } else {
         change({ busy: false, needsSync: true, error: '暂时无法确认结果，请先同步状态。' });
       }
     } finally {
+      if (onSaved) change({ busy: false, saving: false });
       if (inFlight.current === id) inFlight.current = null;
     }
   }
 
   return {
+    saving: state.saving,
     feedback: {
       busy: state.busy,
       error: state.error,
@@ -154,17 +171,40 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
     return result.value ? '' : '发送失败，请重试。';
   }
 
+  // 只在点击时收集可见的普通字段。若上传在保存期间完成，仍需再暂存新附件。
+  function saveDraft() {
+    if (!request || !token) return;
+    const values: Record<string, FormFieldValue> = Object.create(null);
+    for (const group of draft.groups) {
+      for (const field of group.fields) {
+        if (!isSecretField(field)) values[field.name] = draft.values[field.name];
+      }
+    }
+    const save = saveFormDraftEffect(token, request.id, values, draft.view.group);
+    void formState.resolve(
+      () => Effect.runPromiseExit(save.pipe(Effect.provide(ApiClientLive))),
+      () => setDraft((current) => (current === draft ? { ...current, saved: true } : current)),
+    );
+  }
+
   const active: FormSession | null =
     request && token && recentFiles && draft.id === request.id
       ? {
           ...formState.feedback,
           request,
+          saved: draft.saved,
+          saving: formState.saving,
+          saveDraft,
           values: draft.values,
           groups: draft.groups,
           view: draft.view,
           recentFiles,
           navigate: (view) =>
-            setDraft((current) => (current.id === request.id ? { ...current, view } : current)),
+            setDraft((current) =>
+              current.id === request.id
+                ? { ...current, view, saved: current.saved && current.view.group === view.group }
+                : current,
+            ),
           update: (name, value) => {
             formState.clearError();
             setDraft((current) =>

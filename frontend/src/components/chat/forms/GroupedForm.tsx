@@ -6,7 +6,7 @@ import type { PendingFormField } from '../../../lib/serverEvents.js';
 import { Chevron } from './CalendarField.js';
 import { isSecretField, type FormSession } from './context.js';
 import { needsAnswer, type FormView } from './draft.js';
-import { FormFeedback, FormFields } from './FormFields.js';
+import { FormDraftButton, FormFeedback, FormFields } from './FormFields.js';
 
 // 组标题和核对页只显示可读值。保密字段即使在抽屉中核对也只显示掩码。
 function displayValue(field: PendingFormField, value: FormFieldValue) {
@@ -54,10 +54,16 @@ export function GroupedForm({
     missing: group.fields.filter((field) => needsAnswer(field, values[field.name])),
   }));
   const fields = groups.flatMap((group) => group.fields);
+  const unfinishedFile = fields.some((field) => {
+    const value = values[field.name];
+    return isFormAttachment(value) && value.status !== 'ready';
+  });
   const required = fields.filter((field) => field.required);
   const complete = required.filter((field) => !needsAnswer(field, values[field.name])).length;
   const firstMissing = groups.find((group) => group.missing.length);
   const active = groups.find((group) => group.id === view.group);
+  const submitting = form.busy && !form.saving;
+  const nextLabel = !firstMissing ? '核对信息' : all ? '定位缺项' : '继续';
 
   // 列表贴底时，过高的表单会把当前问题推到视口上方。首帧测量后只调整本次阅读位置，不抢焦点。
   useEffect(() => {
@@ -287,7 +293,7 @@ export function GroupedForm({
 
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-line pt-[15px] max-[650px]:gap-2 max-[650px]:pt-[13px]">
           <span
-            className="min-w-[80px] flex-1 text-[13px] leading-5 text-ink-muted tabular-nums"
+            className="min-w-[80px] flex-1 text-[13px] leading-5 text-ink-muted tabular-nums max-[480px]:basis-full"
             aria-live="polite"
           >
             {review
@@ -296,38 +302,50 @@ export function GroupedForm({
                 ? '必填已完成 ' + complete + ' / ' + required.length
                 : '均为选填'}
           </span>
-          <div className="ml-auto flex items-center gap-3 max-[650px]:gap-[7px]">
+          <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-[9px] max-[480px]:w-full max-[480px]:gap-[7px]">
             {review ? (
               <button
                 type="button"
-                className="ui-link px-1.5"
+                className="ui-link px-1.5 max-[480px]:mr-auto max-[380px]:px-0"
                 onClick={() => navigate({ mode: 'group', group: view.group ?? groups[0].id })}
               >
                 返回修改
               </button>
             ) : (
               !drawer && (
-                <button type="button" className="ui-link px-1.5" onClick={form.cancel}>
+                <button
+                  type="button"
+                  className="ui-link px-1.5 max-[480px]:mr-auto"
+                  onClick={form.cancel}
+                >
                   {cancelLabel || '取消'}
                 </button>
               )
             )}
+            <FormDraftButton form={form} />
             {review ? (
               <button
                 type="button"
-                className="ui-primary"
+                className="ui-primary max-[380px]:px-2.5"
                 disabled={!!firstMissing}
                 onClick={() => form.submit()}
               >
-                {form.busy ? '处理中…' : request.submit_label || '确认提交'}
+                {submitting ? '处理中…' : request.submit_label || '确认提交'}
               </button>
             ) : (
               <button type="submit" className="ui-primary">
-                {form.busy ? '处理中…' : firstMissing ? (all ? '定位缺项' : '继续') : '核对信息'}
+                {submitting ? '处理中…' : nextLabel}
               </button>
             )}
           </div>
         </div>
+        {unfinishedFile && (
+          <p className="ui-help">
+            {form.saved
+              ? '其他内容已暂存。重新打开时，未上传成功的附件需要重新选择。'
+              : '只有上传成功的附件才会暂存。'}
+          </p>
+        )}
       </fieldset>
       <FormFeedback form={form} />
     </form>

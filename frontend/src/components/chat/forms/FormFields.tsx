@@ -1,5 +1,6 @@
-// 本文件为消息内表单和保密抽屉共用字段、选择控件、提交反馈和自适应高度输入框。
+// 本文件提供消息内表单和抽屉共用的输入控件、手动暂存按钮与提交反馈。
 import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { isFormAttachment } from '../../../lib/forms.js';
 import type { PendingFormField } from '../../../lib/serverEvents.js';
 import { isSecretField, type FormSession, type RequestState } from './context.js';
 import { CalendarField, Chevron } from './CalendarField.js';
@@ -340,6 +341,32 @@ export function FormFields({
         {children}
       </div>
     </div>
+  );
+}
+
+// 暂存不触发表单提交或必填校验。仅含验证码等保密字段的请求不显示此按钮。
+export function FormDraftButton({ form }: { form: FormSession }) {
+  if (form.request.component !== 'Form') return null;
+  const fields = form.request.fields.filter(
+    (field) => !isSecretField(field) && Object.hasOwn(form.values, field.name),
+  );
+  if (!fields.length) return null;
+  // 只有上传中的本地文件时还没有可写入的内容。其他普通字段仍可单独暂存。
+  const available = fields.some((field) => {
+    const value = form.values[field.name];
+    return !isFormAttachment(value) || value.status === 'ready';
+  });
+
+  return (
+    <button
+      type="button"
+      className="ui-link min-w-[78px] bg-surface-muted px-2 text-ink enabled:hover:bg-forest-hover disabled:text-ink-muted disabled:opacity-100 max-[380px]:min-w-16 max-[380px]:px-1"
+      onClick={form.saveDraft}
+      disabled={!available || form.busy || form.needsSync || form.saved}
+      aria-live="polite"
+    >
+      {form.saving ? '暂存中…' : form.saved ? '已暂存' : '暂存'}
+    </button>
   );
 }
 

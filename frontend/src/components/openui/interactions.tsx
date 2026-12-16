@@ -13,6 +13,7 @@ import {
 } from '../chat/forms/context.js';
 import {
   canSubmit,
+  FormDraftButton,
   FormFeedback,
   FormFields,
   GrowingText,
@@ -300,7 +301,7 @@ function FormCard({ form, spec }: { form: FormSession; spec: Presentation }) {
   const badge = multi && field.max_selected ? '最多选 ' + field.max_selected + ' 项' : spec.badge;
   const label = request.submit_label || (kind === 'Form' ? '提交' : confirm ? '确认' : '选好了');
   const footer = (
-    <div className="ui-actions">
+    <div className={kind === 'Form' ? 'ui-actions gap-[9px]' : 'ui-actions'}>
       {multi && (
         <span className="ui-help mr-auto" aria-live="polite">
           {count === field.max_selected ? '已选满 ' : '已选 '}
@@ -312,11 +313,16 @@ function FormCard({ form, spec }: { form: FormSession; spec: Presentation }) {
           {summary}
         </span>
       )}
-      <button type="button" className="ui-link" onClick={form.cancel}>
+      <button
+        type="button"
+        className={kind === 'Form' ? 'ui-link mr-auto px-1.5' : 'ui-link'}
+        onClick={form.cancel}
+      >
         {spec.cancel_label || (confirm ? '不用了' : '取消')}
       </button>
+      {kind === 'Form' && <FormDraftButton form={form} />}
       <button type="submit" className="ui-primary" disabled={!allowed}>
-        {form.busy ? '处理中…' : label}
+        {form.busy && !form.saving ? '处理中…' : label}
       </button>
     </div>
   );

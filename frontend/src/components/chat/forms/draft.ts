@@ -1,4 +1,4 @@
-// 本文件按服务端声明的顺序生成可见字段、草稿和分组。离屏重挂时沿用当前步骤，换请求时整份重建。
+// 本文件按服务端声明的顺序生成可见字段、草稿和分组。打开时恢复手动暂存，后续编辑只使用当前输入。
 import { isFormAttachment, type FormFieldValue } from '../../../lib/forms.js';
 import type { PendingFormField, PendingFormRequest } from '../../../lib/serverEvents.js';
 import { isSecretField } from './context.js';
@@ -20,6 +20,7 @@ export interface FormView {
 // 一份草稿对应一个待答请求，提交时只发送 values。
 interface FormDraft {
   readonly id?: string;
+  readonly saved: boolean;
   readonly groups: readonly FieldGroup[];
   readonly values: Readonly<Record<string, FormFieldValue>>;
   readonly view: FormView;
@@ -74,6 +75,7 @@ export function formDraft(
   let groupName: string | undefined;
   let count = 0;
   const previous = change?.previous;
+  const snapshot = previous ? undefined : request?.draft;
   for (const field of request?.fields ?? []) {
     if (
       !sections.length ||
@@ -107,7 +109,12 @@ export function formDraft(
     if (change?.name === name) values[name] = change.value;
     else if (!reset && previous && Object.hasOwn(previous.values, name))
       values[name] = previous.values[name];
-    else values[name] = initialValue(field, reset);
+    else if (snapshot && !isSecretField(field) && Object.hasOwn(snapshot.values, name)) {
+      // 保留明确清空的文本、未勾选和空多选。已暂存的附件无需重新上传。
+      const saved = snapshot.values[name];
+      values[name] =
+        typeof saved === 'object' && 'type' in saved ? { status: 'ready', part: saved } : saved;
+    } else values[name] = initialValue(field, reset);
   }
 
   // 预填完成时可以直接核对。只有选填项的空白表单仍先展示输入。
@@ -120,11 +127,12 @@ export function formDraft(
     !missing &&
     request?.fields.some((field) => field.required && Object.hasOwn(values, field.name));
   const view: FormView = previous?.view ?? {
-    mode: ready ? 'review' : 'group',
-    group: start?.id ?? null,
+    mode: ready && !snapshot?.current_group ? 'review' : 'group',
+    group: snapshot?.current_group || start?.id || null,
   };
   return {
     id: request?.id,
+    saved: !!snapshot,
     values,
     groups,
     view:

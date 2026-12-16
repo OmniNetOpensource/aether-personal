@@ -21,9 +21,12 @@ export interface RequestState {
   readonly cancel: () => void;
 }
 
-// FormSession 的生命周期跟随待填请求，输入值和未决回执不依赖虚拟列表行是否挂载。
+// FormSession 的生命周期跟随待填请求，输入值、暂存反馈和未决回执不依赖虚拟列表行是否挂载。
 export interface FormSession extends RequestState {
   readonly request: PendingFormRequest;
+  readonly saved: boolean;
+  readonly saving: boolean;
+  readonly saveDraft: () => void;
   readonly values: Readonly<Record<string, FormFieldValue>>;
   readonly groups: readonly FieldGroup[];
   readonly view: FormView;

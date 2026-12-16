@@ -492,7 +492,10 @@ export const makeChatSession: Effect.Effect<
               currentStatus: nextStatus,
               mainFailed: nextFailed,
               pendingCredentialRequest: resolvedPending,
-              pendingFormRequest: resolvedPendingForm,
+              // 同一张表单的推送不含暂存数据，保留打开聊天时读到的快照。
+              pendingFormRequest: pendingFormChanged
+                ? resolvedPendingForm
+                : state.pendingFormRequest,
               error: null,
               messages: merged.messages,
               streamingDraft: nextDraft,

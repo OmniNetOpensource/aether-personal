@@ -48,17 +48,21 @@ const PresignedUploadSchema = Schema.Struct({
   attachment: MessageFileSchema,
 });
 
+// 已上传的图片和文件在聊天消息与表单暂存中使用同一份结构。
+export const AttachmentPartSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal('image'), image: MessageImageSchema }),
+  Schema.Struct({ type: Schema.Literal('file'), file: MessageFileSchema }),
+]);
+export type AttachmentPart = typeof AttachmentPartSchema.Type;
+export type AttachmentKind = AttachmentPart['type'];
+
 // MessagePartSchema 保留文字、引用、图片与工作区文件在消息中的顺序，发送和历史展示共用同一结构。
 export const MessagePartSchema = Schema.Union([
   Schema.Struct({ type: Schema.Literal('text'), text: Schema.String }),
   Schema.Struct({ type: Schema.Literal('quote'), quote: MessageQuoteSchema }),
-  Schema.Struct({ type: Schema.Literal('image'), image: MessageImageSchema }),
-  Schema.Struct({ type: Schema.Literal('file'), file: MessageFileSchema }),
+  AttachmentPartSchema,
 ]);
 export type MessagePart = typeof MessagePartSchema.Type;
-
-export type AttachmentKind = 'image' | 'file';
-export type AttachmentPart = Extract<MessagePart, { readonly type: AttachmentKind }>;
 
 // 图片和普通文件使用相同的名称、大小与存储引用，展示与配额统计均按附件实际类型取值。
 export function attachmentInfo(part: AttachmentPart) {
