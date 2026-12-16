@@ -1,4 +1,4 @@
-// 本文件处理 OpenUI 和独立抽屉共用的交互请求，在消息锁内校验并提交回答或取消事件，再唤醒 Main。
+// 本文件处理消息和抽屉里的表单。暂存只更新待填记录，提交或取消才生成消息并唤醒 Main。
 
 package httpapi
 
@@ -21,14 +21,24 @@ import (
 
 // pendingFormRequest 随首屏和推送下发，只有关联的助手消息才能展示可提交的交互。
 type pendingFormRequest struct {
-	ID          uuid.UUID     `json:"id"`
-	MessageID   *uuid.UUID    `json:"message_id,omitempty"`
-	Component   string        `json:"component"`
-	Title       string        `json:"title"`
-	Description string        `json:"description,omitempty"`
-	SubmitLabel string        `json:"submit_label,omitempty"`
-	Fields      []forms.Field `json:"fields"`
-	CreatedAt   time.Time     `json:"created_at"`
+	ID          uuid.UUID       `json:"id"`
+	MessageID   *uuid.UUID      `json:"message_id,omitempty"`
+	Component   string          `json:"component"`
+	Title       string          `json:"title"`
+	Description string          `json:"description,omitempty"`
+	SubmitLabel string          `json:"submit_label,omitempty"`
+	Fields      []forms.Field   `json:"fields"`
+	Draft       json.RawMessage `json:"draft,omitempty"`
+	CreatedAt   time.Time       `json:"created_at"`
+}
+
+// formInput 用字段名关联普通答案与附件。请求标识只取自路由，当前分组只用于暂存。
+type formInput struct {
+	RequestID    uuid.UUID              `json:"-"`
+	Values       map[string]any         `json:"values"`
+	Attachments  map[string]messagePart `json:"attachments,omitempty"`
+	CurrentGroup string                 `json:"current_group,omitempty"`
+	Timezone     string                 `json:"timezone,omitempty"`
 }
 
 // errFormRequestConflict 表示表单请求已被提交、取消或取代，向前端返回 409 以便静默收起抽屉。
@@ -43,9 +53,11 @@ func (e formValidationError) Error() string {
 	return e.message
 }
 
-// loadPendingFormRequest 点查当前用户唯一的 pending 通用表单请求；无待处理请求时返回 nil。
-func (s *server) loadPendingFormRequest(ctx context.Context, userID uuid.UUID) (*pendingFormRequest, error) {
-	pending, err := s.queries.GetPendingFormRequest(ctx, userID)
+// loadPendingFormRequest 点查当前账号唯一的待填请求。只有首屏读取需要附带最后一次手动暂存的内容。
+func (s *server) loadPendingFormRequest(ctx context.Context, userID uuid.UUID, includeDraft bool) (*pendingFormRequest, error) {
+	pending, err := s.queries.GetPendingFormRequest(ctx, database.GetPendingFormRequestParams{
+		UserID: userID, IncludeDraft: includeDraft,
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -64,33 +76,28 @@ func (s *server) loadPendingFormRequest(ctx context.Context, userID uuid.UUID) (
 		Description: pending.Description,
 		SubmitLabel: pending.SubmitLabel,
 		Fields:      fields,
+		Draft:       pending.Draft,
 		CreatedAt:   pending.CreatedAt,
 	}, nil
 }
 
-// submitFormRequest 处理 POST /api/form-requests/{id}/submit：校验字段值并原子推进终态，写入脱敏可见消息并唤醒 Main，同时立即返回新气泡供前端展示。
-func (s *server) submitFormRequest(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
+// readFormInput 暂存与提交共用请求解析和附件核验。只让已确认归属的持久引用进入字段校验。
+func (s *server) readFormInput(w http.ResponseWriter, r *http.Request, userID uuid.UUID) *formInput {
 	requestID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, "表单请求标识无效", http.StatusBadRequest)
-		return
+		return nil
 	}
-	var input struct {
-		Values      map[string]any         `json:"values"`
-		Attachments map[string]messagePart `json:"attachments,omitempty"`
-		Timezone    string                 `json:"timezone,omitempty"`
-	}
+	input := formInput{RequestID: requestID}
 	// 上限覆盖百项长表单的多行文本，附件仍只传对象引用。
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&input); err != nil {
 		http.Error(w, "请求格式无效", http.StatusBadRequest)
-		return
+		return nil
 	}
 	if input.Values == nil {
 		input.Values = map[string]any{}
 	}
-	timezone := normalizeTimezone(input.Timezone)
 
-	ctx := r.Context()
 	// 附件按字段名归位。复用聊天的归属、大小、文件类型与工作区检查，读对象时不持有消息锁。
 	if len(input.Attachments) > 0 {
 		names := make([]string, 0, len(input.Attachments))
@@ -98,15 +105,15 @@ func (s *server) submitFormRequest(w http.ResponseWriter, r *http.Request, userI
 		for name, part := range input.Attachments {
 			if part.Type != "file" && part.Type != "image" {
 				http.Error(w, "表单附件类型无效", http.StatusBadRequest)
-				return
+				return nil
 			}
 			names = append(names, name)
 			parts = append(parts, part)
 		}
 		files, valid := normalizeMessageInput(sendMessageRequest{Parts: parts})
-		if !valid || !validMessageInput(files, userID) || !s.checkMessageAttachments(ctx, userID, &files, false) {
+		if !valid || !validMessageInput(files, userID) || !s.checkMessageAttachments(r.Context(), userID, &files, false) {
 			http.Error(w, "附件无效或已不可用，请重新选择。", http.StatusBadRequest)
-			return
+			return nil
 		}
 		for i, part := range files.Parts {
 			if part.Type == "image" {
@@ -118,14 +125,76 @@ func (s *server) submitFormRequest(w http.ResponseWriter, r *http.Request, userI
 		}
 	}
 
+	return &input
+}
+
+// saveFormDraft 只保存当前 Form 的可见普通字段。请求保持待填，不写聊天记录，也不触发推送。
+func (s *server) saveFormDraft(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
+	input := s.readFormInput(w, r, userID)
+	if input == nil {
+		return
+	}
+	ctx := r.Context()
+	pending, err := s.loadPendingFormRequest(ctx, userID, false)
+	if err != nil {
+		internalError(w, r, "load form for draft", err)
+		return
+	}
+	if pending == nil || pending.ID != input.RequestID || pending.Component != "Form" {
+		http.Error(w, "该表单已不可暂存", http.StatusConflict)
+		return
+	}
+	values, _, err := forms.ValidateAnswers(pending.Fields, input.Values, true)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	// 组标识取该组首字段名。文件保留核验后的展示元数据，以便重新打开时可直接提交。
+	var group string
+	for _, field := range pending.Fields {
+		if field.Name == input.CurrentGroup {
+			group = field.Name
+		}
+		if _, ok := values[field.Name].(forms.Attachment); ok {
+			values[field.Name] = input.Attachments[field.Name]
+		}
+	}
+	draft, err := json.Marshal(map[string]any{"values": values, "current_group": group})
+	if err != nil {
+		internalError(w, r, "encode form draft", err)
+		return
+	}
+	updated, err := s.queries.SaveFormDraft(ctx, database.SaveFormDraftParams{
+		ID: input.RequestID, UserID: userID, Draft: draft,
+	})
+	if err != nil {
+		internalError(w, r, "save form draft", err)
+		return
+	}
+	if updated == 0 {
+		http.Error(w, "该表单请求已处理", http.StatusConflict)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// submitFormRequest 校验本次提交的完整答案，在同一事务内清除草稿并写入回答。
+func (s *server) submitFormRequest(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
+	input := s.readFormInput(w, r, userID)
+	if input == nil {
+		return
+	}
+	ctx := r.Context()
+	timezone := normalizeTimezone(input.Timezone)
 	var saved database.InsertVisibleFormMessageRow
-	err = pgx.BeginFunc(ctx, s.databasePool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
 		if err := queries.LockUserMessages(ctx, userID); err != nil {
 			return err
 		}
 		resolved, err := queries.ResolveFormRequest(ctx, database.ResolveFormRequestParams{
-			ID:     requestID,
+			ID:     input.RequestID,
 			UserID: userID,
 			Status: "submitted",
 		})
@@ -140,7 +209,7 @@ func (s *server) submitFormRequest(w http.ResponseWriter, r *http.Request, userI
 		if err := json.Unmarshal(resolved.Fields, &fields); err != nil {
 			return err
 		}
-		cleaned, secretFields, err := forms.ValidateSubmission(fields, input.Values)
+		cleaned, secretFields, err := forms.ValidateAnswers(fields, input.Values, false)
 		if err != nil {
 			return formValidationError{message: err.Error()}
 		}

@@ -1,4 +1,4 @@
-// 本文件统一校验 OpenUI 和独立抽屉的表单字段与提交值，生成聊天、搜索和分享使用的脱敏摘要。
+// 本文件统一校验表单定义、暂存值和正式答案，生成聊天、搜索和分享使用的脱敏摘要。
 
 package forms
 
@@ -396,8 +396,8 @@ func normalizeDefaultValue(fieldType string, secret bool, options []string, raw 
 	}
 }
 
-// ValidateSubmission 对用户提交的表单值做权威类型、必填与选项校验，并返回归一化结果与保密字段名清单。
-func ValidateSubmission(fields []Field, rawValues map[string]any) (map[string]any, []string, error) {
+// ValidateAnswers 按登记的字段顺序重新确定显隐与候选项。草稿允许缺项且永不保留保密值。
+func ValidateAnswers(fields []Field, rawValues map[string]any, draft bool) (map[string]any, []string, error) {
 	cleaned := make(map[string]any, len(fields))
 	secretFields := []string{}
 
@@ -407,11 +407,25 @@ func ValidateSubmission(fields []Field, rawValues map[string]any) (map[string]an
 			continue
 		}
 		if field.isSecret() {
+			if draft {
+				continue
+			}
 			secretFields = append(secretFields, field.Name)
 		}
 		raw := rawValues[field.Name]
+		// 暂存时保留用户主动清空的值，未传的字段仍可使用原来的预填信息。
+		if draft {
+			if raw == nil {
+				continue
+			}
+			field.Required = false
+		}
 		switch field.Type {
 		case "file":
+			if draft && raw == "" {
+				cleaned[field.Name] = ""
+				continue
+			}
 			if raw == nil {
 				if field.Required {
 					return nil, nil, fmt.Errorf("请添加「%s」", field.Label)
@@ -487,6 +501,15 @@ func ValidateSubmission(fields []Field, rawValues map[string]any) (map[string]an
 			cleaned[field.Name] = value
 
 		case "number":
+			// 输入到负号或指数中途也可以暂存，只有提交时才解析成完整数字。
+			if draft {
+				value, ok := raw.(string)
+				if !ok || len(value) > 64 {
+					return nil, nil, fmt.Errorf("「%s」数字格式无效", field.Label)
+				}
+				cleaned[field.Name] = value
+				continue
+			}
 			if raw == nil {
 				if field.Required {
 					return nil, nil, fmt.Errorf("请填写「%s」", field.Label)
@@ -555,7 +578,10 @@ func ValidateSubmission(fields []Field, rawValues map[string]any) (map[string]an
 				if !ok {
 					return nil, nil, fmt.Errorf("「%s」格式无效", field.Label)
 				}
-				value = strings.TrimSpace(str)
+				value = str
+				if !draft {
+					value = strings.TrimSpace(str)
+				}
 			}
 			if value == "" {
 				if field.Required {
@@ -573,6 +599,9 @@ func ValidateSubmission(fields []Field, rawValues map[string]any) (map[string]an
 			}
 			cleaned[field.Name] = value
 		}
+	}
+	if draft && len(cleaned) == 0 {
+		return nil, nil, errors.New("没有可暂存的普通字段")
 	}
 	return cleaned, secretFields, nil
 }

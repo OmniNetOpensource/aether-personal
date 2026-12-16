@@ -13,10 +13,16 @@ import (
 )
 
 const getPendingFormRequest = `-- name: GetPendingFormRequest :one
-SELECT id, title, description, submit_label, fields, created_at, message_id, component
+SELECT id, title, description, submit_label, fields, created_at, message_id, component,
+    (CASE WHEN $1::boolean THEN draft END)::jsonb AS draft
 FROM form_requests
-WHERE user_id = $1 AND status = 'pending'
+WHERE user_id = $2 AND status = 'pending'
 `
+
+type GetPendingFormRequestParams struct {
+	IncludeDraft bool
+	UserID       uuid.UUID
+}
 
 type GetPendingFormRequestRow struct {
 	ID          uuid.UUID
@@ -27,11 +33,12 @@ type GetPendingFormRequestRow struct {
 	CreatedAt   time.Time
 	MessageID   *uuid.UUID
 	Component   string
+	Draft       []byte
 }
 
-// 按部分唯一索引点查当前用户唯一的 pending 通用表单请求，无待处理请求时返回 pgx.ErrNoRows。
-func (q *Queries) GetPendingFormRequest(ctx context.Context, userID uuid.UUID) (GetPendingFormRequestRow, error) {
-	row := q.db.QueryRow(ctx, getPendingFormRequest, userID)
+// 仅在打开聊天时带回草稿，避免每次心跳都读取和发送长表单的答案。
+func (q *Queries) GetPendingFormRequest(ctx context.Context, arg GetPendingFormRequestParams) (GetPendingFormRequestRow, error) {
+	row := q.db.QueryRow(ctx, getPendingFormRequest, arg.IncludeDraft, arg.UserID)
 	var i GetPendingFormRequestRow
 	err := row.Scan(
 		&i.ID,
@@ -42,6 +49,7 @@ func (q *Queries) GetPendingFormRequest(ctx context.Context, userID uuid.UUID) (
 		&i.CreatedAt,
 		&i.MessageID,
 		&i.Component,
+		&i.Draft,
 	)
 	return i, err
 }
@@ -138,7 +146,7 @@ func (q *Queries) InsertVisibleFormMessage(ctx context.Context, arg InsertVisibl
 
 const resolveFormRequest = `-- name: ResolveFormRequest :one
 UPDATE form_requests
-SET status = $3, resolved_at = now()
+SET status = $3, resolved_at = now(), draft = NULL
 WHERE id = $1 AND user_id = $2 AND status = 'pending'
 RETURNING id, title, description, submit_label, fields, status, created_at, resolved_at, component
 `
@@ -179,6 +187,26 @@ func (q *Queries) ResolveFormRequest(ctx context.Context, arg ResolveFormRequest
 	return i, err
 }
 
+const saveFormDraft = `-- name: SaveFormDraft :execrows
+UPDATE form_requests SET draft = $3
+WHERE id = $1 AND user_id = $2 AND status = 'pending' AND component = 'Form'
+`
+
+type SaveFormDraftParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+	Draft  []byte
+}
+
+// 只替换本人的待填表单草稿，不更改消息状态或生成待办。
+func (q *Queries) SaveFormDraft(ctx context.Context, arg SaveFormDraftParams) (int64, error) {
+	result, err := q.db.Exec(ctx, saveFormDraft, arg.ID, arg.UserID, arg.Draft)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const supersedePendingInteractions = `-- name: SupersedePendingInteractions :exec
 
 WITH replaced_credentials AS (
@@ -186,11 +214,11 @@ WITH replaced_credentials AS (
     WHERE c.user_id = $1 AND c.status = 'pending'
 )
 UPDATE form_requests f
-SET status = 'superseded', resolved_at = now()
+SET status = 'superseded', resolved_at = now(), draft = NULL
 WHERE f.user_id = $1 AND f.status = 'pending'
 `
 
-// 本文件提供 Agent 待填通用表单请求的读写与终态推进查询，以及提交后写入用户可见脱敏消息的语句（sqlc 据此生成代码）。
+// 本文件处理待填表单、手动暂存和提交回执。草稿只随当前表单存在，结束时一并清除。
 // 发起新交互前，在用户消息锁内同时收起普通表单和登录请求。
 func (q *Queries) SupersedePendingInteractions(ctx context.Context, userID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, supersedePendingInteractions, userID)
