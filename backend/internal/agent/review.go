@@ -71,7 +71,7 @@ func ReplyReviewPrompt() string {
 	slices.Sort(keys)
 
 	var builder strings.Builder
-	fmt.Fprintf(&builder, "Model: %s (threshold=%.2f, max_rejections=%d)\n\n", llm.GeminiDecisionModel, replyReviewThreshold, maxReplyReviews)
+	fmt.Fprintf(&builder, "Model: %s (threshold=%.2f, max_rejections=%d)\n\n", llm.OpenRouterDecisionModel, replyReviewThreshold, maxReplyReviews)
 	for index, key := range keys {
 		question := replyReviewQuestions[key]
 		if index > 0 {
@@ -279,7 +279,7 @@ func (r *Runner) reviewFinalReply(ctx context.Context, request modelRequest, can
 	var callErr error
 	for attempt := 1; attempt <= maxReplyReviewAttempts; attempt++ {
 		callCtx, cancel := context.WithTimeout(ctx, replyReviewTimeout)
-		result, callErr = llm.EvaluateOpenRouterDecision(callCtx, r.modelClient, openRouterConfig, llm.GeminiDecisionModel, state, replyReviewQuestions)
+		result, callErr = llm.EvaluateOpenRouterDecision(callCtx, r.modelClient, openRouterConfig, state, replyReviewQuestions)
 		cancel()
 		if callErr == nil {
 			break
@@ -298,7 +298,7 @@ func (r *Runner) reviewFinalReply(ctx context.Context, request modelRequest, can
 		}
 	}
 	if callErr != nil {
-		slog.Warn("reply review failed; allowing reply", "user_id", r.userID, "model", llm.GeminiDecisionModel, "error", callErr)
+		slog.Warn("reply review failed; allowing reply", "user_id", r.userID, "model", llm.OpenRouterDecisionModel, "error", callErr)
 		return replyReviewOutcome{}, nil
 	}
 

@@ -16,10 +16,8 @@ import (
 )
 
 const (
-	// OpenRouterDecisionModel 是外部采集分流默认使用的专属 System One 决策模型。
-	OpenRouterDecisionModel = "liquid/d1.3-ultra"
-	// GeminiDecisionModel 是 OpenRouter Decisions API 提供的 Google 最新多模态决策模型别名，用于主回复质检。
-	GeminiDecisionModel = "~google/gemini-decision-latest"
+	// OpenRouterDecisionModel 是 OpenRouter Decisions API 统一使用的 Google 最新多模态决策模型别名（覆盖采集分流与回复质检）。
+	OpenRouterDecisionModel = "~google/gemini-decision-latest"
 	// maxDecisionResponseBytes 限制单次决策接口响应体的最大读取字节数。
 	maxDecisionResponseBytes = 1 << 20
 )
@@ -99,15 +97,11 @@ func EvaluateOpenRouterDecision(
 	ctx context.Context,
 	httpClient *http.Client,
 	config Config,
-	model string,
 	state any,
 	questions map[string]DecisionQuestion,
 ) (DecisionResult, error) {
 	if config.APIKey == "" || config.BaseURL == "" {
 		return DecisionResult{}, fmt.Errorf("openrouter decision requires OpenRouter API config")
-	}
-	if strings.TrimSpace(model) == "" {
-		return DecisionResult{}, fmt.Errorf("openrouter decision requires model")
 	}
 	if len(questions) == 0 {
 		return DecisionResult{}, fmt.Errorf("openrouter decision requires at least one question")
@@ -118,7 +112,7 @@ func EvaluateOpenRouterDecision(
 		State     any                         `json:"state"`
 		Questions map[string]DecisionQuestion `json:"questions"`
 	}{
-		Model:     model,
+		Model:     OpenRouterDecisionModel,
 		State:     state,
 		Questions: questions,
 	})
@@ -188,7 +182,7 @@ func EvaluateOpenRouterDecision(
 
 	resolvedModel := wire.Model
 	if resolvedModel == "" {
-		resolvedModel = model
+		resolvedModel = OpenRouterDecisionModel
 	}
 
 	return DecisionResult{

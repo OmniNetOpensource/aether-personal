@@ -5,6 +5,7 @@ package agent
 import (
 	"strings"
 
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/llm"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 )
@@ -473,7 +474,7 @@ func AuxiliaryPrompts() []AuxiliaryPrompt {
 			Key:         "reply_review",
 			Title:       "最终回复质检决策",
 			Description: "主模型产出最终回复后、落库展示前，使用 OpenRouter Decisions API 核对是否存在偷懒、半途停手或漏查。",
-			Meta:        "~google/gemini-decision-latest",
+			Meta:        llm.OpenRouterDecisionModel,
 			Text:        ReplyReviewPrompt(),
 		},
 	}
