@@ -1,4 +1,4 @@
-// 本文件实现 OpenRouter Decisions API（POST /api/alpha/decisions）调用：使用专属决策模型 liquid/d1.3-ultra 对共享文本状态并行回答结构化决策问题，并返回校准概率、置信度与上游精确费用。
+// 本文件实现 OpenRouter Decisions API（POST /api/alpha/decisions）调用：使用专属决策模型对文本或多模态状态并行回答结构化决策问题，并返回校准概率、置信度与上游精确费用。
 
 package llm
 
@@ -16,8 +16,10 @@ import (
 )
 
 const (
-	// OpenRouterDecisionModel 是 OpenRouter Decisions API 默认使用的专属 System One 决策模型。
+	// OpenRouterDecisionModel 是外部采集分流默认使用的专属 System One 决策模型。
 	OpenRouterDecisionModel = "liquid/d1.3-ultra"
+	// GeminiDecisionModel 是 OpenRouter Decisions API 提供的 Google 最新多模态决策模型别名，用于主回复质检。
+	GeminiDecisionModel = "~google/gemini-decision-latest"
 	// maxDecisionResponseBytes 限制单次决策接口响应体的最大读取字节数。
 	maxDecisionResponseBytes = 1 << 20
 )
@@ -92,16 +94,20 @@ func openRouterDecisionsEndpoint(baseURL string) string {
 	return base + "/alpha/decisions"
 }
 
-// EvaluateOpenRouterDecision 向 OpenRouter /api/alpha/decisions 发送一次单轮评估请求，并返回各问题的概率、置信度与上游计费。
+// EvaluateOpenRouterDecision 向 OpenRouter /api/alpha/decisions 发送一次单轮评估请求（state 支持字符串、对象或含顶层 image_url 的多模态数组），并返回各问题的概率、置信度与上游计费。
 func EvaluateOpenRouterDecision(
 	ctx context.Context,
 	httpClient *http.Client,
 	config Config,
-	state string,
+	model string,
+	state any,
 	questions map[string]DecisionQuestion,
 ) (DecisionResult, error) {
 	if config.APIKey == "" || config.BaseURL == "" {
 		return DecisionResult{}, fmt.Errorf("openrouter decision requires OpenRouter API config")
+	}
+	if strings.TrimSpace(model) == "" {
+		return DecisionResult{}, fmt.Errorf("openrouter decision requires model")
 	}
 	if len(questions) == 0 {
 		return DecisionResult{}, fmt.Errorf("openrouter decision requires at least one question")
@@ -109,10 +115,10 @@ func EvaluateOpenRouterDecision(
 
 	payload, err := json.Marshal(struct {
 		Model     string                      `json:"model"`
-		State     string                      `json:"state"`
+		State     any                         `json:"state"`
 		Questions map[string]DecisionQuestion `json:"questions"`
 	}{
-		Model:     OpenRouterDecisionModel,
+		Model:     model,
 		State:     state,
 		Questions: questions,
 	})
@@ -180,14 +186,14 @@ func EvaluateOpenRouterDecision(
 		return DecisionResult{}, fmt.Errorf("openrouter decisions api returned no answers")
 	}
 
-	model := wire.Model
-	if model == "" {
-		model = OpenRouterDecisionModel
+	resolvedModel := wire.Model
+	if resolvedModel == "" {
+		resolvedModel = model
 	}
 
 	return DecisionResult{
 		ID:       wire.ID,
-		Model:    model,
+		Model:    resolvedModel,
 		Provider: wire.Provider,
 		Answers:  wire.Answers,
 		Usage: DecisionUsage{

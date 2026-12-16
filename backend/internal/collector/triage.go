@@ -147,7 +147,7 @@ func triageEvents(
 
 	triageInput := formatTriageInput(memoryContent, events, priorSummary, now)
 	triageCtx, cancel := context.WithTimeout(ctx, triageTimeout)
-	result, triageErr := llm.EvaluateOpenRouterDecision(triageCtx, httpClient, openRouterConfig, triageInput, triageQuestions)
+	result, triageErr := llm.EvaluateOpenRouterDecision(triageCtx, httpClient, openRouterConfig, llm.OpenRouterDecisionModel, triageInput, triageQuestions)
 	cancel()
 
 	if triageErr != nil {
