@@ -154,7 +154,7 @@ func (r *Runner) run(ctx context.Context) error {
 		if err == nil {
 			replyID, response, retryable, err = r.sendRequest(ctx, retry.budget, stepID, request)
 		}
-		end, err := r.afterRequest(ctx, &retry, through, stepID, replyID, response, retryable, err)
+		end, err := r.afterRequest(ctx, &retry, through, request, stepID, replyID, response, retryable, err)
 		if err != nil {
 			return err
 		}

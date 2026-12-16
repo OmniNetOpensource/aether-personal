@@ -172,7 +172,6 @@ func (r *Runner) writeInterruptedToolReceipts(ctx context.Context, stepID uuid.U
 	if err != nil {
 		return err
 	}
-	r.clearStreamDraft()
 	r.notifyChat()
 	return nil
 }
