@@ -1,4 +1,4 @@
-// 本文件是管理看板根组件：身份认证完全由 Cloudflare Access 托管，顶部提供「使用统计」「运行过程」「记忆」「系统提示词」与「Collector」五视图切换及账号/时间筛选。
+// 本文件是管理看板根组件：身份认证完全由 Cloudflare Access 托管，顶部提供「使用统计」「运行过程」「记忆」「定时安排」「系统提示词」与「Collector」六视图切换及账号/时间筛选。
 
 import { useCallback, useEffect, useState } from 'react';
 import { useAtom, useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -8,6 +8,7 @@ import { AnalyticsPage } from './Analytics.js';
 import { formatAdminCause } from './api.js';
 import { CollectorPage } from './Collector.js';
 import { MemoriesPage } from './Memories.js';
+import { SchedulesPage } from './Schedules.js';
 import { SystemPromptPage } from './SystemPrompt.js';
 import {
   activeTabAtom,
@@ -31,8 +32,11 @@ import {
   refreshAnalyticsAtom,
   refreshCollectorAtom,
   refreshMemoriesAtom,
+  refreshSchedulesAtom,
   refreshSystemPromptAtom,
   refreshTimelineAtom,
+  schedulesDataAtom,
+  schedulesLoadErrorAtom,
   selectedCollectorEventIDAtom,
   selectedMemoryPathAtom,
   selectedUserAtom,
@@ -62,11 +66,12 @@ const tabOptions: readonly { readonly value: AdminTab; readonly label: string }[
   { value: 'analytics', label: '使用统计' },
   { value: 'trace', label: '运行过程' },
   { value: 'memory', label: '记忆' },
+  { value: 'schedules', label: '定时安排' },
   { value: 'prompt', label: '系统提示词' },
   { value: 'collector', label: 'Collector' },
 ];
 
-// AdminApp 承载「使用统计」「运行过程」「记忆」「系统提示词」与「Collector」五视图，顶栏控件随当前视图切换。
+// AdminApp 承载「使用统计」「运行过程」「记忆」「定时安排」「系统提示词」与「Collector」六视图，顶栏控件随当前视图切换。
 export function AdminApp() {
   useAtomMount(timelineAutoRefreshAtom);
 
@@ -85,6 +90,8 @@ export function AdminApp() {
   const selectedMemoryPath = useAtomValue(selectedMemoryPathAtom);
   const memoryFileData = useAtomValue(memoryFileDataAtom);
   const memoryFileLoadError = useAtomValue(memoryFileLoadErrorAtom);
+  const schedulesData = useAtomValue(schedulesDataAtom);
+  const schedulesLoadError = useAtomValue(schedulesLoadErrorAtom);
   const systemPromptData = useAtomValue(systemPromptDataAtom);
   const systemPromptLoadError = useAtomValue(systemPromptLoadErrorAtom);
   const [collectorStatus, setCollectorStatus] = useAtom(collectorStatusAtom);
@@ -106,6 +113,8 @@ export function AdminApp() {
   const triggerRefreshMemories = useAtomSet(refreshMemoriesAtom);
   const selectMemoryFileResult = useAtomValue(selectMemoryFileAtom);
   const triggerSelectMemoryFile = useAtomSet(selectMemoryFileAtom);
+  const refreshSchedulesResult = useAtomValue(refreshSchedulesAtom);
+  const triggerRefreshSchedules = useAtomSet(refreshSchedulesAtom);
   const refreshSystemPromptResult = useAtomValue(refreshSystemPromptAtom);
   const triggerRefreshSystemPrompt = useAtomSet(refreshSystemPromptAtom);
   const refreshCollectorResult = useAtomValue(refreshCollectorAtom);
@@ -123,6 +132,8 @@ export function AdminApp() {
       triggerRefreshTimeline(undefined);
     } else if (activeTab === 'memory') {
       triggerRefreshMemories(undefined);
+    } else if (activeTab === 'schedules') {
+      triggerRefreshSchedules(undefined);
     } else if (activeTab === 'prompt') {
       triggerRefreshSystemPrompt(undefined);
     } else if (activeTab === 'collector') {
@@ -139,6 +150,7 @@ export function AdminApp() {
     collectorQuery,
     triggerRefreshTimeline,
     triggerRefreshMemories,
+    triggerRefreshSchedules,
     triggerRefreshSystemPrompt,
     triggerRefreshCollector,
     triggerRefreshAnalytics,
@@ -172,47 +184,57 @@ export function AdminApp() {
 
   const isAnalytics = activeTab === 'analytics';
   const isMemory = activeTab === 'memory';
+  const isSchedules = activeTab === 'schedules';
   const isPrompt = activeTab === 'prompt';
   const isCollector = activeTab === 'collector';
 
   // 快照和时间线一起刷新。切换账号时先隐藏旧结果，避免把单人快照当成全部账号。
   const snapshot = (timeline?.key ?? '') === selectedUser ? loadedSnapshot : null;
+  const currentSchedules = (schedulesData?.key ?? '') === selectedUser ? schedulesData : null;
   const busy = isAnalytics
     ? AsyncResult.isWaiting(refreshAnalyticsResult)
     : isMemory
       ? AsyncResult.isWaiting(refreshMemoriesResult)
-      : isPrompt
-        ? AsyncResult.isWaiting(refreshSystemPromptResult)
-        : isCollector
-          ? AsyncResult.isWaiting(refreshCollectorResult)
-          : AsyncResult.isWaiting(refreshTimelineResult);
+      : isSchedules
+        ? AsyncResult.isWaiting(refreshSchedulesResult)
+        : isPrompt
+          ? AsyncResult.isWaiting(refreshSystemPromptResult)
+          : isCollector
+            ? AsyncResult.isWaiting(refreshCollectorResult)
+            : AsyncResult.isWaiting(refreshTimelineResult);
   const loadError = isAnalytics
     ? analyticsLoadError
     : isMemory
       ? memoryListLoadError
-      : isPrompt
-        ? systemPromptLoadError
-        : isCollector
-          ? collectorLoadError
-          : timelineLoadError;
+      : isSchedules
+        ? schedulesLoadError
+        : isPrompt
+          ? systemPromptLoadError
+          : isCollector
+            ? collectorLoadError
+            : timelineLoadError;
   const hasPreviousData = isAnalytics
     ? Boolean(analyticsData)
     : isMemory
       ? Boolean(memoryListData)
-      : isPrompt
-        ? Boolean(systemPromptData)
-        : isCollector
-          ? Boolean(collectorData)
-          : Boolean(snapshot);
+      : isSchedules
+        ? Boolean(currentSchedules)
+        : isPrompt
+          ? Boolean(systemPromptData)
+          : isCollector
+            ? Boolean(collectorData)
+            : Boolean(snapshot);
   const triggerRefresh = isAnalytics
     ? () => triggerRefreshAnalytics(undefined)
     : isMemory
       ? () => triggerRefreshMemories(undefined)
-      : isPrompt
-        ? () => triggerRefreshSystemPrompt(undefined)
-        : isCollector
-          ? () => triggerRefreshCollector(undefined)
-          : () => triggerRefreshTimeline(undefined);
+      : isSchedules
+        ? () => triggerRefreshSchedules(undefined)
+        : isPrompt
+          ? () => triggerRefreshSystemPrompt(undefined)
+          : isCollector
+            ? () => triggerRefreshCollector(undefined)
+            : () => triggerRefreshTimeline(undefined);
 
   const segmentedShellClass =
     'inline-flex h-[34px] items-center gap-[2px] rounded-[10px] border border-card-border bg-tab-track p-[3px]';
@@ -267,7 +289,7 @@ export function AdminApp() {
                 onChange={(event) => setSelectedUser(event.target.value)}
               >
                 <option value="">
-                  {isAnalytics || isCollector || activeTab === 'trace'
+                  {isAnalytics || isSchedules || isCollector || activeTab === 'trace'
                     ? '全部账号'
                     : isPrompt
                       ? '默认（不限账号）'
@@ -446,6 +468,29 @@ export function AdminApp() {
               onSelectFile={(path) => triggerSelectMemoryFile(path)}
               notify={notify}
             />
+          ) : isSchedules ? (
+            !currentSchedules ? (
+              loadError ? (
+                <Empty
+                  title={authExpired ? '需要重新验证身份' : '暂时没有读取到定时安排'}
+                  description={
+                    authExpired
+                      ? '点击上方「刷新页面」通过 Cloudflare Access 重新认证。'
+                      : '恢复连接后点击右上角刷新。'
+                  }
+                />
+              ) : (
+                <div className="grid min-h-[180px] place-items-center rounded-[14px] border border-card-border bg-surface text-[13.5px] text-ink-muted shadow-card">
+                  正在读取定时安排…
+                </div>
+              )
+            ) : (
+              <SchedulesPage
+                data={currentSchedules}
+                selectedUserID={selectedUser}
+                notify={notify}
+              />
+            )
           ) : isPrompt ? (
             !systemPromptData ? (
               loadError ? (

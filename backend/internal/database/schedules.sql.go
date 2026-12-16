@@ -195,6 +195,75 @@ func (q *Queries) InsertTriggerMessage(ctx context.Context, arg InsertTriggerMes
 	return sequence, err
 }
 
+const listAdminSchedules = `-- name: ListAdminSchedules :many
+SELECT
+    s.id,
+    s.user_id,
+    u.username,
+    s.system_key,
+    s.title,
+    s.context,
+    s.cron,
+    s.timezone,
+    s.next_run_at,
+    s.paused,
+    s.created_at,
+    s.updated_at
+FROM schedules s
+JOIN users u ON u.id = s.user_id
+WHERE $1::uuid IS NULL OR s.user_id = $1::uuid
+ORDER BY s.paused, s.next_run_at, s.id
+`
+
+type ListAdminSchedulesRow struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	Username  string
+	SystemKey *string
+	Title     string
+	Context   string
+	Cron      *string
+	Timezone  *string
+	NextRunAt time.Time
+	Paused    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// 管理看板只读查询定时安排：支持查看全站或按账号筛选，联表带出归属用户名并按暂停态与下次触发时间排序。
+func (q *Queries) ListAdminSchedules(ctx context.Context, userID *uuid.UUID) ([]ListAdminSchedulesRow, error) {
+	rows, err := q.db.Query(ctx, listAdminSchedules, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAdminSchedulesRow
+	for rows.Next() {
+		var i ListAdminSchedulesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Username,
+			&i.SystemKey,
+			&i.Title,
+			&i.Context,
+			&i.Cron,
+			&i.Timezone,
+			&i.NextRunAt,
+			&i.Paused,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDueSchedules = `-- name: ListDueSchedules :many
 SELECT id, user_id FROM schedules WHERE NOT paused AND next_run_at <= now() ORDER BY next_run_at, id LIMIT 100
 `

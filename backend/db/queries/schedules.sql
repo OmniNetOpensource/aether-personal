@@ -14,6 +14,26 @@ ON CONFLICT (user_id, system_key) WHERE system_key IS NOT NULL DO NOTHING;
 -- name: ListSchedules :many
 SELECT * FROM schedules WHERE user_id = $1 ORDER BY paused, next_run_at, id;
 
+-- name: ListAdminSchedules :many
+-- 管理看板只读查询定时安排：支持查看全站或按账号筛选，联表带出归属用户名并按暂停态与下次触发时间排序。
+SELECT
+    s.id,
+    s.user_id,
+    u.username,
+    s.system_key,
+    s.title,
+    s.context,
+    s.cron,
+    s.timezone,
+    s.next_run_at,
+    s.paused,
+    s.created_at,
+    s.updated_at
+FROM schedules s
+JOIN users u ON u.id = s.user_id
+WHERE sqlc.narg(user_id)::uuid IS NULL OR s.user_id = sqlc.narg(user_id)::uuid
+ORDER BY s.paused, s.next_run_at, s.id;
+
 -- name: LockSchedule :one
 SELECT * FROM schedules WHERE user_id = $1 AND id = $2 FOR UPDATE;
 

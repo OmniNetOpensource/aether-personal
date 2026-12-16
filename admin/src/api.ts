@@ -273,6 +273,30 @@ export const MemoryFileSchema = Schema.Struct({
 });
 export type MemoryFile = typeof MemoryFileSchema.Type;
 
+// AdminScheduleItemSchema 描述管理看板中的单条定时安排及其归属账号信息。
+export const AdminScheduleItemSchema = Schema.Struct({
+  id: Schema.String,
+  user_id: Schema.String,
+  username: Schema.String,
+  system_key: Schema.NullOr(Schema.String),
+  title: Schema.String,
+  context: Schema.String,
+  cron: Schema.NullOr(Schema.String),
+  timezone: Schema.NullOr(Schema.String),
+  next_run_at: Schema.String,
+  paused: Schema.Boolean,
+  created_at: Schema.String,
+  updated_at: Schema.String,
+});
+export type AdminScheduleItem = typeof AdminScheduleItemSchema.Type;
+
+// AdminSchedulesSchema 对应 GET /admin/schedules 返回的服务端当前时间与定时安排清单。
+export const AdminSchedulesSchema = Schema.Struct({
+  current_time: Schema.String,
+  schedules: Schema.Array(AdminScheduleItemSchema),
+});
+export type AdminSchedules = typeof AdminSchedulesSchema.Type;
+
 // AdminPromptSectionSchema 描述系统提示词单个模块分区或运行时辅助提示词的正文与体量指标。
 export const AdminPromptSectionSchema = Schema.Struct({
   key: Schema.String,
