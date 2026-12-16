@@ -44,6 +44,7 @@ curl -fsSL -X POST "https://api.parallel.ai/v1/extract" \
 ## 3. Inspecting Web Images
 - Download an image directly into `$DISPLAY_DIR` (e.g. `curl -fsSL "<url>" -o "$DISPLAY_DIR/chart.png"`) so the backend inspects and feeds it back to you (up to 4 images per Bash call, <= 20 MiB each).
 
-## 4. Citation Hygiene
+## 4. Verification & Citation Hygiene
+- When a deciding fact is missing, blocked, or times out on the first source, switch extraction method (Parallel extract, official/primary site, or refined queries) until the key fact is verified—do not ship half-investigated "unconfirmed" placeholders or filler disclaimers that do not change the conclusion.
 - Cite concrete source URLs inline where claims come from.
 - Never paste raw multi-thousand-line HTML into stdout; filter and summarize with `jq` or Python first.
