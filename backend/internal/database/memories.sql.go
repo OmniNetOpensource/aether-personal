@@ -12,6 +12,25 @@ import (
 	"github.com/google/uuid"
 )
 
+const deleteMemoryPath = `-- name: DeleteMemoryPath :execrows
+DELETE FROM memory_files
+WHERE user_id = $1
+  AND (path = $2 OR starts_with(path, $2::text || '/'))
+`
+
+type DeleteMemoryPathParams struct {
+	UserID uuid.UUID
+	Path   string
+}
+
+func (q *Queries) DeleteMemoryPath(ctx context.Context, arg DeleteMemoryPathParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteMemoryPath, arg.UserID, arg.Path)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getAdminMemoryFile = `-- name: GetAdminMemoryFile :one
 SELECT path, content, char_length(content)::bigint AS chars, octet_length(content)::bigint AS bytes, updated_at
 FROM memory_files
@@ -102,17 +121,19 @@ func (q *Queries) ListAdminMemoryFiles(ctx context.Context, userID uuid.UUID) ([
 }
 
 const listMemoryFiles = `-- name: ListMemoryFiles :many
-
-SELECT path, octet_length(content)::bigint AS bytes FROM memory_files
-WHERE user_id = $1 ORDER BY path
+SELECT path, char_length(content)::bigint AS chars, octet_length(content)::bigint AS bytes, updated_at
+FROM memory_files
+WHERE user_id = $1
+ORDER BY path
 `
 
 type ListMemoryFilesRow struct {
-	Path  string
-	Bytes int64
+	Path      string
+	Chars     int64
+	Bytes     int64
+	UpdatedAt time.Time
 }
 
-// 本文件按用户只读查询虚拟记忆文件，供主代理按需读取、采集分流参考与管理看板观测使用；记忆写入由离线提炼任务维护。
 func (q *Queries) ListMemoryFiles(ctx context.Context, userID uuid.UUID) ([]ListMemoryFilesRow, error) {
 	rows, err := q.db.Query(ctx, listMemoryFiles, userID)
 	if err != nil {
@@ -122,7 +143,12 @@ func (q *Queries) ListMemoryFiles(ctx context.Context, userID uuid.UUID) ([]List
 	var items []ListMemoryFilesRow
 	for rows.Next() {
 		var i ListMemoryFilesRow
-		if err := rows.Scan(&i.Path, &i.Bytes); err != nil {
+		if err := rows.Scan(
+			&i.Path,
+			&i.Chars,
+			&i.Bytes,
+			&i.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -131,4 +157,74 @@ func (q *Queries) ListMemoryFiles(ctx context.Context, userID uuid.UUID) ([]List
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockUserMemory = `-- name: LockUserMemory :exec
+
+SELECT pg_advisory_xact_lock(hashtextextended('memory:' || $1::uuid::text, 0))
+`
+
+// 本文件按用户读写虚拟记忆文件（Personal Wiki），供主代理按需读写、采集分流参考与管理看板只读观测使用。
+// 事务内持有，提交或回滚时释放：串行化同一用户的记忆写操作，防止并发读改写互相覆盖。
+func (q *Queries) LockUserMemory(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockUserMemory, userID)
+	return err
+}
+
+const renameMemoryPath = `-- name: RenameMemoryPath :execrows
+UPDATE memory_files
+SET path = $1::text || substr(path, length($2::text) + 1),
+    updated_at = now()
+WHERE user_id = $3
+  AND (path = $2::text OR starts_with(path, $2::text || '/'))
+`
+
+type RenameMemoryPathParams struct {
+	NewPath string
+	OldPath string
+	UserID  uuid.UUID
+}
+
+func (q *Queries) RenameMemoryPath(ctx context.Context, arg RenameMemoryPathParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renameMemoryPath, arg.NewPath, arg.OldPath, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateMemoryFile = `-- name: UpdateMemoryFile :exec
+UPDATE memory_files
+SET content = $3, updated_at = now()
+WHERE user_id = $1 AND path = $2
+`
+
+type UpdateMemoryFileParams struct {
+	UserID  uuid.UUID
+	Path    string
+	Content string
+}
+
+func (q *Queries) UpdateMemoryFile(ctx context.Context, arg UpdateMemoryFileParams) error {
+	_, err := q.db.Exec(ctx, updateMemoryFile, arg.UserID, arg.Path, arg.Content)
+	return err
+}
+
+const upsertMemoryFile = `-- name: UpsertMemoryFile :exec
+INSERT INTO memory_files (user_id, path, content, updated_at)
+VALUES ($1, $2, $3, now())
+ON CONFLICT (user_id, path) DO UPDATE
+SET content = EXCLUDED.content,
+    updated_at = now()
+`
+
+type UpsertMemoryFileParams struct {
+	UserID  uuid.UUID
+	Path    string
+	Content string
+}
+
+func (q *Queries) UpsertMemoryFile(ctx context.Context, arg UpsertMemoryFileParams) error {
+	_, err := q.db.Exec(ctx, upsertMemoryFile, arg.UserID, arg.Path, arg.Content)
+	return err
 }

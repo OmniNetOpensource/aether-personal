@@ -156,6 +156,7 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("POST /api/agent/v1/credentials", s.requireAgentToken(s.handleAgentCredentials))
 	mux.HandleFunc("POST /api/agent/v1/browser/fill", s.requireAgentToken(s.handleAgentBrowserFill))
 	mux.HandleFunc("GET /api/agent/v1/memories", s.requireAgentToken(s.handleAgentMemories))
+	mux.HandleFunc("POST /api/agent/v1/memories", s.requireAgentToken(s.handleAgentMemoriesWrite))
 	mux.HandleFunc("GET /api/agent/v1/bookmarks", s.requireAgentToken(s.handleAgentBookmarks))
 	mux.HandleFunc("GET /api/agent/v1/bookmarks/read", s.requireAgentToken(s.handleAgentBookmarkRead))
 	mux.HandleFunc("GET /api/agent/v1/history", s.requireAgentToken(s.handleAgentHistorySearch))
