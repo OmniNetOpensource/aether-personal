@@ -9,7 +9,7 @@ import sys
 MIGRATION_NAME_RE = re.compile(r"^(\d+)_.*\.sql$")
 FORBIDDEN_KEYWORD_RE = re.compile(r"\b(DROP|TRUNCATE)\b", re.IGNORECASE)
 ALLOWED_DROP_CONSTRAINT_RE = re.compile(
-    r"^DROP\s+CONSTRAINT\b(?:\s+IF\s+EXISTS\b)?\s+(?:[a-zA-Z_][a-zA-Z0-9_$]*(?![a-zA-Z0-9_$])|\"[^\"]+\")(?!\s+CASCADE\b)",
+    r"^DROP\s+CONSTRAINT\b(?:\s+IF\s+EXISTS\b)?\s+(?:[a-zA-Z_][a-zA-Z0-9_$]*|\"[^\"]+\")(?:\s+RESTRICT\b)?\s*(?:;|,|$)",
     re.IGNORECASE,
 )
 

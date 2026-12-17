@@ -1,10 +1,11 @@
-# 本文件供本机定时 Dreaming 使用：通过现有发布 SSH 连接导出生产增量对话与个人 Wiki 页面，整理抽象后在用户事务锁与备份漂移校验下原子写回生产 PostgreSQL。
+# 本文件供本机定时 Dreaming 使用：通过现有发布 SSH 连接导出生产增量对话与个人 Wiki 页面（附带页面集指纹），整理抽象后在用户事务锁与可选基线指纹校验下原子写回生产 PostgreSQL。
 
 import argparse
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shlex
 import subprocess
@@ -165,30 +166,49 @@ def extract_message_text(content_obj):
     return ""
 
 
-# 导出指定用户的当前 Wiki 页面、定时任务与窗口内增量对话，供手动备份或排查使用。
+# wiki_fingerprint_expr 返回在 PostgreSQL 内对单用户全部 wiki_pages 计算稳定 SHA-256 指纹的 SQL 表达式，供导出与写回锁内复用。
+def wiki_fingerprint_expr(user_id):
+    return (
+        "encode("
+        "sha256("
+        "convert_to("
+        "coalesce("
+        "(SELECT string_agg(path || E'\\x1f' || content, E'\\x1e' ORDER BY path) "
+        f"FROM wiki_pages WHERE user_id = '{user_id}'::uuid), ''"
+        "), 'UTF8')"
+        "), 'hex')"
+    )
+
+
+# 导出指定用户的当前 Wiki 页面、基线指纹、定时任务与窗口内增量对话，供本机 Dreaming 整理抽象。
 def cmd_export(ssh, container, user_identifier, hours, since, wiki_only, out_path):
     user = resolve_user(ssh, container, user_identifier)
     user_id = user["id"]
 
-    wiki_pages = query_json(
+    wiki_snapshot = query_json(
         ssh,
         container,
         f"""
-        SELECT coalesce(
-            json_agg(
-                json_build_object(
-                    'path', path,
-                    'chars', char_length(content),
-                    'updated_at', updated_at,
-                    'content', content
-                ) ORDER BY path
-            ),
-            '[]'::json
-        )
-        FROM wiki_pages
-        WHERE user_id = '{user_id}'::uuid;
+        SELECT json_build_object(
+            'fingerprint', {wiki_fingerprint_expr(user_id)},
+            'pages', coalesce(
+                (SELECT json_agg(
+                    json_build_object(
+                        'path', path,
+                        'chars', char_length(content),
+                        'updated_at', updated_at,
+                        'content', content
+                    ) ORDER BY path
+                )
+                FROM wiki_pages
+                WHERE user_id = '{user_id}'::uuid),
+                '[]'::json
+            )
+        );
         """,
     )
+    wiki_fingerprint = wiki_snapshot["fingerprint"]
+    wiki_pages = wiki_snapshot["pages"]
 
     schedules = query_json(
         ssh,
@@ -263,6 +283,7 @@ def cmd_export(ssh, container, user_identifier, hours, since, wiki_only, out_pat
     payload = {
         "user": user,
         "exported_at": datetime.now(timezone.utc).isoformat(),
+        "wiki_fingerprint": wiki_fingerprint,
         "wiki_pages": wiki_pages,
         "active_schedules": schedules,
         "messages": messages,
@@ -291,8 +312,8 @@ def validate_wiki_bundle(pages_map, max_page_chars):
             raise ValueError("pages 的键和值都必须是字符串")
         if not page_path.startswith("/wiki/") or not page_path.endswith(".md"):
             raise ValueError(f"非法 Wiki 路径（须位于 /wiki/ 且以 .md 结尾）：{page_path}")
-        if ".." in page_path or "\\" in page_path or "//" in page_path:
-            raise ValueError(f"非法 Wiki 路径：{page_path}")
+        if "\\" in page_path or "\x00" in page_path or posixpath.normpath(page_path) != page_path:
+            raise ValueError(f"非法或未归一的 Wiki 路径：{page_path}")
         rel = page_path[len("/wiki/"):]
         if FORBIDDEN_NAME_RE.search(rel):
             raise ValueError(f"禁止按日期流水账或分卷命名 Wiki 页面：{page_path}")
@@ -302,6 +323,12 @@ def validate_wiki_bundle(pages_map, max_page_chars):
             raise ValueError(f"{page_path} 长度 {chars} 超过单页上限 {max_page_chars}")
         total_chars += chars
         normalized[page_path] = body
+
+    sorted_paths = sorted(normalized)
+    for idx, current in enumerate(sorted_paths):
+        prefix = current + "/"
+        if idx + 1 < len(sorted_paths) and sorted_paths[idx + 1].startswith(prefix):
+            raise ValueError(f"页面路径与隐式目录冲突：{current} 与 {sorted_paths[idx + 1]}")
 
     return normalized, total_chars
 
@@ -336,10 +363,15 @@ def backup_existing_wiki(ssh, container, user, backup_dir):
     return backup_path, len(existing)
 
 
-# 在单个 PostgreSQL 事务内原子同步用户 Wiki：加同款用户事务锁与在线追加串行，删除废弃页面，仅在正文变化时更新内容与时间戳。
-def cmd_apply(ssh, container, user_identifier, input_path, max_page_chars, dry_run, backup_dir):
+# 在单个 PostgreSQL 事务内原子同步用户 Wiki：加同款用户事务锁与在线追加串行；若提供基线指纹，锁内核对一致后再写回，防止覆盖整理期间的在线追加。
+def cmd_apply(ssh, container, user_identifier, input_path, max_page_chars, dry_run, backup_dir, expected_fingerprint):
     raw = json.loads(Path(input_path).read_text(encoding="utf-8"))
     pages_map = raw["pages"] if isinstance(raw, dict) and "pages" in raw else raw
+    if not expected_fingerprint and isinstance(raw, dict):
+        expected_fingerprint = raw.get("expected_fingerprint") or raw.get("wiki_fingerprint") or ""
+    expected_fingerprint = expected_fingerprint.strip().lower()
+    if expected_fingerprint and not re.fullmatch(r"[0-9a-f]{64}", expected_fingerprint):
+        raise ValueError("expected_fingerprint 必须为 64 位十六进制 SHA-256")
     normalized, total_chars = validate_wiki_bundle(pages_map, max_page_chars)
     user = resolve_user(ssh, container, user_identifier)
     user_id = user["id"]
@@ -360,8 +392,24 @@ def cmd_apply(ssh, container, user_identifier, input_path, max_page_chars, dry_r
         "BEGIN;",
         "SET LOCAL statement_timeout = '30s';",
         f"SELECT pg_advisory_xact_lock(hashtextextended('wiki:{user_id}', 0));",
-        f"DELETE FROM wiki_pages WHERE user_id = '{user_id}'::uuid AND path NOT IN ({path_literals});",
     ]
+    if expected_fingerprint:
+        statements.append(
+            f"""
+            DO $$
+            DECLARE
+                cur_fp text;
+            BEGIN
+                SELECT {wiki_fingerprint_expr(user_id)} INTO cur_fp;
+                IF cur_fp <> '{expected_fingerprint}' THEN
+                    RAISE EXCEPTION 'wiki_pages changed since export (expected %, current %); re-export and retry', '{expected_fingerprint}', cur_fp;
+                END IF;
+            END $$;
+            """.strip()
+        )
+    statements.append(
+        f"DELETE FROM wiki_pages WHERE user_id = '{user_id}'::uuid AND path NOT IN ({path_literals});"
+    )
     for p, body in sorted(normalized.items()):
         p_hex = p.encode("utf-8").hex()
         b_hex = body.encode("utf-8").hex()
@@ -414,6 +462,7 @@ def main():
     p_apply.add_argument("--user", required=True, help="用户名或 UUID")
     p_apply.add_argument("--input", required=True, help="包含 pages 映射的 JSON 文件路径")
     p_apply.add_argument("--max-page-chars", type=int, default=MAX_PAGE_CHARS)
+    p_apply.add_argument("--expected-fingerprint", default="", help="导出时的 wiki_fingerprint；传入后在锁内校验未发生并发改动")
     p_apply.add_argument("--dry-run", action="store_true", help="仅校验不写库")
 
     args = parser.parse_args()
@@ -429,7 +478,10 @@ def main():
         cmd_export(ssh, container, args.user, args.hours, args.since, args.wiki_only, args.out)
     elif args.command == "apply":
         backup_dir = args.config.resolve().parent / "wiki-backups"
-        cmd_apply(ssh, container, args.user, args.input, args.max_page_chars, args.dry_run, backup_dir)
+        cmd_apply(
+            ssh, container, args.user, args.input, args.max_page_chars,
+            args.dry_run, backup_dir, args.expected_fingerprint,
+        )
 
 
 if __name__ == "__main__":

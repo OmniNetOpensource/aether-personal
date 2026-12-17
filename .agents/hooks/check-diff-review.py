@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# 本文件是 Antigravity Stop 生命周期钩子：在主代理准备收尾且后台任务均空闲时，检测当前分支相对 origin/main 的手写代码 diff 规模；
-# 若改动超过阈值且该 diff 指纹尚未触发过复核，则拦截停机并提示主代理立即派发只读 Review subagent。
+# 本文件是 Antigravity Stop 生命周期钩子：在顶层主代理准备收尾且后台任务均空闲时，检测当前分支相对 origin/main 的手写代码 diff 规模；
+# 若改动超过阈值且该 diff 内容指纹尚未触发过复核，则拦截停机并提示主代理立即派发只读 Review subagent。
 
 import hashlib
 import json
@@ -51,17 +51,15 @@ def run_git(cwd: str, *args: str) -> str | None:
         return None
 
 
-# compute_diff_stats 统计当前分支（含工作区未提交修改）相对 origin/main 共同祖先的手写文件改动量与稳定指纹。
+# compute_diff_stats 统计当前分支（含工作区未提交修改与未跟踪新文件）相对 origin/main 共同祖先的手写代码改动量与内容指纹。
 def compute_diff_stats(cwd: str) -> tuple[int, int, int, str] | None:
     branch = run_git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
     if branch is None or branch.strip() == "main":
         return None
     base = run_git(cwd, "merge-base", "origin/main", "HEAD")
-    head = run_git(cwd, "rev-parse", "HEAD")
-    if not base or not head:
+    if not base:
         return None
     base_sha = base.strip()
-    head_sha = head.strip()
     numstat = run_git(cwd, "diff", "--numstat", base_sha)
     if numstat is None:
         return None
@@ -69,7 +67,7 @@ def compute_diff_stats(cwd: str) -> tuple[int, int, int, str] | None:
     files = 0
     added = 0
     deleted = 0
-    filtered_lines: list[str] = []
+    tracked_paths: list[str] = []
     for raw_line in numstat.splitlines():
         parts = raw_line.split("\t", 2)
         if len(parts) != 3:
@@ -78,18 +76,55 @@ def compute_diff_stats(cwd: str) -> tuple[int, int, int, str] | None:
         if is_ignored_path(file_path):
             continue
         files += 1
-        filtered_lines.append(raw_line)
+        tracked_paths.append(file_path)
         if add_text.isdigit():
             added += int(add_text)
         if del_text.isdigit():
             deleted += int(del_text)
 
-    fingerprint_input = f"{base_sha}\n{head_sha}\n" + "\n".join(filtered_lines)
-    fingerprint = hashlib.sha256(fingerprint_input.encode("utf-8")).hexdigest()
-    return files, added, deleted, fingerprint
+    untracked_raw = run_git(cwd, "ls-files", "--others", "--exclude-standard")
+    untracked_paths: list[str] = []
+    root = Path(cwd)
+    if untracked_raw:
+        for file_path in untracked_raw.splitlines():
+            if not file_path or is_ignored_path(file_path):
+                continue
+            full_path = root / file_path
+            if not full_path.is_file():
+                continue
+            files += 1
+            untracked_paths.append(file_path)
+            try:
+                raw_bytes = full_path.read_bytes()
+                if b"\x00" not in raw_bytes:
+                    added += len(raw_bytes.splitlines())
+            except OSError:
+                pass
+
+    if files == 0:
+        return 0, 0, 0, ""
+
+    hasher = hashlib.sha256()
+    hasher.update(base_sha.encode("utf-8"))
+    if tracked_paths:
+        patch = run_git(cwd, "diff", "--no-color", base_sha, "--", *sorted(tracked_paths))
+        if patch is None:
+            return None
+        hasher.update(b"\x00PATCH\x00")
+        hasher.update(patch.encode("utf-8", errors="replace"))
+    for file_path in sorted(untracked_paths):
+        hasher.update(b"\x00UNTRACKED\x00")
+        hasher.update(file_path.encode("utf-8"))
+        hasher.update(b"\x00")
+        try:
+            hasher.update((root / file_path).read_bytes())
+        except OSError:
+            pass
+
+    return files, added, deleted, hasher.hexdigest()
 
 
-# load_and_update_state 按会话记录已触发过的 diff 指纹，确保同一份改动只触发一次 Review，绝不陷入死循环。
+# already_triggered 按会话记录已触发过的 diff 内容指纹，确保同一份改动只触发一次 Review，绝不陷入死循环。
 def already_triggered(artifact_dir: str, conversation_id: str, fingerprint: str) -> bool:
     if not artifact_dir or not conversation_id:
         return True
@@ -120,6 +155,13 @@ def main() -> int:
         print("{}")
         return 0
 
+    conversation_id = str(payload.get("conversationId") or "")
+    root_conversation_id = str(payload.get("rootConversationId") or "")
+    # 子代理会话不触发 Stop diff 审查，避免 Review 子代理结束时套娃再次派发审查。
+    if root_conversation_id and root_conversation_id != conversation_id:
+        print("{}")
+        return 0
+
     # 仅在正常完成一轮（无未决工具调用、后台全部空闲且非 Stop 续跑）时检查 diff 规模。
     if (
         payload.get("terminationReason") != "NO_TOOL_CALL"
@@ -145,11 +187,7 @@ def main() -> int:
         print("{}")
         return 0
 
-    if already_triggered(
-        str(payload.get("artifactDirectoryPath") or ""),
-        str(payload.get("conversationId") or ""),
-        fingerprint,
-    ):
+    if already_triggered(str(payload.get("artifactDirectoryPath") or ""), conversation_id, fingerprint):
         print("{}")
         return 0
 

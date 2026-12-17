@@ -275,7 +275,9 @@ export const refreshWikiAtom = adminRuntime.fn((_arg: void, get) =>
           if (error._tag === 'AdminAuthError') {
             get.set(authExpiredAtom, true);
           }
-          get.set(wikiPageLoadErrorAtom, error.message);
+          if (get(selectedUserAtom) === userID && get(selectedWikiPathAtom) === nextPath) {
+            get.set(wikiPageLoadErrorAtom, error.message);
+          }
           return Effect.void;
         }),
       );
@@ -303,7 +305,9 @@ export const selectWikiPageAtom = adminRuntime.fn<string>()((pagePath, get) =>
           if (error._tag === 'AdminAuthError') {
             get.set(authExpiredAtom, true);
           }
-          get.set(wikiPageLoadErrorAtom, error.message);
+          if (get(selectedUserAtom) === userID && get(selectedWikiPathAtom) === pagePath) {
+            get.set(wikiPageLoadErrorAtom, error.message);
+          }
           return Effect.void;
         }),
       );

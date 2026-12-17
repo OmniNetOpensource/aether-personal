@@ -167,6 +167,9 @@ func normalizeAppendablePagePath(rawPath string) (string, error) {
 	if cleaned == IndexPath || strings.HasPrefix(cleaned, IndexPath+"/") {
 		return "", errors.New("/wiki/index.md is maintained by offline Dreaming; append to a topic subpage under /wiki/ instead")
 	}
+	if !strings.HasSuffix(cleaned, ".md") {
+		return "", errors.New("wiki page path must end with .md")
+	}
 	return cleaned, nil
 }
 
