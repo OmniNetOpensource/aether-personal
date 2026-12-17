@@ -57,9 +57,9 @@ const KATEX_SCROLL_CLASS =
 const HEADING_BASE_CLASS = `font-semibold text-ink tracking-[-0.01em] ${KATEX_SCROLL_CLASS}`;
 const TABLE_CELL_CLASS = 'min-w-[100px] px-3 py-2 border-b border-line align-top text-sm';
 
-// 行内信息来源采用无框轻雾短签，紧跟引用句末而不撑高正文行距，悬停时再强化对比。
+// 行内信息来源采用无框轻雾短签，紧跟引用句末而不撑高正文行距，悬停时再强化对比；align-middle 避免 WebKit 将 overflow:clip 的 inline-block 基线退化到底边导致上移。
 const SOURCE_CHIP_CLASS =
-  'inline-block max-w-[11em] m-0 ml-1 px-[6px] py-[1px] rounded-[5px] bg-source-chip-bg text-source-chip-fg text-[12px] font-medium leading-[18px] no-underline align-[1px] whitespace-nowrap overflow-clip text-ellipsis transition-[background-color,color] duration-140 ease-out hover:bg-source-chip-hover-bg hover:text-source-chip-hover-fg motion-reduce:transition-none';
+  'inline-block max-w-[11em] m-0 ml-1 px-[6px] py-[1px] rounded-[5px] bg-source-chip-bg text-source-chip-fg text-[12px] font-medium leading-[18px] no-underline align-middle whitespace-nowrap overflow-clip text-ellipsis transition-[background-color,color] duration-140 ease-out hover:bg-source-chip-hover-bg hover:text-source-chip-hover-fg motion-reduce:transition-none';
 const MARKDOWN_ROOT_CLASS =
   'min-w-0 max-w-full font-sans text-[16px] leading-[26px] font-normal text-ink [overflow-wrap:anywhere] [&>*:first-child]:mt-0 [&>*:first-child]:pt-0 [&>*:last-child]:mb-0 [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-[0.25em] [&_.katex]:text-[1.05em] [&>ul:has(.katex)]:max-w-full [&>ul:has(.katex)]:overflow-x-auto [&>ul:has(.katex)]:overflow-y-hidden [&>ul:has(.katex)]:py-[0.1em] [&>ol:has(.katex)]:max-w-full [&>ol:has(.katex)]:overflow-x-auto [&>ol:has(.katex)]:overflow-y-hidden [&>ol:has(.katex)]:py-[0.1em]';
 
