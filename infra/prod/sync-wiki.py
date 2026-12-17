@@ -333,10 +333,11 @@ def backup_existing_wiki(ssh, container, user, backup_dir):
         encoding="utf-8",
     )
     os.chmod(backup_path, 0o600)
-    return backup_path, len(existing)
+    latest_updated = max((item["updated_at"] for item in existing if item.get("updated_at")), default=None)
+    return backup_path, len(existing), latest_updated
 
 
-# 在单个 PostgreSQL 事务内原子同步用户 Wiki：删除废弃页面，仅在正文变化时更新内容与时间戳。
+# 在单个 PostgreSQL 事务内原子同步用户 Wiki：加同款用户事务锁并核对备份基线未漂移，避免覆盖备份期间的在线写入。
 def cmd_apply(ssh, container, user_identifier, input_path, max_page_chars, dry_run, backup_dir):
     raw = json.loads(Path(input_path).read_text(encoding="utf-8"))
     pages_map = raw["pages"] if isinstance(raw, dict) and "pages" in raw else raw
@@ -350,15 +351,36 @@ def cmd_apply(ssh, container, user_identifier, input_path, max_page_chars, dry_r
             print(f"  {p} ({len(body)} chars)")
         return
 
-    backup_path, prev_count = backup_existing_wiki(ssh, container, user, backup_dir)
+    backup_path, prev_count, prev_latest_updated = backup_existing_wiki(ssh, container, user, backup_dir)
 
     path_literals = ", ".join(
         f"convert_from(decode('{p.encode('utf-8').hex()}', 'hex'), 'UTF8')"
         for p in sorted(normalized)
     )
+    if prev_latest_updated is None:
+        expected_latest_sql = "NULL::timestamptz"
+    else:
+        latest_hex = prev_latest_updated.encode("utf-8").hex()
+        expected_latest_sql = f"convert_from(decode('{latest_hex}', 'hex'), 'UTF8')::timestamptz"
+
     statements = [
         "BEGIN;",
         "SET LOCAL statement_timeout = '30s';",
+        f"SELECT pg_advisory_xact_lock(hashtextextended('wiki:{user_id}', 0));",
+        f"""
+        DO $$
+        DECLARE
+            cur_count bigint;
+            cur_latest timestamptz;
+        BEGIN
+            SELECT count(*), max(updated_at) INTO cur_count, cur_latest
+            FROM wiki_pages
+            WHERE user_id = '{user_id}'::uuid;
+            IF cur_count <> {prev_count} OR cur_latest IS DISTINCT FROM {expected_latest_sql} THEN
+                RAISE EXCEPTION 'wiki_pages changed since backup; re-export and retry';
+            END IF;
+        END $$;
+        """.strip(),
         f"DELETE FROM wiki_pages WHERE user_id = '{user_id}'::uuid AND path NOT IN ({path_literals});",
     ]
     for p, body in sorted(normalized.items()):

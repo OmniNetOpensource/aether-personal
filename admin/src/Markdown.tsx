@@ -260,7 +260,13 @@ function buildComponents(
     ),
     a: (props) => {
       if (onOpenWikiPath && props.href?.startsWith('/wiki/')) {
-        const targetPath = props.href;
+        const rawPath = props.href.split(/[?#]/, 1)[0];
+        let targetPath = rawPath;
+        try {
+          targetPath = decodeURIComponent(rawPath);
+        } catch {
+          targetPath = rawPath;
+        }
         return (
           <button
             type="button"

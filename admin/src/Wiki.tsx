@@ -88,11 +88,12 @@ export function WikiPage({
   const [collapsedDirs, setCollapsedDirs] = useState<ReadonlySet<string>>(() => new Set());
   const [mobileShowReader, setMobileShowReader] = useState(false);
 
-  const maxChars = list?.max_page_chars ?? 12000;
-  const warnChars = list?.warn_page_chars ?? 9600;
+  const activeList = list && list.user_id === userID ? list : null;
+  const maxChars = activeList?.max_page_chars ?? 12000;
+  const warnChars = activeList?.warn_page_chars ?? 9600;
 
   const stats = useMemo(() => {
-    const pages = list?.pages ?? [];
+    const pages = activeList?.pages ?? [];
     let totalChars = 0;
     let totalBytes = 0;
     let topicCount = 0;
@@ -124,10 +125,10 @@ export function WikiPage({
       warningPages,
       latest,
     };
-  }, [list, warnChars]);
+  }, [activeList, warnChars]);
 
   const filteredPages = useMemo(() => {
-    const pages = list?.pages ?? [];
+    const pages = activeList?.pages ?? [];
     const needle = query.trim().toLowerCase();
     const matched = needle
       ? pages.filter((item) => item.path.toLowerCase().includes(needle))
@@ -142,7 +143,7 @@ export function WikiPage({
       });
     }
     return matched;
-  }, [list, query, sortMode]);
+  }, [activeList, query, sortMode]);
 
   const indexEntry = useMemo(
     () => filteredPages.find((item) => item.path === wikiIndexPath) ?? null,
@@ -162,7 +163,7 @@ export function WikiPage({
     );
   }
 
-  if (!list) {
+  if (!activeList) {
     return (
       <div className="grid min-h-[180px] place-items-center rounded-[14px] border border-card-border bg-surface text-[13.5px] text-ink-muted shadow-card">
         正在读取 Wiki 页面…
@@ -170,7 +171,7 @@ export function WikiPage({
     );
   }
 
-  if (list.pages.length === 0) {
+  if (activeList.pages.length === 0) {
     return (
       <Empty
         title="该账号暂无 Wiki 页面"
@@ -249,7 +250,7 @@ export function WikiPage({
     );
   }
 
-  const activePage = page && page.path === selectedPath ? page : null;
+  const activePage = page && page.user_id === userID && page.path === selectedPath ? page : null;
   const activePercent = activePage ? Math.min(100, Math.round((activePage.chars / maxChars) * 100)) : 0;
   const activeWarn = activePage ? activePage.chars >= warnChars : false;
   const sourceLines = activePage ? activePage.content.split('\n') : [];
@@ -524,7 +525,7 @@ export function WikiPage({
                 text={activePage.content}
                 notify={notify}
                 onOpenWikiPath={(target) => {
-                  if (list.pages.some((item) => item.path === target)) {
+                  if (activeList.pages.some((item) => item.path === target)) {
                     handlePickPage(target);
                   } else {
                     notify(`未找到对应 Wiki 页面：${target}`);

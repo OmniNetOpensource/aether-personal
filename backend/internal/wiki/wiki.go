@@ -155,8 +155,8 @@ func parseWriteInput(rawBody []byte) (writeInput, string) {
 		if oldCleaned == Directory || oldCleaned == IndexPath {
 			return writeInput{}, "Error: /wiki and /wiki/index.md cannot be renamed"
 		}
-		if newCleaned == Directory || newCleaned == IndexPath {
-			return writeInput{}, "Error: cannot rename onto /wiki or /wiki/index.md"
+		if newCleaned == Directory || newCleaned == IndexPath || strings.HasPrefix(newCleaned, IndexPath+"/") {
+			return writeInput{}, "Error: cannot rename onto or under /wiki or /wiki/index.md"
 		}
 		if oldCleaned == newCleaned {
 			return writeInput{}, "Error: old_path and new_path must be different"
@@ -178,7 +178,7 @@ func parseWriteInput(rawBody []byte) (writeInput, string) {
 	return input, ""
 }
 
-// normalizeWritablePagePath 校验并归一单个可写页面路径，禁止把根目录 /wiki 当成普通页面写入。
+// normalizeWritablePagePath 校验并归一单个可写页面路径，禁止把根目录 /wiki 当成普通页面或把 /wiki/index.md 当成目录。
 func normalizeWritablePagePath(rawPath string) (string, error) {
 	cleaned, err := NormalizePath(rawPath)
 	if err != nil {
@@ -186,6 +186,9 @@ func normalizeWritablePagePath(rawPath string) (string, error) {
 	}
 	if cleaned == Directory {
 		return "", errors.New("path must be a page under /wiki/")
+	}
+	if strings.HasPrefix(cleaned, IndexPath+"/") {
+		return "", errors.New("cannot place pages under /wiki/index.md")
 	}
 	return cleaned, nil
 }
