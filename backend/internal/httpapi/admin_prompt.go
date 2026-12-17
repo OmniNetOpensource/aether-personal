@@ -61,7 +61,7 @@ func (s *server) adminSystemPrompt(w http.ResponseWriter, r *http.Request) {
 		username           string
 		hasCollector       bool
 		hasArchivedHistory bool
-		memoryRoot         string
+		wikiIndex          string
 		activeModel        = modelsettings.DefaultMainModel
 	)
 
@@ -108,12 +108,12 @@ func (s *server) adminSystemPrompt(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		activeModel = userModelSettings.MainModel
-		memoryRoot, err = queries.GetMemoryFile(r.Context(), database.GetMemoryFileParams{
+		wikiIndex, err = queries.GetWikiPage(r.Context(), database.GetWikiPageParams{
 			UserID: parsedID,
-			Path:   agent.MemoryRootPath,
+			Path:   agent.WikiIndexPath,
 		})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			internalError(w, r, "load root memory for admin system prompt", err)
+			internalError(w, r, "load wiki index for admin system prompt", err)
 			return
 		}
 		if err := tx.Commit(r.Context()); err != nil {
@@ -123,7 +123,7 @@ func (s *server) adminSystemPrompt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	displayCaps := agent.DisplayCapabilitiesFor(activeModel)
-	fullText, mainSections := agent.MainPromptSections(hasCollector, hasArchivedHistory, displayCaps, memoryRoot)
+	fullText, mainSections := agent.MainPromptSections(hasCollector, hasArchivedHistory, displayCaps, wikiIndex)
 	sections := make([]adminPromptSection, 0, len(mainSections))
 	for _, section := range mainSections {
 		sections = append(sections, adminPromptSection{

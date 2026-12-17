@@ -1,4 +1,4 @@
-// 本文件提供沙箱直接调用的只读个人记忆、归档历史、收藏架与外部采集事件 HTTP 接口：固定按当前令牌归属用户执行参数化 sqlc 查询。
+// 本文件提供沙箱直接调用的个人 Wiki 读写接口，以及归档历史、收藏架与外部采集事件的只读 HTTP 接口：固定按当前令牌归属用户执行参数化 sqlc 查询。
 
 package httpapi
 
@@ -17,6 +17,7 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/wiki"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -43,13 +44,16 @@ const (
 	agentBookmarkMaxLimit            = 50
 	agentBookmarkOutputMaxRunes      = 24000
 	agentBookmarkReadMaxRunes        = 24000
+	agentWikiWriteBodyMaxBytes       = 128 << 10
 	agentReadonlyQueryTimeout        = 6 * time.Second
 )
 
-// agentMemoryFileItem 描述记忆清单中的单个虚拟文件路径与字节大小。
-type agentMemoryFileItem struct {
-	Path  string `json:"path"`
-	Bytes int64  `json:"bytes"`
+// agentWikiPageItem 描述 Wiki 清单中的单个虚拟页面路径、字符数、字节大小与更新时间。
+type agentWikiPageItem struct {
+	Path      string    `json:"path"`
+	Chars     int64     `json:"chars"`
+	Bytes     int64     `json:"bytes"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // agentHistorySearchItem 描述归档历史检索结果中的单条命中摘录。
@@ -127,41 +131,83 @@ type agentBookmarkItem struct {
 	KeywordHits  *int64    `json:"keyword_hits,omitempty"`
 }
 
-// handleAgentMemories 处理 GET /api/agent/v1/memories：不传 path 时列出全部记忆路径，传 path 时读取该文件正文。
-func (s *server) handleAgentMemories(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
+// handleAgentWiki 处理 GET /api/agent/v1/wiki：不传 path（或传 /wiki）时列出全部页面路径与字符占用，传页面路径时读取全文。
+func (s *server) handleAgentWiki(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
 	queryCtx, cancel := context.WithTimeout(r.Context(), agentReadonlyQueryTimeout)
 	defer cancel()
 
-	path := strings.TrimSpace(r.URL.Query().Get("path"))
-	if path == "" {
-		rows, err := s.queries.ListMemoryFiles(queryCtx, grant.UserID)
+	rawPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	targetPath := ""
+	if rawPath != "" {
+		cleaned, err := wiki.NormalizePath(rawPath)
 		if err != nil {
-			s.writeAgentReadonlyError(w, "memories.list", grant.UserID, err)
+			writeAgentError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		files := make([]agentMemoryFileItem, 0, len(rows))
-		for _, row := range rows {
-			files = append(files, agentMemoryFileItem{Path: row.Path, Bytes: row.Bytes})
+		if cleaned != wiki.Directory {
+			targetPath = cleaned
 		}
-		writeAgentJSON(w, http.StatusOK, map[string]any{"files": files})
+	}
+	if targetPath == "" {
+		rows, err := s.queries.ListWikiPages(queryCtx, grant.UserID)
+		if err != nil {
+			s.writeAgentReadonlyError(w, "wiki.list", grant.UserID, err)
+			return
+		}
+		pages := make([]agentWikiPageItem, 0, len(rows))
+		for _, row := range rows {
+			pages = append(pages, agentWikiPageItem{
+				Path:      row.Path,
+				Chars:     row.Chars,
+				Bytes:     row.Bytes,
+				UpdatedAt: row.UpdatedAt,
+			})
+		}
+		writeAgentJSON(w, http.StatusOK, map[string]any{
+			"max_page_chars":  wiki.MaxPageCharacters,
+			"warn_page_chars": wiki.WarnPageCharacters,
+			"pages":           pages,
+		})
 		return
 	}
 
-	content, err := s.queries.GetMemoryFile(queryCtx, database.GetMemoryFileParams{
+	content, err := s.queries.GetWikiPage(queryCtx, database.GetWikiPageParams{
 		UserID: grant.UserID,
-		Path:   path,
+		Path:   targetPath,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeAgentError(w, http.StatusNotFound, "memory file not found")
+		writeAgentError(w, http.StatusNotFound, "wiki page not found")
 		return
 	}
 	if err != nil {
-		s.writeAgentReadonlyError(w, "memories.read", grant.UserID, err)
+		s.writeAgentReadonlyError(w, "wiki.read", grant.UserID, err)
 		return
 	}
 	writeAgentJSON(w, http.StatusOK, map[string]any{
-		"path":    path,
+		"path":    targetPath,
+		"chars":   utf8.RuneCountInString(content),
 		"content": content,
+	})
+}
+
+// handleAgentWikiWrite 处理 POST /api/agent/v1/wiki 的在线追加（append-only）请求，支持可选 Idempotency-Key 并在用户 Wiki 事务锁内串行落库。
+func (s *server) handleAgentWikiWrite(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
+	rawBody, ok := readAgentBody(w, r, agentWikiWriteBodyMaxBytes)
+	if !ok {
+		return
+	}
+	s.runAgentIdempotent(w, r, grant, "wiki", rawBody, func() (int, []byte, agentOpOutcome) {
+		var result string
+		err := pgx.BeginFunc(r.Context(), s.databasePool, func(tx pgx.Tx) error {
+			var txErr error
+			result, txErr = wiki.AppendInTx(r.Context(), database.New(tx), grant.UserID, rawBody)
+			return txErr
+		})
+		if err != nil {
+			slog.Error("agent wiki append failed", "user_id", grant.UserID, "error", err)
+			return marshalAgentError(http.StatusInternalServerError, "internal server error", agentOpUnknown)
+		}
+		return formatAgentToolResult(result)
 	})
 }
 
