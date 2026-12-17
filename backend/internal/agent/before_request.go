@@ -364,7 +364,7 @@ func (r *Runner) maybeRuntimeCompact(ctx context.Context, rows []database.ListAg
 	}
 	// 上一轮流式输出可能将租约状态留在“正在回复”，压缩前切回默认思考文案避免前端误展示。
 	r.setStatus(DefaultThinkingStatus)
-	if err := r.compactContext(compactCtx, rows[:compactEndIndex+1], rows[compactEndIndex].Sequence, usage.Model, "compact"); err != nil {
+	if err := r.compactContext(compactCtx, rows[:compactEndIndex+1], rows[compactEndIndex].Sequence, usage.Model, "compact", false); err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
