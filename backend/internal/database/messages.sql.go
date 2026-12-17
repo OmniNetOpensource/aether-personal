@@ -44,7 +44,7 @@ type CompleteMainReplyParams struct {
 	Visible bool
 }
 
-// 仅为实际引用的工作区文件附加可信 parts。界面从正文渲染，parts 只用于共享列表，模型不能自填元数据。
+// 仅为实际引用的工作区文件附加可信 parts。界面从正文渲染，parts 供管理时间线、历史检索与表单最近附件列表索引，模型不能自填元数据。
 func (q *Queries) CompleteMainReply(ctx context.Context, arg CompleteMainReplyParams) error {
 	_, err := q.db.Exec(ctx, completeMainReply,
 		arg.ID,
