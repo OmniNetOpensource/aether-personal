@@ -499,7 +499,7 @@ export function ChatMessageList({
       <div
         ref={bindViewport}
         id="messages"
-        className="min-h-0 w-full flex-1 overflow-y-auto overscroll-y-contain [overflow-anchor:none] scrollbar-forest"
+        className="isolate min-h-0 w-full flex-1 overflow-y-auto overscroll-y-contain [overflow-anchor:none] scrollbar-forest"
         aria-label="聊天消息"
         tabIndex={0}
         onWheel={handleUserScrollStart}

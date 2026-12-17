@@ -37,6 +37,13 @@ type AnalyticsEvent struct {
 	ReceivedAt time.Time
 }
 
+type Bookmark struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	MessageID uuid.UUID
+	CreatedAt time.Time
+}
+
 type ChatgptOauth struct {
 	ID                     int32
 	HostID                 string

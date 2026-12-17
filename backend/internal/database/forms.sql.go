@@ -108,7 +108,7 @@ const insertVisibleFormMessage = `-- name: InsertVisibleFormMessage :one
 INSERT INTO messages (user_id, role, content, sender, visible)
 VALUES ($1, 'user', $2, 'user', true)
 RETURNING id, role, sender, client_message_id, content, created_at,
-    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor, ''::text AS form_status
+    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor, ''::text AS form_status, false::boolean AS bookmarked
 `
 
 type InsertVisibleFormMessageParams struct {
@@ -125,6 +125,7 @@ type InsertVisibleFormMessageRow struct {
 	CreatedAt       time.Time
 	ChangeCursor    int64
 	FormStatus      string
+	Bookmarked      bool
 }
 
 // 写入用户提交表单后的消息行：对聊天界面展示脱敏后的 user_text，同时将真实提交载荷保存在 content 中供 Main 继续执行。
@@ -140,6 +141,7 @@ func (q *Queries) InsertVisibleFormMessage(ctx context.Context, arg InsertVisibl
 		&i.CreatedAt,
 		&i.ChangeCursor,
 		&i.FormStatus,
+		&i.Bookmarked,
 	)
 	return i, err
 }
