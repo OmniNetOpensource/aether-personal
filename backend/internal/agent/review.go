@@ -35,11 +35,11 @@ const (
 var replyReviewQuestions = map[string]llm.DecisionQuestion{
 	"needs_redo": {
 		Type: "noul",
-		Instructions: "Evaluate the CANDIDATE FINAL REPLY against the SYSTEM INSTRUCTIONS (including the user's /memories/memory.md index at the end) and the full conversation + tool execution history (including any attached images). " +
+		Instructions: "Evaluate the CANDIDATE FINAL REPLY against the SYSTEM INSTRUCTIONS (including the user's /wiki/index.md index at the end) and the full conversation + tool execution history (including any attached images). " +
 			"Answer YES if the assistant stopped lazily or left the user's request unfinished, specifically when ANY of the following holds: " +
 			"(1) Premature stop: returns an unverified/incomplete result ('not verified', 'unable to confirm', 'cannot recover') or proposes a feasible next step the assistant can run itself (writing a sandbox script, web search, reverse image search, checking official sites/docs, reading full files) and asks permission instead of executing it. " +
-			"(2) Unnecessary asking: asks the user or pops an interactive form for facts already available in the conversation, /memories/memory.md index and linked memory files, archived history, or public sources. " +
-			"(3) Missed requirement or ignored tool error: omits an explicit part of the user's request or one of multiple items, ignores a requested primary source (such as full exported chat logs listed in memory), or proceeds with empty/truncated results after a tool error, rate limit, or head/cut truncation without retrying. " +
+			"(2) Unnecessary asking: asks the user or pops an interactive form for facts already available in the conversation, /wiki/index.md index and linked wiki pages, archived history, or public sources. " +
+			"(3) Missed requirement or ignored tool error: omits an explicit part of the user's request or one of multiple items, ignores a requested primary source (such as full exported chat logs listed in wiki), or proceeds with empty/truncated results after a tool error, rate limit, or head/cut truncation without retrying. " +
 			"Answer NO if the reply satisfactorily answers the user's request with verified facts, is casual chat / direct opinion / brief Q&A needing no further work, or is blocked by a genuine external hard blocker (account login/QR scan, private undisclosed user premise, or explicit approval before an action with real external side effects).",
 	},
 	"issue_type": {
@@ -47,7 +47,7 @@ var replyReviewQuestions = map[string]llm.DecisionQuestion{
 		Instructions: "Classify the primary completion issue in the CANDIDATE FINAL REPLY, or choose acceptable if the reply should be sent to the user.",
 		Criteria: map[string]string{
 			"premature_stop":              "Stopped early with an unverified/half-baked answer, or proposed a feasible method/script/search the assistant could run itself and asked instead of doing it.",
-			"unnecessary_ask":             "Asked the user or showed a form for information already findable in memory files, conversation history, workspace files, or public sources.",
+			"unnecessary_ask":             "Asked the user or showed a form for information already findable in wiki pages, conversation history, workspace files, or public sources.",
 			"missed_requirement_or_error": "Missed an explicit user requirement, skipped a requested primary source, or ignored a tool error/rate-limit/truncation and answered from incomplete output.",
 			"acceptable":                  "Satisfactorily completed the request, normal casual chat needing no tools, or genuinely blocked by login/private info/side-effect confirmation.",
 		},

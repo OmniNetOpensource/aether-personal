@@ -146,14 +146,6 @@ type MainWork struct {
 	UserID uuid.UUID
 }
 
-type MemoryFile struct {
-	ID        uuid.UUID
-	UserID    uuid.UUID
-	Path      string
-	Content   string
-	UpdatedAt time.Time
-}
-
 type Message struct {
 	ID                     uuid.UUID
 	UserID                 uuid.UUID
@@ -303,6 +295,14 @@ type UserSkill struct {
 	Enabled     bool
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+type WikiPage struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	Path      string
+	Content   string
+	UpdatedAt time.Time
 }
 
 type WorkspaceUpload struct {

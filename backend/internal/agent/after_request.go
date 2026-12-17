@@ -491,7 +491,7 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 	if err != nil {
 		return err
 	}
-	memoryRoot, err := loadMemoryRoot(ctx, queries, r.userID)
+	wikiIndex, err := loadWikiIndex(ctx, queries, r.userID)
 	if err != nil {
 		return err
 	}
@@ -504,7 +504,7 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 		}
 		summaryPrefix = hotContextSummaryPrompt
 	}
-	request := r.buildAgentRequest(rows, model, hasCollector, memoryRoot)
+	request := r.buildAgentRequest(rows, model, hasCollector, wikiIndex)
 	request.Messages = append(request.Messages, runtimeMessage("compaction", compactInstructions+"\n\n"+prompt))
 	var compactStepID uuid.UUID
 	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
