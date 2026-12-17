@@ -1,9 +1,10 @@
-// 本文件是助手消息气泡组件：渲染可折叠的 Markdown 正文、底部朗读/复制/分享/时间栏，以及 aether 从工作区发回的独立图片与可下载文件气泡。
+// 本文件渲染助手消息的可折叠正文、行内演示、底部操作与独立附件气泡。
 
 import { useEffect, useRef, useState } from 'react';
 import { trackEvent } from '../../../lib/analytics.js';
 import type { ChatMessage } from '../../../lib/ChatController.js';
 import { Markdown } from '../../markdown/Markdown.js';
+import { ArtifactMessage } from '../../openui/Artifact.js';
 import { InteractionMessage } from '../forms/context.js';
 import { CollapsibleMessage } from './CollapsibleMessage.js';
 import { FileAttachmentCard } from '../attachments/FileAttachmentCard.js';
@@ -175,7 +176,9 @@ export function AssistantMessageBubble({
                 className="font-sans text-[16px] leading-[26px] font-normal text-ink [overflow-wrap:anywhere] data-[quote-target]:rounded-sm data-[quote-target]:outline-2 data-[quote-target]:outline-gold data-[quote-target]:outline-offset-4"
               >
                 <InteractionMessage value={message}>
-                  <Markdown text={message.text} mode={isStreaming ? 'streaming' : 'message'} />
+                  <ArtifactMessage value={{ expanded, onExpandedChange }}>
+                    <Markdown text={message.text} mode={isStreaming ? 'streaming' : 'message'} />
+                  </ArtifactMessage>
                 </InteractionMessage>
               </div>
             ) : null}

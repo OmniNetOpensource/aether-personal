@@ -284,7 +284,7 @@ function mergeRows(
       // 内联文件只在正文中渲染，和历史附件一样让共享列表缓存失效。
       if (
         hasSharedAttachment(message.parts) ||
-        (!message.isUser && /\bFile(?:List)?\s*\(/.test(message.text))
+        (!message.isUser && /\b(?:File(?:List)?|Artifact)\s*\(/.test(message.text))
       )
         hasNewAttachment = true;
       next.push(message);
