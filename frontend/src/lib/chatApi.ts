@@ -74,6 +74,32 @@ export const ChatSearchResultsSchema = Schema.Struct({
 });
 export type ChatSearchResults = typeof ChatSearchResultsSchema.Type;
 
+// ChatBookmarkSchema 描述收藏架列表中的单条已收藏助手回答摘要。
+export const ChatBookmarkSchema = Schema.Struct({
+  id: Schema.String,
+  message_id: Schema.String,
+  bookmarked_at: Schema.String,
+  message_created_at: Schema.String,
+  excerpt: Schema.String,
+});
+export type ChatBookmark = typeof ChatBookmarkSchema.Type;
+
+// ChatBookmarksSchema 描述一页收藏列表及下一页游标。
+export const ChatBookmarksSchema = Schema.Struct({
+  bookmarks: Schema.Array(ChatBookmarkSchema),
+  next_before: Schema.optional(Schema.String),
+});
+export type ChatBookmarksResult = typeof ChatBookmarksSchema.Type;
+
+// BookmarkMutationSchema 描述收藏或取消收藏后的最新服务端状态。
+export const BookmarkMutationSchema = Schema.Struct({
+  id: Schema.optional(Schema.String),
+  message_id: Schema.String,
+  bookmarked: Schema.Boolean,
+  bookmarked_at: Schema.optional(Schema.String),
+});
+export type BookmarkMutationResult = typeof BookmarkMutationSchema.Type;
+
 // ChatSharedFileKind 枚举聊天共享文件浮层支持的类型筛选值。
 export type ChatSharedFileKind = 'all' | 'file' | 'image';
 
@@ -368,6 +394,48 @@ export function listChatFilesEffect(
       {
         headers: { Accept: 'application/json' },
         fallbackError: '共享文件加载失败，请重试',
+      },
+    );
+  });
+}
+
+// listBookmarksEffect 按收藏时间倒序读取当前用户的收藏架列表，支持可选关键词筛选与游标分页。
+export function listBookmarksEffect(
+  token: string,
+  options?: {
+    readonly keyword?: string;
+    readonly before?: string;
+  },
+): Effect.Effect<ChatBookmarksResult, ApiError, ApiClient> {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    const query = new URLSearchParams();
+    if (options?.keyword) query.set('q', options.keyword);
+    if (options?.before) query.set('before', options.before);
+    const suffix = query.size > 0 ? `?${query.toString()}` : '';
+    return yield* api.requestJson(`/api/bookmarks${suffix}`, token, ChatBookmarksSchema, {
+      headers: { Accept: 'application/json' },
+      fallbackError: '收藏架加载失败，请重试',
+    });
+  });
+}
+
+// setMessageBookmarkEffect 幂等收藏（PUT）或取消收藏（DELETE）指定的助手回答。
+export function setMessageBookmarkEffect(
+  token: string,
+  messageID: string,
+  bookmarked: boolean,
+): Effect.Effect<BookmarkMutationResult, ApiError, ApiClient> {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    return yield* api.requestJson(
+      `/api/messages/${encodeURIComponent(messageID)}/bookmark`,
+      token,
+      BookmarkMutationSchema,
+      {
+        method: bookmarked ? 'PUT' : 'DELETE',
+        headers: { Accept: 'application/json' },
+        fallbackError: bookmarked ? '收藏失败，请重试' : '取消收藏失败，请重试',
       },
     );
   });

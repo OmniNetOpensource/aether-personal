@@ -40,4 +40,4 @@ RETURNING id, title, description, submit_label, fields, status, created_at, reso
 INSERT INTO messages (user_id, role, content, sender, visible)
 VALUES ($1, 'user', $2, 'user', true)
 RETURNING id, role, sender, client_message_id, content, created_at,
-    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor, ''::text AS form_status;
+    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor, ''::text AS form_status, false::boolean AS bookmarked;
