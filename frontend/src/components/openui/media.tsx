@@ -46,8 +46,8 @@ function SitePicture({ source, alt, layout, getGroup }: Picture) {
         type="button"
         className={
           isThumbnail
-            ? 'relative z-20 flex size-full items-center justify-center text-xs text-ink-muted transition-colors hover:text-ink motion-reduce:transition-none'
-            : 'relative z-20 text-xs text-ink-muted'
+            ? 'relative z-[2] flex size-full items-center justify-center text-xs text-ink-muted transition-colors hover:text-ink motion-reduce:transition-none'
+            : 'text-xs text-ink-muted'
         }
         onClick={() => setFailedSource(null)}
       >
@@ -185,13 +185,13 @@ export const ImageGallery = defineComponent({
           {items.map((item, i) => (
             <div
               key={i}
-              className={`relative aspect-[1.23] w-[min(40px,20%)] shrink-0 overflow-hidden rounded-[7px] bg-surface-muted [&>button]:size-full [&>button]:leading-none ${i === index ? 'outline-1 outline-offset-2 outline-gold' : ''}`}
+              className={`relative isolate aspect-[1.23] w-[min(40px,20%)] shrink-0 overflow-hidden rounded-[7px] bg-surface-muted [&>button]:size-full [&>button]:leading-none ${i === index ? 'outline-1 outline-offset-2 outline-gold' : ''}`}
             >
               <button
                 type="button"
                 aria-pressed={i === index}
                 aria-label={item.caption}
-                className="absolute inset-0 z-10 rounded-[7px] focus-visible:-outline-offset-2"
+                className="absolute inset-0 z-[1] rounded-[7px] focus-visible:-outline-offset-2"
                 onClick={() => choose(i)}
               />
               <PrivateImage source={item.source} alt={item.caption} layout="thumbnail" />

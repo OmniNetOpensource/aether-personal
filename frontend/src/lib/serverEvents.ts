@@ -15,6 +15,7 @@ export const ChatMessageRowSchema = Schema.Struct({
   form_status: Schema.optional(
     Schema.Literals(['pending', 'submitted', 'cancelled', 'superseded']),
   ),
+  bookmarked: Schema.optional(Schema.Boolean),
 });
 export type ChatMessageRow = typeof ChatMessageRowSchema.Type;
 

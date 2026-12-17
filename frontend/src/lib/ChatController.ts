@@ -1,6 +1,16 @@
 // 本文件是纯 Effect 聊天会话控制器：登录与消息读写走 HTTP，已登录连接仅通过 WebSocket 接收实时推送与运行状态。
 
-import { Effect, FiberHandle, Queue, Scope, SubscriptionRef } from 'effect';
+import {
+  Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  FiberHandle,
+  Queue,
+  Scope,
+  SubscriptionRef,
+} from 'effect';
 import { ApiClient } from './api.js';
 import type { ApiError } from './api.js';
 import {
@@ -10,16 +20,19 @@ import {
   fetchOlderMessagesEffect,
   getAuthConfigEffect,
   getAuthSessionEffect,
+  listBookmarksEffect,
   loginAccountEffect,
   logoutAuthSessionEffect,
   registerAccountEffect,
   searchMessagesEffect,
   sendMessageEffect,
+  setMessageBookmarkEffect,
   updateAccountEffect,
 } from './chatApi.js';
 import type {
   AuthAccount,
   AuthToken,
+  ChatBookmarksResult,
   ChatSearchResults,
   MessageContextResult,
   UpdateAccountInput,
@@ -51,6 +64,7 @@ export interface ChatMessage {
   readonly position: string;
   readonly isStreaming?: boolean;
   readonly formStatus?: ChatMessageRow['form_status'];
+  readonly bookmarked?: boolean;
 }
 
 // StreamingDraft 记录当前正在通过 WebSocket 流式接收中的助手正文草稿；正式消息落库后按 replyId 原地替换。
@@ -74,6 +88,7 @@ export interface ChatState {
   readonly pendingFormRequest: PendingFormRequest | null;
   readonly loadingHistory: boolean;
   readonly hasMoreHistory: boolean;
+  readonly bookmarkOverrides: Readonly<Record<string, boolean>>;
   readonly username: string;
   readonly iconURL: string;
   readonly devLoginAvailable: boolean;
@@ -96,6 +111,7 @@ export const initialChatState: ChatState = {
   pendingFormRequest: null,
   loadingHistory: false,
   hasMoreHistory: true,
+  bookmarkOverrides: {},
   username: '',
   iconURL: '/app-icon.png',
   devLoginAvailable: false,
@@ -170,6 +186,7 @@ export function chatMessageFromRow(row: ChatMessageRow): ChatMessage {
     createdAt: new Date(row.created_at),
     position: row.position,
     formStatus: row.form_status,
+    bookmarked: row.bookmarked === true,
   };
 }
 
@@ -210,6 +227,15 @@ export interface ChatSession {
     keyword: string,
     before?: string,
   ) => Effect.Effect<ChatSearchResults, ChatCommandError>;
+  readonly listBookmarks: (options?: {
+    readonly keyword?: string;
+    readonly before?: string;
+  }) => Effect.Effect<ChatBookmarksResult, ChatCommandError>;
+  readonly setMessageBookmark: (
+    messageID: string,
+    bookmarked: boolean,
+    currentBookmarked: boolean,
+  ) => Effect.Effect<boolean, ChatCommandError>;
   readonly loadMessageContext: (
     messageID: string,
     direction: 'around' | 'older' | 'newer',
@@ -255,6 +281,7 @@ export const makeChatSession: Effect.Effect<
   never,
   Scope.Scope | SessionStorage | ApiClient
 > = Effect.gen(function* () {
+  const sessionScope = yield* Effect.scope;
   const storage = yield* SessionStorage;
   const api = yield* ApiClient;
   const provideApi = <A, E>(effect: Effect.Effect<A, E, ApiClient>) =>
@@ -284,14 +311,94 @@ export const makeChatSession: Effect.Effect<
   // 重连按变更序号续推，历史分页只按已读取的历史页推进；迟到的旧回复不应跳过中间一页。
   let lastChangeCursor: string | undefined;
   let oldestHistoryPosition: string | undefined;
+  // 单消息收藏串行合并状态与后台写入协程：按 messageID 独立运行在会话 Scope 内，点击不同消息互不中断，同消息连点串行补发。
+  type BookmarkWaiter = {
+    readonly target: boolean;
+    readonly deferred: Deferred.Deferred<boolean, ChatCommandError>;
+  };
+  type BookmarkSyncEntry = {
+    committed: boolean;
+    desired: boolean;
+    inFlight: boolean;
+    waiters: BookmarkWaiter[];
+  };
+  const bookmarkSyncs = new Map<string, BookmarkSyncEntry>();
+  const bookmarkWorkers = new Map<string, Fiber.Fiber<void, never>>();
+  let bookmarkMutationSeq = 0;
+  const lastBookmarkMutationSeq = new Map<string, number>();
 
   const getState = SubscriptionRef.get(stateRef);
   const updateState = (f: (state: ChatState) => ChatState) => SubscriptionRef.update(stateRef, f);
 
+  // applyBookmarkState 同步更新会话级收藏覆盖表与实时消息列表，保证主列表与历史弹窗一致。
+  const applyBookmarkState = (messageID: string, bookmarked: boolean) =>
+    updateState((state) => {
+      const index = state.messages.findIndex((message) => message.id === messageID);
+      let messages = state.messages;
+      if (index >= 0 && state.messages[index].bookmarked !== bookmarked) {
+        const next = state.messages.slice();
+        next[index] = { ...next[index], bookmarked };
+        messages = next;
+      }
+      const nextOverrides =
+        state.bookmarkOverrides[messageID] === bookmarked
+          ? state.bookmarkOverrides
+          : { ...state.bookmarkOverrides, [messageID]: bookmarked };
+      if (messages === state.messages && nextOverrides === state.bookmarkOverrides) {
+        return state;
+      }
+      return {
+        ...state,
+        messages,
+        bookmarkOverrides: nextOverrides,
+      };
+    });
+
+  // reconcileServerBookmarks 用晚于本地变更发起的权威服务端查询结果解除旧覆盖，避免多端更新被会话覆盖表永久遮蔽。
+  const reconcileServerBookmarks = (
+    observed: ReadonlyMap<string, boolean>,
+    requestStartedSeq: number,
+  ) =>
+    updateState((state) => {
+      if (observed.size === 0) return state;
+      let nextOverrides: Record<string, boolean> | null = null;
+      let nextMessages: ChatMessage[] | null = null;
+      for (const [messageID, serverBookmarked] of observed) {
+        if (bookmarkSyncs.has(messageID)) continue;
+        if ((lastBookmarkMutationSeq.get(messageID) ?? 0) > requestStartedSeq) continue;
+        if (messageID in state.bookmarkOverrides) {
+          nextOverrides ??= { ...state.bookmarkOverrides };
+          delete nextOverrides[messageID];
+        }
+        const source = nextMessages ?? state.messages;
+        const index = source.findIndex((message) => message.id === messageID);
+        if (index >= 0 && source[index].bookmarked !== serverBookmarked) {
+          nextMessages ??= state.messages.slice();
+          nextMessages[index] = { ...nextMessages[index], bookmarked: serverBookmarked };
+        }
+      }
+      if (!nextOverrides && !nextMessages) return state;
+      return {
+        ...state,
+        messages: nextMessages ?? state.messages,
+        bookmarkOverrides: nextOverrides ?? state.bookmarkOverrides,
+      };
+    });
   const clearLocalSession = Effect.gen(function* () {
     historyLoaded = false;
     lastChangeCursor = undefined;
     oldestHistoryPosition = undefined;
+    for (const worker of bookmarkWorkers.values()) {
+      yield* Fiber.interrupt(worker);
+    }
+    bookmarkWorkers.clear();
+    for (const entry of bookmarkSyncs.values()) {
+      for (const waiter of entry.waiters) {
+        yield* Deferred.fail(waiter.deferred, new AuthError({ message: '登录已过期，请重新登录' }));
+      }
+    }
+    bookmarkSyncs.clear();
+    lastBookmarkMutationSeq.clear();
     yield* FiberHandle.clear(connectionHandle);
     yield* FiberHandle.clear(readyTimeoutHandle);
     yield* storage.clearSession;
@@ -308,6 +415,7 @@ export const makeChatSession: Effect.Effect<
       streamingDraft: null,
       loadingHistory: false,
       hasMoreHistory: true,
+      bookmarkOverrides: {},
       messages: [],
     }));
   });
@@ -973,15 +1081,25 @@ export const makeChatSession: Effect.Effect<
         yield* updateState((state) => ({ ...state, loadingHistory: true }));
 
         const task = Effect.gen(function* () {
+          const startedSeq = bookmarkMutationSeq;
           if (older && oldestHistoryPosition) {
             const page = yield* provideApi(fetchOlderMessagesEffect(token, oldestHistoryPosition));
+            const observed = new Map<string, boolean>();
+            for (const row of page.messages ?? []) {
+              if (row.sender === 'main') observed.set(row.id, row.bookmarked === true);
+            }
             yield* updateState((state) =>
               state.token === token ? applyHistory({ ...state, error: null }, page) : state,
             );
+            yield* reconcileServerBookmarks(observed, startedSeq);
             return;
           }
           const initial = yield* provideApi(fetchInitialMessagesEffect(token));
           lastChangeCursor = initial.change_cursor;
+          const observed = new Map<string, boolean>();
+          for (const row of initial.messages ?? []) {
+            if (row.sender === 'main') observed.set(row.id, row.bookmarked === true);
+          }
           yield* updateState((state) =>
             state.token === token
               ? applyHistory(
@@ -1001,6 +1119,7 @@ export const makeChatSession: Effect.Effect<
                 )
               : state,
           );
+          yield* reconcileServerBookmarks(observed, startedSeq);
         });
 
         yield* task.pipe(
@@ -1038,19 +1157,187 @@ export const makeChatSession: Effect.Effect<
         );
       }),
 
+    listBookmarks: (options) =>
+      Effect.gen(function* () {
+        const current = yield* getState;
+        if (!current.token) {
+          return yield* Effect.fail(new AuthError({ message: '登录已过期，请重新登录' }));
+        }
+        const token = current.token;
+        const startedSeq = bookmarkMutationSeq;
+        const trimmedKeyword = options?.keyword?.trim();
+        const result = yield* provideApi(
+          listBookmarksEffect(token, {
+            keyword: trimmedKeyword ? trimmedKeyword : undefined,
+            before: options?.before,
+          }),
+        ).pipe(
+          Effect.tapError((error) =>
+            error instanceof AuthError ? handleAuthExpired('登录已过期，请重新登录') : Effect.void,
+          ),
+        );
+        const latest = yield* getState;
+        if (latest.token === token) {
+          const observed = new Map<string, boolean>();
+          for (const item of result.bookmarks) {
+            observed.set(item.message_id, true);
+          }
+          // 无筛选且已返回全部收藏（无下一页）时，不在服务端列表中的旧 true 覆盖也一并解除。
+          if (!trimmedKeyword && !options?.before && !result.next_before) {
+            for (const [id, value] of Object.entries(latest.bookmarkOverrides)) {
+              if (value && !observed.has(id)) {
+                observed.set(id, false);
+              }
+            }
+          }
+          yield* reconcileServerBookmarks(observed, startedSeq);
+        }
+        return result;
+      }),
+
+    setMessageBookmark: (messageID, nextBookmarked, currentBookmarked) =>
+      Effect.gen(function* () {
+        const current = yield* getState;
+        if (!current.token) {
+          return yield* Effect.fail(new AuthError({ message: '登录已过期，请重新登录' }));
+        }
+        const token = current.token;
+        const deferred = yield* Deferred.make<boolean, ChatCommandError>();
+        bookmarkMutationSeq += 1;
+        lastBookmarkMutationSeq.set(messageID, bookmarkMutationSeq);
+
+        let entry = bookmarkSyncs.get(messageID);
+        if (!entry) {
+          entry = {
+            committed: currentBookmarked,
+            desired: nextBookmarked,
+            inFlight: false,
+            waiters: [{ target: nextBookmarked, deferred }],
+          };
+          bookmarkSyncs.set(messageID, entry);
+        } else {
+          entry.desired = nextBookmarked;
+          entry.waiters.push({ target: nextBookmarked, deferred });
+        }
+        yield* applyBookmarkState(messageID, nextBookmarked);
+
+        // 仅在没有在途协程时为该消息在会话 Scope 内启动独立串行写入协程，避免不同消息互相中断或组件卸载取消请求。
+        if (!entry.inFlight) {
+          entry.inFlight = true;
+          const activeEntry = entry;
+          const worker = yield* Effect.forkIn(
+            Effect.ensuring(
+              Effect.gen(function* () {
+                while (activeEntry.desired !== activeEntry.committed) {
+                  const sending = activeEntry.desired;
+                  const exit = yield* Effect.exit(
+                    provideApi(setMessageBookmarkEffect(token, messageID, sending)),
+                  );
+                  const latest = yield* getState;
+                  if (latest.token !== token) {
+                    const authErr = new AuthError({ message: '登录已过期，请重新登录' });
+                    for (const waiter of activeEntry.waiters) {
+                      yield* Deferred.fail(waiter.deferred, authErr);
+                    }
+                    activeEntry.waiters = [];
+                    return;
+                  }
+                  if (Exit.isSuccess(exit)) {
+                    activeEntry.committed = sending;
+                    bookmarkMutationSeq += 1;
+                    lastBookmarkMutationSeq.set(messageID, bookmarkMutationSeq);
+                    yield* applyBookmarkState(messageID, activeEntry.desired);
+                    if (activeEntry.desired === activeEntry.committed) {
+                      for (const waiter of activeEntry.waiters) {
+                        yield* Deferred.succeed(waiter.deferred, activeEntry.committed);
+                      }
+                      activeEntry.waiters = [];
+                    } else {
+                      const remaining: BookmarkWaiter[] = [];
+                      for (const waiter of activeEntry.waiters) {
+                        if (waiter.target === sending) {
+                          yield* Deferred.succeed(waiter.deferred, sending);
+                        } else {
+                          remaining.push(waiter);
+                        }
+                      }
+                      activeEntry.waiters = remaining;
+                    }
+                    continue;
+                  }
+                  const error = Cause.squash(exit.cause);
+                  if (error instanceof AuthError) {
+                    yield* handleAuthExpired('登录已过期，请重新登录');
+                    for (const waiter of activeEntry.waiters) {
+                      yield* Deferred.failCause(waiter.deferred, exit.cause);
+                    }
+                    activeEntry.waiters = [];
+                    return;
+                  }
+                  // 在途期间用户已点回原已确认态：失败后与最新意图一致，静默收敛无需报错。
+                  if (activeEntry.desired === activeEntry.committed) {
+                    yield* applyBookmarkState(messageID, activeEntry.committed);
+                    for (const waiter of activeEntry.waiters) {
+                      yield* Deferred.succeed(waiter.deferred, activeEntry.committed);
+                    }
+                    activeEntry.waiters = [];
+                    return;
+                  }
+                  activeEntry.desired = activeEntry.committed;
+                  yield* applyBookmarkState(messageID, activeEntry.committed);
+                  for (const waiter of activeEntry.waiters) {
+                    yield* Deferred.failCause(waiter.deferred, exit.cause);
+                  }
+                  activeEntry.waiters = [];
+                  return;
+                }
+                for (const waiter of activeEntry.waiters) {
+                  yield* Deferred.succeed(waiter.deferred, activeEntry.committed);
+                }
+                activeEntry.waiters = [];
+              }),
+              Effect.sync(() => {
+                activeEntry.inFlight = false;
+                bookmarkWorkers.delete(messageID);
+                if (
+                  activeEntry.desired === activeEntry.committed &&
+                  bookmarkSyncs.get(messageID) === activeEntry
+                ) {
+                  bookmarkSyncs.delete(messageID);
+                }
+              }),
+            ),
+            sessionScope,
+          );
+          bookmarkWorkers.set(messageID, worker);
+        }
+
+        return yield* Deferred.await(deferred);
+      }),
     loadMessageContext: (messageID, direction) =>
       Effect.gen(function* () {
         const current = yield* getState;
         if (!current.token) {
           return yield* Effect.fail(new AuthError({ message: '登录已过期，请重新登录' }));
         }
-        return yield* provideApi(
-          fetchMessageContextEffect(current.token, messageID, direction),
+        const token = current.token;
+        const startedSeq = bookmarkMutationSeq;
+        const result = yield* provideApi(
+          fetchMessageContextEffect(token, messageID, direction),
         ).pipe(
           Effect.tapError((error) =>
             error instanceof AuthError ? handleAuthExpired('登录已过期，请重新登录') : Effect.void,
           ),
         );
+        const latest = yield* getState;
+        if (latest.token === token) {
+          const observed = new Map<string, boolean>();
+          for (const row of result.messages ?? []) {
+            if (row.sender === 'main') observed.set(row.id, row.bookmarked === true);
+          }
+          yield* reconcileServerBookmarks(observed, startedSeq);
+        }
+        return result;
       }),
 
     trimOlderMessages: (maxCount = latestMessageWindow) =>

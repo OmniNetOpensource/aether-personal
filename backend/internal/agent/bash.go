@@ -1,6 +1,6 @@
 // 本文件实现单工具架构的唯一模型工具 bash：提供工具声明、参数严格解码、沙箱命令执行、同轮输出预算裁剪与多模态回执块校验。
 
-package tools
+package agent
 
 import (
 	"bytes"
@@ -14,15 +14,17 @@ import (
 	"unicode/utf8"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
-	"github.com/google/uuid"
 )
 
 const (
-	// BashToolName 是暴露给 Main 模型的统一命令执行工具名。
-	BashToolName = "bash"
+	// bashToolName 是暴露给 Main 模型的统一命令执行工具名。
+	bashToolName = "bash"
 
-	// InterruptedBashReceipt 在进程重启恢复或运行失败收尾遇到未完成 bash 调用时写入，明确告知模型严禁盲目重跑并先核对现场状态。
-	InterruptedBashReceipt = `{"status":"interrupted","message":"未能确认执行结果。命令可能尚未启动、仍在运行或已经完成。请先检查进程、文件或业务记录，避免重复执行。"}`
+	// defaultBashStatusText 是模型未填写有效 status 时在聊天界面展示的兜底状态文案。
+	defaultBashStatusText = "正在电脑上操作"
+
+	// interruptedBashReceipt 在进程重启恢复或运行失败收尾遇到未完成 bash 调用时写入，明确告知模型严禁盲目重跑并先核对现场状态。
+	interruptedBashReceipt = `{"status":"interrupted","message":"未能确认执行结果。命令可能尚未启动、仍在运行或已经完成。请先检查进程、文件或业务记录，避免重复执行。"}`
 
 	// maxSingleBashOutputRunes 是单次 bash 回执保留 stdout/stderr 正文的字符上限，防止单条大输出撑爆模型上下文。
 	maxSingleBashOutputRunes = 24000
@@ -34,20 +36,10 @@ const (
 	maxBashStatusRunes = 60
 )
 
-// Tool 描述暴露给 Main 模型的工具声明与前端兜底状态文案。
-type Tool struct {
-	Name string
-	// StatusText 是模型未填写有效 status 时在聊天界面展示的兜底状态文案。
-	StatusText string
-	Definition json.RawMessage
-}
-
-// BashTool 声明暴露给 Main 的唯一命令执行工具；实际执行由请求后阶段传入沙箱客户端、模型能力清单与预算后调用 ExecuteBash。
-var BashTool = Tool{
-	Name:       BashToolName,
-	StatusText: "正在电脑上操作",
-	Definition: functionDefinition(
-		BashToolName,
+// bashToolDefinitions 是暴露给 Main 模型的只读工具定义列表（始终仅包含单个 bash 工具）。
+var bashToolDefinitions = []json.RawMessage{
+	functionDefinition(
+		bashToolName,
 		"Run a non-interactive Bash command (bash -lc) in your dedicated Linux sandbox with persistent /mnt/workspace. Use it for shell scripts, Python/Node, file operations, reading skills in /opt/aether/skills and /mnt/workspace/.agents/skills, driving Chrome via agent-browser, and calling platform HTTP APIs at $AETHER_API_URL with $AETHER_EXEC_TOKEN. Save preview images to $DISPLAY_DIR (when supported) so they are fed back to you after exit 0.",
 		toolParams{
 			Properties: map[string]toolParam{
@@ -72,24 +64,14 @@ var BashTool = Tool{
 	),
 }
 
-// Definitions 返回暴露给 Main 模型的工具定义列表（始终仅包含单个 bash 工具）。
-func Definitions() []json.RawMessage {
-	return []json.RawMessage{BashTool.Definition}
-}
-
-// BashOutputBudget 协调同轮并发 bash 调用的回执文本预算，避免多路并发输出叠加击穿上下文窗口。
-type BashOutputBudget struct {
+// bashOutputBudget 协调同轮并发 bash 调用的回执文本预算，避免多路并发输出叠加击穿上下文窗口。
+type bashOutputBudget struct {
 	mu   sync.Mutex
 	used int
 }
 
-// NewBashOutputBudget 创建单轮 bash 调用共享的输出字符预算。
-func NewBashOutputBudget() *BashOutputBudget {
-	return &BashOutputBudget{}
-}
-
 // allocate 为当前 bash 调用分配可用的 stdout/stderr 字符预算；未传预算时按单条上限返回。
-func (b *BashOutputBudget) allocate(want int) int {
+func (b *bashOutputBudget) allocate(want int) int {
 	if want <= 0 {
 		return 0
 	}
@@ -108,17 +90,17 @@ func (b *BashOutputBudget) allocate(want int) int {
 	return granted
 }
 
-// BashStatusText 从单次 bash 参数中提取并清洗模型填写的前端实时状态文案；缺失或空白时回落默认文案，不阻断命令执行。
-func BashStatusText(arguments string) string {
+// bashStatusText 从单次 bash 参数中提取并清洗模型填写的前端实时状态文案；缺失或空白时回落默认文案，不阻断命令执行。
+func bashStatusText(arguments string) string {
 	var parsed struct {
 		Status string `json:"status"`
 	}
 	if json.Unmarshal([]byte(arguments), &parsed) != nil {
-		return BashTool.StatusText
+		return defaultBashStatusText
 	}
 	cleaned := strings.Join(strings.Fields(parsed.Status), " ")
 	if cleaned == "" {
-		return BashTool.StatusText
+		return defaultBashStatusText
 	}
 	runes := []rune(cleaned)
 	if len(runes) > maxBashStatusRunes {
@@ -127,9 +109,9 @@ func BashStatusText(arguments string) string {
 	return cleaned
 }
 
-// ExecuteBash 校验参数并经沙箱原生通道运行单次 Bash 命令；参数错误返回给模型改口，其余系统错误向上抛出由外层记日志。
-func ExecuteBash(ctx context.Context, sandboxStore *sandbox.Store, userID uuid.UUID, callID string, displayCaps sandbox.DisplayCapabilities, budget *BashOutputBudget, arguments string) (string, error) {
-	if sandboxStore == nil {
+// executeBash 校验参数并经沙箱原生通道运行单次 Bash 命令；参数错误返回给模型改口，其余系统错误向上抛出由外层记日志。
+func (r *Runner) executeBash(ctx context.Context, callID string, displayCaps sandbox.DisplayCapabilities, budget *bashOutputBudget, arguments string) (string, error) {
+	if r.sandbox == nil {
 		return "", errors.New("sandbox is not configured")
 	}
 	var input struct {
@@ -141,7 +123,7 @@ func ExecuteBash(ctx context.Context, sandboxStore *sandbox.Store, userID uuid.U
 		return "Error: " + err.Error(), nil
 	}
 
-	result, err := sandboxStore.RunBash(ctx, userID, sandbox.BashRequest{
+	result, err := r.sandbox.RunBash(ctx, r.userID, sandbox.BashRequest{
 		Command: input.Command,
 		Cwd:     input.Cwd,
 		CallID:  callID,
@@ -156,16 +138,16 @@ func ExecuteBash(ctx context.Context, sandboxStore *sandbox.Store, userID uuid.U
 	return formatBashResult(result, budget)
 }
 
-// ParseContentBlocks 校验并拆出工具返回的多模态内容块数组；
-// 仅当非空且每一项都是合法的 text 或 image_url 对象时返回 ok=true，避免把普通 JSON 数组文本误判为多模态块。
-func ParseContentBlocks(raw []byte) ([]json.RawMessage, bool) {
+// isValidContentBlocks 校验工具返回内容是否为合法的多模态内容块数组；
+// 仅当非空且每一项都是合法的 text 或 image_url 对象时返回 true，避免把普通 JSON 数组文本误判为多模态块。
+func isValidContentBlocks(raw []byte) bool {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '[' {
-		return nil, false
+		return false
 	}
 	var items []json.RawMessage
 	if json.Unmarshal(trimmed, &items) != nil || len(items) == 0 {
-		return nil, false
+		return false
 	}
 	for _, item := range items {
 		var block struct {
@@ -176,26 +158,26 @@ func ParseContentBlocks(raw []byte) ([]json.RawMessage, bool) {
 			} `json:"image_url"`
 		}
 		if json.Unmarshal(item, &block) != nil {
-			return nil, false
+			return false
 		}
 		switch block.Type {
 		case "text":
 			if block.Text == nil {
-				return nil, false
+				return false
 			}
 		case "image_url":
 			if block.ImageURL == nil || block.ImageURL.URL == "" {
-				return nil, false
+				return false
 			}
 		default:
-			return nil, false
+			return false
 		}
 	}
-	return items, true
+	return true
 }
 
 // formatBashResult 把沙箱执行结果组装为模型回执：转义 NUL 字节以免 PostgreSQL jsonb 拒收，按预算裁剪正文但始终保留退出状态、溢出日志路径与 $DISPLAY_DIR 引用。
-func formatBashResult(res sandbox.BashResult, budget *BashOutputBudget) (string, error) {
+func formatBashResult(res sandbox.BashResult, budget *bashOutputBudget) (string, error) {
 	stdout := strings.ReplaceAll(res.Stdout, "\x00", `\x00`)
 	stderr := strings.ReplaceAll(res.Stderr, "\x00", `\x00`)
 
@@ -312,15 +294,12 @@ func decodeArguments(args json.RawMessage, result any) error {
 	return nil
 }
 
-// toolParam 描述工具单个参数的 JSON Schema 约束；可能取 0 或 false 的字段用 any，防止 omitempty 吞掉有效零值。
+// toolParam 描述工具单个参数的 JSON Schema 约束。
 type toolParam struct {
 	Type        string `json:"type,omitempty"`
 	Description string `json:"description,omitempty"`
-	Default     any    `json:"default,omitempty"`
 	MinLength   int    `json:"minLength,omitempty"`
 	MaxLength   int    `json:"maxLength,omitempty"`
-	Minimum     any    `json:"minimum,omitempty"`
-	Maximum     any    `json:"maximum,omitempty"`
 }
 
 // toolParams 描述函数工具的顶层参数表与必填项；由 functionDefinition 自动补齐 type="object" 与 additionalProperties=false。

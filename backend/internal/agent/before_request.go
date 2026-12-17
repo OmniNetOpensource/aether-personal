@@ -12,7 +12,6 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent/tools"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
 	"github.com/google/uuid"
@@ -95,6 +94,10 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
+	memoryRoot, err := loadMemoryRoot(retry.budget, queries, r.userID)
+	if err != nil {
+		return modelRequest{}, uuid.Nil, err
+	}
 	retry.mainModel = settings.MainModel
 	retry.backupModel = settings.BackupModel
 	model := settings.MainModel
@@ -117,9 +120,24 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
-	request := r.buildAgentRequest(rows, model, hasCollector)
+	request := r.buildAgentRequest(rows, model, hasCollector, memoryRoot)
 	*through = request.InputSequence
 	return request, stepID, nil
+}
+
+// loadMemoryRoot 读取当前用户的根记忆文件 /memories/memory.md；尚未生成记忆文件时返回空串，其余查询错误向上抛出。
+func loadMemoryRoot(ctx context.Context, queries *database.Queries, userID uuid.UUID) (string, error) {
+	content, err := queries.GetMemoryFile(ctx, database.GetMemoryFileParams{
+		UserID: userID,
+		Path:   MemoryRootPath,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("load root memory: %w", err)
+	}
+	return content, nil
 }
 
 // writeInterruptedToolReceipts 在校验租约的单一事务内为上次中断残留的工具调用补写中断回执，防止崩溃重启后误重跑有副作用命令。
@@ -131,8 +149,8 @@ func (r *Runner) writeInterruptedToolReceipts(ctx context.Context, stepID uuid.U
 		}
 		for _, call := range calls {
 			receipt := "Error: execution was interrupted before this tool call completed."
-			if call.Function.Name == tools.BashToolName {
-				receipt = tools.InterruptedBashReceipt
+			if call.Function.Name == bashToolName {
+				receipt = interruptedBashReceipt
 			}
 			content, err := encodeToolResultMessage(call.ID, receipt, false)
 			if err != nil {
@@ -153,7 +171,6 @@ func (r *Runner) writeInterruptedToolReceipts(ctx context.Context, stepID uuid.U
 	if err != nil {
 		return err
 	}
-	r.clearStreamDraft()
 	r.notifyChat()
 	return nil
 }
@@ -248,8 +265,8 @@ func (r *Runner) requestSessionID(rows []database.ListAgentContextRowsRow) strin
 }
 
 // buildAgentRequest 填充 Main 系统提示词、对话历史与工具定义，打包成完整请求；
-// 按当前生效模型解析 $DISPLAY_DIR 能力清单，保证常规请求与压缩请求的前缀完全一致。
-func (r *Runner) buildAgentRequest(rows []database.ListAgentContextRowsRow, model string, hasCollector bool) modelRequest {
+// 按当前生效模型解析 $DISPLAY_DIR 能力清单并将根记忆追加在末尾，保证常规请求与压缩请求的前缀完全一致。
+func (r *Runner) buildAgentRequest(rows []database.ListAgentContextRowsRow, model string, hasCollector bool, memoryRoot string) modelRequest {
 	var inputSequence int64
 	for _, row := range rows {
 		inputSequence = max(inputSequence, row.Sequence)
@@ -258,11 +275,11 @@ func (r *Runner) buildAgentRequest(rows []database.ListAgentContextRowsRow, mode
 	displayCaps := DisplayCapabilitiesFor(model)
 	return modelRequest{
 		InputSequence: inputSequence,
-		System:        MainInstructionsFor(hasCollector, hasArchivedHistory, displayCaps),
+		System:        MainInstructionsFor(hasCollector, hasArchivedHistory, displayCaps, memoryRoot),
 		SessionID:     r.requestSessionID(rows),
 		Model:         model,
 		Messages:      assembleMessages(rows),
-		Tools:         tools.Definitions(),
+		Tools:         bashToolDefinitions,
 	}
 }
 
@@ -347,7 +364,7 @@ func (r *Runner) maybeRuntimeCompact(ctx context.Context, rows []database.ListAg
 	}
 	// 上一轮流式输出可能将租约状态留在“正在回复”，压缩前切回默认思考文案避免前端误展示。
 	r.setStatus(DefaultThinkingStatus)
-	if err := r.compactContext(compactCtx, rows[:compactEndIndex+1], rows[compactEndIndex].Sequence, usage.Model, "compact"); err != nil {
+	if err := r.compactContext(compactCtx, rows[:compactEndIndex+1], rows[compactEndIndex].Sequence, usage.Model, "compact", false); err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
