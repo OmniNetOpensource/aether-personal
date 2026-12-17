@@ -17,6 +17,8 @@ RUN chmod -R go-w,a+rX /opt/aether/skills \
         && python3 /opt/aether/skills/video/video_edit.py --help >/dev/null \
         && node -c /opt/aether/skills/slides/render_slides.cjs'
 ENV WORKSPACE=/mnt/workspace \
+    XDG_CACHE_HOME=/tmp/aether-cache \
+    npm_config_cache=/tmp/aether-cache/npm \
     AGENT_BROWSER_CONFIG=/opt/aether/agent-browser.json \
     AGENT_BROWSER_SKILLS_DIR=/opt/aether/agent-browser-skills
 WORKDIR /mnt/workspace
