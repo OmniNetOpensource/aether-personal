@@ -57,7 +57,7 @@ function safeLink(value: string): string | undefined {
 // 正文链接、行内来源短签与标题共用样式常量，保持卡片排版紧凑且深浅色语义一致。
 const markdownLinkClass = 'text-accent-text underline underline-offset-[0.18em]';
 const markdownSourceChipClass =
-  'inline-block max-w-[11em] overflow-clip text-ellipsis whitespace-nowrap align-[0.08em] rounded-full bg-source-chip-bg text-source-chip-fg hover:bg-source-chip-hover-bg hover:text-source-chip-hover-fg mr-[3px] px-[6px] text-[0.85em] font-medium leading-[1.5] no-underline transition-[background-color,color] duration-[140ms] motion-reduce:transition-none';
+  'inline-block max-w-[11em] overflow-clip text-ellipsis whitespace-nowrap align-middle rounded-full bg-source-chip-bg text-source-chip-fg hover:bg-source-chip-hover-bg hover:text-source-chip-hover-fg mr-[3px] px-[6px] text-[0.85em] font-medium leading-[1.5] no-underline transition-[background-color,color] duration-[140ms] motion-reduce:transition-none';
 const markdownHeadingBaseClass =
   'mt-[1em] mb-[0.45em] font-semibold leading-[1.35] tracking-[-0.01em]';
 const markdownListBaseClass = 'my-[0.6em] [&_ol]:my-[0.2em] [&_ul]:my-[0.2em]';
