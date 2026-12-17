@@ -1,7 +1,7 @@
--- 本文件按用户读写个人 Wiki 页面（wiki_pages），供主代理按需读写、采集分流参考与管理看板只读观测使用。
+-- 本文件按用户读写个人 Wiki 页面（wiki_pages），供主代理按需读取与在线追加、采集分流参考与管理看板只读观测使用；整理、改写与删除由本机定时 Dreaming 完成。
 
 -- name: LockUserWiki :exec
--- 事务内持有，提交或回滚时释放：串行化同一用户的 Wiki 写操作，防止并发读改写互相覆盖。
+-- 事务内持有，提交或回滚时释放：串行化同一用户的 Wiki 写操作，防止并发追加与离线 Dreaming 覆盖冲突。
 SELECT pg_advisory_xact_lock(hashtextextended('wiki:' || sqlc.arg(user_id)::uuid::text, 0));
 
 -- name: ListWikiPages :many
@@ -19,23 +19,6 @@ VALUES ($1, $2, $3, now())
 ON CONFLICT (user_id, path) DO UPDATE
 SET content = EXCLUDED.content,
     updated_at = now();
-
--- name: UpdateWikiPage :exec
-UPDATE wiki_pages
-SET content = $3, updated_at = now()
-WHERE user_id = $1 AND path = $2;
-
--- name: RenameWikiPath :execrows
-UPDATE wiki_pages
-SET path = sqlc.arg(new_path)::text || substr(path, length(sqlc.arg(old_path)::text) + 1),
-    updated_at = now()
-WHERE user_id = sqlc.arg(user_id)
-  AND (path = sqlc.arg(old_path)::text OR starts_with(path, sqlc.arg(old_path)::text || '/'));
-
--- name: DeleteWikiPath :execrows
-DELETE FROM wiki_pages
-WHERE user_id = $1
-  AND (path = $2 OR starts_with(path, $2::text || '/'));
 
 -- name: ListAdminWikiPages :many
 -- 管理看板只读清单：按路径排序返回单页字符数、字节数与最近更新时间。

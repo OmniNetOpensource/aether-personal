@@ -1,4 +1,4 @@
-# 本文件通过现有发布 SSH 连接导出生产增量对话与个人 Wiki 页面（用于手动备份/排查）；现已支持在线读写 Wiki，使用 apply 全量覆写前务必确认不会覆盖在线新增内容。
+# 本文件供本机定时 Dreaming 使用：通过现有发布 SSH 连接导出生产增量对话与个人 Wiki 页面，整理抽象后在用户事务锁与备份漂移校验下原子写回生产 PostgreSQL。
 
 import argparse
 from datetime import datetime, timezone

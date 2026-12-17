@@ -190,7 +190,7 @@ func (s *server) handleAgentWiki(w http.ResponseWriter, r *http.Request, grant s
 	})
 }
 
-// handleAgentWikiWrite 处理 POST /api/agent/v1/wiki 的 write/edit/rename/delete 写操作，支持可选 Idempotency-Key 并在用户 Wiki 事务锁内串行落库。
+// handleAgentWikiWrite 处理 POST /api/agent/v1/wiki 的在线追加（append-only）请求，支持可选 Idempotency-Key 并在用户 Wiki 事务锁内串行落库。
 func (s *server) handleAgentWikiWrite(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
 	rawBody, ok := readAgentBody(w, r, agentWikiWriteBodyMaxBytes)
 	if !ok {
@@ -200,11 +200,11 @@ func (s *server) handleAgentWikiWrite(w http.ResponseWriter, r *http.Request, gr
 		var result string
 		err := pgx.BeginFunc(r.Context(), s.databasePool, func(tx pgx.Tx) error {
 			var txErr error
-			result, txErr = wiki.ExecuteWriteInTx(r.Context(), database.New(tx), grant.UserID, rawBody)
+			result, txErr = wiki.AppendInTx(r.Context(), database.New(tx), grant.UserID, rawBody)
 			return txErr
 		})
 		if err != nil {
-			slog.Error("agent wiki write failed", "user_id", grant.UserID, "error", err)
+			slog.Error("agent wiki append failed", "user_id", grant.UserID, "error", err)
 			return marshalAgentError(http.StatusInternalServerError, "internal server error", agentOpUnknown)
 		}
 		return formatAgentToolResult(result)

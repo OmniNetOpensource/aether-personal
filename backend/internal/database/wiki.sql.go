@@ -12,25 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const deleteWikiPath = `-- name: DeleteWikiPath :execrows
-DELETE FROM wiki_pages
-WHERE user_id = $1
-  AND (path = $2 OR starts_with(path, $2::text || '/'))
-`
-
-type DeleteWikiPathParams struct {
-	UserID uuid.UUID
-	Path   string
-}
-
-func (q *Queries) DeleteWikiPath(ctx context.Context, arg DeleteWikiPathParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteWikiPath, arg.UserID, arg.Path)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const getAdminWikiPage = `-- name: GetAdminWikiPage :one
 SELECT path, content, char_length(content)::bigint AS chars, octet_length(content)::bigint AS bytes, updated_at
 FROM wiki_pages
@@ -164,49 +145,10 @@ const lockUserWiki = `-- name: LockUserWiki :exec
 SELECT pg_advisory_xact_lock(hashtextextended('wiki:' || $1::uuid::text, 0))
 `
 
-// 本文件按用户读写个人 Wiki 页面（wiki_pages），供主代理按需读写、采集分流参考与管理看板只读观测使用。
-// 事务内持有，提交或回滚时释放：串行化同一用户的 Wiki 写操作，防止并发读改写互相覆盖。
+// 本文件按用户读写个人 Wiki 页面（wiki_pages），供主代理按需读取与在线追加、采集分流参考与管理看板只读观测使用；整理、改写与删除由本机定时 Dreaming 完成。
+// 事务内持有，提交或回滚时释放：串行化同一用户的 Wiki 写操作，防止并发追加与离线 Dreaming 覆盖冲突。
 func (q *Queries) LockUserWiki(ctx context.Context, userID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, lockUserWiki, userID)
-	return err
-}
-
-const renameWikiPath = `-- name: RenameWikiPath :execrows
-UPDATE wiki_pages
-SET path = $1::text || substr(path, length($2::text) + 1),
-    updated_at = now()
-WHERE user_id = $3
-  AND (path = $2::text OR starts_with(path, $2::text || '/'))
-`
-
-type RenameWikiPathParams struct {
-	NewPath string
-	OldPath string
-	UserID  uuid.UUID
-}
-
-func (q *Queries) RenameWikiPath(ctx context.Context, arg RenameWikiPathParams) (int64, error) {
-	result, err := q.db.Exec(ctx, renameWikiPath, arg.NewPath, arg.OldPath, arg.UserID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const updateWikiPage = `-- name: UpdateWikiPage :exec
-UPDATE wiki_pages
-SET content = $3, updated_at = now()
-WHERE user_id = $1 AND path = $2
-`
-
-type UpdateWikiPageParams struct {
-	UserID  uuid.UUID
-	Path    string
-	Content string
-}
-
-func (q *Queries) UpdateWikiPage(ctx context.Context, arg UpdateWikiPageParams) error {
-	_, err := q.db.Exec(ctx, updateWikiPage, arg.UserID, arg.Path, arg.Content)
 	return err
 }
 

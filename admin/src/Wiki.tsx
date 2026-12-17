@@ -175,7 +175,7 @@ export function WikiPage({
     return (
       <Empty
         title="该账号暂无 Wiki 页面"
-        description="当主代理在对话中写入 /wiki 后，这里会自动展示目录树、字符占用与完整内容。"
+        description="当主代理在对话中追加或本机 Dreaming 写入 /wiki 后，这里会自动展示目录树、字符占用与完整内容。"
       />
     );
   }

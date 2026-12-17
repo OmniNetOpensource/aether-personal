@@ -1,4 +1,5 @@
-// 本文件实现用户私有 /wiki 个人知识库的路径校验与事务内写引擎（write/edit/rename/delete），并集中维护单页容量常量。
+// 本文件实现用户私有 /wiki 个人知识库的路径校验与事务内在线追加引擎（append-only），并集中维护单页容量常量；
+// 全量整理、抽象、改写、拆分、删除与 /wiki/index.md 总索引维护统一由本机定时 Dreaming 完成。
 
 package wiki
 
@@ -20,7 +21,7 @@ import (
 )
 
 // 根目录、总索引路径与单页容量策略常量：路径仅映射 PostgreSQL 记录，不访问宿主机文件系统。
-// MaxPageCharacters 与 WarnPageCharacters 同时供写引擎校验与管理看板容量展示。
+// MaxPageCharacters 与 WarnPageCharacters 同时供在线追加校验与管理看板容量展示。
 const (
 	Directory          = "/wiki"
 	IndexPath          = "/wiki/index.md"
@@ -28,22 +29,18 @@ const (
 	WarnPageCharacters = 9600
 )
 
-// writeInput 描述一次个人 Wiki 写操作请求；指针字段区分未传与空字符串。
-type writeInput struct {
+// appendInput 描述一次在线个人 Wiki 追加请求；仅允许 append 动作，避免模型误传覆写或删除字段。
+type appendInput struct {
 	Action  string  `json:"action"`
 	Path    string  `json:"path"`
 	Content *string `json:"content"`
-	OldStr  *string `json:"old_str"`
-	NewStr  string  `json:"new_str"`
-	OldPath string  `json:"old_path"`
-	NewPath string  `json:"new_path"`
 }
 
-// writeResult 描述 write 或 edit 成功后的结构化回执，帮助主代理及时掌握单页字符占比。
-type writeResult struct {
+// appendResult 描述在线追加成功后的结构化回执，帮助主代理及时掌握单页字符占比。
+type appendResult struct {
 	Action   string `json:"action"`
 	Path     string `json:"path"`
-	Created  *bool  `json:"created,omitempty"`
+	Created  bool   `json:"created"`
 	Chars    int    `json:"chars"`
 	MaxChars int    `json:"max_chars"`
 	Warning  string `json:"warning,omitempty"`
@@ -72,10 +69,10 @@ func NormalizePath(value string) (string, error) {
 	return cleaned, nil
 }
 
-// ExecuteWriteInTx 沿用调用方事务，在用户 Wiki 事务锁内执行一条 write/edit/rename/delete 操作。
-// 业务参数错误以 "Error: ..." 字符串返回（error 为 nil），供 HTTP 层映射到 400 并释放幂等占位。
-func ExecuteWriteInTx(ctx context.Context, queries *database.Queries, userID uuid.UUID, rawBody []byte) (string, error) {
-	input, invalidMessage := parseWriteInput(rawBody)
+// AppendInTx 沿用调用方事务，在用户 Wiki 事务锁内向目标专题子页执行追加（不存在时新建，已存在时末尾追加，不修改原有正文）。
+// 业务参数或权限错误以 "Error: ..." 字符串返回（error 为 nil），供 HTTP 层映射到 400 并释放幂等占位。
+func AppendInTx(ctx context.Context, queries *database.Queries, userID uuid.UUID, rawBody []byte) (string, error) {
+	input, invalidMessage := parseAppendInput(rawBody)
 	if invalidMessage != "" {
 		return invalidMessage, nil
 	}
@@ -87,184 +84,39 @@ func ExecuteWriteInTx(ctx context.Context, queries *database.Queries, userID uui
 		return "", err
 	}
 
-	switch input.Action {
-	case "write":
-		return executeWrite(ctx, queries, userID, pages, input.Path, *input.Content)
-	case "edit":
-		return executeEdit(ctx, queries, userID, pages, input.Path, *input.OldStr, input.NewStr)
-	case "rename":
-		return executeRename(ctx, queries, userID, pages, input.OldPath, input.NewPath)
-	case "delete":
-		return executeDelete(ctx, queries, userID, pages, input.Path)
-	default:
-		return "Error: action must be write, edit, rename, or delete", nil
-	}
-}
-
-// parseWriteInput 严格解码并校验写请求 JSON，拒绝未知字段与非法路径，避免字段拼错被静默忽略。
-func parseWriteInput(rawBody []byte) (writeInput, string) {
-	trimmed := bytes.TrimSpace(rawBody)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return writeInput{}, "Error: request body must be a JSON object"
-	}
-	var input writeInput
-	decoder := json.NewDecoder(bytes.NewReader(trimmed))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil {
-		return writeInput{}, "Error: invalid request body: " + err.Error()
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return writeInput{}, "Error: request body must contain one JSON object"
-	}
-
-	input.Action = strings.ToLower(strings.TrimSpace(input.Action))
-	switch input.Action {
-	case "write":
-		cleaned, err := normalizeWritablePagePath(input.Path)
-		if err != nil {
-			return writeInput{}, "Error: " + err.Error()
-		}
-		if input.Content == nil {
-			return writeInput{}, "Error: content is required for write"
-		}
-		if strings.ContainsRune(*input.Content, 0) {
-			return writeInput{}, "Error: content cannot contain null bytes"
-		}
-		input.Path = cleaned
-	case "edit":
-		cleaned, err := normalizeWritablePagePath(input.Path)
-		if err != nil {
-			return writeInput{}, "Error: " + err.Error()
-		}
-		if input.OldStr == nil || *input.OldStr == "" {
-			return writeInput{}, "Error: old_str must be a non-empty string for edit"
-		}
-		if strings.ContainsRune(*input.OldStr, 0) || strings.ContainsRune(input.NewStr, 0) {
-			return writeInput{}, "Error: old_str and new_str cannot contain null bytes"
-		}
-		input.Path = cleaned
-	case "rename":
-		oldCleaned, err := NormalizePath(input.OldPath)
-		if err != nil {
-			return writeInput{}, "Error: invalid old_path: " + err.Error()
-		}
-		newCleaned, err := NormalizePath(input.NewPath)
-		if err != nil {
-			return writeInput{}, "Error: invalid new_path: " + err.Error()
-		}
-		if oldCleaned == Directory || oldCleaned == IndexPath {
-			return writeInput{}, "Error: /wiki and /wiki/index.md cannot be renamed"
-		}
-		if newCleaned == Directory || newCleaned == IndexPath || strings.HasPrefix(newCleaned, IndexPath+"/") {
-			return writeInput{}, "Error: cannot rename onto or under /wiki or /wiki/index.md"
-		}
-		if oldCleaned == newCleaned {
-			return writeInput{}, "Error: old_path and new_path must be different"
-		}
-		input.OldPath = oldCleaned
-		input.NewPath = newCleaned
-	case "delete":
-		cleaned, err := NormalizePath(input.Path)
-		if err != nil {
-			return writeInput{}, "Error: " + err.Error()
-		}
-		if cleaned == Directory || cleaned == IndexPath {
-			return writeInput{}, "Error: /wiki and /wiki/index.md cannot be deleted"
-		}
-		input.Path = cleaned
-	default:
-		return writeInput{}, "Error: action must be write, edit, rename, or delete"
-	}
-	return input, ""
-}
-
-// normalizeWritablePagePath 校验并归一单个可写页面路径，禁止把根目录 /wiki 当成普通页面或把 /wiki/index.md 当成目录。
-func normalizeWritablePagePath(rawPath string) (string, error) {
-	cleaned, err := NormalizePath(rawPath)
-	if err != nil {
-		return "", err
-	}
-	if cleaned == Directory {
-		return "", errors.New("path must be a page under /wiki/")
-	}
-	if strings.HasPrefix(cleaned, IndexPath+"/") {
-		return "", errors.New("cannot place pages under /wiki/index.md")
-	}
-	return cleaned, nil
-}
-
-// executeWrite 创建新页面或全量覆写已有页面，保持隐式目录与页面路径互不冲突并执行单页字符上限检查。
-func executeWrite(ctx context.Context, queries *database.Queries, userID uuid.UUID, pages []database.ListWikiPagesRow, pagePath, content string) (string, error) {
-	isPage, isDirectory := pathKind(pages, pagePath)
+	isPage, isDirectory := pathKind(pages, input.Path)
 	if isDirectory {
 		return "Error: path is an existing directory", nil
 	}
-	if !isPage && hasPageParent(pages, pagePath) {
+	if !isPage && hasPageParent(pages, input.Path) {
 		return "Error: path has an existing page as parent directory", nil
 	}
+
 	var oldContent string
 	if isPage {
-		existing, err := queries.GetWikiPage(ctx, database.GetWikiPageParams{UserID: userID, Path: pagePath})
+		existing, err := queries.GetWikiPage(ctx, database.GetWikiPageParams{UserID: userID, Path: input.Path})
 		if err != nil {
 			return "", err
 		}
 		oldContent = existing
 	}
-	errMsg, warning := validatePageSize(pagePath, oldContent, content, !isPage)
+
+	newContent := joinAppendedContent(oldContent, *input.Content)
+	errMsg, warning := validateAppendSize(input.Path, newContent)
 	if errMsg != "" {
 		return errMsg, nil
 	}
 	if err := queries.UpsertWikiPage(ctx, database.UpsertWikiPageParams{
 		UserID:  userID,
-		Path:    pagePath,
-		Content: content,
-	}); err != nil {
-		return "", err
-	}
-	created := !isPage
-	encoded, err := json.Marshal(writeResult{
-		Action:   "write",
-		Path:     pagePath,
-		Created:  &created,
-		Chars:    utf8.RuneCountInString(content),
-		MaxChars: MaxPageCharacters,
-		Warning:  warning,
-	})
-	return string(encoded), err
-}
-
-// executeEdit 对已有页面做唯一片段替换，要求 old_str 恰好命中一次，避免误改多处或盲目覆写整页。
-func executeEdit(ctx context.Context, queries *database.Queries, userID uuid.UUID, pages []database.ListWikiPagesRow, pagePath, oldStr, newStr string) (string, error) {
-	isPage, _ := pathKind(pages, pagePath)
-	if !isPage {
-		return "Error: wiki page does not exist", nil
-	}
-	oldContent, err := queries.GetWikiPage(ctx, database.GetWikiPageParams{UserID: userID, Path: pagePath})
-	if err != nil {
-		return "", err
-	}
-	count := strings.Count(oldContent, oldStr)
-	if count == 0 {
-		return fmt.Sprintf("Error: old_str not found in %s", pagePath), nil
-	}
-	if count > 1 {
-		return fmt.Sprintf("Error: old_str matched %d times in %s; include more surrounding context", count, pagePath), nil
-	}
-	newContent := strings.Replace(oldContent, oldStr, newStr, 1)
-	errMsg, warning := validatePageSize(pagePath, oldContent, newContent, false)
-	if errMsg != "" {
-		return errMsg, nil
-	}
-	if err := queries.UpdateWikiPage(ctx, database.UpdateWikiPageParams{
-		UserID:  userID,
-		Path:    pagePath,
+		Path:    input.Path,
 		Content: newContent,
 	}); err != nil {
 		return "", err
 	}
-	encoded, err := json.Marshal(writeResult{
-		Action:   "edit",
-		Path:     pagePath,
+	encoded, err := json.Marshal(appendResult{
+		Action:   "append",
+		Path:     input.Path,
+		Created:  !isPage,
 		Chars:    utf8.RuneCountInString(newContent),
 		MaxChars: MaxPageCharacters,
 		Warning:  warning,
@@ -272,73 +124,80 @@ func executeEdit(ctx context.Context, queries *database.Queries, userID uuid.UUI
 	return string(encoded), err
 }
 
-// executeRename 重命名或移动单个页面或整个隐式目录，拒绝覆盖已有目标或移入自身子目录。
-func executeRename(ctx context.Context, queries *database.Queries, userID uuid.UUID, pages []database.ListWikiPagesRow, oldPath, newPath string) (string, error) {
-	oldPage, oldDirectory := pathKind(pages, oldPath)
-	if !oldPage && !oldDirectory {
-		return "Error: source wiki path does not exist", nil
+// parseAppendInput 严格解码并校验在线追加请求：拒绝未知字段与非 append 动作，禁止写入 /wiki 根目录或 /wiki/index.md。
+func parseAppendInput(rawBody []byte) (appendInput, string) {
+	trimmed := bytes.TrimSpace(rawBody)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return appendInput{}, "Error: request body must be a JSON object"
 	}
-	newPage, newDirectory := pathKind(pages, newPath)
-	if newPage || newDirectory {
-		return "Error: destination wiki path already exists", nil
+	var input appendInput
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		return appendInput{}, "Error: invalid request body (only append with path and content is supported online): " + err.Error()
 	}
-	if strings.HasPrefix(newPath, oldPath+"/") || hasPageParent(pages, newPath) {
-		return "Error: destination is inside source or has an existing page as parent", nil
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return appendInput{}, "Error: request body must contain one JSON object"
 	}
-	moved, err := queries.RenameWikiPath(ctx, database.RenameWikiPathParams{
-		UserID:  userID,
-		OldPath: oldPath,
-		NewPath: newPath,
-	})
+
+	action := strings.ToLower(strings.TrimSpace(input.Action))
+	if action != "" && action != "append" {
+		return appendInput{}, "Error: /wiki only supports action=\"append\" online; rewriting, renaming, and deleting are handled by offline Dreaming"
+	}
+	cleaned, err := normalizeAppendablePagePath(input.Path)
+	if err != nil {
+		return appendInput{}, "Error: " + err.Error()
+	}
+	if input.Content == nil || strings.TrimSpace(*input.Content) == "" {
+		return appendInput{}, "Error: content must be a non-empty string for append"
+	}
+	if strings.ContainsRune(*input.Content, 0) {
+		return appendInput{}, "Error: content cannot contain null bytes"
+	}
+	input.Action = "append"
+	input.Path = cleaned
+	return input, ""
+}
+
+// normalizeAppendablePagePath 校验并归一允许在线追加的专题子页路径，保护根目录 /wiki 与由离线 Dreaming 维护的总索引 /wiki/index.md。
+func normalizeAppendablePagePath(rawPath string) (string, error) {
+	cleaned, err := NormalizePath(rawPath)
 	if err != nil {
 		return "", err
 	}
-	encoded, err := json.Marshal(map[string]any{
-		"action":      "rename",
-		"old_path":    oldPath,
-		"new_path":    newPath,
-		"moved_pages": moved,
-	})
-	return string(encoded), err
+	if cleaned == Directory {
+		return "", errors.New("path must be a topic subpage under /wiki/")
+	}
+	if cleaned == IndexPath || strings.HasPrefix(cleaned, IndexPath+"/") {
+		return "", errors.New("/wiki/index.md is maintained by offline Dreaming; append to a topic subpage under /wiki/ instead")
+	}
+	return cleaned, nil
 }
 
-// executeDelete 删除单个页面或递归删除整个隐式目录，保护根目录与总索引页面。
-func executeDelete(ctx context.Context, queries *database.Queries, userID uuid.UUID, pages []database.ListWikiPagesRow, targetPath string) (string, error) {
-	isPage, isDirectory := pathKind(pages, targetPath)
-	if !isPage && !isDirectory {
-		return "Error: wiki path does not exist", nil
+// joinAppendedContent 将新增片段以干净的段落分隔拼接到原页面末尾，保留原有正文一字不改。
+func joinAppendedContent(oldContent, addition string) string {
+	cleanedAddition := strings.TrimLeft(addition, "\n")
+	if strings.TrimSpace(oldContent) == "" {
+		return cleanedAddition
 	}
-	deleted, err := queries.DeleteWikiPath(ctx, database.DeleteWikiPathParams{
-		UserID: userID,
-		Path:   targetPath,
-	})
-	if err != nil {
-		return "", err
+	switch {
+	case strings.HasSuffix(oldContent, "\n\n"):
+		return oldContent + cleanedAddition
+	case strings.HasSuffix(oldContent, "\n"):
+		return oldContent + "\n" + cleanedAddition
+	default:
+		return oldContent + "\n\n" + cleanedAddition
 	}
-	encoded, err := json.Marshal(map[string]any{
-		"action":        "delete",
-		"path":          targetPath,
-		"deleted_pages": deleted,
-	})
-	return string(encoded), err
 }
 
-// validatePageSize 校验单个 Wiki 页面是否超过字符上限：新建超限或使已有超限页面继续增大/不变时拒绝，
-// 允许缩减存量超大页面以便逐步拆分；达到 80% 软提醒线或仍超限时返回提示。
-func validatePageSize(pagePath, oldContent, newContent string, isCreate bool) (string, string) {
+// validateAppendSize 校验追加后的页面是否超过单页字符上限；达到 80% 软提醒线时返回提示。
+func validateAppendSize(pagePath, newContent string) (string, string) {
 	newRunes := utf8.RuneCountInString(newContent)
-	oldRunes := utf8.RuneCountInString(oldContent)
 	if newRunes > MaxPageCharacters {
-		if isCreate {
-			return fmt.Sprintf("Error: %s would be %d characters, exceeding the %d-character per-page limit. Split into smaller focused pages and link them from /wiki/index.md.", pagePath, newRunes, MaxPageCharacters), ""
-		}
-		if newRunes >= oldRunes {
-			return fmt.Sprintf("Error: %s would be %d characters (previously %d), exceeding the %d-character per-page limit. Move content into focused subpages first, then trim %s and update links in /wiki/index.md.", pagePath, newRunes, oldRunes, MaxPageCharacters, pagePath), ""
-		}
-		return "", fmt.Sprintf("%s is now %d/%d characters; continue splitting until it is under the limit.", pagePath, newRunes, MaxPageCharacters)
+		return fmt.Sprintf("Error: %s would be %d characters, exceeding the %d-character per-page limit. Append to a more focused subpage under /wiki/ instead.", pagePath, newRunes, MaxPageCharacters), ""
 	}
 	if newRunes >= WarnPageCharacters {
-		return "", fmt.Sprintf("%s is now %d/%d characters; consider splitting into focused subpages before it reaches the limit.", pagePath, newRunes, MaxPageCharacters)
+		return "", fmt.Sprintf("%s is now %d/%d characters; append new notes to a more focused subpage until offline Dreaming splits it.", pagePath, newRunes, MaxPageCharacters)
 	}
 	return "", ""
 }
@@ -356,7 +215,7 @@ func pathKind(pages []database.ListWikiPagesRow, name string) (bool, bool) {
 	return false, false
 }
 
-// hasPageParent 阻止在已有页面下面创建或移动另一个页面，保持页面与目录语义一致。
+// hasPageParent 阻止在已有页面下面创建另一个页面，保持页面与目录语义一致。
 func hasPageParent(pages []database.ListWikiPagesRow, name string) bool {
 	for _, page := range pages {
 		if strings.HasPrefix(name, page.Path+"/") {
