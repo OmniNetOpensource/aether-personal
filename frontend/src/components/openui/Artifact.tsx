@@ -276,6 +276,10 @@ function ArtifactCard({
             ? 'fixed inset-x-0 top-[var(--app-top,0px)] h-app-screen bg-surface pt-safe pb-composer-safe pl-[max(16px,env(safe-area-inset-left))] pr-[max(16px,env(safe-area-inset-right))]'
             : 'static h-full bg-transparent p-0'
         }`}
+        onKeyDown={(event) => {
+          // 保留原生 cancel，只阻止历史搜索和共享文件弹窗同时响应这次退出。
+          if (fullscreen && event.key === 'Escape') event.stopPropagation();
+        }}
         onCancel={(event) => {
           event.preventDefault();
           toggleFullscreen();
