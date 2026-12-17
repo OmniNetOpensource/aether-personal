@@ -20,24 +20,24 @@ export function LinkCardView({
       data-has-thumb={thumbnail ? '' : undefined}
       className="openui-link group has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-forest-border"
     >
-      <div className="openui-link-inner relative flex h-full min-w-0 items-stretch justify-between gap-3.5 @max-[360px]:gap-3">
+      <div className="openui-link-inner relative isolate flex h-full min-w-0 items-stretch justify-between gap-3.5 @max-[360px]:gap-3">
         <a
           href={href}
           target="_blank"
           rel="noopener noreferrer"
           className="flex min-w-0 flex-1 flex-col justify-center text-ink no-underline after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
         >
-          <h3 className="openui-link-title relative z-10 m-0 line-clamp-2 text-[15px] leading-[21px] font-medium text-ink">
+          <h3 className="openui-link-title relative z-[1] m-0 line-clamp-2 text-[15px] leading-[21px] font-medium text-ink">
             {title}
           </h3>
           {description && (
-            <p className="relative z-10 mt-[3px] line-clamp-1 text-[13px] leading-[19px] text-ink-secondary">
+            <p className="relative z-[1] mt-[3px] line-clamp-1 text-[13px] leading-[19px] text-ink-secondary">
               {description}
             </p>
           )}
           <span
             title={host}
-            className="relative z-10 mt-1.5 flex w-fit max-w-full items-center gap-1 text-[12px] leading-4 text-ink-muted transition-colors duration-[160ms] group-hover:text-ink motion-reduce:transition-none"
+            className="relative z-[1] mt-1.5 flex w-fit max-w-full items-center gap-1 text-[12px] leading-4 text-ink-muted transition-colors duration-[160ms] group-hover:text-ink motion-reduce:transition-none"
           >
             <span className="truncate">{host}</span>
             <svg
