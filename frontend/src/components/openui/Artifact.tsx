@@ -25,17 +25,18 @@ const maxArtifactBytes = 4 * 1024 * 1024;
 const framePolicy =
   "default-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'";
 
-// 在生成代码执行前监听启动结果，只向聊天页报告状态。用独立作用域避免占用演示的全局变量。
+// 在生成代码执行前保存聊天窗口，避免演示用同名变量覆盖 parent 后无法报告启动结果。
 const documentPrefix = `<!doctype html><meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
 <style>:root { color-scheme: light dark } body { margin: 0 }</style>
 <script>
 {
-  const reportFailure = () => parent.parent.postMessage('artifact:error', '*');
+  const chatWindow = window.parent.parent;
+  const reportFailure = () => chatWindow.postMessage('artifact:error', '*');
   addEventListener('error', reportFailure);
   addEventListener('unhandledrejection', reportFailure);
   addEventListener('securitypolicyviolation', reportFailure);
-  addEventListener('load', () => parent.parent.postMessage('artifact:ready', '*'));
+  addEventListener('load', () => chatWindow.postMessage('artifact:ready', '*'));
 }
 </script>`;
 
