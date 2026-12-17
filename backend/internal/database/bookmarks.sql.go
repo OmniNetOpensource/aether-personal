@@ -170,14 +170,16 @@ WHERE b.user_id = $1
   AND chat_message_text(m.content, m.role) <> ''
   AND ($2::timestamptz IS NULL OR b.created_at >= $2::timestamptz)
   AND ($3::timestamptz IS NULL OR b.created_at <= $3::timestamptz)
+  AND ($4::uuid IS NULL OR b.id < $4::uuid)
 ORDER BY b.id DESC
-LIMIT $4::integer
+LIMIT $5::integer
 `
 
 type ListAgentBookmarksParams struct {
 	UserID     uuid.UUID
 	Since      *time.Time
 	Until      *time.Time
+	CursorID   *uuid.UUID
 	LimitCount int32
 }
 
@@ -190,12 +192,13 @@ type ListAgentBookmarksRow struct {
 	Excerpt          string
 }
 
-// Agent 浏览收藏架：不受归档压缩水位线限制，支持按收藏时间窗口过滤。
+// Agent 浏览收藏架：不受归档压缩水位线限制，支持按收藏时间窗口与 UUIDv7 游标稳定翻页。
 func (q *Queries) ListAgentBookmarks(ctx context.Context, arg ListAgentBookmarksParams) ([]ListAgentBookmarksRow, error) {
 	rows, err := q.db.Query(ctx, listAgentBookmarks,
 		arg.UserID,
 		arg.Since,
 		arg.Until,
+		arg.CursorID,
 		arg.LimitCount,
 	)
 	if err != nil {
@@ -390,32 +393,41 @@ func (q *Queries) ListVisibleContextBefore(ctx context.Context, arg ListVisibleC
 }
 
 const searchAgentBookmarks = `-- name: SearchAgentBookmarks :many
-SELECT b.id, b.message_id, m.sequence, b.created_at AS bookmarked_at, m.created_at AS message_created_at,
-    ((length(lower(chat_message_text(m.content, m.role))) - length(replace(lower(chat_message_text(m.content, m.role)), lower($1::text), ''))) / length($1::text))::bigint AS keyword_hits,
-    substring(
-        chat_message_text(m.content, m.role)
-        FROM greatest(1, strpos(lower(chat_message_text(m.content, m.role)), lower($1::text)) - 200)
-        FOR greatest(600, length($1::text) + 400)
-    )::text AS excerpt
-FROM bookmarks AS b
-JOIN messages AS m ON m.id = b.message_id AND m.user_id = b.user_id
-WHERE b.user_id = $2
-  AND m.visible
-  AND m.role = 'assistant'
-  AND chat_message_text(m.content, m.role) ILIKE $3::text
-  AND ($4::timestamptz IS NULL OR b.created_at >= $4::timestamptz)
-  AND ($5::timestamptz IS NULL OR b.created_at <= $5::timestamptz)
-ORDER BY keyword_hits DESC, b.id DESC
-LIMIT $6::integer
+WITH scored AS (
+    SELECT b.id, b.message_id, m.sequence, b.created_at AS bookmarked_at, m.created_at AS message_created_at,
+        ((length(lower(chat_message_text(m.content, m.role))) - length(replace(lower(chat_message_text(m.content, m.role)), lower($4::text), ''))) / length($4::text))::bigint AS keyword_hits,
+        substring(
+            chat_message_text(m.content, m.role)
+            FROM greatest(1, strpos(lower(chat_message_text(m.content, m.role)), lower($4::text)) - 200)
+            FOR greatest(600, length($4::text) + 400)
+        )::text AS excerpt
+    FROM bookmarks AS b
+    JOIN messages AS m ON m.id = b.message_id AND m.user_id = b.user_id
+    WHERE b.user_id = $5
+      AND m.visible
+      AND m.role = 'assistant'
+      AND chat_message_text(m.content, m.role) ILIKE $6::text
+      AND ($7::timestamptz IS NULL OR b.created_at >= $7::timestamptz)
+      AND ($8::timestamptz IS NULL OR b.created_at <= $8::timestamptz)
+)
+SELECT id, message_id, sequence, bookmarked_at, message_created_at, keyword_hits, excerpt
+FROM scored
+WHERE $1::uuid IS NULL
+   OR keyword_hits < $2::bigint
+   OR (keyword_hits = $2::bigint AND id < $1::uuid)
+ORDER BY keyword_hits DESC, id DESC
+LIMIT $3::integer
 `
 
 type SearchAgentBookmarksParams struct {
+	CursorID   *uuid.UUID
+	CursorHits *int64
+	LimitCount int32
 	Keyword    string
 	UserID     uuid.UUID
 	Pattern    string
 	Since      *time.Time
 	Until      *time.Time
-	LimitCount int32
 }
 
 type SearchAgentBookmarksRow struct {
@@ -428,15 +440,17 @@ type SearchAgentBookmarksRow struct {
 	Excerpt          string
 }
 
-// Agent 关键词检索收藏架：按命中次数与收藏新旧排序，不受归档压缩水位线限制。
+// Agent 关键词检索收藏架：按命中次数与收藏主键倒序排列，并用复合游标 (keyword_hits, id) 无漏无重翻页。
 func (q *Queries) SearchAgentBookmarks(ctx context.Context, arg SearchAgentBookmarksParams) ([]SearchAgentBookmarksRow, error) {
 	rows, err := q.db.Query(ctx, searchAgentBookmarks,
+		arg.CursorID,
+		arg.CursorHits,
+		arg.LimitCount,
 		arg.Keyword,
 		arg.UserID,
 		arg.Pattern,
 		arg.Since,
 		arg.Until,
-		arg.LimitCount,
 	)
 	if err != nil {
 		return nil, err

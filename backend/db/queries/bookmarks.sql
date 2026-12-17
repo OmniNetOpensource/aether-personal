@@ -54,7 +54,7 @@ ORDER BY b.id DESC
 LIMIT 31;
 
 -- name: ListAgentBookmarks :many
--- Agent 浏览收藏架：不受归档压缩水位线限制，支持按收藏时间窗口过滤。
+-- Agent 浏览收藏架：不受归档压缩水位线限制，支持按收藏时间窗口与 UUIDv7 游标稳定翻页。
 SELECT b.id, b.message_id, m.sequence, b.created_at AS bookmarked_at, m.created_at AS message_created_at,
     left(chat_message_text(m.content, m.role), 600)::text AS excerpt
 FROM bookmarks AS b
@@ -65,27 +65,35 @@ WHERE b.user_id = sqlc.arg(user_id)
   AND chat_message_text(m.content, m.role) <> ''
   AND (sqlc.narg(since)::timestamptz IS NULL OR b.created_at >= sqlc.narg(since)::timestamptz)
   AND (sqlc.narg(until)::timestamptz IS NULL OR b.created_at <= sqlc.narg(until)::timestamptz)
+  AND (sqlc.narg(cursor_id)::uuid IS NULL OR b.id < sqlc.narg(cursor_id)::uuid)
 ORDER BY b.id DESC
 LIMIT sqlc.arg(limit_count)::integer;
 
 -- name: SearchAgentBookmarks :many
--- Agent 关键词检索收藏架：按命中次数与收藏新旧排序，不受归档压缩水位线限制。
-SELECT b.id, b.message_id, m.sequence, b.created_at AS bookmarked_at, m.created_at AS message_created_at,
-    ((length(lower(chat_message_text(m.content, m.role))) - length(replace(lower(chat_message_text(m.content, m.role)), lower(sqlc.arg(keyword)::text), ''))) / length(sqlc.arg(keyword)::text))::bigint AS keyword_hits,
-    substring(
-        chat_message_text(m.content, m.role)
-        FROM greatest(1, strpos(lower(chat_message_text(m.content, m.role)), lower(sqlc.arg(keyword)::text)) - 200)
-        FOR greatest(600, length(sqlc.arg(keyword)::text) + 400)
-    )::text AS excerpt
-FROM bookmarks AS b
-JOIN messages AS m ON m.id = b.message_id AND m.user_id = b.user_id
-WHERE b.user_id = sqlc.arg(user_id)
-  AND m.visible
-  AND m.role = 'assistant'
-  AND chat_message_text(m.content, m.role) ILIKE sqlc.arg(pattern)::text
-  AND (sqlc.narg(since)::timestamptz IS NULL OR b.created_at >= sqlc.narg(since)::timestamptz)
-  AND (sqlc.narg(until)::timestamptz IS NULL OR b.created_at <= sqlc.narg(until)::timestamptz)
-ORDER BY keyword_hits DESC, b.id DESC
+-- Agent 关键词检索收藏架：按命中次数与收藏主键倒序排列，并用复合游标 (keyword_hits, id) 无漏无重翻页。
+WITH scored AS (
+    SELECT b.id, b.message_id, m.sequence, b.created_at AS bookmarked_at, m.created_at AS message_created_at,
+        ((length(lower(chat_message_text(m.content, m.role))) - length(replace(lower(chat_message_text(m.content, m.role)), lower(sqlc.arg(keyword)::text), ''))) / length(sqlc.arg(keyword)::text))::bigint AS keyword_hits,
+        substring(
+            chat_message_text(m.content, m.role)
+            FROM greatest(1, strpos(lower(chat_message_text(m.content, m.role)), lower(sqlc.arg(keyword)::text)) - 200)
+            FOR greatest(600, length(sqlc.arg(keyword)::text) + 400)
+        )::text AS excerpt
+    FROM bookmarks AS b
+    JOIN messages AS m ON m.id = b.message_id AND m.user_id = b.user_id
+    WHERE b.user_id = sqlc.arg(user_id)
+      AND m.visible
+      AND m.role = 'assistant'
+      AND chat_message_text(m.content, m.role) ILIKE sqlc.arg(pattern)::text
+      AND (sqlc.narg(since)::timestamptz IS NULL OR b.created_at >= sqlc.narg(since)::timestamptz)
+      AND (sqlc.narg(until)::timestamptz IS NULL OR b.created_at <= sqlc.narg(until)::timestamptz)
+)
+SELECT id, message_id, sequence, bookmarked_at, message_created_at, keyword_hits, excerpt
+FROM scored
+WHERE sqlc.narg(cursor_id)::uuid IS NULL
+   OR keyword_hits < sqlc.narg(cursor_hits)::bigint
+   OR (keyword_hits = sqlc.narg(cursor_hits)::bigint AND id < sqlc.narg(cursor_id)::uuid)
+ORDER BY keyword_hits DESC, id DESC
 LIMIT sqlc.arg(limit_count)::integer;
 
 -- name: GetAgentBookmarkByID :one

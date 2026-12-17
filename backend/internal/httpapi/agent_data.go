@@ -35,6 +35,7 @@ const (
 	agentBookmarkDefaultLimit    = 20
 	agentBookmarkMaxLimit        = 50
 	agentBookmarkOutputMaxRunes  = 24000
+	agentBookmarkReadMaxRunes    = 24000
 	agentReadonlyQueryTimeout    = 6 * time.Second
 )
 
@@ -516,10 +517,34 @@ func (s *server) handleAgentBookmarks(w http.ResponseWriter, r *http.Request, gr
 		writeAgentError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	rawCursor := strings.TrimSpace(q.Get("cursor"))
+	var cursorID *uuid.UUID
+	var cursorHits *int64
+	if rawCursor != "" {
+		if keyword != "" {
+			hitsPart, idPart, ok := strings.Cut(rawCursor, ":")
+			parsedHits, hitsErr := strconv.ParseInt(hitsPart, 10, 64)
+			parsedID, idErr := uuid.Parse(idPart)
+			if !ok || hitsErr != nil || parsedHits < 1 || idErr != nil || parsedID == uuid.Nil {
+				writeAgentError(w, http.StatusBadRequest, "invalid search cursor")
+				return
+			}
+			cursorHits = &parsedHits
+			cursorID = &parsedID
+		} else {
+			parsedID, idErr := uuid.Parse(rawCursor)
+			if idErr != nil || parsedID == uuid.Nil {
+				writeAgentError(w, http.StatusBadRequest, "invalid cursor")
+				return
+			}
+			cursorID = &parsedID
+		}
+	}
 
 	queryCtx, cancel := context.WithTimeout(r.Context(), agentReadonlyQueryTimeout)
 	defer cancel()
 
+	// 多取一条探路判断是否存在下一页，并与排序一致的游标衔接避免遗漏或重复。
 	var allItems []agentBookmarkItem
 	if keyword != "" {
 		rows, err := s.queries.SearchAgentBookmarks(queryCtx, database.SearchAgentBookmarksParams{
@@ -528,7 +553,9 @@ func (s *server) handleAgentBookmarks(w http.ResponseWriter, r *http.Request, gr
 			Pattern:    escapeLikePattern(keyword),
 			Since:      since,
 			Until:      until,
-			LimitCount: int32(limit),
+			CursorHits: cursorHits,
+			CursorID:   cursorID,
+			LimitCount: int32(limit + 1),
 		})
 		if err != nil {
 			s.writeAgentReadonlyError(w, "bookmarks.search", grant.UserID, err)
@@ -552,7 +579,8 @@ func (s *server) handleAgentBookmarks(w http.ResponseWriter, r *http.Request, gr
 			UserID:     grant.UserID,
 			Since:      since,
 			Until:      until,
-			LimitCount: int32(limit),
+			CursorID:   cursorID,
+			LimitCount: int32(limit + 1),
 		})
 		if err != nil {
 			s.writeAgentReadonlyError(w, "bookmarks.list", grant.UserID, err)
@@ -571,28 +599,43 @@ func (s *server) handleAgentBookmarks(w http.ResponseWriter, r *http.Request, gr
 		}
 	}
 
+	hasMore := len(allItems) > limit
+	if hasMore {
+		allItems = allItems[:limit]
+	}
+
 	bookmarks := make([]agentBookmarkItem, 0, len(allItems))
 	usedRunes := 0
-	truncated := false
+	budgetTruncated := false
 	for _, item := range allItems {
 		rowCost := utf8.RuneCountInString(item.Excerpt) + 160
 		if len(bookmarks) > 0 && usedRunes+rowCost > agentBookmarkOutputMaxRunes {
-			truncated = true
+			budgetTruncated = true
 			break
 		}
 		usedRunes += rowCost
 		bookmarks = append(bookmarks, item)
 	}
 	response := struct {
-		Bookmarks []agentBookmarkItem `json:"bookmarks"`
-		Truncated bool                `json:"truncated,omitempty"`
-		Note      string              `json:"note,omitempty"`
-	}{Bookmarks: bookmarks, Truncated: truncated}
+		Bookmarks  []agentBookmarkItem `json:"bookmarks"`
+		NextCursor string              `json:"next_cursor,omitempty"`
+		Truncated  bool                `json:"truncated,omitempty"`
+		Note       string              `json:"note,omitempty"`
+	}{Bookmarks: bookmarks, Truncated: budgetTruncated}
+	if len(bookmarks) > 0 && (hasMore || budgetTruncated) {
+		last := bookmarks[len(bookmarks)-1]
+		if keyword != "" && last.KeywordHits != nil {
+			response.NextCursor = fmt.Sprintf("%d:%s", *last.KeywordHits, last.ID.String())
+		} else {
+			response.NextCursor = last.ID.String()
+		}
+	}
 	if len(bookmarks) == 0 {
 		response.Note = "no matching bookmarks found"
-	} else if truncated {
-		oldest := bookmarks[len(bookmarks)-1].BookmarkedAt.UTC().Format(time.RFC3339Nano)
-		response.Note = fmt.Sprintf("returned %d of %d matched bookmarks within output budget; paginate earlier items with until=%s or narrow with keyword/since", len(bookmarks), len(allItems), oldest)
+	} else if budgetTruncated {
+		response.Note = fmt.Sprintf("returned %d of %d matched bookmarks within output budget; paginate with cursor=%s", len(bookmarks), len(allItems), response.NextCursor)
+	} else if hasMore {
+		response.Note = fmt.Sprintf("more bookmarks available; paginate with cursor=%s", response.NextCursor)
 	}
 	writeAgentJSON(w, http.StatusOK, response)
 }
@@ -691,7 +734,8 @@ func (s *server) handleAgentBookmarkRead(w http.ResponseWriter, r *http.Request,
 		}
 	}
 
-	messages := make([]agentHistoryMessageItem, 0, before+1+after)
+	// 优先保证锚点收藏正文，再按距锚点由近到远的顺序在总字符预算内纳入上下文消息，防止连续长回答撑爆输出。
+	var beforeItems []agentHistoryMessageItem
 	if before > 0 {
 		beforeRows, err := s.queries.ListVisibleContextBefore(queryCtx, database.ListVisibleContextBeforeParams{
 			UserID:         grant.UserID,
@@ -702,9 +746,9 @@ func (s *server) handleAgentBookmarkRead(w http.ResponseWriter, r *http.Request,
 			s.writeAgentReadonlyError(w, "bookmarks.read_before", grant.UserID, err)
 			return
 		}
-		slices.Reverse(beforeRows)
+		beforeItems = make([]agentHistoryMessageItem, 0, len(beforeRows))
 		for _, row := range beforeRows {
-			messages = append(messages, agentHistoryMessageItem{
+			beforeItems = append(beforeItems, agentHistoryMessageItem{
 				ID:          row.ID,
 				Sequence:    row.Sequence,
 				Speaker:     historySpeakerLabel(row.Role),
@@ -714,7 +758,7 @@ func (s *server) handleAgentBookmarkRead(w http.ResponseWriter, r *http.Request,
 			})
 		}
 	}
-	messages = append(messages, anchor)
+	var afterItems []agentHistoryMessageItem
 	if after > 0 {
 		afterRows, err := s.queries.ListVisibleContextAfter(queryCtx, database.ListVisibleContextAfterParams{
 			UserID:         grant.UserID,
@@ -725,8 +769,9 @@ func (s *server) handleAgentBookmarkRead(w http.ResponseWriter, r *http.Request,
 			s.writeAgentReadonlyError(w, "bookmarks.read_after", grant.UserID, err)
 			return
 		}
+		afterItems = make([]agentHistoryMessageItem, 0, len(afterRows))
 		for _, row := range afterRows {
-			messages = append(messages, agentHistoryMessageItem{
+			afterItems = append(afterItems, agentHistoryMessageItem{
 				ID:          row.ID,
 				Sequence:    row.Sequence,
 				Speaker:     historySpeakerLabel(row.Role),
@@ -737,13 +782,85 @@ func (s *server) handleAgentBookmarkRead(w http.ResponseWriter, r *http.Request,
 		}
 	}
 
-	writeAgentJSON(w, http.StatusOK, map[string]any{
-		"bookmark_id":     bookmarkID,
-		"message_id":      anchor.ID,
-		"anchor_sequence": anchor.Sequence,
-		"bookmarked_at":   bookmarkedAt,
-		"messages":        messages,
-	})
+	anchorTruncated := false
+	if anchorRunes := []rune(anchor.Content); len(anchorRunes) > agentBookmarkReadMaxRunes {
+		anchor.Content = fmt.Sprintf("%s... [truncated, %d chars total]", string(anchorRunes[:agentBookmarkReadMaxRunes]), len(anchorRunes))
+		anchorTruncated = true
+	}
+	usedRunes := bookmarkMessageRuneCost(anchor)
+
+	selectedBefore := make([]agentHistoryMessageItem, 0, len(beforeItems))
+	selectedAfter := make([]agentHistoryMessageItem, 0, len(afterItems))
+	beforeIdx, afterIdx := 0, 0
+	beforeDone := len(beforeItems) == 0
+	afterDone := len(afterItems) == 0
+	for !beforeDone || !afterDone {
+		if !beforeDone {
+			cost := bookmarkMessageRuneCost(beforeItems[beforeIdx])
+			if usedRunes+cost <= agentBookmarkReadMaxRunes {
+				selectedBefore = append(selectedBefore, beforeItems[beforeIdx])
+				usedRunes += cost
+				beforeIdx++
+				if beforeIdx >= len(beforeItems) {
+					beforeDone = true
+				}
+			} else {
+				beforeDone = true
+			}
+		}
+		if !afterDone {
+			cost := bookmarkMessageRuneCost(afterItems[afterIdx])
+			if usedRunes+cost <= agentBookmarkReadMaxRunes {
+				selectedAfter = append(selectedAfter, afterItems[afterIdx])
+				usedRunes += cost
+				afterIdx++
+				if afterIdx >= len(afterItems) {
+					afterDone = true
+				}
+			} else {
+				afterDone = true
+			}
+		}
+	}
+	slices.Reverse(selectedBefore)
+
+	messages := make([]agentHistoryMessageItem, 0, len(selectedBefore)+1+len(selectedAfter))
+	messages = append(messages, selectedBefore...)
+	messages = append(messages, anchor)
+	messages = append(messages, selectedAfter...)
+
+	omittedBefore := len(beforeItems) - len(selectedBefore)
+	omittedAfter := len(afterItems) - len(selectedAfter)
+	truncated := anchorTruncated || omittedBefore > 0 || omittedAfter > 0
+	response := struct {
+		BookmarkID     uuid.UUID                 `json:"bookmark_id"`
+		MessageID      uuid.UUID                 `json:"message_id"`
+		AnchorSequence int64                     `json:"anchor_sequence"`
+		BookmarkedAt   time.Time                 `json:"bookmarked_at"`
+		Messages       []agentHistoryMessageItem `json:"messages"`
+		Truncated      bool                      `json:"truncated,omitempty"`
+		Note           string                    `json:"note,omitempty"`
+	}{
+		BookmarkID:     bookmarkID,
+		MessageID:      anchor.ID,
+		AnchorSequence: anchor.Sequence,
+		BookmarkedAt:   bookmarkedAt,
+		Messages:       messages,
+		Truncated:      truncated,
+	}
+	if truncated {
+		response.Note = fmt.Sprintf("output budget reached (omitted %d earlier and %d later context messages); reduce before/after if needed", omittedBefore, omittedAfter)
+	}
+	writeAgentJSON(w, http.StatusOK, response)
+}
+
+// bookmarkMessageRuneCost 估算单条收藏或其上下文消息序列化后的字符预算，含正文与附件元数据开销。
+func bookmarkMessageRuneCost(item agentHistoryMessageItem) int {
+	cost := utf8.RuneCountInString(item.Content) + 120
+	for _, att := range item.Attachments {
+		cost += utf8.RuneCountInString(att.Source) + utf8.RuneCountInString(att.Name) + 48
+	}
+	return cost
 }
 
 // trimCollectorEventBody 对超长单条外部采集正文做安全 UTF-8 截断，避免单条推送耗尽整批预算。
