@@ -304,17 +304,112 @@ func (r *Runner) notifyPushFinalReply(replyText string) {
 
 const (
 	// hotCompactAtTokens 是最终回复后登记延迟热压缩的输入 Token 阈值；属于 Agent 运行时策略常量，不经环境变量配置。
-	hotCompactAtTokens int32 = 35000
-	// hotCompactDelay 是最终回复后等待用户追问的空闲时长；15 分钟处于实测 ~30 分钟缓存窗口的安全区内，既能覆盖多数同场追问又能复用热前缀。
-	hotCompactDelay = 15 * time.Minute
-	// hotCompactMaxOverrun 限制到期后仍允许执行热压缩的最大延迟宽限；超过此值说明经历长停机、上游缓存大概率已失效，直接放弃避免冷压缩。
-	hotCompactMaxOverrun = 10 * time.Minute
+	hotCompactAtTokens int32 = 80000
+	// hotCompactDelay 是最终回复后等待用户追问的空闲时长；25 分钟覆盖多数离场追问，同时尽量在缓存失效前完成压缩。
+	hotCompactDelay = 25 * time.Minute
 	// runtimeCompactAtTokens 是请求前阶段触发自动运行中压缩的输入 Token 阈值，防止连续对话或长工具链无限膨胀。
 	runtimeCompactAtTokens int32 = 200000
+	// hotCompactKeepMaxTurns 与 hotCompactKeepMaxBytes 控制热压缩“压旧留新”时保留尾部原文的轮次与字节上限，
+	// 既避免刚聊完就断片，也防止留尾过大导致下一轮立刻再次撞上 80k 触发线。
+	hotCompactKeepMaxTurns = 2
+	hotCompactKeepMaxBytes = 40 * 1024
 )
 
+// sumContextRowBytes 统计给定消息切片原始 JSON 内容的总字节数，用作压旧留新切分时的轻量体量估算。
+func sumContextRowBytes(rows []database.ListAgentContextRowsRow) int {
+	total := 0
+	for _, row := range rows {
+		total += len(row.Content)
+	}
+	return total
+}
+
+// isCleanCompactionBoundary 检查在 cutIndex 处切分时，左右两侧的工具调用与工具回执是否各自完全闭合，
+// 防止并发插话把同一组 assistant(tool_calls) 与 tool 回执拆散到摘要前后。
+func isCleanCompactionBoundary(rows []database.ListAgentContextRowsRow, cutIndex int) bool {
+	leftCalls := map[string]bool{}
+	leftResults := map[string]bool{}
+	for _, row := range rows[:cutIndex+1] {
+		message := parseContextMessage(row.Content)
+		switch message.Role {
+		case "assistant":
+			for _, call := range message.ToolCalls {
+				leftCalls[call.ID] = true
+			}
+		case "tool":
+			leftResults[message.ToolCallID] = true
+		}
+	}
+	if len(leftCalls) != len(leftResults) {
+		return false
+	}
+	for callID := range leftCalls {
+		if !leftResults[callID] {
+			return false
+		}
+	}
+	rightCalls := map[string]bool{}
+	for _, row := range rows[cutIndex+1:] {
+		message := parseContextMessage(row.Content)
+		if message.Role == "assistant" {
+			for _, call := range message.ToolCalls {
+				rightCalls[call.ID] = true
+			}
+		}
+	}
+	for _, row := range rows[cutIndex+1:] {
+		message := parseContextMessage(row.Content)
+		if message.Role == "tool" && !rightCalls[message.ToolCallID] {
+			return false
+		}
+	}
+	return true
+}
+
+// selectHotCompactionCut 为热压缩选择“压旧留新”的严格前缀切分点：
+// 优先保留尾部最近 2 轮完整原文（其次退到 1 轮），前提是待压缩段包含非摘要消息、尾段不超过 40 KiB 且不超过整代一半、
+// 且切分边界不拆散任何工具调用对；不满足时回退为全量压缩。
+func selectHotCompactionCut(rows []database.ListAgentContextRowsRow) (cutIndex int, keptTail bool) {
+	fullCut := len(rows) - 1
+	if len(rows) == 0 {
+		return -1, false
+	}
+	firstNonSummary := 0
+	if rows[0].IsSummary {
+		firstNonSummary = 1
+	}
+	var turnStarts []int
+	for index := firstNonSummary; index < len(rows); index++ {
+		message := parseContextMessage(rows[index].Content)
+		if message.Role == "user" && message.Name != ReviewEventMessageName {
+			turnStarts = append(turnStarts, index)
+		}
+	}
+	if len(turnStarts) <= 1 {
+		return fullCut, false
+	}
+	totalBytes := sumContextRowBytes(rows)
+	maxKeep := min(hotCompactKeepMaxTurns, len(turnStarts)-1)
+	for keepTurns := maxKeep; keepTurns >= 1; keepTurns-- {
+		tailStart := turnStarts[len(turnStarts)-keepTurns]
+		candidate := tailStart - 1
+		if candidate < firstNonSummary {
+			continue
+		}
+		tailBytes := sumContextRowBytes(rows[tailStart:])
+		if tailBytes > hotCompactKeepMaxBytes || tailBytes*2 > totalBytes {
+			continue
+		}
+		if !isCleanCompactionBoundary(rows, candidate) {
+			continue
+		}
+		return candidate, true
+	}
+	return fullCut, false
+}
+
 // runDueHotCompaction 在当前 Main 租约保护下执行已到期的延迟热压缩：
-// 执行前在消息锁内复核无新待办、未超缓存宽限期且目标回复仍在上下文末尾；成功或业务失败后清理待办行，停机取消与失租约则留给存活实例接管。
+// 执行前在消息锁内复核无新待办且目标回复仍在上下文末尾；成功或业务失败后清理待办行，停机取消与失租约则留给存活实例接管。
 func (r *Runner) runDueHotCompaction(ctx context.Context) error {
 	compactCtx, cancel := context.WithTimeout(ctx, modelRequestTimeout)
 	defer cancel()
@@ -341,14 +436,6 @@ func (r *Runner) runDueHotCompaction(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		// 长时间停机恢复后若已远超预定到期时间，上游缓存大概率失效，直接放弃本次延迟热压缩以免白付冷输入费。
-		if time.Since(item.DueAt) > hotCompactMaxOverrun {
-			slog.Info("discard expired pending hot compaction", "user_id", r.userID, "reply_id", item.ReplyID, "due_at", item.DueAt)
-			return q.DeletePendingHotCompactionByReply(compactCtx, database.DeletePendingHotCompactionByReplyParams{
-				UserID:  r.userID,
-				ReplyID: item.ReplyID,
-			})
-		}
 		contextRows, err := q.ListAgentContextRows(compactCtx, r.userID)
 		if err != nil {
 			return err
@@ -372,7 +459,8 @@ func (r *Runner) runDueHotCompaction(ctx context.Context) error {
 	if err != nil || !shouldRun {
 		return err
 	}
-	if err := r.compactContext(compactCtx, rows, rows[len(rows)-1].Sequence, pending.Model, "hot_compact"); err != nil {
+	cutIndex, keptTail := selectHotCompactionCut(rows)
+	if err := r.compactContext(compactCtx, rows[:cutIndex+1], rows[cutIndex].Sequence, pending.Model, "hot_compact", keptTail); err != nil {
 		if ctx.Err() != nil || errors.Is(err, errLostLease) {
 			return err
 		}
@@ -397,7 +485,7 @@ func (r *Runner) runDueHotCompaction(ctx context.Context) error {
 }
 
 // compactContext 在当前 Main 租约保护下复用旧世代前缀生成压缩摘要，并按 purpose（hot_compact/compact）与步骤用量原子提交。
-func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentContextRowsRow, through int64, model, purpose string) error {
+func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentContextRowsRow, through int64, model, purpose string, keptTail bool) error {
 	queries := database.New(r.databasePool)
 	hasCollector, err := queries.HasCollectorAccess(ctx, r.userID)
 	if err != nil {
@@ -411,6 +499,9 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 	summaryPrefix := runtimeContextSummaryPrompt
 	if purpose == "hot_compact" {
 		prompt = hotCompactPrompt
+		if keptTail {
+			prompt += "\n\n" + hotCompactPartialTailNote
+		}
 		summaryPrefix = hotContextSummaryPrompt
 	}
 	request := r.buildAgentRequest(rows, model, hasCollector, memoryRoot)

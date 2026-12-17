@@ -127,3 +127,53 @@ WHERE m.user_id = sqlc.arg(user_id)
   AND chat_message_text(m.content, m.role) <> ''
 ORDER BY m.sequence ASC
 LIMIT sqlc.arg(limit_count)::integer;
+
+-- name: GetArchivedPrevVisibleSequence :one
+-- 查找指定归档消息之前最近一条可见对话的 sequence，用来界定本轮中间工具过程的起始边界。
+SELECT m.sequence
+FROM messages AS m
+WHERE m.user_id = sqlc.arg(user_id)
+  AND m.visible
+  AND m.sequence < sqlc.arg(before_sequence)::bigint
+  AND chat_message_text(m.content, m.role) <> ''
+ORDER BY m.sequence DESC
+LIMIT 1;
+
+-- name: ListArchivedProcessInRange :many
+-- 读取指定归档区间内的工具调用与工具回执（按 sequence 正序，严格限制在最新归档水位线内）。
+WITH latest_summary AS (
+    SELECT summary_through_sequence
+    FROM messages
+    WHERE user_id = sqlc.arg(user_id) AND is_summary
+    ORDER BY sequence DESC LIMIT 1
+)
+SELECT m.id, m.role, m.sequence, m.created_at, m.content
+FROM messages AS m
+WHERE m.user_id = sqlc.arg(user_id)
+  AND NOT m.generating
+  AND NOT m.is_summary
+  AND m.sequence > sqlc.arg(after_sequence)::bigint
+  AND m.sequence <= least(sqlc.arg(through_sequence)::bigint, coalesce((SELECT summary_through_sequence FROM latest_summary), 0))
+  AND (
+    m.role = 'tool'
+    OR (m.role = 'assistant' AND jsonb_array_length(coalesce(m.content -> 'tool_calls', '[]'::jsonb)) > 0)
+  )
+ORDER BY m.sequence ASC
+LIMIT 200;
+
+-- name: GetArchivedToolMessageBySequence :one
+-- 按 sequence 读回单条已归档的工具回执原文；只限当前用户且不越过最新压缩水位线。
+WITH latest_summary AS (
+    SELECT summary_through_sequence
+    FROM messages
+    WHERE user_id = sqlc.arg(user_id) AND is_summary
+    ORDER BY sequence DESC LIMIT 1
+)
+SELECT m.id, m.sequence, m.created_at, m.content
+FROM messages AS m
+WHERE m.user_id = sqlc.arg(user_id)
+  AND m.sequence = sqlc.arg(sequence)::bigint
+  AND m.role = 'tool'
+  AND NOT m.generating
+  AND NOT m.is_summary
+  AND m.sequence <= coalesce((SELECT summary_through_sequence FROM latest_summary), 0);

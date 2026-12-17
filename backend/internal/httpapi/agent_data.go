@@ -22,21 +22,28 @@ import (
 )
 
 const (
-	agentHistoryDefaultLimit     = 20
-	agentHistoryMaxLimit         = 50
-	agentHistoryMaxContext       = 20
-	agentHistoryMaxConcurrent    = 2
-	agentHistoryKeywordMaxRunes  = 200
-	agentCollectorDefaultLimit   = 20
-	agentCollectorMaxLimit       = 50
-	agentCollectorFilterMaxRunes = 200
-	agentCollectorOutputMaxRunes = 24000
-	agentCollectorBodyMaxRunes   = 4000
-	agentBookmarkDefaultLimit    = 20
-	agentBookmarkMaxLimit        = 50
-	agentBookmarkOutputMaxRunes  = 24000
-	agentBookmarkReadMaxRunes    = 24000
-	agentReadonlyQueryTimeout    = 6 * time.Second
+	agentHistoryDefaultLimit         = 20
+	agentHistoryMaxLimit             = 50
+	agentHistoryMaxContext           = 20
+	agentHistoryMaxConcurrent        = 2
+	agentHistoryKeywordMaxRunes      = 200
+	agentHistoryToolInlineMaxRunes   = 1200
+	agentHistoryToolPreviewHeadRunes = 600
+	agentHistoryToolPreviewTailRunes = 400
+	agentHistoryToolCommandMaxRunes  = 1000
+	agentHistoryToolReadDefaultLimit = 8000
+	agentHistoryToolReadMaxLimit     = 24000
+	agentHistoryProcessMaxRunes      = 24000
+	agentCollectorDefaultLimit       = 20
+	agentCollectorMaxLimit           = 50
+	agentCollectorFilterMaxRunes     = 200
+	agentCollectorOutputMaxRunes     = 24000
+	agentCollectorBodyMaxRunes       = 4000
+	agentBookmarkDefaultLimit        = 20
+	agentBookmarkMaxLimit            = 50
+	agentBookmarkOutputMaxRunes      = 24000
+	agentBookmarkReadMaxRunes        = 24000
+	agentReadonlyQueryTimeout        = 6 * time.Second
 )
 
 // agentMemoryFileItem 描述记忆清单中的单个虚拟文件路径与字节大小。
@@ -62,13 +69,38 @@ type agentHistoryAttachment struct {
 	Size   int64  `json:"size"`
 }
 
-// agentHistoryMessageItem 描述归档历史原文读取中的单条完整可见消息。
+// agentHistoryToolCall 描述归档中间步骤中的单次工具调用摘要。
+type agentHistoryToolCall struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Command string `json:"command,omitempty"`
+}
+
+// agentHistoryMessageItem 描述归档历史原文读取中的单条对话或中间过程记录。
 type agentHistoryMessageItem struct {
 	ID          uuid.UUID                `json:"id"`
 	Sequence    int64                    `json:"sequence"`
 	Speaker     string                   `json:"speaker"`
 	CreatedAt   time.Time                `json:"created_at"`
+	Content     string                   `json:"content,omitempty"`
+	ToolCalls   []agentHistoryToolCall   `json:"tool_calls,omitempty"`
+	ToolCallID  string                   `json:"tool_call_id,omitempty"`
+	TotalChars  *int                     `json:"total_chars,omitempty"`
+	Truncated   bool                     `json:"truncated,omitempty"`
+	Attachments []agentHistoryAttachment `json:"attachments,omitempty"`
+}
+
+// agentHistoryToolDetail 描述按 sequence 精准分页精读的单条归档工具回执。
+type agentHistoryToolDetail struct {
+	ID          uuid.UUID                `json:"id"`
+	Sequence    int64                    `json:"sequence"`
+	CreatedAt   time.Time                `json:"created_at"`
+	ToolCallID  string                   `json:"tool_call_id,omitempty"`
 	Content     string                   `json:"content"`
+	Offset      int                      `json:"offset"`
+	TotalChars  int                      `json:"total_chars"`
+	HasMore     bool                     `json:"has_more"`
+	NextOffset  *int                     `json:"next_offset,omitempty"`
 	Attachments []agentHistoryAttachment `json:"attachments,omitempty"`
 }
 
@@ -236,7 +268,8 @@ func (s *server) handleAgentHistorySearch(w http.ResponseWriter, r *http.Request
 	writeAgentJSON(w, http.StatusOK, map[string]any{"messages": messages})
 }
 
-// handleAgentHistoryRead 处理 GET /api/agent/v1/history/read：按 id 或 sequence 读回归档原文、附件与邻近上下文。
+// handleAgentHistoryRead 处理 GET /api/agent/v1/history/read：按 id 或 sequence 读回归档原文、附件与邻近上下文；
+// 可选 include_process=true 展开对应轮次的工具调用与输出预览；当 sequence 指向单条工具回执时支持按 offset/limit 分页精读全文。
 func (s *server) handleAgentHistoryRead(w http.ResponseWriter, r *http.Request, grant sandbox.ExecGrant) {
 	select {
 	case s.agentHistorySem <- struct{}{}:
@@ -261,6 +294,21 @@ func (s *server) handleAgentHistoryRead(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	after, err := parseAgentQueryInt(q.Get("after"), 0, 0, agentHistoryMaxContext, "after")
+	if err != nil {
+		writeAgentError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	includeProcess, err := parseAgentQueryBool(q.Get("include_process"), "include_process")
+	if err != nil {
+		writeAgentError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	toolOffset, err := parseAgentQueryInt(q.Get("offset"), 0, 0, 1<<30, "offset")
+	if err != nil {
+		writeAgentError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	toolLimit, err := parseAgentQueryInt(q.Get("limit"), agentHistoryToolReadDefaultLimit, 1, agentHistoryToolReadMaxLimit, "limit")
 	if err != nil {
 		writeAgentError(w, http.StatusBadRequest, err.Error())
 		return
@@ -307,7 +355,24 @@ func (s *server) handleAgentHistoryRead(w http.ResponseWriter, r *http.Request, 
 			Sequence: seq,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			writeAgentError(w, http.StatusNotFound, "archived message not found")
+			toolRow, toolErr := s.queries.GetArchivedToolMessageBySequence(queryCtx, database.GetArchivedToolMessageBySequenceParams{
+				UserID:   grant.UserID,
+				Sequence: seq,
+			})
+			if errors.Is(toolErr, pgx.ErrNoRows) {
+				writeAgentError(w, http.StatusNotFound, "archived message not found")
+				return
+			}
+			if toolErr != nil {
+				s.writeAgentReadonlyError(w, "history.read_tool", grant.UserID, toolErr)
+				return
+			}
+			toolDetail := buildArchivedToolDetail(toolRow, toolOffset, toolLimit)
+			writeAgentJSON(w, http.StatusOK, map[string]any{
+				"anchor_id":       toolRow.ID,
+				"anchor_sequence": toolRow.Sequence,
+				"tool_result":     toolDetail,
+			})
 			return
 		}
 		if err != nil {
@@ -371,11 +436,44 @@ func (s *server) handleAgentHistoryRead(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 
-	writeAgentJSON(w, http.StatusOK, map[string]any{
+	var note string
+	if includeProcess {
+		var afterSeq int64
+		prevSeq, prevErr := s.queries.GetArchivedPrevVisibleSequence(queryCtx, database.GetArchivedPrevVisibleSequenceParams{
+			UserID:         grant.UserID,
+			BeforeSequence: messages[0].Sequence,
+		})
+		if prevErr == nil {
+			afterSeq = prevSeq
+		} else if !errors.Is(prevErr, pgx.ErrNoRows) {
+			s.writeAgentReadonlyError(w, "history.read_prev_visible", grant.UserID, prevErr)
+			return
+		}
+		processRows, procErr := s.queries.ListArchivedProcessInRange(queryCtx, database.ListArchivedProcessInRangeParams{
+			UserID:          grant.UserID,
+			AfterSequence:   afterSeq,
+			ThroughSequence: messages[len(messages)-1].Sequence,
+		})
+		if procErr != nil {
+			s.writeAgentReadonlyError(w, "history.read_process", grant.UserID, procErr)
+			return
+		}
+		var hasTruncated bool
+		messages, hasTruncated = mergeArchivedProcess(messages, processRows)
+		if hasTruncated {
+			note = "truncated tool outputs can be read in full via GET /api/agent/v1/history/read?sequence=<seq>&offset=0&limit=8000"
+		}
+	}
+
+	payload := map[string]any{
 		"anchor_id":       anchor.ID,
 		"anchor_sequence": anchor.Sequence,
 		"messages":        messages,
-	})
+	}
+	if note != "" {
+		payload["note"] = note
+	}
+	writeAgentJSON(w, http.StatusOK, payload)
 }
 
 // handleAgentCollectorEvents 处理 GET /api/agent/v1/collector/events：按来源、应用、群名、关键词或时间窗口检索当前用户已采集的外部事件。
@@ -878,6 +976,213 @@ func historySpeakerLabel(role string) string {
 		return "user"
 	}
 	return "main"
+}
+
+// parseAgentQueryBool 解析可选布尔 query 参数（空或 false 返回 false，true 返回 true）。
+func parseAgentQueryBool(raw, field string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	default:
+		return false, errors.New(field + " must be true or false")
+	}
+}
+
+// extractArchivedToolCalls 从归档 assistant 消息中提取工具调用列表；bash 优先还原 command 字段并对超长命令截断。
+func extractArchivedToolCalls(raw []byte) []agentHistoryToolCall {
+	var msg struct {
+		ToolCalls []struct {
+			ID       string `json:"id"`
+			Function struct {
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			} `json:"function"`
+		} `json:"tool_calls"`
+	}
+	if json.Unmarshal(raw, &msg) != nil || len(msg.ToolCalls) == 0 {
+		return nil
+	}
+	calls := make([]agentHistoryToolCall, 0, len(msg.ToolCalls))
+	for _, call := range msg.ToolCalls {
+		command := call.Function.Arguments
+		if call.Function.Name == "bash" {
+			var args struct {
+				Command string `json:"command"`
+			}
+			if json.Unmarshal([]byte(call.Function.Arguments), &args) == nil && args.Command != "" {
+				command = args.Command
+			}
+		}
+		runes := []rune(command)
+		if len(runes) > agentHistoryToolCommandMaxRunes {
+			command = fmt.Sprintf("%s... [truncated, %d chars total]", string(runes[:agentHistoryToolCommandMaxRunes]), len(runes))
+		}
+		calls = append(calls, agentHistoryToolCall{
+			ID:      call.ID,
+			Name:    call.Function.Name,
+			Command: command,
+		})
+	}
+	return calls
+}
+
+// extractArchivedToolResult 从归档 tool 消息中提取回执纯文本与多模态块里的持久 oss:// 图片引用。
+func extractArchivedToolResult(raw []byte) (toolCallID, text string, attachments []agentHistoryAttachment) {
+	var msg struct {
+		ToolCallID string          `json:"tool_call_id"`
+		Content    json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(raw, &msg) != nil {
+		return "", "", nil
+	}
+	toolCallID = msg.ToolCallID
+	var plain string
+	if json.Unmarshal(msg.Content, &plain) == nil {
+		return toolCallID, plain, nil
+	}
+	var blocks []struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		ImageURL struct {
+			URL string `json:"url"`
+		} `json:"image_url"`
+	}
+	if json.Unmarshal(msg.Content, &blocks) != nil {
+		return toolCallID, strings.TrimSpace(string(msg.Content)), nil
+	}
+	var parts []string
+	for _, block := range blocks {
+		switch block.Type {
+		case "text":
+			if block.Text != "" {
+				parts = append(parts, block.Text)
+			}
+		case "image_url":
+			if strings.HasPrefix(block.ImageURL.URL, "oss://") {
+				attachments = append(attachments, agentHistoryAttachment{Source: block.ImageURL.URL})
+			}
+		}
+	}
+	return toolCallID, strings.Join(parts, "\n"), attachments
+}
+
+// buildArchivedToolDetail 按字符 offset 与 limit 对单条归档工具回执做 UTF-8 安全分页切片。
+func buildArchivedToolDetail(row database.GetArchivedToolMessageBySequenceRow, offset, limit int) agentHistoryToolDetail {
+	toolCallID, text, attachments := extractArchivedToolResult(row.Content)
+	runes := []rune(text)
+	total := len(runes)
+	start := min(offset, total)
+	end := min(start+limit, total)
+	hasMore := end < total
+	detail := agentHistoryToolDetail{
+		ID:          row.ID,
+		Sequence:    row.Sequence,
+		CreatedAt:   row.CreatedAt,
+		ToolCallID:  toolCallID,
+		Content:     string(runes[start:end]),
+		Offset:      start,
+		TotalChars:  total,
+		HasMore:     hasMore,
+		Attachments: attachments,
+	}
+	if hasMore {
+		next := end
+		detail.NextOffset = &next
+	}
+	return detail
+}
+
+// formatArchivedToolPreview 在总字符预算内格式化归档工具回执：小输出直接返回全文，大输出返回头尾预览并标明截断。
+func formatArchivedToolPreview(text string, remainingRunes int) (content string, totalChars int, truncated bool) {
+	runes := []rune(text)
+	totalChars = len(runes)
+	if remainingRunes <= 0 {
+		return "", totalChars, totalChars > 0
+	}
+	if totalChars <= agentHistoryToolInlineMaxRunes && totalChars <= remainingRunes {
+		return text, totalChars, false
+	}
+	head := agentHistoryToolPreviewHeadRunes
+	tail := agentHistoryToolPreviewTailRunes
+	if remainingRunes < head+tail+64 {
+		if remainingRunes <= 120 {
+			return "", totalChars, true
+		}
+		head = remainingRunes * 3 / 5
+		tail = remainingRunes - head - 64
+	}
+	if head+tail >= totalChars {
+		return text, totalChars, false
+	}
+	preview := fmt.Sprintf("%s\n... [truncated, %d chars total] ...\n%s", string(runes[:head]), totalChars, string(runes[totalChars-tail:]))
+	return preview, totalChars, true
+}
+
+// mergeArchivedProcess 将归档可见消息与同区间的中间工具步骤按 sequence 正序合并，并对工具输出施加总字符预算保护。
+func mergeArchivedProcess(visible []agentHistoryMessageItem, processRows []database.ListArchivedProcessInRangeRow) ([]agentHistoryMessageItem, bool) {
+	if len(processRows) == 0 {
+		return visible, false
+	}
+	visibleIndexBySeq := make(map[int64]int, len(visible))
+	merged := make([]agentHistoryMessageItem, len(visible), len(visible)+len(processRows))
+	copy(merged, visible)
+	for index, item := range merged {
+		visibleIndexBySeq[item.Sequence] = index
+	}
+
+	remainingRunes := agentHistoryProcessMaxRunes
+	hasTruncated := false
+	for _, row := range processRows {
+		switch row.Role {
+		case "assistant":
+			calls := extractArchivedToolCalls(row.Content)
+			if len(calls) == 0 {
+				continue
+			}
+			if idx, exists := visibleIndexBySeq[row.Sequence]; exists {
+				merged[idx].ToolCalls = calls
+				continue
+			}
+			merged = append(merged, agentHistoryMessageItem{
+				ID:        row.ID,
+				Sequence:  row.Sequence,
+				Speaker:   "main_tool_call",
+				CreatedAt: row.CreatedAt,
+				ToolCalls: calls,
+			})
+		case "tool":
+			toolCallID, text, attachments := extractArchivedToolResult(row.Content)
+			preview, totalChars, truncated := formatArchivedToolPreview(text, remainingRunes)
+			remainingRunes -= utf8.RuneCountInString(preview)
+			if truncated {
+				hasTruncated = true
+			}
+			total := totalChars
+			merged = append(merged, agentHistoryMessageItem{
+				ID:          row.ID,
+				Sequence:    row.Sequence,
+				Speaker:     "tool",
+				CreatedAt:   row.CreatedAt,
+				Content:     preview,
+				ToolCallID:  toolCallID,
+				TotalChars:  &total,
+				Truncated:   truncated,
+				Attachments: attachments,
+			})
+		}
+	}
+	slices.SortFunc(merged, func(a, b agentHistoryMessageItem) int {
+		if a.Sequence < b.Sequence {
+			return -1
+		}
+		if a.Sequence > b.Sequence {
+			return 1
+		}
+		return 0
+	})
+	return merged, hasTruncated
 }
 
 // parseAgentQueryInt 解析可选整数 query 参数并校验闭区间范围。
