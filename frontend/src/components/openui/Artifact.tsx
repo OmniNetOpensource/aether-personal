@@ -21,17 +21,18 @@ const activeArtifact = Atom.make<string | null>(null);
 // srcDoc 需要在浏览器内同时持有源文本和解析后的文档，限制移动端预览体积，原件仍可下载。
 const maxArtifactBytes = 4 * 1024 * 1024;
 
-// 外层只装载 srcdoc，限制内层自行导航。内层继承这份策略，不改变登录页的验证框或其他站内请求。
+// 聊天页的 frame-src 限制演示自身的导航，这里的策略在生成代码之前生效，限制演示加载的资源。
 const framePolicy =
   "default-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'";
 
 // 在生成代码执行前保存聊天窗口，避免演示用同名变量覆盖 parent 后无法报告启动结果。
 const documentPrefix = `<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${framePolicy}">
 <meta name="referrer" content="no-referrer">
 <style>:root { color-scheme: light dark } body { margin: 0 }</style>
 <script>
 {
-  const chatWindow = window.parent.parent;
+  const chatWindow = window.parent;
   const reportFailure = () => chatWindow.postMessage('artifact:error', '*');
   addEventListener('error', reportFailure);
   addEventListener('unhandledrejection', reportFailure);
@@ -40,7 +41,7 @@ const documentPrefix = `<!doctype html><meta charset="utf-8">
 }
 </script>`;
 
-// 下载完成后还要等演示自身发来就绪消息，外层 iframe 的 load 事件不能说明脚本正常运行。
+// 下载完成后还要等演示自身发来就绪消息，iframe 的 load 事件不能说明脚本正常运行。
 type FrameState =
   | { status: 'loading' }
   | { status: 'starting' | 'ready'; srcDoc: string }
@@ -69,7 +70,7 @@ function ArtifactFrame({ url, title }: { url: string; title: string }) {
     window.addEventListener(
       'message',
       (event) => {
-        if (event.origin !== 'null' || event.source !== frame.current?.contentWindow?.[0]) return;
+        if (event.origin !== 'null' || event.source !== frame.current?.contentWindow) return;
         if (event.data === 'artifact:error') fail('演示运行出错');
         if (event.data === 'artifact:ready') {
           window.clearTimeout(timeout);
@@ -91,14 +92,7 @@ function ArtifactFrame({ url, title }: { url: string; title: string }) {
       const html = await response.text();
       if (signal.aborted) return;
 
-      // 整份文档只作为双引号属性值传入，不能让生成的标记进入外层文档。
-      const escapedHTML = (documentPrefix + html)
-        .replaceAll('&', '&amp;')
-        .replaceAll('"', '&quot;');
-      const srcDoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${framePolicy}">
-<style>:root { color-scheme: light dark } body { margin: 0 } iframe { position: fixed; inset: 0; border: 0; width: 100%; height: 100% }</style>
-<iframe title="交互演示" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapedHTML}"></iframe>`;
-      setState({ status: 'starting', srcDoc });
+      setState({ status: 'starting', srcDoc: documentPrefix + html });
     }
     void load().catch(() => fail('演示加载失败'));
     return () => {
