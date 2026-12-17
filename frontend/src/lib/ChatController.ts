@@ -1,6 +1,6 @@
 // 本文件是纯 Effect 聊天会话控制器：登录与消息读写走 HTTP，已登录连接仅通过 WebSocket 接收实时推送与运行状态。
 
-import { Effect, FiberHandle, Queue, Scope, SubscriptionRef } from 'effect';
+import { Cause, Effect, Exit, FiberHandle, Queue, Scope, SubscriptionRef } from 'effect';
 import { ApiClient } from './api.js';
 import type { ApiError } from './api.js';
 import {
@@ -10,17 +10,20 @@ import {
   fetchOlderMessagesEffect,
   getAuthConfigEffect,
   getAuthSessionEffect,
+  listBookmarksEffect,
   listChatFilesEffect,
   loginAccountEffect,
   logoutAuthSessionEffect,
   registerAccountEffect,
   searchMessagesEffect,
   sendMessageEffect,
+  setMessageBookmarkEffect,
   updateAccountEffect,
 } from './chatApi.js';
 import type {
   AuthAccount,
   AuthToken,
+  ChatBookmarksResult,
   ChatSearchResults,
   ChatSharedFile,
   ChatSharedFileKind,
@@ -55,6 +58,7 @@ export interface ChatMessage {
   readonly position: string;
   readonly isStreaming?: boolean;
   readonly formStatus?: ChatMessageRow['form_status'];
+  readonly bookmarked?: boolean;
 }
 
 // StreamingDraft 记录当前正在通过 WebSocket 流式接收中的助手正文草稿；正式消息落库后按 replyId 原地替换。
@@ -93,6 +97,8 @@ export interface ChatState {
   readonly loadingHistory: boolean;
   readonly hasMoreHistory: boolean;
   readonly filesVersion: number;
+  readonly bookmarkOverrides: Readonly<Record<string, boolean>>;
+  readonly bookmarksVersion: number;
   readonly username: string;
   readonly iconURL: string;
   readonly devLoginAvailable: boolean;
@@ -116,6 +122,8 @@ export const initialChatState: ChatState = {
   loadingHistory: false,
   hasMoreHistory: true,
   filesVersion: 0,
+  bookmarkOverrides: {},
+  bookmarksVersion: 0,
   username: '',
   iconURL: '/app-icon.png',
   devLoginAvailable: false,
@@ -204,6 +212,7 @@ export function chatMessageFromRow(row: ChatMessageRow): ChatMessage {
     createdAt: new Date(row.created_at),
     position: row.position,
     formStatus: row.form_status,
+    bookmarked: row.bookmarked === true,
   };
 }
 
@@ -253,6 +262,15 @@ export interface ChatSession {
     readonly keyword?: string;
     readonly before?: string;
   }) => Effect.Effect<ChatSharedFilesResult, ChatCommandError>;
+  readonly listBookmarks: (options?: {
+    readonly keyword?: string;
+    readonly before?: string;
+  }) => Effect.Effect<ChatBookmarksResult, ChatCommandError>;
+  readonly setMessageBookmark: (
+    messageID: string,
+    bookmarked: boolean,
+    currentBookmarked: boolean,
+  ) => Effect.Effect<boolean, ChatCommandError>;
   readonly loadMessageContext: (
     messageID: string,
     direction: 'around' | 'older' | 'newer',
@@ -340,9 +358,43 @@ export const makeChatSession: Effect.Effect<
   let oldestHistoryPosition: string | undefined;
   // 按筛选条件保存当前登录会话内的共享文件列表缓存（有界 LRU），切换账号或退登时清空。
   const sharedFilesCache = new Map<string, ChatSharedFilesCacheEntry>();
+  // 单消息收藏串行合并状态：避免快速连点导致 PUT/DELETE 并发乱序写坏最终状态。
+  const bookmarkSyncs = new Map<
+    string,
+    { committed: boolean; desired: boolean; inFlight: boolean }
+  >();
 
   const getState = SubscriptionRef.get(stateRef);
   const updateState = (f: (state: ChatState) => ChatState) => SubscriptionRef.update(stateRef, f);
+
+  // applyBookmarkState 同步更新会话级收藏覆盖表、实时消息列表与可选收藏版本号，保证主列表与历史弹窗一致。
+  const applyBookmarkState = (
+    messageID: string,
+    bookmarked: boolean,
+    bumpVersion: boolean,
+  ) =>
+    updateState((state) => {
+      const index = state.messages.findIndex((message) => message.id === messageID);
+      let messages = state.messages;
+      if (index >= 0 && state.messages[index].bookmarked !== bookmarked) {
+        const next = state.messages.slice();
+        next[index] = { ...next[index], bookmarked };
+        messages = next;
+      }
+      const nextOverrides =
+        state.bookmarkOverrides[messageID] === bookmarked
+          ? state.bookmarkOverrides
+          : { ...state.bookmarkOverrides, [messageID]: bookmarked };
+      if (messages === state.messages && nextOverrides === state.bookmarkOverrides && !bumpVersion) {
+        return state;
+      }
+      return {
+        ...state,
+        messages,
+        bookmarkOverrides: nextOverrides,
+        bookmarksVersion: bumpVersion ? state.bookmarksVersion + 1 : state.bookmarksVersion,
+      };
+    });
 
   // readSharedFilesCache 纯同步读取指定筛选条件的缓存条目（无副作用，便于 React 渲染期直接命中），按 TTL 与版本号区分 miss、fresh 与 stale。
   const readSharedFilesCache = (
@@ -376,6 +428,7 @@ export const makeChatSession: Effect.Effect<
     lastChangeCursor = undefined;
     oldestHistoryPosition = undefined;
     sharedFilesCache.clear();
+    bookmarkSyncs.clear();
     yield* FiberHandle.clear(connectionHandle);
     yield* FiberHandle.clear(readyTimeoutHandle);
     yield* storage.clearSession;
@@ -393,6 +446,8 @@ export const makeChatSession: Effect.Effect<
       loadingHistory: false,
       hasMoreHistory: true,
       filesVersion: 0,
+      bookmarkOverrides: {},
+      bookmarksVersion: 0,
       messages: [],
     }));
   });
@@ -1181,6 +1236,91 @@ export const makeChatSession: Effect.Effect<
           }
         }
         return result;
+      }),
+
+    listBookmarks: (options) =>
+      Effect.gen(function* () {
+        const current = yield* getState;
+        if (!current.token) {
+          return yield* Effect.fail(new AuthError({ message: '登录已过期，请重新登录' }));
+        }
+        const trimmedKeyword = options?.keyword?.trim();
+        return yield* provideApi(
+          listBookmarksEffect(current.token, {
+            keyword: trimmedKeyword ? trimmedKeyword : undefined,
+            before: options?.before,
+          }),
+        ).pipe(
+          Effect.tapError((error) =>
+            error instanceof AuthError ? handleAuthExpired('登录已过期，请重新登录') : Effect.void,
+          ),
+        );
+      }),
+
+    setMessageBookmark: (messageID, nextBookmarked, currentBookmarked) =>
+      Effect.gen(function* () {
+        const current = yield* getState;
+        if (!current.token) {
+          return yield* Effect.fail(new AuthError({ message: '登录已过期，请重新登录' }));
+        }
+        const token = current.token;
+        let entry = bookmarkSyncs.get(messageID);
+        if (!entry) {
+          entry = {
+            committed: currentBookmarked,
+            desired: nextBookmarked,
+            inFlight: false,
+          };
+          bookmarkSyncs.set(messageID, entry);
+        } else {
+          entry.desired = nextBookmarked;
+        }
+        yield* applyBookmarkState(messageID, nextBookmarked, false);
+        // 已有在途请求时只更新最新意图，待本轮结束后按 desired 串行补发，避免并发乱序。
+        if (entry.inFlight) {
+          return nextBookmarked;
+        }
+
+        entry.inFlight = true;
+        return yield* Effect.ensuring(
+          Effect.gen(function* () {
+            while (entry.desired !== entry.committed) {
+              const sending = entry.desired;
+              const exit = yield* Effect.exit(
+                provideApi(setMessageBookmarkEffect(token, messageID, sending)),
+              );
+              const latest = yield* getState;
+              if (latest.token !== token) {
+                return entry.committed;
+              }
+              if (Exit.isSuccess(exit)) {
+                entry.committed = sending;
+                yield* applyBookmarkState(messageID, entry.desired, true);
+                continue;
+              }
+              const error = Cause.squash(exit.cause);
+              if (error instanceof AuthError) {
+                yield* handleAuthExpired('登录已过期，请重新登录');
+                return entry.committed;
+              }
+              // 若在途期间用户已点回原已确认态，失败后无需报错，静默收敛到 committed。
+              if (entry.desired === entry.committed) {
+                yield* applyBookmarkState(messageID, entry.committed, false);
+                return entry.committed;
+              }
+              entry.desired = entry.committed;
+              yield* applyBookmarkState(messageID, entry.committed, false);
+              return yield* Effect.failCause(exit.cause);
+            }
+            return entry.committed;
+          }),
+          Effect.sync(() => {
+            entry.inFlight = false;
+            if (entry.desired === entry.committed && bookmarkSyncs.get(messageID) === entry) {
+              bookmarkSyncs.delete(messageID);
+            }
+          }),
+        );
       }),
 
     loadMessageContext: (messageID, direction) =>

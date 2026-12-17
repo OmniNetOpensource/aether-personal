@@ -1,8 +1,11 @@
-// 本文件是助手消息气泡组件：渲染可折叠的 Markdown 正文、底部朗读/复制/分享/时间栏，以及 aether 从工作区发回的独立图片与可下载文件气泡。
+// 本文件是助手消息气泡组件：渲染可折叠的 Markdown 正文、底部朗读/复制/收藏/分享/时间栏，以及 aether 从工作区发回的独立图片与可下载文件气泡。
 
+import { Exit } from 'effect';
 import { useEffect, useRef, useState } from 'react';
+import { useAtomSet, useAtomValue } from '@effect/atom-react';
 import { trackEvent } from '../../../lib/analytics.js';
 import type { ChatMessage } from '../../../lib/ChatController.js';
+import { chatStateAtom, setMessageBookmarkAtom } from '../../../lib/runtime.js';
 import { Markdown } from '../../markdown/Markdown.js';
 import { InteractionMessage } from '../forms/context.js';
 import { CollapsibleMessage } from './CollapsibleMessage.js';
@@ -75,6 +78,76 @@ function CopyMessageButton({ text }: { text: string }) {
       )}
       <span className="sr-only" aria-live="polite">
         {copyLabel}
+      </span>
+    </button>
+  );
+}
+
+// BookmarkMessageButton 独立订阅单条消息的收藏覆盖态并驱动串行乐观切换，避免触发整条 Markdown 正文重渲染。
+function BookmarkMessageButton({
+  messageID,
+  initialBookmarked,
+}: {
+  messageID: string;
+  initialBookmarked: boolean;
+}) {
+  const override = useAtomValue(chatStateAtom, (state) => state.bookmarkOverrides[messageID]);
+  const setBookmark = useAtomSet(setMessageBookmarkAtom, { mode: 'promiseExit' });
+  const bookmarked = override ?? initialBookmarked;
+  const [failedAction, setFailedAction] = useState<'add' | 'remove' | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== undefined) clearTimeout(timerRef.current);
+    };
+  }, [messageID]);
+
+  async function toggleBookmark() {
+    const nextBookmarked = !bookmarked;
+    setFailedAction(null);
+    if (timerRef.current !== undefined) clearTimeout(timerRef.current);
+    trackEvent('bookmark_message', { action: nextBookmarked ? 'add' : 'remove' });
+    const exit = await setBookmark({
+      messageID,
+      bookmarked: nextBookmarked,
+      currentBookmarked: bookmarked,
+    });
+    if (Exit.isFailure(exit)) {
+      setFailedAction(nextBookmarked ? 'add' : 'remove');
+      timerRef.current = setTimeout(() => setFailedAction(null), 2000);
+    }
+  }
+
+  const toneClass =
+    failedAction !== null
+      ? 'bg-error-soft text-error hover:bg-error-soft hover:text-error'
+      : bookmarked
+        ? 'text-gold hover:bg-surface-muted hover:text-gold [&_svg]:fill-current'
+        : 'text-ink-muted hover:bg-surface-muted hover:text-ink';
+  const label =
+    failedAction === 'add'
+      ? '收藏失败，重试'
+      : failedAction === 'remove'
+        ? '取消收藏失败，重试'
+        : bookmarked
+          ? '取消收藏'
+          : '收藏回答';
+
+  return (
+    <button
+      type="button"
+      className={`${ACTION_ICON_BUTTON_CLASS} ${toneClass}`}
+      aria-label={label}
+      aria-pressed={bookmarked}
+      title={label}
+      onClick={() => void toggleBookmark()}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M6.5 4.5h11a1.5 1.5 0 0 1 1.5 1.5v14l-7-4-7 4V6a1.5 1.5 0 0 1 1.5-1.5Z" />
+      </svg>
+      <span className="sr-only" aria-live="polite">
+        {label}
       </span>
     </button>
   );
@@ -157,6 +230,10 @@ export function AssistantMessageBubble({
                 <>
                   {enableSpeech ? <InlineSpeechPlayer messageID={message.id} /> : null}
                   <CopyMessageButton text={message.text} />
+                  <BookmarkMessageButton
+                    messageID={message.id}
+                    initialBookmarked={message.bookmarked === true}
+                  />
                   <ShareMessageButton message={message} />
                 </>
               ) : undefined
