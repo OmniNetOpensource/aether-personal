@@ -86,46 +86,6 @@ func (q *Queries) CheckDailyMorningBriefActivity(ctx context.Context, arg CheckD
 	return i, err
 }
 
-const checkDailyWikiMaintenanceActivity = `-- name: CheckDailyWikiMaintenanceActivity :one
-SELECT
-    EXISTS (
-        SELECT 1
-        FROM messages
-        WHERE user_id = $1::uuid
-          AND role = 'user'
-          AND sender = 'user'
-          AND visible
-          AND created_at >= $2::timestamptz
-          AND created_at < $3::timestamptz
-    )::boolean AS has_recent_messages,
-    EXISTS (
-        SELECT 1
-        FROM collector_events
-        WHERE user_id = $1::uuid
-          AND occurred_at >= $2::timestamptz
-          AND occurred_at < $3::timestamptz
-    )::boolean AS has_recent_collector_events
-`
-
-type CheckDailyWikiMaintenanceActivityParams struct {
-	UserID      uuid.UUID
-	Since       time.Time
-	DeliveredAt time.Time
-}
-
-type CheckDailyWikiMaintenanceActivityRow struct {
-	HasRecentMessages        bool
-	HasRecentCollectorEvents bool
-}
-
-// 每日 Wiki 静默整理触发前的活跃度判定：检查窗口内是否有用户可见发言或外部采集动态，二者皆无时跳过当晚整理。
-func (q *Queries) CheckDailyWikiMaintenanceActivity(ctx context.Context, arg CheckDailyWikiMaintenanceActivityParams) (CheckDailyWikiMaintenanceActivityRow, error) {
-	row := q.db.QueryRow(ctx, checkDailyWikiMaintenanceActivity, arg.UserID, arg.Since, arg.DeliveredAt)
-	var i CheckDailyWikiMaintenanceActivityRow
-	err := row.Scan(&i.HasRecentMessages, &i.HasRecentCollectorEvents)
-	return i, err
-}
-
 const createSchedule = `-- name: CreateSchedule :one
 
 INSERT INTO schedules (user_id, title, context, cron, timezone, next_run_at)

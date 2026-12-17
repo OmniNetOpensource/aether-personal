@@ -65,27 +65,6 @@ SELECT
           AND next_run_at < sqlc.arg(tomorrow_start)::timestamptz
     )::boolean AS has_today_schedules;
 
--- name: CheckDailyWikiMaintenanceActivity :one
--- 每日 Wiki 静默整理触发前的活跃度判定：检查窗口内是否有用户可见发言或外部采集动态，二者皆无时跳过当晚整理。
-SELECT
-    EXISTS (
-        SELECT 1
-        FROM messages
-        WHERE user_id = sqlc.arg(user_id)::uuid
-          AND role = 'user'
-          AND sender = 'user'
-          AND visible
-          AND created_at >= sqlc.arg(since)::timestamptz
-          AND created_at < sqlc.arg(delivered_at)::timestamptz
-    )::boolean AS has_recent_messages,
-    EXISTS (
-        SELECT 1
-        FROM collector_events
-        WHERE user_id = sqlc.arg(user_id)::uuid
-          AND occurred_at >= sqlc.arg(since)::timestamptz
-          AND occurred_at < sqlc.arg(delivered_at)::timestamptz
-    )::boolean AS has_recent_collector_events;
-
 -- name: InsertTriggerMessage :one
 -- 定时投递使用：不可见的 user 消息，由系统发出，入库即成为 Main 的新输入。
 INSERT INTO messages (user_id, role, content, sender, visible)
