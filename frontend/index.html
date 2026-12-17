@@ -1,8 +1,13 @@
 <!doctype html>
-<!-- 本文件是聊天应用 SPA 入口 HTML 模板，声明页面元信息、Neutral Zinc 主题色、首帧防闪主题脚本、PWA 清单与根挂载容器。 -->
+<!-- 本文件是聊天应用 SPA 入口，声明页面元信息、嵌入策略、主题初始化、PWA 清单与根挂载容器。 -->
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <!-- 演示和分享图片使用 srcdoc，只有登录验证需要加载外部页面。 -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="frame-src https://challenges.cloudflare.com"
+    />
     <title>aether</title>
     <meta
       name="viewport"

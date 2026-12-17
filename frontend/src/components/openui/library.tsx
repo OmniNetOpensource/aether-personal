@@ -25,6 +25,7 @@ import {
   ColorPalette,
 } from './structured.js';
 import { LineChart, AreaChart, PieChart, Progress } from './charts.js';
+import { Artifact } from './Artifact.js';
 import { File, FileList } from './files.js';
 import { Image, ImageGallery, EntityList, Carousel, VisualCard, LinkCard } from './media.js';
 
@@ -423,6 +424,7 @@ const LeafUnion = z.union([
   Progress.ref,
   File.ref,
   FileList.ref,
+  Artifact.ref,
   Image.ref,
   ImageGallery.ref,
   Carousel.ref,
@@ -594,6 +596,7 @@ export const aetherOpenUILibrary = createLibrary({
     Progress,
     File,
     FileList,
+    Artifact,
     Image,
     ImageGallery,
     Carousel,
