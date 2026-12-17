@@ -1,4 +1,4 @@
-# 本文件通过现有发布 SSH 连接导出生产增量对话与记忆文件，并将离线抽象提炼后的记忆原子写回生产 PostgreSQL。
+# 本文件通过现有发布 SSH 连接导出生产增量对话与记忆文件（用于手动备份/排查）；现已支持在线读写 Personal Wiki，使用 apply 全量覆写前务必确认不会覆盖在线新增内容。
 
 import argparse
 from datetime import datetime, timezone
