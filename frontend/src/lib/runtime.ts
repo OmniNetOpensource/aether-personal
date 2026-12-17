@@ -288,21 +288,6 @@ export const listChatFilesAtom = appRuntime.fn<{
   readonly before?: string;
 }>()((args, get) => withChatSession(get, (session) => session.listChatFiles(args)));
 
-export const listBookmarksAtom = appRuntime.fn<{
-  readonly keyword?: string;
-  readonly before?: string;
-}>()((args, get) => withChatSession(get, (session) => session.listBookmarks(args)));
-
-export const setMessageBookmarkAtom = appRuntime.fn<{
-  readonly messageID: string;
-  readonly bookmarked: boolean;
-  readonly currentBookmarked: boolean;
-}>()((args, get) =>
-  withChatSession(get, (session) =>
-    session.setMessageBookmark(args.messageID, args.bookmarked, args.currentBookmarked),
-  ),
-);
-
 export const loadMessageContextAtom = appRuntime.fn<{
   readonly messageID: string;
   readonly direction: 'around' | 'older' | 'newer';

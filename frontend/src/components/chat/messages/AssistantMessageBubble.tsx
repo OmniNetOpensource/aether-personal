@@ -1,11 +1,12 @@
 // 本文件是助手消息气泡组件：渲染可折叠的 Markdown 正文、底部朗读/复制/收藏/分享/时间栏，以及 aether 从工作区发回的独立图片与可下载文件气泡。
 
-import { Exit } from 'effect';
+import { Effect, Exit } from 'effect';
+import { AsyncResult } from 'effect/reactivity';
 import { useEffect, useRef, useState } from 'react';
-import { useAtomSet, useAtomValue } from '@effect/atom-react';
+import { useAtomValue } from '@effect/atom-react';
 import { trackEvent } from '../../../lib/analytics.js';
 import type { ChatMessage } from '../../../lib/ChatController.js';
-import { chatStateAtom, setMessageBookmarkAtom } from '../../../lib/runtime.js';
+import { chatSessionAtom, chatStateAtom } from '../../../lib/runtime.js';
 import { Markdown } from '../../markdown/Markdown.js';
 import { InteractionMessage } from '../forms/context.js';
 import { CollapsibleMessage } from './CollapsibleMessage.js';
@@ -16,9 +17,10 @@ import { InlineSpeechPlayer } from './InlineSpeechPlayer.js';
 import { MessageTimestamp } from './MessageTimestamp.js';
 import { ShareMessageModal } from './ShareMessageModal.js';
 
-// ACTION_ICON_BUTTON_CLASS 统一助手消息底部 28x28px（触屏 32x32px）线稿幽灵按钮尺寸与过渡。
-const ACTION_ICON_BUTTON_CLASS =
-  'inline-grid size-7 shrink-0 place-items-center rounded-[6px] border-0 bg-transparent p-0 transition-[background-color,color] duration-[140ms] ease-out first:-ml-1.5 [[data-speech-dock]+&]:-ml-1.5 pointer-coarse:size-8 motion-reduce:transition-none [&_svg]:size-[14px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
+// ACTION_ICON_BUTTON_BASE_CLASS 统一助手消息底部 28x28px（触屏 32x32px）幽灵按钮尺寸、线宽与过渡，填充方式按按钮状态互斥指定。
+const ACTION_ICON_BUTTON_BASE_CLASS =
+  'inline-grid size-7 shrink-0 place-items-center rounded-[6px] border-0 bg-transparent p-0 transition-[background-color,color] duration-[140ms] ease-out first:-ml-1.5 [[data-speech-dock]+&]:-ml-1.5 pointer-coarse:size-8 motion-reduce:transition-none [&_svg]:size-[14px] [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]';
+const ACTION_ICON_BUTTON_CLASS = `${ACTION_ICON_BUTTON_BASE_CLASS} [&_svg]:fill-none`;
 
 // CopyMessageButton 独立维护复制反馈状态，点击时只更新按钮本身而不触发整条 Markdown 正文重渲染。
 function CopyMessageButton({ text }: { text: string }) {
@@ -83,7 +85,7 @@ function CopyMessageButton({ text }: { text: string }) {
   );
 }
 
-// BookmarkMessageButton 独立订阅单条消息的收藏覆盖态并驱动串行乐观切换，避免触发整条 Markdown 正文重渲染。
+// BookmarkMessageButton 独立订阅单条消息的收藏覆盖态并直接驱动 ChatSession 按消息串行写入，避免不同消息共享 Atom 互相中断。
 function BookmarkMessageButton({
   messageID,
   initialBookmarked,
@@ -91,8 +93,8 @@ function BookmarkMessageButton({
   messageID: string;
   initialBookmarked: boolean;
 }) {
+  const sessionResult = useAtomValue(chatSessionAtom);
   const override = useAtomValue(chatStateAtom, (state) => state.bookmarkOverrides[messageID]);
-  const setBookmark = useAtomSet(setMessageBookmarkAtom, { mode: 'promiseExit' });
   const bookmarked = override ?? initialBookmarked;
   const [failedAction, setFailedAction] = useState<'add' | 'remove' | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -104,26 +106,26 @@ function BookmarkMessageButton({
   }, [messageID]);
 
   async function toggleBookmark() {
+    if (!AsyncResult.isSuccess(sessionResult)) return;
     const nextBookmarked = !bookmarked;
     setFailedAction(null);
     if (timerRef.current !== undefined) clearTimeout(timerRef.current);
     trackEvent('bookmark_message', { action: nextBookmarked ? 'add' : 'remove' });
-    const exit = await setBookmark({
-      messageID,
-      bookmarked: nextBookmarked,
-      currentBookmarked: bookmarked,
-    });
+    const exit = await Effect.runPromiseExit(
+      sessionResult.value.setMessageBookmark(messageID, nextBookmarked, bookmarked),
+    );
     if (Exit.isFailure(exit)) {
       setFailedAction(nextBookmarked ? 'add' : 'remove');
       timerRef.current = setTimeout(() => setFailedAction(null), 2000);
     }
   }
 
+  const fillClass = bookmarked ? '[&_svg]:fill-current' : '[&_svg]:fill-none';
   const toneClass =
     failedAction !== null
       ? 'bg-error-soft text-error hover:bg-error-soft hover:text-error'
       : bookmarked
-        ? 'text-gold hover:bg-surface-muted hover:text-gold [&_svg]:fill-current'
+        ? 'text-gold hover:bg-surface-muted hover:text-gold'
         : 'text-ink-muted hover:bg-surface-muted hover:text-ink';
   const label =
     failedAction === 'add'
@@ -137,7 +139,7 @@ function BookmarkMessageButton({
   return (
     <button
       type="button"
-      className={`${ACTION_ICON_BUTTON_CLASS} ${toneClass}`}
+      className={`${ACTION_ICON_BUTTON_BASE_CLASS} ${fillClass} ${toneClass}`}
       aria-label={label}
       aria-pressed={bookmarked}
       title={label}

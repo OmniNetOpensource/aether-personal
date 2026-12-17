@@ -1,12 +1,12 @@
 // 本文件展示收藏架浮层：按收藏时间倒序列出已收藏的助手回答，支持关键词筛选、游标分页与内嵌上下文原文阅读。
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useAtomSet, useAtomSuspense, useAtomValue } from '@effect/atom-react';
+import { useAtomSuspense, useAtomValue } from '@effect/atom-react';
 import { Cause, Effect, Exit } from 'effect';
 import type { ChatBookmark } from '../../../lib/chatApi.js';
 import { formatCauseError } from '../../../lib/errors.js';
 import type { MessageQuote } from '../../../lib/messageAttachments.js';
-import { chatSessionAtom, chatStateAtom, setMessageBookmarkAtom } from '../../../lib/runtime.js';
+import { chatSessionAtom, chatStateAtom } from '../../../lib/runtime.js';
 import {
   BTN_SECONDARY_CLASS,
   DIALOG_CLOSE_CLASS,
@@ -36,18 +36,19 @@ export function ChatBookmarks({
 }) {
   const { value: session } = useAtomSuspense(chatSessionAtom);
   const bookmarkOverrides = useAtomValue(chatStateAtom, (state) => state.bookmarkOverrides);
-  const bookmarksVersion = useAtomValue(chatStateAtom, (state) => state.bookmarksVersion);
-  const setBookmark = useAtomSet(setMessageBookmarkAtom, { mode: 'promiseExit' });
 
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
-  const trigger = useRef<{ button: HTMLButtonElement; top: number } | null>(null);
+  const trigger = useRef<{ button: HTMLButtonElement; top: number; index: number } | null>(null);
   const composing = useRef(false);
-  const initialVersion = useRef(bookmarksVersion);
 
   const [text, setText] = useState('');
   const [selected, setSelected] = useState<HistorySelection | null>(null);
+  const [restoreFeedback, setRestoreFeedback] = useState<{
+    readonly messageID: string;
+    readonly status: 'pending' | 'failed';
+  } | null>(null);
   const [state, setState] = useState<BookmarksState>({
     status: 'loading',
     keyword: '',
@@ -109,38 +110,23 @@ export function ChatBookmarks({
     );
   }, [session, state]);
 
-  // 在浮层打开期间发生收藏增删（如右侧重新收藏撤销）时静默刷新首屏列表，保留当前右侧原文阅读状态。
-  useEffect(() => {
-    if (bookmarksVersion === initialVersion.current || state.status !== 'ready') return;
-    initialVersion.current = bookmarksVersion;
-    return Effect.runCallback(session.listBookmarks({ keyword: keyword || undefined }), {
-      onExit(exit) {
-        if (Exit.isFailure(exit)) return;
-        setState((current) =>
-          current.keyword === keyword && current.status === 'ready'
-            ? {
-                status: 'ready',
-                keyword: current.keyword,
-                bookmarks: exit.value.bookmarks,
-                before: exit.value.next_before,
-              }
-            : current,
-        );
-      },
-    });
-  }, [bookmarksVersion, keyword, session, state.status]);
-
-  // 列表宽度随右侧阅读区开合变化，按点击行相对位置修正滚动，窄屏返回时回到原条目。
+  // 列表宽度随右侧阅读区开合变化，按点击行相对位置修正滚动；若原条目已被取消移除则把焦点落到相邻项或搜索框。
   useLayoutEffect(() => {
     const origin = trigger.current;
     const container = list.current;
     if (!origin || !container) return;
-    const { button, top } = origin;
-    if (!selected?.quote && button.getClientRects().length) {
+    const { button, top, index } = origin;
+    if (!selected?.quote && button.isConnected && button.getClientRects().length) {
       const rect = button.getBoundingClientRect();
       const visibleTop = Math.max(0, Math.min(top, container.clientHeight - rect.height));
       container.scrollTop += rect.top - container.getBoundingClientRect().top - visibleTop;
       button.focus({ preventScroll: true });
+    } else if (!selected) {
+      const fallback =
+        container.querySelector<HTMLButtonElement>(`[data-bookmark-hit="${index}"]`) ??
+        container.querySelector<HTMLButtonElement>(`[data-bookmark-hit="${Math.max(0, index - 1)}"]`) ??
+        container.querySelector<HTMLButtonElement>('[data-bookmark-hit]');
+      (fallback ?? input.current)?.focus({ preventScroll: true });
     }
     if (selected) back.current?.focus({ preventScroll: true });
     else trigger.current = null;
@@ -353,6 +339,7 @@ export function ChatBookmarks({
                         top:
                           button.getBoundingClientRect().top -
                           list.current!.getBoundingClientRect().top,
+                        index,
                       };
                       setSelected({ id: item.message_id, quote: null });
                     }}
@@ -442,21 +429,44 @@ export function ChatBookmarks({
             {selectedRemoved && (
               <div
                 role="status"
-                className="mx-6 mt-3 flex items-center justify-between gap-3 rounded-md bg-surface-muted px-3 py-2 text-[14px] leading-5 text-ink-secondary max-[700px]:mx-3.5"
+                className={`mx-6 mt-3 flex items-center justify-between gap-3 rounded-md px-3 py-2 text-[14px] leading-5 max-[700px]:mx-3.5 ${
+                  restoreFeedback?.messageID === selected.id && restoreFeedback.status === 'failed'
+                    ? 'bg-error-soft text-error'
+                    : 'bg-surface-muted text-ink-secondary'
+                }`}
               >
-                <span>已从收藏架移除，原文仍保留供继续阅读</span>
+                <span>
+                  {restoreFeedback?.messageID === selected.id && restoreFeedback.status === 'failed'
+                    ? '重新收藏失败，请重试'
+                    : '已从收藏架移除，原文仍保留供继续阅读'}
+                </span>
                 <button
                   type="button"
-                  className="shrink-0 border-0 bg-transparent p-0 text-[14px] leading-5 font-medium text-ink underline"
-                  onClick={() => {
-                    void setBookmark({
-                      messageID: selected.id,
-                      bookmarked: true,
-                      currentBookmarked: false,
-                    });
+                  disabled={
+                    restoreFeedback?.messageID === selected.id &&
+                    restoreFeedback.status === 'pending'
+                  }
+                  className="shrink-0 border-0 bg-transparent p-0 text-[14px] leading-5 font-medium text-current underline"
+                  onClick={async () => {
+                    const targetID = selected.id;
+                    setRestoreFeedback({ messageID: targetID, status: 'pending' });
+                    const exit = await Effect.runPromiseExit(
+                      session.setMessageBookmark(targetID, true, false),
+                    );
+                    if (Exit.isFailure(exit)) {
+                      setRestoreFeedback({ messageID: targetID, status: 'failed' });
+                    } else {
+                      setRestoreFeedback(null);
+                    }
                   }}
                 >
-                  重新收藏
+                  {restoreFeedback?.messageID === selected.id &&
+                  restoreFeedback.status === 'pending'
+                    ? '正在收藏…'
+                    : restoreFeedback?.messageID === selected.id &&
+                        restoreFeedback.status === 'failed'
+                      ? '重试'
+                      : '重新收藏'}
                 </button>
               </div>
             )}
