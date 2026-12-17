@@ -213,14 +213,6 @@ export const refreshWikiAtom = adminRuntime.fn((_arg: void, get) =>
     const userID = get(selectedUserAtom);
     const needUsers = get(knownUsersAtom).size === 0;
 
-    // 切换账号时立即清空上一账号的清单与正文，防止两个账号同名页面（如 /wiki/index.md）短暂串显。
-    if (get(wikiListDataAtom)?.user_id !== userID) {
-      get.set(wikiListDataAtom, null);
-      get.set(selectedWikiPathAtom, '');
-      get.set(wikiPageDataAtom, null);
-      get.set(wikiPageLoadErrorAtom, '');
-    }
-
     const now = new Date();
     const snapshotParams = new URLSearchParams({
       from: new Date(now.getTime() - defaultWindowHours * 3600000).toISOString(),
@@ -248,8 +240,6 @@ export const refreshWikiAtom = adminRuntime.fn((_arg: void, get) =>
         return Effect.void;
       }),
     );
-
-    if (get(selectedUserAtom) !== userID) return;
 
     get.set(authExpiredAtom, false);
     if (loadedSnapshot) {

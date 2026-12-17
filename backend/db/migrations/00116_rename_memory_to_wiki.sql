@@ -34,7 +34,6 @@ SELECT
     ),
     updated_at
 FROM memory_files
-WHERE starts_with(path, '/memories/')
 ON CONFLICT (user_id, path) DO NOTHING;
 
 UPDATE schedules

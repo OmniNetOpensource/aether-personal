@@ -52,9 +52,6 @@ func NormalizePath(value string) (string, error) {
 	if trimmed == "" {
 		return "", errors.New("path is required")
 	}
-	if strings.ContainsAny(trimmed, "\\\x00") {
-		return "", errors.New("invalid wiki path")
-	}
 	decoded, err := url.PathUnescape(trimmed)
 	if err != nil || strings.ContainsAny(decoded, "\\\x00") {
 		return "", errors.New("invalid wiki path")
@@ -154,7 +151,6 @@ func parseAppendInput(rawBody []byte) (appendInput, string) {
 	if strings.ContainsRune(*input.Content, 0) {
 		return appendInput{}, "Error: content cannot contain null bytes"
 	}
-	input.Action = "append"
 	input.Path = cleaned
 	return input, ""
 }
