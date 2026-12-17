@@ -1,4 +1,4 @@
-// 本文件实现定时安排（schedule）后台调度器：每 5 秒扫描并投递到期的定时提醒、周期安排与每日晨报。
+// 本文件实现定时安排（schedule）后台调度器：每 5 秒扫描并投递到期的定时提醒、周期安排、每日晨报与每日 Wiki 整理。
 
 package scheduler
 
@@ -110,6 +110,36 @@ func deliverSchedule(ctx context.Context, pool *pgxpool.Pool, manager *agent.Man
 			eventPayload["has_recent_messages"] = activity.HasRecentMessages
 			eventPayload["has_recent_collector_events"] = activity.HasRecentCollectorEvents
 			eventPayload["has_today_schedules"] = activity.HasTodaySchedules
+		}
+		// 每日 Wiki 静默整理触发前检查过去 24 小时是否有新对话或外部采集动态；两项皆无时静默跳过并推进下一次触发时间。
+		if item.SystemKey != nil && *item.SystemKey == SystemScheduleDailyWikiMaintenance {
+			loc, err := time.LoadLocation(*item.Timezone)
+			if err != nil {
+				return err
+			}
+			since := deliveredAt.Add(-24 * time.Hour)
+			activity, err := queries.CheckDailyWikiMaintenanceActivity(ctx, database.CheckDailyWikiMaintenanceActivityParams{
+				UserID:      userID,
+				Since:       since,
+				DeliveredAt: deliveredAt,
+			})
+			if err != nil {
+				return err
+			}
+			if !activity.HasRecentMessages && !activity.HasRecentCollectorEvents {
+				next, err := NextCronTime(*item.Cron, *item.Timezone, deliveredAt)
+				if err != nil {
+					return err
+				}
+				if err := queries.AdvanceSchedule(ctx, database.AdvanceScheduleParams{ID: item.ID, NextRunAt: next}); err != nil {
+					return err
+				}
+				slog.Info("skip inactive daily wiki maintenance", "user_id", userID, "schedule_id", item.ID, "next_run_at", next)
+				return nil
+			}
+			eventPayload["since"] = since.In(loc).Format(time.RFC3339)
+			eventPayload["has_recent_messages"] = activity.HasRecentMessages
+			eventPayload["has_recent_collector_events"] = activity.HasRecentCollectorEvents
 		}
 		event, err := json.Marshal(eventPayload)
 		if err != nil {

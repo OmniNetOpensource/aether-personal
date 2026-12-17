@@ -18,7 +18,7 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-// 系统级定时安排的默认定义：由迁移 00099 为存量用户回填，并由 InitSystemSchedules 为新用户幂等创建。
+// 系统级定时安排的默认定义：由对应迁移为存量用户回填，并由 InitSystemSchedules 为新用户幂等创建。
 const (
 	// SystemScheduleDailyMorningBrief 标识面向所有用户的每日早 8 点主动晨报系统级定时安排。
 	SystemScheduleDailyMorningBrief = "daily_morning_brief"
@@ -40,26 +40,77 @@ const (
 表达要求：
 - 开头先用一两句纯文本直给核心判断或昨日结论（便于锁屏通知直接可读），像熟人早间简短同步，不要客套或鸡汤结尾。
 - 今日三件事适合结构化展示时可配合 openui（如 Steps / Card），不要在正文与卡片里重复写两遍。`
+
+	// SystemScheduleDailyWikiMaintenance 标识面向所有用户的每日凌晨 2 点 Personal Wiki 静默整理系统级定时安排。
+	SystemScheduleDailyWikiMaintenance = "daily_wiki_maintenance"
+	dailyWikiMaintenanceTitle          = "每日 Wiki 整理：沉淀当日对话与维护索引"
+	dailyWikiMaintenanceCron           = "0 2 * * *"
+	dailyWikiMaintenanceTimezone       = "Asia/Shanghai"
+	dailyWikiMaintenanceContext        = `每日个人 Wiki 静默整理任务，基于过去一天的新对话与外部动态维护用户的 /memories 个人知识库：
+
+1. 收集当日新增素材：
+- 结合当前对话上下文中的近期记录；若存在已归档历史且触发事件标明有新对话（has_recent_messages=true），按事件提供的 since 与 delivered_at 调用 GET $AETHER_API_URL/api/agent/v1/history（必要时 GET /api/agent/v1/history/read）补全过去一天的讨论。
+- 若触发事件标明有外部采集动态（has_recent_collector_events=true），调用 GET $AETHER_API_URL/api/agent/v1/collector/events（since 与 until=delivered_at）查看值得沉淀的事实或进展。
+
+2. 增量整理 Personal Wiki：
+- 调用 GET $AETHER_API_URL/api/agent/v1/memories 查看全部页面路径、字符数与更新时间，只读取本次需要核对或更新的相关页面。
+- 通过 POST $AETHER_API_URL/api/agent/v1/memories（write / edit / rename / delete）把真正具备长期价值的信息增量合入对应专题页：人物关系、在手项目与决策、明确表达的偏好与边界、深度调研结论或新掌握的方法事实；已经即时写过的内容不要重复堆砌，一次性琐事、寒暄与临时状态不要入库，严禁写入任何密码、API Key 或凭据。
+- 顺手做轻度体检：修正已被最新事实推翻的旧说法，清理失效或重复条目，把接近上限（>= 9600 字符）的页面拆分为更聚焦的子页，并保持页面间的 Markdown 内链（[标题](/memories/...)）准确。
+- 仅在新增、重命名、删除页面或核心约定发生变化时更新总索引 /memories/memory.md；普通子页的常规补充无需改动 memory.md。
+
+3. 输出要求：
+- 本任务默认静默执行：整理完成后（或确认过去一天没有值得入库的新增内容时），直接静默结束，不要向用户发汇报消息。
+- 仅当发现需要用户本人拍板的重大信息冲突，或用户曾明确要求汇总时，才发一条简短消息说明。`
 )
+
+// systemScheduleDefaults 汇总所有内置系统级周期安排的定义，供新用户注册时统一幂等初始化。
+var systemScheduleDefaults = []struct {
+	systemKey string
+	title     string
+	context   string
+	cron      string
+	timezone  string
+}{
+	{
+		systemKey: SystemScheduleDailyMorningBrief,
+		title:     dailyMorningBriefTitle,
+		context:   dailyMorningBriefContext,
+		cron:      dailyMorningBriefCron,
+		timezone:  dailyMorningBriefTimezone,
+	},
+	{
+		systemKey: SystemScheduleDailyWikiMaintenance,
+		title:     dailyWikiMaintenanceTitle,
+		context:   dailyWikiMaintenanceContext,
+		cron:      dailyWikiMaintenanceCron,
+		timezone:  dailyWikiMaintenanceTimezone,
+	},
+}
 
 // InitSystemSchedules 在用户创建事务内幂等预置全部内置系统级定时安排，不覆盖用户后续修改或暂停状态。
 func InitSystemSchedules(ctx context.Context, queries *database.Queries, userID uuid.UUID) error {
-	nextRunAt, err := NextCronTime(dailyMorningBriefCron, dailyMorningBriefTimezone, time.Now().UTC())
-	if err != nil {
-		return err
+	now := time.Now().UTC()
+	for _, spec := range systemScheduleDefaults {
+		nextRunAt, err := NextCronTime(spec.cron, spec.timezone, now)
+		if err != nil {
+			return err
+		}
+		systemKey := spec.systemKey
+		cronRule := spec.cron
+		timezone := spec.timezone
+		if err := queries.InitSystemSchedule(ctx, database.InitSystemScheduleParams{
+			UserID:    userID,
+			SystemKey: &systemKey,
+			Title:     spec.title,
+			Context:   spec.context,
+			Cron:      &cronRule,
+			Timezone:  &timezone,
+			NextRunAt: nextRunAt,
+		}); err != nil {
+			return err
+		}
 	}
-	systemKey := SystemScheduleDailyMorningBrief
-	cronRule := dailyMorningBriefCron
-	timezone := dailyMorningBriefTimezone
-	return queries.InitSystemSchedule(ctx, database.InitSystemScheduleParams{
-		UserID:    userID,
-		SystemKey: &systemKey,
-		Title:     dailyMorningBriefTitle,
-		Context:   dailyMorningBriefContext,
-		Cron:      &cronRule,
-		Timezone:  &timezone,
-		NextRunAt: nextRunAt,
-	})
+	return nil
 }
 
 // scheduleInput 是业务参数；指针区分没给的字段与要改成的值，update 只改给出的字段。
