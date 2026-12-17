@@ -8,23 +8,23 @@ import {
   AdminCollectorSchema,
   AdminSystemPromptSchema,
   AnalyticsSchema,
-  MemoryFileSchema,
-  MemoryListSchema,
   SnapshotSchema,
   TimelineSchema,
+  WikiListSchema,
+  WikiPageSchema,
 } from './api.js';
 import type {
   AdminCollectorReport,
   AdminSystemPrompt,
   AnalyticsReport,
-  MemoryFile,
-  MemoryList,
   Snapshot,
   Timeline,
+  WikiList,
+  WikiPage,
 } from './api.js';
 
 // AdminTab、AnalyticsRange 与 CollectorStatusFilter 分别表示顶层视图、统计窗口与采集事件状态筛选。
-export type AdminTab = 'trace' | 'analytics' | 'memory' | 'prompt' | 'collector';
+export type AdminTab = 'trace' | 'analytics' | 'wiki' | 'prompt' | 'collector';
 export type AnalyticsRange = '24h' | '7d' | '30d';
 export type CollectorStatusFilter = 'all' | 'untriaged' | 'deferred' | 'delivered';
 
@@ -54,11 +54,11 @@ export const timelineWindowAtom = Atom.make<{ readonly from: string; readonly to
   null,
 );
 export const timelineLoadErrorAtom = Atom.make('');
-export const memoryListDataAtom = Atom.make<MemoryList | null>(null);
-export const memoryListLoadErrorAtom = Atom.make('');
-export const selectedMemoryPathAtom = Atom.make('');
-export const memoryFileDataAtom = Atom.make<MemoryFile | null>(null);
-export const memoryFileLoadErrorAtom = Atom.make('');
+export const wikiListDataAtom = Atom.make<WikiList | null>(null);
+export const wikiListLoadErrorAtom = Atom.make('');
+export const selectedWikiPathAtom = Atom.make('');
+export const wikiPageDataAtom = Atom.make<WikiPage | null>(null);
+export const wikiPageLoadErrorAtom = Atom.make('');
 export const systemPromptDataAtom = Atom.make<AdminSystemPrompt | null>(null);
 export const systemPromptLoadErrorAtom = Atom.make('');
 export const collectorStatusAtom = Atom.make<CollectorStatusFilter>('all');
@@ -198,10 +198,10 @@ export const refreshAnalyticsAtom = adminRuntime.fn((_arg: void, get) =>
   }),
 );
 
-// ---- 记忆只读看板（用户文件清单 + 单文件正文） ----
+// ---- 个人 Wiki 只读看板（用户页面清单 + 单页正文） ----
 
-// refreshMemoriesAtom 拉取账号列表（若尚未加载）与选中账号的记忆清单，并默认打开根记忆或保留当前选中文件。
-export const refreshMemoriesAtom = adminRuntime.fn((_arg: void, get) =>
+// refreshWikiAtom 拉取账号列表（若尚未加载）与选中账号的 Wiki 清单，并默认打开总索引或保留当前选中页面。
+export const refreshWikiAtom = adminRuntime.fn((_arg: void, get) =>
   Effect.gen(function* () {
     const api = yield* AdminApi;
     const userID = get(selectedUserAtom);
@@ -212,13 +212,13 @@ export const refreshMemoriesAtom = adminRuntime.fn((_arg: void, get) =>
       from: new Date(now.getTime() - defaultWindowHours * 3600000).toISOString(),
       to: now.toISOString(),
     });
-    const memoryParams = new URLSearchParams();
-    if (userID) memoryParams.set('user_id', userID);
+    const wikiParams = new URLSearchParams();
+    if (userID) wikiParams.set('user_id', userID);
 
     const [loadedList, loadedSnapshot] = yield* Effect.all(
       [
         userID
-          ? api.getJson(`/admin/memories?${memoryParams}`, MemoryListSchema)
+          ? api.getJson(`/admin/wiki?${wikiParams}`, WikiListSchema)
           : Effect.succeed(null),
         needUsers
           ? api.getJson(`/admin/snapshot?${snapshotParams}`, SnapshotSchema)
@@ -230,7 +230,7 @@ export const refreshMemoriesAtom = adminRuntime.fn((_arg: void, get) =>
         if (error._tag === 'AdminAuthError') {
           get.set(authExpiredAtom, true);
         }
-        get.set(memoryListLoadErrorAtom, error.message);
+        get.set(wikiListLoadErrorAtom, error.message);
         return Effect.void;
       }),
     );
@@ -245,65 +245,65 @@ export const refreshMemoriesAtom = adminRuntime.fn((_arg: void, get) =>
       get.set(knownUsersAtom, nextUsers);
     }
 
-    get.set(memoryListDataAtom, loadedList);
-    get.set(memoryListLoadErrorAtom, '');
+    get.set(wikiListDataAtom, loadedList);
+    get.set(wikiListLoadErrorAtom, '');
 
-    if (!loadedList || loadedList.files.length === 0) {
-      get.set(selectedMemoryPathAtom, '');
-      get.set(memoryFileDataAtom, null);
-      get.set(memoryFileLoadErrorAtom, '');
+    if (!loadedList || loadedList.pages.length === 0) {
+      get.set(selectedWikiPathAtom, '');
+      get.set(wikiPageDataAtom, null);
+      get.set(wikiPageLoadErrorAtom, '');
       return;
     }
 
-    const currentPath = get(selectedMemoryPathAtom);
-    const hasCurrent = loadedList.files.some((item) => item.path === currentPath);
-    const rootFile = loadedList.files.find((item) => item.path === '/memories/memory.md');
-    const nextPath = hasCurrent ? currentPath : (rootFile?.path ?? loadedList.files[0].path);
-    get.set(selectedMemoryPathAtom, nextPath);
+    const currentPath = get(selectedWikiPathAtom);
+    const hasCurrent = loadedList.pages.some((item) => item.path === currentPath);
+    const indexPage = loadedList.pages.find((item) => item.path === '/wiki/index.md');
+    const nextPath = hasCurrent ? currentPath : (indexPage?.path ?? loadedList.pages[0].path);
+    get.set(selectedWikiPathAtom, nextPath);
 
-    const fileParams = new URLSearchParams({ user_id: userID, path: nextPath });
-    const loadedFile = yield* api
-      .getJson(`/admin/memories/file?${fileParams}`, MemoryFileSchema)
+    const pageParams = new URLSearchParams({ user_id: userID, path: nextPath });
+    const loadedPage = yield* api
+      .getJson(`/admin/wiki/page?${pageParams}`, WikiPageSchema)
       .pipe(
         Effect.tapError((error) => {
           if (error._tag === 'AdminAuthError') {
             get.set(authExpiredAtom, true);
           }
-          get.set(memoryFileLoadErrorAtom, error.message);
+          get.set(wikiPageLoadErrorAtom, error.message);
           return Effect.void;
         }),
       );
-    get.set(memoryFileDataAtom, loadedFile);
-    get.set(memoryFileLoadErrorAtom, '');
+    get.set(wikiPageDataAtom, loadedPage);
+    get.set(wikiPageLoadErrorAtom, '');
   }),
 );
 
-// selectMemoryFileAtom 切换并读取当前账号下指定路径的记忆文件正文，自动中断前一次未完成的单文件加载。
-export const selectMemoryFileAtom = adminRuntime.fn<string>()((filePath, get) =>
+// selectWikiPageAtom 切换并读取当前账号下指定路径的 Wiki 页面正文，自动中断前一次未完成的单页加载。
+export const selectWikiPageAtom = adminRuntime.fn<string>()((pagePath, get) =>
   Effect.gen(function* () {
     const api = yield* AdminApi;
     const userID = get(selectedUserAtom);
-    if (!userID || !filePath) return;
+    if (!userID || !pagePath) return;
 
-    get.set(selectedMemoryPathAtom, filePath);
-    get.set(memoryFileLoadErrorAtom, '');
+    get.set(selectedWikiPathAtom, pagePath);
+    get.set(wikiPageLoadErrorAtom, '');
 
-    const fileParams = new URLSearchParams({ user_id: userID, path: filePath });
-    const loadedFile = yield* api
-      .getJson(`/admin/memories/file?${fileParams}`, MemoryFileSchema)
+    const pageParams = new URLSearchParams({ user_id: userID, path: pagePath });
+    const loadedPage = yield* api
+      .getJson(`/admin/wiki/page?${pageParams}`, WikiPageSchema)
       .pipe(
         Effect.tapError((error) => {
           if (error._tag === 'AdminAuthError') {
             get.set(authExpiredAtom, true);
           }
-          get.set(memoryFileLoadErrorAtom, error.message);
+          get.set(wikiPageLoadErrorAtom, error.message);
           return Effect.void;
         }),
       );
-    if (get(selectedUserAtom) !== userID || get(selectedMemoryPathAtom) !== filePath) return;
+    if (get(selectedUserAtom) !== userID || get(selectedWikiPathAtom) !== pagePath) return;
     get.set(authExpiredAtom, false);
-    get.set(memoryFileDataAtom, loadedFile);
-    get.set(memoryFileLoadErrorAtom, '');
+    get.set(wikiPageDataAtom, loadedPage);
+    get.set(wikiPageLoadErrorAtom, '');
   }),
 );
 
