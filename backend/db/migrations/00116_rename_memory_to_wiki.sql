@@ -11,60 +11,30 @@ CREATE TABLE IF NOT EXISTS wiki_pages (
     UNIQUE (user_id, path)
 );
 
-WITH conflicts AS (
-    SELECT m1.user_id, m2.id AS old_index_id
-    FROM memory_files AS m1
-    JOIN memory_files AS m2
-      ON m2.user_id = m1.user_id
-    WHERE m1.path = '/memories/memory.md'
-      AND m2.path = '/memories/index.md'
-),
-mapped AS (
-    SELECT
-        mf.id,
-        mf.user_id,
-        CASE
-            WHEN mf.path = '/memories/memory.md' THEN '/wiki/index.md'
-            WHEN mf.path = '/memories/index.md' AND c.user_id IS NOT NULL
-                THEN '/wiki/.migrated-index-' || mf.id::text || '.md'
-            ELSE '/wiki/' || substr(mf.path, length('/memories/') + 1)
-        END AS new_path,
+INSERT INTO wiki_pages (id, user_id, path, content, updated_at)
+SELECT
+    id,
+    user_id,
+    CASE
+        WHEN path = '/memories/memory.md' THEN '/wiki/index.md'
+        ELSE '/wiki/' || substr(path, length('/memories/') + 1)
+    END,
+    replace(
         replace(
             replace(
-                replace(
-                    replace(
-                        CASE
-                            WHEN c.user_id IS NOT NULL THEN replace(
-                                replace(
-                                    mf.content,
-                                    '(/memories/index.md',
-                                    '(/wiki/.migrated-index-' || c.old_index_id::text || '.md'
-                                ),
-                                '`/memories/index.md`',
-                                '`/wiki/.migrated-index-' || c.old_index_id::text || '.md`'
-                            )
-                            ELSE mf.content
-                        END,
-                        '(/memories/memory.md',
-                        '(/wiki/index.md'
-                    ),
-                    '`/memories/memory.md`',
-                    '`/wiki/index.md`'
-                ),
-                '(/memories/',
-                '(/wiki/'
+                replace(content, '(/memories/memory.md', '(/wiki/index.md'),
+                '`/memories/memory.md`',
+                '`/wiki/index.md`'
             ),
-            '`/memories/',
-            '`/wiki/'
-        ) AS new_content,
-        mf.updated_at
-    FROM memory_files AS mf
-    LEFT JOIN conflicts AS c ON c.user_id = mf.user_id
-    WHERE starts_with(mf.path, '/memories/')
-)
-INSERT INTO wiki_pages (id, user_id, path, content, updated_at)
-SELECT id, user_id, new_path, new_content, updated_at
-FROM mapped
+            '(/memories/',
+            '(/wiki/'
+        ),
+        '`/memories/',
+        '`/wiki/'
+    ),
+    updated_at
+FROM memory_files
+WHERE starts_with(path, '/memories/')
 ON CONFLICT (user_id, path) DO NOTHING;
 
 UPDATE schedules
