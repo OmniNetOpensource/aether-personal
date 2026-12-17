@@ -336,10 +336,10 @@ RETURNING id, role, sender, client_message_id, content, created_at,
     WHERE c.user_id = $1 AND c.status = 'pending'
       AND c.message_id IS NOT NULL AND EXISTS (SELECT 1 FROM inserted)
 )
-SELECT id, role, sender, client_message_id, content, created_at, change_cursor, ''::text AS form_status FROM inserted
+SELECT id, role, sender, client_message_id, content, created_at, change_cursor, ''::text AS form_status, false::boolean AS bookmarked FROM inserted
 UNION ALL
 SELECT id, role, sender, client_message_id, content, created_at,
-    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor, ''::text AS form_status
+    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor, ''::text AS form_status, false::boolean AS bookmarked
 FROM messages
 WHERE user_id = $1 AND client_message_id = $3
     AND NOT EXISTS (SELECT 1 FROM inserted)
@@ -360,6 +360,7 @@ type InsertUserMessageRow struct {
 	CreatedAt       time.Time
 	ChangeCursor    int64
 	FormStatus      string
+	Bookmarked      bool
 }
 
 // 重发返回已存在的原消息行，使 POST /messages 幂等返回同一条记录并避免重复入库。
@@ -375,6 +376,7 @@ func (q *Queries) InsertUserMessage(ctx context.Context, arg InsertUserMessagePa
 		&i.CreatedAt,
 		&i.ChangeCursor,
 		&i.FormStatus,
+		&i.Bookmarked,
 	)
 	return i, err
 }
@@ -439,10 +441,12 @@ func (q *Queries) ListAgentContextRows(ctx context.Context, userID uuid.UUID) ([
 
 const listChatRowsAfter = `-- name: ListChatRowsAfter :many
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
-    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, c.status, '')::text AS form_status
+    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, c.status, '')::text AS form_status,
+    (b.message_id IS NOT NULL)::boolean AS bookmarked
 FROM messages AS m
 LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
 LEFT JOIN credential_requests c ON c.message_id = m.id AND c.user_id = m.user_id
+LEFT JOIN bookmarks b ON b.message_id = m.id AND b.user_id = m.user_id
 WHERE m.user_id = $1 AND m.visible AND coalesce(m.chat_updated_sequence, m.sequence) > $2::bigint
 ORDER BY coalesce(m.chat_updated_sequence, m.sequence)
 LIMIT 100
@@ -462,6 +466,7 @@ type ListChatRowsAfterRow struct {
 	CreatedAt       time.Time
 	ChangeCursor    int64
 	FormStatus      string
+	Bookmarked      bool
 }
 
 // 连接已确认的变更序号之后，包含先占位、现在才公开的旧行。
@@ -483,6 +488,7 @@ func (q *Queries) ListChatRowsAfter(ctx context.Context, arg ListChatRowsAfterPa
 			&i.CreatedAt,
 			&i.ChangeCursor,
 			&i.FormStatus,
+			&i.Bookmarked,
 		); err != nil {
 			return nil, err
 		}
@@ -496,10 +502,12 @@ func (q *Queries) ListChatRowsAfter(ctx context.Context, arg ListChatRowsAfterPa
 
 const listChatRowsBefore = `-- name: ListChatRowsBefore :many
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
-    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, c.status, '')::text AS form_status
+    coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, c.status, '')::text AS form_status,
+    (b.message_id IS NOT NULL)::boolean AS bookmarked
 FROM messages AS m
 LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
 LEFT JOIN credential_requests c ON c.message_id = m.id AND c.user_id = m.user_id
+LEFT JOIN bookmarks b ON b.message_id = m.id AND b.user_id = m.user_id
 WHERE m.user_id = $1 AND m.visible AND m.id < $2
 ORDER BY m.id DESC
 LIMIT 50
@@ -519,6 +527,7 @@ type ListChatRowsBeforeRow struct {
 	CreatedAt       time.Time
 	ChangeCursor    int64
 	FormStatus      string
+	Bookmarked      bool
 }
 
 func (q *Queries) ListChatRowsBefore(ctx context.Context, arg ListChatRowsBeforeParams) ([]ListChatRowsBeforeRow, error) {
@@ -539,6 +548,7 @@ func (q *Queries) ListChatRowsBefore(ctx context.Context, arg ListChatRowsBefore
 			&i.CreatedAt,
 			&i.ChangeCursor,
 			&i.FormStatus,
+			&i.Bookmarked,
 		); err != nil {
 			return nil, err
 		}
