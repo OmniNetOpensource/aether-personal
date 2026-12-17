@@ -61,6 +61,7 @@ func (r *Runner) sendRequest(ctx, budget context.Context, stepID uuid.UUID, requ
 	if err != nil {
 		return uuid.Nil, chatResponse{}, false, err
 	}
+	broadcaster := newStreamBroadcaster(r.redisClient, r.userID, replyID)
 	statusUpdated := false
 	replyingAnnounced := false
 	thoughts := newThoughtHeadingExtractor(func(title string) {
@@ -70,7 +71,6 @@ func (r *Runner) sendRequest(ctx, budget context.Context, stepID uuid.UUID, requ
 		statusUpdated = true
 		r.setStatus(title)
 	})
-	// 不提前向前端流式广播正文，等请求后阶段完成决策模型核验再一次性正式落库展示；仍保留首次出字时的状态切换。
 	onTextDelta := func(delta string) {
 		if !replyingAnnounced && strings.TrimSpace(delta) != "" {
 			thoughts.flush()
@@ -78,15 +78,18 @@ func (r *Runner) sendRequest(ctx, budget context.Context, stepID uuid.UUID, requ
 			statusUpdated = true
 			r.setStatus(ReplyingStatus)
 		}
+		broadcaster.push(delta)
 	}
 	response, retryable, err := r.sendModelRequestWithStream(budget, request, onTextDelta, thoughts.push)
 	if err != nil {
+		r.resetStream(replyID)
 		if statusUpdated {
 			r.setStatus(DefaultThinkingStatus)
 		}
 		return uuid.Nil, response, retryable, err
 	}
 	thoughts.flush()
+	broadcaster.flush()
 	return replyID, response, false, nil
 }
 

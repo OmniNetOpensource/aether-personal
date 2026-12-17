@@ -100,10 +100,10 @@ export const BookmarkMutationSchema = Schema.Struct({
 });
 export type BookmarkMutationResult = typeof BookmarkMutationSchema.Type;
 
-// ChatSharedFileKind 枚举聊天共享文件浮层支持的类型筛选值。
+// ChatSharedFileKind 枚举对话附件列表支持的类型筛选值。
 export type ChatSharedFileKind = 'all' | 'file' | 'image';
 
-// ChatSharedFileSchema 描述对话中双方收发的单个共享文件或图片附件及其临时预览/下载链接。
+// ChatSharedFileSchema 描述对话中双方收发的单个文件或图片附件及其站内预览/下载链接，供表单选择最近对话附件。
 export const ChatSharedFileSchema = Schema.Struct({
   message_id: Schema.String,
   part_index: Schema.Number,
@@ -373,7 +373,7 @@ export function fetchMessageContextEffect(
   });
 }
 
-// listChatFilesEffect 按类型、文件名关键词与可选复合游标读取当前用户的聊天共享文件与图片列表。
+// listChatFilesEffect 按类型读取当前用户最近对话中的文件与图片列表，供表单文件字段复用。
 export function listChatFilesEffect(
   token: string,
   options: {
@@ -393,7 +393,7 @@ export function listChatFilesEffect(
       ChatSharedFilesSchema,
       {
         headers: { Accept: 'application/json' },
-        fallbackError: '共享文件加载失败，请重试',
+        fallbackError: '对话附件加载失败，请重试',
       },
     );
   });

@@ -1,4 +1,4 @@
-// 本文件组合聊天列表、输入框、共享文件、收藏架、历史搜索、只读定时安排与账号入口；状态通过 Effect Atom 细粒度订阅。
+// 本文件组合聊天列表、输入框、收藏架、历史搜索与账号入口；状态通过 Effect Atom 细粒度订阅。
 
 import { Exit } from 'effect';
 import { useEffect, useRef, useState } from 'react';
@@ -12,12 +12,10 @@ import type { MessageComposerHandle } from './composer/MessageComposer.js';
 import { FormSessionProvider } from './forms/FormSessionProvider.js';
 import { ChatMessageList } from './messages/ChatMessageList.js';
 import { MessageComposer } from './composer/MessageComposer.js';
-import { ChatSharedFiles } from './files/ChatSharedFiles.js';
 import { ChatBookmarks } from './bookmarks/ChatBookmarks.js';
 import { ChatHistorySearch } from './history/ChatHistorySearch.js';
 import { ChatAccountSettings } from './account/ChatAccountSettings.js';
 import { ChatSavedCredentials } from './credentials/ChatSavedCredentials.js';
-import { ChatSchedules } from './schedules/ChatSchedules.js';
 
 // ChatPage 承载登录后的全屏对话界面与右上角悬浮操作入口。
 export function ChatPage() {
@@ -29,10 +27,8 @@ export function ChatPage() {
 
   const composer = useRef<MessageComposerHandle | null>(null);
   const accountWrap = useRef<HTMLDivElement>(null);
-  const [filesOpen, setFilesOpen] = useState(false);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [schedulesOpen, setSchedulesOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
@@ -165,21 +161,6 @@ export function ChatPage() {
               <button
                 type="button"
                 className={`${actionButtonBaseClass} bg-transparent text-ink-muted`}
-                aria-label="共享文件"
-                title="共享文件"
-                onClick={() => {
-                  setAccountOpen(false);
-                  setFilesOpen(true);
-                  trackEvent('open_shared_files');
-                }}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9.5Z" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                className={`${actionButtonBaseClass} bg-transparent text-ink-muted`}
                 aria-label="收藏架"
                 title="收藏架"
                 aria-haspopup="dialog"
@@ -213,22 +194,6 @@ export function ChatPage() {
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <circle cx="10.5" cy="10.5" r="6.5" />
                   <path d="m16 16 4 4" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                className={`${actionButtonBaseClass} bg-transparent text-ink-muted`}
-                aria-label="定时安排"
-                title="定时安排"
-                onClick={() => {
-                  setAccountOpen(false);
-                  setSchedulesOpen(true);
-                  trackEvent('open_schedules');
-                }}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <circle cx="12" cy="12" r="8.5" />
-                  <path d="M12 7.5V12l3 2" />
                 </svg>
               </button>
               <button
@@ -353,15 +318,6 @@ export function ChatPage() {
           }}
         />
       )}
-      {filesOpen && (
-        <ChatSharedFiles
-          onClose={() => setFilesOpen(false)}
-          onLatest={() => {
-            setFilesOpen(false);
-            setLatestRequest((value) => value + 1);
-          }}
-        />
-      )}
       {bookmarksOpen && (
         <ChatBookmarks
           onClose={() => setBookmarksOpen(false)}
@@ -379,9 +335,6 @@ export function ChatPage() {
             setLatestRequest((value) => value + 1);
           }}
         />
-      )}
-      {schedulesOpen && token && (
-        <ChatSchedules token={token} onClose={() => setSchedulesOpen(false)} />
       )}
     </main>
   );

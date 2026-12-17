@@ -355,7 +355,7 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 		item := &items[i]
 		for j := range item.Files {
 			file := &item.Files[j]
-			file.URL, file.DownloadURL = s.signSharedFileURLs(ctx, file.Kind, file.storageURL, file.Name)
+			file.URL, file.DownloadURL = s.signTimelineFileURLs(ctx, file.Kind, file.storageURL, file.Name)
 		}
 		for j, reference := range item.Images {
 			if !strings.HasPrefix(reference, "oss://") {
@@ -374,4 +374,25 @@ func (s *server) adminTimeline(w http.ResponseWriter, r *http.Request) {
 		"deployments": deployments,
 		"next_cursor": nextCursor,
 	})
+}
+
+// signTimelineFileURLs 为独立鉴权的管理看板时间线附件签发 R2 预览和下载链接；单条签名失败时置空链接而不阻断整页展示。
+func (s *server) signTimelineFileURLs(ctx context.Context, kind, storageURL, name string) (previewURL string, downloadURL string) {
+	if s.storage == nil || storageURL == "" {
+		return "", ""
+	}
+	switch kind {
+	case "image":
+		if preview, err := s.storage.Preview(ctx, storageURL); err == nil {
+			previewURL = preview
+		}
+		if download, err := s.storage.DownloadImageURL(ctx, storageURL, name); err == nil {
+			downloadURL = download
+		}
+	case "file":
+		if download, err := s.storage.DownloadURL(ctx, storageURL, name); err == nil {
+			downloadURL = download
+		}
+	}
+	return previewURL, downloadURL
 }

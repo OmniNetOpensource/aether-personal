@@ -272,7 +272,7 @@ function ArtifactCard({
             : 'static h-full bg-transparent p-0'
         }`}
         onKeyDown={(event) => {
-          // 保留原生 cancel，只阻止历史搜索和共享文件弹窗同时响应这次退出。
+          // 保留原生 cancel，只阻止历史搜索和收藏架弹窗同时响应这次退出。
           if (fullscreen && event.key === 'Escape') event.stopPropagation();
         }}
         onCancel={(event) => {
