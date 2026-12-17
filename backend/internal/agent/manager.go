@@ -31,10 +31,8 @@ const ChatNotifyChannel = "chat:notify"
 const (
 	// DefaultThinkingStatus 是 Main 持有租约且无工具在飞时的默认用户可见状态文案。
 	DefaultThinkingStatus = "思考中"
-	// ReplyingStatus 是模型已开始生成正式正文但尚未完成审稿落库时的状态文案。
+	// ReplyingStatus 是模型已开始向前端流式吐出正式正文时的状态文案。
 	ReplyingStatus = "正在回复"
-	// ReviewingReplyStatus 是决策模型正在核对候选最终回复是否符合要求时的状态文案。
-	ReviewingReplyStatus = "正在核对回复"
 	// MultiToolStatus 是同轮存在两种及以上不同文案的工具并发执行时的汇总状态文案。
 	MultiToolStatus = "正在执行多项操作"
 

@@ -6,6 +6,7 @@ import {
   AdminApi,
   AdminApiLive,
   AdminCollectorSchema,
+  AdminSchedulesSchema,
   AdminSystemPromptSchema,
   AnalyticsSchema,
   SnapshotSchema,
@@ -15,6 +16,7 @@ import {
 } from './api.js';
 import type {
   AdminCollectorReport,
+  AdminSchedules,
   AdminSystemPrompt,
   AnalyticsReport,
   Snapshot,
@@ -24,7 +26,7 @@ import type {
 } from './api.js';
 
 // AdminTab、AnalyticsRange 与 CollectorStatusFilter 分别表示顶层视图、统计窗口与采集事件状态筛选。
-export type AdminTab = 'trace' | 'analytics' | 'wiki' | 'prompt' | 'collector';
+export type AdminTab = 'trace' | 'analytics' | 'wiki' | 'schedules' | 'prompt' | 'collector';
 export type AnalyticsRange = '24h' | '7d' | '30d';
 export type CollectorStatusFilter = 'all' | 'untriaged' | 'deferred' | 'delivered';
 
@@ -59,6 +61,10 @@ export const wikiListLoadErrorAtom = Atom.make('');
 export const selectedWikiPathAtom = Atom.make('');
 export const wikiPageDataAtom = Atom.make<WikiPage | null>(null);
 export const wikiPageLoadErrorAtom = Atom.make('');
+export const schedulesDataAtom = Atom.make<(AdminSchedules & { readonly key: string }) | null>(
+  null,
+);
+export const schedulesLoadErrorAtom = Atom.make('');
 export const systemPromptDataAtom = Atom.make<AdminSystemPrompt | null>(null);
 export const systemPromptLoadErrorAtom = Atom.make('');
 export const collectorStatusAtom = Atom.make<CollectorStatusFilter>('all');
@@ -315,6 +321,57 @@ export const selectWikiPageAtom = adminRuntime.fn<string>()((pagePath, get) =>
     get.set(authExpiredAtom, false);
     get.set(wikiPageDataAtom, loadedPage);
     get.set(wikiPageLoadErrorAtom, '');
+  }),
+);
+
+// ---- 定时安排只读看板（全站或单账号的一次性与周期安排） ----
+
+// refreshSchedulesAtom 拉取账号列表（若尚未加载）与定时安排快照；切换账号或手动刷新自动中断旧请求。
+export const refreshSchedulesAtom = adminRuntime.fn((_arg: void, get) =>
+  Effect.gen(function* () {
+    const api = yield* AdminApi;
+    const userID = get(selectedUserAtom);
+    const needUsers = get(knownUsersAtom).size === 0;
+
+    const now = new Date();
+    const snapshotParams = new URLSearchParams({
+      from: new Date(now.getTime() - defaultWindowHours * 3600000).toISOString(),
+      to: now.toISOString(),
+    });
+    const schedulesPath = userID
+      ? `/admin/schedules?${new URLSearchParams({ user_id: userID })}`
+      : '/admin/schedules';
+
+    const [loadedSchedules, loadedSnapshot] = yield* Effect.all(
+      [
+        api.getJson(schedulesPath, AdminSchedulesSchema),
+        needUsers
+          ? api.getJson(`/admin/snapshot?${snapshotParams}`, SnapshotSchema)
+          : Effect.succeed(null),
+      ],
+      { concurrency: 'unbounded' },
+    ).pipe(
+      Effect.tapError((error) => {
+        if (error._tag === 'AdminAuthError') {
+          get.set(authExpiredAtom, true);
+        }
+        get.set(schedulesLoadErrorAtom, error.message);
+        return Effect.void;
+      }),
+    );
+
+    if (get(selectedUserAtom) !== userID) return;
+    get.set(authExpiredAtom, false);
+    if (loadedSnapshot) {
+      get.set(snapshotDataAtom, loadedSnapshot);
+      const nextUsers = new Map(get(knownUsersAtom));
+      for (const item of loadedSnapshot.users.items) {
+        nextUsers.set(item.id, item.username);
+      }
+      get.set(knownUsersAtom, nextUsers);
+    }
+    get.set(schedulesDataAtom, { ...loadedSchedules, key: userID });
+    get.set(schedulesLoadErrorAtom, '');
   }),
 );
 

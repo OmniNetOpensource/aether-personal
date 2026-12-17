@@ -1,4 +1,4 @@
-// 本文件提供聊天图片预览入口。纯图片消息、OpenUI 和共享文件可操作原图，草稿和混排附件保留轻量预览。
+// 本文件提供聊天图片预览入口。纯图片消息和 OpenUI 图片可操作原图，草稿和混排附件保留轻量预览。
 
 import { useRef, useState } from 'react';
 import type { MessageImage, MessagePart } from '../../../lib/messageAttachments.js';
@@ -21,7 +21,7 @@ export function imageDownloadURL(source: string, name: string) {
   return '/api/media/download?' + new URLSearchParams({ source, name });
 }
 
-// 从原消息取图，不受文字分段和共享文件筛选影响。没有预览地址的历史附件仍由消息原位提示。
+// 从原消息取图，不受文字分段影响。没有预览地址的历史附件仍由消息原位提示。
 export function messageImageGroup(
   parts: readonly MessagePart[],
   selected: Extract<MessagePart, { type: 'image' }>,

@@ -5,7 +5,6 @@ package agent
 import (
 	"strings"
 
-	"github.com/OmniNetOpensource/aether-personal/backend/internal/llm"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/modelsettings"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 )
@@ -21,8 +20,6 @@ const (
 	CredentialEventMessageName = "credential_event"
 	// FormEventMessageName 标明用户在 OpenUI 或独立抽屉提交或取消后的事件；提交同时向聊天展示脱敏气泡，模型据此继续或终止流程。
 	FormEventMessageName = "form_event"
-	// ReviewEventMessageName 标明决策模型质检未通过后注入的不可见返工指令；落库后由 main_work 驱动主模型继续重做。
-	ReviewEventMessageName = "review_event"
 	// WikiIndexPath 是每用户个人 Wiki 的总索引路径；请求前阶段、压缩与管理看板统一读取并追加在系统指令末尾。
 	WikiIndexPath = "/wiki/index.md"
 )
@@ -462,7 +459,6 @@ func AuxiliaryPrompts() []AuxiliaryPrompt {
 		"[credential_event · cancelled]\n"+strings.TrimSpace(CredentialCancelledPrompt),
 		"[form_event · submitted]\n"+strings.TrimSpace(FormSubmittedPrompt),
 		"[form_event · cancelled]\n"+strings.TrimSpace(FormCancelledPrompt),
-		"[review_event]\n"+strings.TrimSpace(ReviewEventPrompt),
 	)
 	return []AuxiliaryPrompt{
 		{
@@ -475,16 +471,9 @@ func AuxiliaryPrompts() []AuxiliaryPrompt {
 		{
 			Key:         "event_prompts",
 			Title:       "外部事件触发前缀",
-			Description: "系统投递不可见触发消息时拼在 JSON 快照或返工说明之前的行为引导前缀。",
-			Meta:        "定时 / 采集 / 凭据 / 表单 / 质检",
+			Description: "系统投递不可见触发消息时拼在 JSON 快照之前的行为引导前缀。",
+			Meta:        "定时 / 采集 / 凭据 / 表单",
 			Text:        eventText,
-		},
-		{
-			Key:         "reply_review",
-			Title:       "最终回复质检决策",
-			Description: "主模型产出最终回复后、落库展示前，使用 OpenRouter Decisions API 核对是否存在偷懒、半途停手或漏查。",
-			Meta:        llm.OpenRouterDecisionModel,
-			Text:        ReplyReviewPrompt(),
 		},
 	}
 }
@@ -587,7 +576,4 @@ const (
 
 	// FormCancelledPrompt 是用户取消交互后注入的 form_event 开头。
 	FormCancelledPrompt = `用户取消了此次交互。不要执行原定操作，除非对方要求也不要再次弹出；简短回应或调整方案：`
-
-	// ReviewEventPrompt 是决策模型判定候选最终回复偷懒或未完成时注入的不可见返工引导开头。
-	ReviewEventPrompt = `系统质检未通过，要求重新开始并把事情做完整。刚才生成的回复草稿已被拦截、未发给用户。请不要敷衍收尾，直接补齐缺失的调查、验证或执行步骤后再重新回答。`
 )

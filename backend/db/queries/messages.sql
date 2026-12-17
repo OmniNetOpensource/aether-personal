@@ -65,7 +65,7 @@ INSERT INTO messages (user_id, role, content, step_id, generating)
 VALUES ($1, 'assistant', '{"role":"assistant"}', $2, true) RETURNING id;
 
 -- name: CompleteMainReply :exec
--- 仅为实际引用的工作区文件附加可信 parts。界面从正文渲染，parts 只用于共享列表，模型不能自填元数据。
+-- 仅为实际引用的工作区文件附加可信 parts。界面从正文渲染，parts 供管理时间线、历史检索与表单最近附件列表索引，模型不能自填元数据。
 UPDATE messages m SET content = (sqlc.arg(content)::jsonb - 'parts') ||
     CASE WHEN cardinality(sqlc.arg(sources)::text[]) > 0 THEN
         (SELECT jsonb_build_object('parts', coalesce(jsonb_agg(jsonb_build_object(
