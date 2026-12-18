@@ -40,6 +40,8 @@ const (
 	leaseTTL            = 30 * time.Second
 	leaseRenewInterval  = 10 * time.Second
 	recoveryInterval    = 5 * time.Second
+	// gracefulStopTimeout 是收到停机信号后等待在飞 step 收尾并落库的硬上限，必须留足余量小于 Docker 的 stop_grace_period。
+	gracefulStopTimeout = 60 * time.Second
 )
 
 // renewLeaseLua 仅在当前实例仍持有原租约前缀（<token>\t）时延长过期时间，防止覆盖新接管实例的租约。
@@ -101,8 +103,11 @@ func (e *Executor) ActiveStatus(ctx context.Context, userID uuid.UUID) (bool, st
 }
 
 // Executor 聚合单实例运行 Main 所需的共享依赖，并负责并发槽位限制、优雅停机等待与定时兜底恢复。
+// drainCtx 收到停机信号后立刻取消以拒接新活并通知在飞 Runner 跑完当前 step 即停；hardCtx 延迟至 gracefulStopTimeout 后才取消，保护收尾落库与租约续期。
 type Executor struct {
-	runCtx       context.Context
+	drainCtx     context.Context
+	hardCtx      context.Context
+	cancelHard   context.CancelFunc
 	databasePool *pgxpool.Pool
 	redisClient  *redis.Client
 	modelClient  *http.Client
@@ -116,14 +121,17 @@ type Executor struct {
 	running      sync.WaitGroup
 }
 
-// NewExecutor 创建单实例 Agent 执行器，并绑定进程级 runCtx 控制后台 Runner 的生命周期。
-func NewExecutor(runCtx context.Context, pool *pgxpool.Pool, redisClient *redis.Client, settings config.Config, serviceSettings *services.Store, objectStore *storage.Store, pushService *push.Service) *Executor {
+// NewExecutor 创建单实例 Agent 执行器，并绑定进程级 drainCtx 控制软停机收尾。
+func NewExecutor(drainCtx context.Context, pool *pgxpool.Pool, redisClient *redis.Client, settings config.Config, serviceSettings *services.Store, objectStore *storage.Store, pushService *push.Service) *Executor {
 	capacity := int(settings.AgentCapacity)
 	if capacity == 0 {
 		capacity = max(1, int(pool.Config().MaxConns)-4)
 	}
+	hardCtx, cancelHard := context.WithCancel(context.Background())
 	return &Executor{
-		runCtx:       runCtx,
+		drainCtx:     drainCtx,
+		hardCtx:      hardCtx,
+		cancelHard:   cancelHard,
 		databasePool: pool,
 		redisClient:  redisClient,
 		storage:      objectStore,
@@ -135,13 +143,14 @@ func NewExecutor(runCtx context.Context, pool *pgxpool.Pool, redisClient *redis.
 	}
 }
 
-// Wake 在新输入或定时触发提交后直接起协程抢占 Redis 租约并执行；不绑定调用方请求上下文，避免客户端断连中断后台执行。
+// Wake 在新输入或定时触发提交后直接起协程抢占 Redis 租约并执行；停机排空期间静默忽略，仅由 HTTP 层落库待健康实例接手。
 func (e *Executor) Wake(_ context.Context, userID uuid.UUID) {
 	e.tryStart(userID)
 }
 
-// Start 启动恢复持久待办并定期巡检兜底；收到停机上下文取消时立刻打断所有在飞 Main，待其释放租约后退出。
+// Start 启动恢复持久待办并定期巡检兜底；收到停机信号后停止接新活，最多等待 gracefulStopTimeout 让在飞 step 完成落库并释放租约后再退出。
 func (e *Executor) Start(ctx context.Context) error {
+	defer e.cancelHard()
 	if err := e.recoverPending(ctx); err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -157,7 +166,9 @@ func (e *Executor) Start(ctx context.Context) error {
 			e.mutex.Lock()
 			e.stopping = true
 			e.mutex.Unlock()
+			hardStopTimer := time.AfterFunc(gracefulStopTimeout, e.cancelHard)
 			e.running.Wait()
+			hardStopTimer.Stop()
 			return nil
 		case <-ticker.C:
 			scanCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
@@ -191,7 +202,7 @@ func (e *Executor) recoverPending(ctx context.Context) error {
 // tryStart 在本机未停机且尚有并发槽位时，起一个后台协程去抢 Redis 租约并消费该用户的待办；
 // 正常释放租约后复查数据库，若退出临界区内有新工作到达则原地再抢锁继续消费。
 func (e *Executor) tryStart(userID uuid.UUID) {
-	if e.runCtx.Err() != nil {
+	if e.drainCtx.Err() != nil {
 		return
 	}
 	select {
@@ -219,16 +230,16 @@ func (e *Executor) tryStart(userID uuid.UUID) {
 }
 
 // runOnce 执行一轮完整的“抢 Redis 租约 → 校验 PG 待办并递增代数 → 运行 Runner → 释放租约”；
-// 仅当正常跑完并释放自身租约时返回 true，通知外层复查退出临界区是否到达新工作。
+// 仅当正常跑完、释放自身租约且本机未进入停机排空时返回 true，通知外层复查退出临界区是否到达新工作。
 func (e *Executor) runOnce(userID uuid.UUID) bool {
-	if e.runCtx.Err() != nil {
+	if e.drainCtx.Err() != nil {
 		return false
 	}
 	key := leaseKey(userID)
 	leasePrefix := rand.Text() + leaseValueSeparator
-	acquired, err := e.redisClient.SetNX(e.runCtx, key, leasePrefix+DefaultThinkingStatus, leaseTTL).Result()
+	acquired, err := e.redisClient.SetNX(e.drainCtx, key, leasePrefix+DefaultThinkingStatus, leaseTTL).Result()
 	if err != nil {
-		if e.runCtx.Err() == nil {
+		if e.drainCtx.Err() == nil {
 			slog.Error("acquire agent lease failed", "user_id", userID, "error", err)
 		}
 		return false
@@ -239,29 +250,31 @@ func (e *Executor) runOnce(userID uuid.UUID) bool {
 
 	var leaseEpoch int64
 	var hasWork bool
-	err = pgx.BeginFunc(e.runCtx, e.databasePool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(e.drainCtx, e.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
-		if err := queries.LockUserMessages(e.runCtx, userID); err != nil {
+		if err := queries.LockUserMessages(e.drainCtx, userID); err != nil {
 			return err
 		}
 		var err error
-		hasWork, err = queries.HasPendingWork(e.runCtx, userID)
+		hasWork, err = queries.HasPendingWork(e.drainCtx, userID)
 		if err != nil || !hasWork {
 			return err
 		}
-		leaseEpoch, err = queries.ClaimUserLeaseEpoch(e.runCtx, userID)
+		leaseEpoch, err = queries.ClaimUserLeaseEpoch(e.drainCtx, userID)
 		return err
 	})
 	if err != nil || !hasWork {
-		if err != nil && e.runCtx.Err() == nil {
+		if err != nil && e.drainCtx.Err() == nil {
 			slog.Error("claim user lease epoch failed", "user_id", userID, "error", err)
 		}
 		e.releaseKeyLease(userID, key, leasePrefix)
-		return err == nil && e.runCtx.Err() == nil
+		return err == nil && e.drainCtx.Err() == nil
 	}
 
-	runnerCtx, cancelRunner := context.WithCancelCause(e.runCtx)
+	// Runner 与续期协程绑定 hardCtx，确保软停机期间当前 step 能继续续锁并完成落库，直到硬超时才强断。
+	runnerCtx, cancelRunner := context.WithCancelCause(e.hardCtx)
 	runner := &Runner{
+		drainCtx:     e.drainCtx,
 		databasePool: e.databasePool,
 		redisClient:  e.redisClient,
 		modelClient:  e.modelClient,
@@ -291,10 +304,10 @@ func (e *Executor) runOnce(userID uuid.UUID) bool {
 	runner.notifyChat()
 
 	lostLease := errors.Is(runErr, errLostLease) || errors.Is(context.Cause(runnerCtx), errLostLease)
-	if runErr != nil && e.runCtx.Err() == nil && !lostLease {
+	if runErr != nil && e.hardCtx.Err() == nil && !lostLease {
 		slog.Error("agent run stopped", "user_id", userID, "error", runErr)
 	}
-	return runErr == nil && !lostLease && e.runCtx.Err() == nil
+	return runErr == nil && !lostLease && e.drainCtx.Err() == nil
 }
 
 // keepKeyLeaseAlive 在 Runner 运行期间定时续期 Redis 租约；租约被取代或超期无法续上时立即中止本机执行。
@@ -335,11 +348,11 @@ func (e *Executor) releaseKeyLease(userID uuid.UUID, key, leasePrefix string) {
 
 // hasPendingWork 在释放 Main 租约后复查数据库持久待办，判断退出临界区内是否已有新工作到达。
 func (e *Executor) hasPendingWork(userID uuid.UUID) bool {
-	checkCtx, cancel := context.WithTimeout(e.runCtx, 3*time.Second)
+	checkCtx, cancel := context.WithTimeout(e.drainCtx, 3*time.Second)
 	defer cancel()
 	hasWork, err := database.New(e.databasePool).HasPendingWork(checkCtx, userID)
 	if err != nil {
-		if e.runCtx.Err() == nil {
+		if e.drainCtx.Err() == nil {
 			slog.Error("recheck Main work after release failed", "user_id", userID, "error", err)
 		}
 		return false

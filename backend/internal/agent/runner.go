@@ -32,6 +32,7 @@ var errLostLease = errors.New("agent execution lease was superseded")
 
 // Runner 是单个用户 Main 在本进程内的一次执行者：每次写库校验 leaseEpoch、写状态校验 leasePrefix 防止跨实例覆盖。
 type Runner struct {
+	drainCtx     context.Context
 	databasePool *pgxpool.Pool
 	redisClient  *redis.Client
 	modelClient  *http.Client
@@ -42,6 +43,19 @@ type Runner struct {
 	userID       uuid.UUID
 	leaseEpoch   int64
 	leasePrefix  string
+}
+
+// isDraining 判断本实例是否已收到停机排空信号：为真时当前 step 跑完即停，不再开启下一步或重试。
+func (r *Runner) isDraining() bool {
+	return r.drainCtx != nil && r.drainCtx.Err() != nil
+}
+
+// drainDone 返回软停机信号通道，用于打断重试退避等待。
+func (r *Runner) drainDone() <-chan struct{} {
+	if r.drainCtx == nil {
+		return nil
+	}
+	return r.drainCtx.Done()
 }
 
 // lockAndVerifyLease 获取用户消息事务锁并核对 main_lease_epoch 未被新实例递增取代。
@@ -142,7 +156,7 @@ func (r *Runner) run(ctx context.Context) error {
 		}
 	}()
 	for {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || r.isDraining() {
 			return nil
 		}
 		if retry.budget == nil {
@@ -165,7 +179,7 @@ func (r *Runner) run(ctx context.Context) error {
 		if end == roundRetry {
 			continue
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || r.isDraining() {
 			return nil
 		}
 		hasWork, err := r.hasWork(ctx)

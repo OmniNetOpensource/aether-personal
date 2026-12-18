@@ -92,6 +92,9 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 		if err := r.abandonAttempt(ctx, stepID, err.Error()); err != nil {
 			return r.failRun(ctx, through, err)
 		}
+		if r.isDraining() {
+			return roundStop, nil
+		}
 		retry.usingBackup = true
 		retry.retries = 0
 		return roundRetry, nil
@@ -100,10 +103,15 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 	if err := r.abandonAttempt(ctx, stepID, err.Error()); err != nil {
 		return r.failRun(ctx, through, err)
 	}
+	if r.isDraining() {
+		return roundStop, nil
+	}
 	delay := retryBackoff(retry.retries)
 	retry.retries++
 	select {
 	case <-ctx.Done():
+		return roundStop, nil
+	case <-r.drainDone():
 		return roundStop, nil
 	case <-retry.budget.Done():
 		return r.failRun(ctx, through, context.Cause(retry.budget))
