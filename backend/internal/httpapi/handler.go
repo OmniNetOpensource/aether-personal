@@ -37,7 +37,7 @@ type server struct {
 	cfAccess           *cfAccessVerifier
 	connections        *chatConnections
 	services           *services.Store
-	agents             *agent.Service
+	agents             *agent.Executor
 	storage            *storage.Store
 	sandbox            *sandbox.Store
 	execTokens         *sandbox.ExecTokenStore
@@ -47,8 +47,8 @@ type server struct {
 	analytics          *analytics.Sink
 }
 
-// NewHandler 装配聊天与管理接口；聊天输入落库后经 Redis 跨实例唤醒 Agent 与聊天推送，排空时摘流并在关闭 HTTP 时断开 WebSocket。
-func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, redisClient *redis.Client, appConfig config.Config, serviceSettings *services.Store, agents *agent.Service, objectStore *storage.Store, pushService *push.Service, analyticsSink *analytics.Sink) http.Handler {
+// NewHandler 装配聊天与管理接口；聊天输入落库后直接唤醒本机 Agent 执行器并经 Redis 广播聊天推送，排空时摘流并在关闭 HTTP 时断开 WebSocket。
+func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, redisClient *redis.Client, appConfig config.Config, serviceSettings *services.Store, agents *agent.Executor, objectStore *storage.Store, pushService *push.Service, analyticsSink *analytics.Sink) http.Handler {
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 	s := &server{
 		wsCtx:        wsCtx,

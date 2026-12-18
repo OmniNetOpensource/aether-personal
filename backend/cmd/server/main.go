@@ -99,22 +99,22 @@ func main() {
 		os.Exit(1)
 	}
 	defer pushService.Wait()
-	agentService := agent.NewService(stopCtx, databasePool, redisClient, appConfig, serviceSettings, objectStore, pushService)
-	agentDone := make(chan error, 1)
+	executor := agent.NewExecutor(stopCtx, databasePool, redisClient, appConfig, serviceSettings, objectStore, pushService)
+	executorDone := make(chan error, 1)
 	go func() {
-		err := agentService.Start(stopCtx)
+		err := executor.Start(stopCtx)
 		if err != nil {
 			stopSignal()
 			cancelHTTPStop()
 		}
-		agentDone <- err
+		executorDone <- err
 	}()
-	go scheduler.Run(stopCtx, databasePool, agentService)
-	go collector.Run(stopCtx, databasePool, redisClient, serviceSettings, agentService)
+	go scheduler.Run(stopCtx, databasePool, executor)
+	go collector.Run(stopCtx, databasePool, redisClient, serviceSettings, executor)
 
 	address := ":" + appConfig.Port
 	slog.Info("server listening", "address", address, "app_env", appConfig.AppEnv)
-	server := &http.Server{Addr: address, Handler: httpapi.NewHandler(wsCtx, stopCtx, databasePool, redisClient, appConfig, serviceSettings, agentService, objectStore, pushService, analyticsSink), ReadHeaderTimeout: 10 * time.Second}
+	server := &http.Server{Addr: address, Handler: httpapi.NewHandler(wsCtx, stopCtx, databasePool, redisClient, appConfig, serviceSettings, executor, objectStore, pushService, analyticsSink), ReadHeaderTimeout: 10 * time.Second}
 	httpDone := make(chan struct{})
 	go func() {
 		defer close(httpDone)
@@ -136,7 +136,7 @@ func main() {
 	}
 	stopSignal()
 	<-httpDone
-	if err := <-agentDone; err != nil {
+	if err := <-executorDone; err != nil {
 		slog.Error("background workers stopped", "error", err)
 		os.Exit(1)
 	}

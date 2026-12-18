@@ -1,4 +1,4 @@
-// 本文件提供对等后端实例的 Main 执行入口：收到唤醒时直接起协程抢占 Redis 租约执行，PostgreSQL 保存全部持久状态并由周期巡检兜底。
+// 本文件提供对等后端实例的 Main 执行器：收到唤醒时直接起协程抢占 Redis 租约并拉起 Runner，PostgreSQL 保存全部持久状态并由周期巡检兜底。
 
 package agent
 
@@ -85,11 +85,11 @@ func leaseKey(userID uuid.UUID) string {
 
 // ActiveStatus 检查指定用户的 Main 是否正被任一实例持有有效执行租约，并返回其当前的单维度状态文案。
 // 滚动发布期间若读到旧实例写入的纯令牌值，默认回落为 DefaultThinkingStatus。
-func (s *Service) ActiveStatus(ctx context.Context, userID uuid.UUID) (bool, string) {
-	if s == nil || s.redisClient == nil {
+func (e *Executor) ActiveStatus(ctx context.Context, userID uuid.UUID) (bool, string) {
+	if e == nil || e.redisClient == nil {
 		return false, ""
 	}
-	raw, err := s.redisClient.Get(ctx, leaseKey(userID)).Result()
+	raw, err := e.redisClient.Get(ctx, leaseKey(userID)).Result()
 	if err != nil {
 		return false, ""
 	}
@@ -100,8 +100,8 @@ func (s *Service) ActiveStatus(ctx context.Context, userID uuid.UUID) (bool, str
 	return true, status
 }
 
-// Service 聚合单实例运行 Main 所需的共享依赖，并负责并发槽位限制、优雅停机等待与定时兜底恢复。
-type Service struct {
+// Executor 聚合单实例运行 Main 所需的共享依赖，并负责并发槽位限制、优雅停机等待与定时兜底恢复。
+type Executor struct {
 	runCtx       context.Context
 	databasePool *pgxpool.Pool
 	redisClient  *redis.Client
@@ -116,13 +116,13 @@ type Service struct {
 	running      sync.WaitGroup
 }
 
-// NewService 创建单实例 Agent 服务，并绑定进程级 runCtx 控制后台 Runner 的生命周期。
-func NewService(runCtx context.Context, pool *pgxpool.Pool, redisClient *redis.Client, settings config.Config, serviceSettings *services.Store, objectStore *storage.Store, pushService *push.Service) *Service {
+// NewExecutor 创建单实例 Agent 执行器，并绑定进程级 runCtx 控制后台 Runner 的生命周期。
+func NewExecutor(runCtx context.Context, pool *pgxpool.Pool, redisClient *redis.Client, settings config.Config, serviceSettings *services.Store, objectStore *storage.Store, pushService *push.Service) *Executor {
 	capacity := int(settings.AgentCapacity)
 	if capacity == 0 {
 		capacity = max(1, int(pool.Config().MaxConns)-4)
 	}
-	return &Service{
+	return &Executor{
 		runCtx:       runCtx,
 		databasePool: pool,
 		redisClient:  redisClient,
@@ -136,13 +136,13 @@ func NewService(runCtx context.Context, pool *pgxpool.Pool, redisClient *redis.C
 }
 
 // Wake 在新输入或定时触发提交后直接起协程抢占 Redis 租约并执行；不绑定调用方请求上下文，避免客户端断连中断后台执行。
-func (s *Service) Wake(_ context.Context, userID uuid.UUID) {
-	s.tryStart(userID)
+func (e *Executor) Wake(_ context.Context, userID uuid.UUID) {
+	e.tryStart(userID)
 }
 
 // Start 启动恢复持久待办并定期巡检兜底；收到停机上下文取消时立刻打断所有在飞 Main，待其释放租约后退出。
-func (s *Service) Start(ctx context.Context) error {
-	if err := s.recoverPending(ctx); err != nil {
+func (e *Executor) Start(ctx context.Context) error {
+	if err := e.recoverPending(ctx); err != nil {
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -154,14 +154,14 @@ func (s *Service) Start(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			s.mutex.Lock()
-			s.stopping = true
-			s.mutex.Unlock()
-			s.running.Wait()
+			e.mutex.Lock()
+			e.stopping = true
+			e.mutex.Unlock()
+			e.running.Wait()
 			return nil
 		case <-ticker.C:
 			scanCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-			err := s.recoverPending(scanCtx)
+			err := e.recoverPending(scanCtx)
 			cancel()
 			if err != nil && ctx.Err() == nil {
 				slog.Error("periodic agent recovery failed", "error", err)
@@ -171,8 +171,8 @@ func (s *Service) Start(ctx context.Context) error {
 }
 
 // recoverPending 对照数据库恢复无活跃租约的 Main 待办与已到期的延迟热压缩，兜底停机交棒、进程崩溃、满槽与 Redis 重启。
-func (s *Service) recoverPending(ctx context.Context) error {
-	queries := database.New(s.databasePool)
+func (e *Executor) recoverPending(ctx context.Context) error {
+	queries := database.New(e.databasePool)
 	users, err := queries.ListMainWork(ctx)
 	if err != nil {
 		return err
@@ -187,12 +187,12 @@ func (s *Service) recoverPending(ctx context.Context) error {
 			continue
 		}
 		seen[userID] = struct{}{}
-		exists, err := s.redisClient.Exists(ctx, leaseKey(userID)).Result()
+		exists, err := e.redisClient.Exists(ctx, leaseKey(userID)).Result()
 		if err != nil {
 			return err
 		}
 		if exists == 0 {
-			s.tryStart(userID)
+			e.tryStart(userID)
 		}
 	}
 	return nil
@@ -200,45 +200,45 @@ func (s *Service) recoverPending(ctx context.Context) error {
 
 // tryStart 在本机未停机且尚有并发槽位时，起一个后台协程去抢 Redis 租约并消费该用户的待办；
 // 正常释放租约后复查数据库，若退出临界区内有新工作到达则原地再抢锁继续消费。
-func (s *Service) tryStart(userID uuid.UUID) {
-	if s.runCtx.Err() != nil {
+func (e *Executor) tryStart(userID uuid.UUID) {
+	if e.runCtx.Err() != nil {
 		return
 	}
 	select {
-	case s.slots <- struct{}{}:
+	case e.slots <- struct{}{}:
 	default:
 		return
 	}
-	s.mutex.Lock()
-	if s.stopping {
-		s.mutex.Unlock()
-		<-s.slots
+	e.mutex.Lock()
+	if e.stopping {
+		e.mutex.Unlock()
+		<-e.slots
 		return
 	}
-	s.running.Add(1)
-	s.mutex.Unlock()
+	e.running.Add(1)
+	e.mutex.Unlock()
 
 	go func() {
 		defer func() {
-			<-s.slots
-			s.running.Done()
+			<-e.slots
+			e.running.Done()
 		}()
-		for s.runOnce(userID) && s.hasPendingWork(userID) {
+		for e.runOnce(userID) && e.hasPendingWork(userID) {
 		}
 	}()
 }
 
 // runOnce 执行一轮完整的“抢 Redis 租约 → 校验 PG 待办并递增代数 → 运行 Runner → 释放租约”；
 // 仅当正常跑完并释放自身租约时返回 true，通知外层复查退出临界区是否到达新工作。
-func (s *Service) runOnce(userID uuid.UUID) bool {
-	if s.runCtx.Err() != nil {
+func (e *Executor) runOnce(userID uuid.UUID) bool {
+	if e.runCtx.Err() != nil {
 		return false
 	}
 	key := leaseKey(userID)
 	leasePrefix := rand.Text() + leaseValueSeparator
-	acquired, err := s.redisClient.SetNX(s.runCtx, key, leasePrefix+DefaultThinkingStatus, leaseTTL).Result()
+	acquired, err := e.redisClient.SetNX(e.runCtx, key, leasePrefix+DefaultThinkingStatus, leaseTTL).Result()
 	if err != nil {
-		if s.runCtx.Err() == nil {
+		if e.runCtx.Err() == nil {
 			slog.Error("acquire agent lease failed", "user_id", userID, "error", err)
 		}
 		return false
@@ -250,42 +250,42 @@ func (s *Service) runOnce(userID uuid.UUID) bool {
 	var leaseEpoch int64
 	var hasWork bool
 	var hasDueHotCompact bool
-	err = pgx.BeginFunc(s.runCtx, s.databasePool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(e.runCtx, e.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
-		if err := queries.LockUserMessages(s.runCtx, userID); err != nil {
+		if err := queries.LockUserMessages(e.runCtx, userID); err != nil {
 			return err
 		}
 		var err error
-		hasWork, err = queries.HasMainWork(s.runCtx, userID)
+		hasWork, err = queries.HasMainWork(e.runCtx, userID)
 		if err != nil {
 			return err
 		}
 		if !hasWork {
-			hasDueHotCompact, err = queries.HasDueHotCompaction(s.runCtx, userID)
+			hasDueHotCompact, err = queries.HasDueHotCompaction(e.runCtx, userID)
 			if err != nil || !hasDueHotCompact {
 				return err
 			}
 		}
-		leaseEpoch, err = queries.ClaimUserLeaseEpoch(s.runCtx, userID)
+		leaseEpoch, err = queries.ClaimUserLeaseEpoch(e.runCtx, userID)
 		return err
 	})
 	if err != nil || (!hasWork && !hasDueHotCompact) {
-		if err != nil && s.runCtx.Err() == nil {
+		if err != nil && e.runCtx.Err() == nil {
 			slog.Error("claim user lease epoch failed", "user_id", userID, "error", err)
 		}
-		s.releaseKeyLease(userID, key, leasePrefix)
-		return err == nil && s.runCtx.Err() == nil
+		e.releaseKeyLease(userID, key, leasePrefix)
+		return err == nil && e.runCtx.Err() == nil
 	}
 
-	runnerCtx, cancelRunner := context.WithCancelCause(s.runCtx)
+	runnerCtx, cancelRunner := context.WithCancelCause(e.runCtx)
 	runner := &Runner{
-		databasePool: s.databasePool,
-		redisClient:  s.redisClient,
-		modelClient:  s.modelClient,
-		storage:      s.storage,
-		sandbox:      s.sandbox,
-		services:     s.services,
-		push:         s.push,
+		databasePool: e.databasePool,
+		redisClient:  e.redisClient,
+		modelClient:  e.modelClient,
+		storage:      e.storage,
+		sandbox:      e.sandbox,
+		services:     e.services,
+		push:         e.push,
 		userID:       userID,
 		leaseEpoch:   leaseEpoch,
 		leasePrefix:  leasePrefix,
@@ -295,7 +295,7 @@ func (s *Service) runOnce(userID uuid.UUID) bool {
 	renewDone := make(chan struct{})
 	go func() {
 		defer close(renewDone)
-		s.keepKeyLeaseAlive(renewCtx, key, leasePrefix, cancelRunner)
+		e.keepKeyLeaseAlive(renewCtx, key, leasePrefix, cancelRunner)
 	}()
 
 	var runErr error
@@ -309,18 +309,18 @@ func (s *Service) runOnce(userID uuid.UUID) bool {
 	<-renewDone
 	cancelRunner(nil)
 
-	s.releaseKeyLease(userID, key, leasePrefix)
+	e.releaseKeyLease(userID, key, leasePrefix)
 	runner.notifyChat()
 
 	lostLease := errors.Is(runErr, errLostLease) || errors.Is(context.Cause(runnerCtx), errLostLease)
-	if runErr != nil && s.runCtx.Err() == nil && !lostLease {
+	if runErr != nil && e.runCtx.Err() == nil && !lostLease {
 		slog.Error("agent run stopped", "user_id", userID, "error", runErr)
 	}
-	return runErr == nil && !lostLease && s.runCtx.Err() == nil
+	return runErr == nil && !lostLease && e.runCtx.Err() == nil
 }
 
 // keepKeyLeaseAlive 在 Runner 运行期间定时续期 Redis 租约；租约被取代或超期无法续上时立即中止本机执行。
-func (s *Service) keepKeyLeaseAlive(ctx context.Context, key, leasePrefix string, cancelRunner context.CancelCauseFunc) {
+func (e *Executor) keepKeyLeaseAlive(ctx context.Context, key, leasePrefix string, cancelRunner context.CancelCauseFunc) {
 	ticker := time.NewTicker(leaseRenewInterval)
 	defer ticker.Stop()
 	lastRenewed := time.Now()
@@ -329,7 +329,7 @@ func (s *Service) keepKeyLeaseAlive(ctx context.Context, key, leasePrefix string
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			renewed, err := s.redisClient.Eval(ctx, renewLeaseLua, []string{key}, leasePrefix, leaseTTL.Milliseconds()).Int64()
+			renewed, err := e.redisClient.Eval(ctx, renewLeaseLua, []string{key}, leasePrefix, leaseTTL.Milliseconds()).Int64()
 			if err != nil {
 				if ctx.Err() == nil && time.Since(lastRenewed) >= leaseTTL {
 					cancelRunner(errLostLease)
@@ -347,22 +347,22 @@ func (s *Service) keepKeyLeaseAlive(ctx context.Context, key, leasePrefix string
 }
 
 // releaseKeyLease 使用独立短超时释放当前实例持有的 Redis 租约，保证停机信号到达后也能立刻让位给存活实例。
-func (s *Service) releaseKeyLease(userID uuid.UUID, key, leasePrefix string) {
+func (e *Executor) releaseKeyLease(userID uuid.UUID, key, leasePrefix string) {
 	cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := s.redisClient.Eval(cleanup, releaseLeaseLua, []string{key}, leasePrefix).Err(); err != nil {
+	if err := e.redisClient.Eval(cleanup, releaseLeaseLua, []string{key}, leasePrefix).Err(); err != nil {
 		slog.Error("release agent lease failed", "user_id", userID, "lease_key", key, "error", err)
 	}
 }
 
 // hasPendingWork 在释放 Main 租约后复查数据库持久待办与到期热压缩，判断退出临界区内是否已有新工作到达。
-func (s *Service) hasPendingWork(userID uuid.UUID) bool {
-	checkCtx, cancel := context.WithTimeout(s.runCtx, 3*time.Second)
+func (e *Executor) hasPendingWork(userID uuid.UUID) bool {
+	checkCtx, cancel := context.WithTimeout(e.runCtx, 3*time.Second)
 	defer cancel()
-	queries := database.New(s.databasePool)
+	queries := database.New(e.databasePool)
 	hasWork, err := queries.HasMainWork(checkCtx, userID)
 	if err != nil {
-		if s.runCtx.Err() == nil {
+		if e.runCtx.Err() == nil {
 			slog.Error("recheck Main work after release failed", "user_id", userID, "error", err)
 		}
 		return false
@@ -372,7 +372,7 @@ func (s *Service) hasPendingWork(userID uuid.UUID) bool {
 	}
 	hasDueHotCompact, err := queries.HasDueHotCompaction(checkCtx, userID)
 	if err != nil {
-		if s.runCtx.Err() == nil {
+		if e.runCtx.Err() == nil {
 			slog.Error("recheck due hot compaction after release failed", "user_id", userID, "error", err)
 		}
 		return false

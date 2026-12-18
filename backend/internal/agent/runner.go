@@ -124,7 +124,7 @@ const (
 
 // run 是 agent loop：一轮轮执行三个阶段，直到当前 Agent 没有活、租约失效或进程收到停机取消信号。
 // 每一步的结果都先落库，下一轮再从数据库读，所以进程中断或重启交棒后从任何一步都能接着走。
-// Main 启动与结束时的聊天通知由 Service 在租约生效后与释放后统一触发。
+// Main 启动与结束时的聊天通知由 Executor 在租约生效后与释放后统一触发。
 func (r *Runner) run(ctx context.Context) error {
 	hasWork, err := r.hasWork(ctx)
 	if err != nil {

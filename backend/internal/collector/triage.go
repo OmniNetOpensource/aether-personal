@@ -110,7 +110,7 @@ func triageEvents(
 	ctx context.Context,
 	pool *pgxpool.Pool,
 	serviceSettings *services.Store,
-	agents *agent.Service,
+	agents *agent.Executor,
 	httpClient *http.Client,
 	userID uuid.UUID,
 	now time.Time,

@@ -43,7 +43,7 @@ return 0
 `
 
 // Run 作为独立后台协程周期扫描待处理采集队列，并通过有界并发处理各用户的累积投递与决策评估。
-func Run(ctx context.Context, pool *pgxpool.Pool, redisClient *redis.Client, serviceSettings *services.Store, agents *agent.Service) {
+func Run(ctx context.Context, pool *pgxpool.Pool, redisClient *redis.Client, serviceSettings *services.Store, agents *agent.Executor) {
 	httpClient := &http.Client{Timeout: triageTimeout}
 	ticker := time.NewTicker(scanInterval)
 	defer ticker.Stop()
@@ -64,7 +64,7 @@ func scanPendingWork(
 	pool *pgxpool.Pool,
 	redisClient *redis.Client,
 	serviceSettings *services.Store,
-	agents *agent.Service,
+	agents *agent.Executor,
 	httpClient *http.Client,
 	now time.Time,
 ) {
@@ -111,7 +111,7 @@ func processUser(
 	pool *pgxpool.Pool,
 	redisClient *redis.Client,
 	serviceSettings *services.Store,
-	agents *agent.Service,
+	agents *agent.Executor,
 	httpClient *http.Client,
 	work database.ListUsersWithPendingCollectorWorkRow,
 	now time.Time,
