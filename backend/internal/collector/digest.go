@@ -47,7 +47,7 @@ type deliveryMeta struct {
 
 // deliverDigest 在同一事务内取用户消息锁、锁定该用户全部待处理事件、写入一条不可见汇总触发消息并全部标记已投递。
 // 多容器并发时由 LockUserMessages 串行化，后拿到锁的实例查到 0 条待处理事件即安全退出，不会重复唤醒。
-func deliverDigest(ctx context.Context, pool *pgxpool.Pool, manager *agent.Manager, userID uuid.UUID, meta deliveryMeta) error {
+func deliverDigest(ctx context.Context, pool *pgxpool.Pool, agents *agent.Service, userID uuid.UUID, meta deliveryMeta) error {
 	var sequence int64
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
@@ -93,7 +93,7 @@ func deliverDigest(ctx context.Context, pool *pgxpool.Pool, manager *agent.Manag
 	if err != nil || sequence == 0 {
 		return err
 	}
-	manager.Wake(ctx, userID)
+	agents.Wake(ctx, userID)
 	return nil
 }
 

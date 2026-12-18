@@ -220,10 +220,10 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 
 // notifyPushFinalReply 在一轮最终回复落库后异步投递离线设备通知，正文为清理 Markdown 标记后的纯文本预览。
 func (r *Runner) notifyPushFinalReply(replyText string) {
-	if r.manager == nil || r.manager.push == nil {
+	if r.push == nil {
 		return
 	}
-	r.manager.push.SendAsync(r.userID, push.Payload{
+	r.push.SendAsync(r.userID, push.Payload{
 		Title:   "aether",
 		Body:    push.ReplyPreview(replyText, push.DefaultReplyPreviewRunes),
 		URL:     "/",

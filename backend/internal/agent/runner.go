@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
@@ -31,13 +32,13 @@ var errLostLease = errors.New("agent execution lease was superseded")
 
 // Runner 是单个用户 Main 在本进程内的一次执行者：每次写库校验 leaseEpoch、写状态校验 leasePrefix 防止跨实例覆盖。
 type Runner struct {
-	manager      *Manager
 	databasePool *pgxpool.Pool
 	redisClient  *redis.Client
 	modelClient  *http.Client
 	storage      *storage.Store
 	sandbox      *sandbox.Store
 	services     *services.Store
+	push         *push.Service
 	userID       uuid.UUID
 	leaseEpoch   int64
 	leasePrefix  string
@@ -123,7 +124,7 @@ const (
 
 // run 是 agent loop：一轮轮执行三个阶段，直到当前 Agent 没有活、租约失效或进程收到停机取消信号。
 // 每一步的结果都先落库，下一轮再从数据库读，所以进程中断或重启交棒后从任何一步都能接着走。
-// Main 启动与结束时的聊天通知由 Manager 调度层在租约生效后与释放后统一触发。
+// Main 启动与结束时的聊天通知由 Service 在租约生效后与释放后统一触发。
 func (r *Runner) run(ctx context.Context) error {
 	hasWork, err := r.hasWork(ctx)
 	if err != nil {

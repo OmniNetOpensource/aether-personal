@@ -20,7 +20,7 @@ import (
 const scanInterval = 5 * time.Second
 
 // Run 启动定时安排扫描主循环；收到停机上下文取消后退出。
-func Run(ctx context.Context, pool *pgxpool.Pool, manager *agent.Manager) {
+func Run(ctx context.Context, pool *pgxpool.Pool, agents *agent.Service) {
 	ticker := time.NewTicker(scanInterval)
 	defer ticker.Stop()
 	for {
@@ -30,7 +30,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, manager *agent.Manager) {
 			slog.Error("scan schedules failed", "error", err)
 		}
 		for _, schedule := range due {
-			if err := deliverSchedule(ctx, pool, manager, schedule.UserID, schedule.ID); err != nil && ctx.Err() == nil {
+			if err := deliverSchedule(ctx, pool, agents, schedule.UserID, schedule.ID); err != nil && ctx.Err() == nil {
 				slog.Error("deliver schedule failed", "user_id", schedule.UserID, "schedule_id", schedule.ID, "error", err)
 			}
 		}
@@ -44,7 +44,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, manager *agent.Manager) {
 
 // deliverSchedule 在一个事务里投递一条到期安排：插入触发消息，再删掉一次性安排或把周期安排推进到下一次。
 // 两步同时提交，所以不会出现消息投了、安排却没推进而被下次扫描重复投递；提交后唤醒该用户的 Main。
-func deliverSchedule(ctx context.Context, pool *pgxpool.Pool, manager *agent.Manager, userID, scheduleID uuid.UUID) error {
+func deliverSchedule(ctx context.Context, pool *pgxpool.Pool, agents *agent.Service, userID, scheduleID uuid.UUID) error {
 	var sequence int64
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
@@ -137,6 +137,6 @@ func deliverSchedule(ctx context.Context, pool *pgxpool.Pool, manager *agent.Man
 	if err != nil || sequence == 0 {
 		return err
 	}
-	manager.Wake(ctx, userID)
+	agents.Wake(ctx, userID)
 	return nil
 }
