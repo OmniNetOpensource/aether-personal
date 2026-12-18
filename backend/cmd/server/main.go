@@ -1,4 +1,4 @@
-// 本文件是后端进程入口：装配数据库、Redis 客户端、R2 附件存储、Agent 与调度器、HTTP 服务，并在停机时立刻打断 Agent 交棒、并行摘流退出。
+// 本文件是后端进程入口：装配数据库、Redis 客户端、R2 附件存储、Agent 与调度器、HTTP 服务，并在停机时等待在飞步骤收尾交棒、并行摘流退出。
 
 package main
 
@@ -99,22 +99,22 @@ func main() {
 		os.Exit(1)
 	}
 	defer pushService.Wait()
-	manager := agent.NewManager(databasePool, redisClient, appConfig, serviceSettings, objectStore, pushService)
-	managerDone := make(chan error, 1)
+	executor := agent.NewExecutor(stopCtx, databasePool, redisClient, appConfig, serviceSettings, objectStore, pushService)
+	executorDone := make(chan error, 1)
 	go func() {
-		err := manager.Start(stopCtx)
+		err := executor.Start(stopCtx)
 		if err != nil {
 			stopSignal()
 			cancelHTTPStop()
 		}
-		managerDone <- err
+		executorDone <- err
 	}()
-	go scheduler.Run(stopCtx, databasePool, manager)
-	go collector.Run(stopCtx, databasePool, redisClient, serviceSettings, manager)
+	go scheduler.Run(stopCtx, databasePool, executor)
+	go collector.Run(stopCtx, databasePool, redisClient, serviceSettings, executor)
 
 	address := ":" + appConfig.Port
 	slog.Info("server listening", "address", address, "app_env", appConfig.AppEnv)
-	server := &http.Server{Addr: address, Handler: httpapi.NewHandler(wsCtx, stopCtx, databasePool, redisClient, appConfig, serviceSettings, manager, objectStore, pushService, analyticsSink), ReadHeaderTimeout: 10 * time.Second}
+	server := &http.Server{Addr: address, Handler: httpapi.NewHandler(wsCtx, stopCtx, databasePool, redisClient, appConfig, serviceSettings, executor, objectStore, pushService, analyticsSink), ReadHeaderTimeout: 10 * time.Second}
 	httpDone := make(chan struct{})
 	go func() {
 		defer close(httpDone)
@@ -136,7 +136,7 @@ func main() {
 	}
 	stopSignal()
 	<-httpDone
-	if err := <-managerDone; err != nil {
+	if err := <-executorDone; err != nil {
 		slog.Error("background workers stopped", "error", err)
 		os.Exit(1)
 	}

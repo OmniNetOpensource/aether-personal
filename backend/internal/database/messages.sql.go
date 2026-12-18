@@ -55,31 +55,6 @@ func (q *Queries) CompleteMainReply(ctx context.Context, arg CompleteMainReplyPa
 	return err
 }
 
-const deletePendingHotCompaction = `-- name: DeletePendingHotCompaction :exec
-DELETE FROM pending_hot_compactions WHERE user_id = $1
-`
-
-// 取消或清理指定用户当前挂起的延迟热压缩待办。
-func (q *Queries) DeletePendingHotCompaction(ctx context.Context, userID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deletePendingHotCompaction, userID)
-	return err
-}
-
-const deletePendingHotCompactionByReply = `-- name: DeletePendingHotCompactionByReply :exec
-DELETE FROM pending_hot_compactions WHERE user_id = $1 AND reply_id = $2
-`
-
-type DeletePendingHotCompactionByReplyParams struct {
-	UserID  uuid.UUID
-	ReplyID uuid.UUID
-}
-
-// 仅按目标回复删除延迟热压缩待办，防止失败清理误删后续轮次的新待办。
-func (q *Queries) DeletePendingHotCompactionByReply(ctx context.Context, arg DeletePendingHotCompactionByReplyParams) error {
-	_, err := q.db.Exec(ctx, deletePendingHotCompactionByReply, arg.UserID, arg.ReplyID)
-	return err
-}
-
 const discardGeneratingReply = `-- name: DiscardGeneratingReply :exec
 DELETE FROM messages
 WHERE user_id = $1
@@ -133,36 +108,6 @@ func (q *Queries) FinishStep(ctx context.Context, arg FinishStepParams) error {
 	return err
 }
 
-const getDueHotCompaction = `-- name: GetDueHotCompaction :one
-SELECT p.user_id, p.step_id, p.reply_id, p.due_at, s.model
-FROM pending_hot_compactions AS p
-JOIN steps AS s ON s.id = p.step_id
-WHERE p.user_id = $1::uuid
-  AND p.due_at <= now()
-`
-
-type GetDueHotCompactionRow struct {
-	UserID  uuid.UUID
-	StepID  uuid.UUID
-	ReplyID uuid.UUID
-	DueAt   time.Time
-	Model   string
-}
-
-// 读取指定用户已到期的延迟热压缩记录（含原步骤模型），供热压缩复用同模型前缀。
-func (q *Queries) GetDueHotCompaction(ctx context.Context, userID uuid.UUID) (GetDueHotCompactionRow, error) {
-	row := q.db.QueryRow(ctx, getDueHotCompaction, userID)
-	var i GetDueHotCompactionRow
-	err := row.Scan(
-		&i.UserID,
-		&i.StepID,
-		&i.ReplyID,
-		&i.DueAt,
-		&i.Model,
-	)
-	return i, err
-}
-
 const getLatestChatChange = `-- name: GetLatestChatChange :one
 SELECT coalesce(max(coalesce(chat_updated_sequence, sequence)), 0)::bigint FROM messages WHERE user_id = $1 AND visible
 `
@@ -175,7 +120,21 @@ func (q *Queries) GetLatestChatChange(ctx context.Context, userID uuid.UUID) (in
 }
 
 const getMainStatus = `-- name: GetMainStatus :one
-SELECT EXISTS (SELECT 1 FROM main_work WHERE user_id = $1::uuid)::boolean AS thinking,
+SELECT EXISTS (
+    SELECT 1
+    FROM users AS u
+    CROSS JOIN LATERAL (
+        SELECT m.sequence, m.role, m.content, m.generating
+        FROM messages AS m
+        WHERE m.user_id = u.id
+          AND NOT EXISTS (SELECT 1 FROM steps AS s WHERE m.is_summary AND s.id = m.step_id AND s.purpose = 'hot_compact')
+        ORDER BY m.sequence DESC LIMIT 1
+    ) AS latest
+    WHERE u.id = $1::uuid
+      AND latest.sequence > coalesce(u.main_failed_through_sequence, 0)
+      AND (latest.generating OR latest.role <> 'assistant'
+        OR (jsonb_typeof(latest.content -> 'tool_calls') = 'array' AND latest.content -> 'tool_calls' <> '[]'::jsonb))
+)::boolean AS thinking,
     EXISTS (SELECT 1 FROM users WHERE id = $1::uuid
         AND main_failed_through_sequence >= (SELECT max(sequence) FROM messages WHERE user_id = $1::uuid)) AS failed
 `
@@ -185,7 +144,7 @@ type GetMainStatusRow struct {
 	Failed   bool
 }
 
-// 返回聊天界面所需的 Main 处理中与失败状态。
+// 返回聊天界面所需的处理中与失败状态。
 func (q *Queries) GetMainStatus(ctx context.Context, userID uuid.UUID) (GetMainStatusRow, error) {
 	row := q.db.QueryRow(ctx, getMainStatus, userID)
 	var i GetMainStatusRow
@@ -220,30 +179,6 @@ func (q *Queries) GetUserLeaseEpoch(ctx context.Context, userID uuid.UUID) (int6
 	return main_lease_epoch, err
 }
 
-const hasDueHotCompaction = `-- name: HasDueHotCompaction :one
-SELECT EXISTS (SELECT 1 FROM pending_hot_compactions WHERE user_id = $1::uuid AND due_at <= now())
-`
-
-// 判断指定用户是否有已到期的延迟热压缩待办。
-func (q *Queries) HasDueHotCompaction(ctx context.Context, userID uuid.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, hasDueHotCompaction, userID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const hasMainWork = `-- name: HasMainWork :one
-SELECT EXISTS (SELECT 1 FROM main_work WHERE user_id = $1::uuid)
-`
-
-// 判断 Main 自身是否有待处理消息。
-func (q *Queries) HasMainWork(ctx context.Context, userID uuid.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, hasMainWork, userID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const hasNewMainInput = `-- name: HasNewMainInput :one
 SELECT EXISTS(SELECT 1 FROM messages WHERE user_id = $1
     AND role = 'user' AND NOT is_summary AND content ->> 'name' IS DISTINCT FROM 'memory_context' AND content ->> 'name' IS DISTINCT FROM 'compact_reminder'
@@ -258,6 +193,32 @@ type HasNewMainInputParams struct {
 // 只比较投给 Main 的实际输入，摘要与工具回执不打断 Main 生成。
 func (q *Queries) HasNewMainInput(ctx context.Context, arg HasNewMainInputParams) (bool, error) {
 	row := q.db.QueryRow(ctx, hasNewMainInput, arg.UserID, arg.Through)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const hasPendingWork = `-- name: HasPendingWork :one
+SELECT EXISTS (
+    SELECT 1
+    FROM users AS u
+    CROSS JOIN LATERAL (
+        SELECT m.sequence, m.role, m.content, m.generating
+        FROM messages AS m
+        WHERE m.user_id = u.id
+          AND NOT EXISTS (SELECT 1 FROM steps AS s WHERE m.is_summary AND s.id = m.step_id AND s.purpose = 'hot_compact')
+        ORDER BY m.sequence DESC LIMIT 1
+    ) AS latest
+    WHERE u.id = $1::uuid
+      AND latest.sequence > coalesce(u.main_failed_through_sequence, 0)
+      AND (latest.generating OR latest.role <> 'assistant'
+        OR (jsonb_typeof(latest.content -> 'tool_calls') = 'array' AND latest.content -> 'tool_calls' <> '[]'::jsonb))
+)
+`
+
+// 判断该用户当前是否有待处理消息（跳过后台静默热压缩摘要，排除已卡在失败边界上的状态）。
+func (q *Queries) HasPendingWork(ctx context.Context, userID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasPendingWork, userID)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -560,38 +521,25 @@ func (q *Queries) ListChatRowsBefore(ctx context.Context, arg ListChatRowsBefore
 	return items, nil
 }
 
-const listDueHotCompactions = `-- name: ListDueHotCompactions :many
-SELECT user_id FROM pending_hot_compactions WHERE due_at <= now() ORDER BY due_at, user_id
+const listPendingUsers = `-- name: ListPendingUsers :many
+SELECT u.id AS user_id
+FROM users AS u
+CROSS JOIN LATERAL (
+    SELECT m.sequence, m.role, m.content, m.generating
+    FROM messages AS m
+    WHERE m.user_id = u.id
+      AND NOT EXISTS (SELECT 1 FROM steps AS s WHERE m.is_summary AND s.id = m.step_id AND s.purpose = 'hot_compact')
+    ORDER BY m.sequence DESC LIMIT 1
+) AS latest
+WHERE latest.sequence > coalesce(u.main_failed_through_sequence, 0)
+  AND (latest.generating OR latest.role <> 'assistant'
+    OR (jsonb_typeof(latest.content -> 'tool_calls') = 'array' AND latest.content -> 'tool_calls' <> '[]'::jsonb))
+ORDER BY u.id
 `
 
-// 周期补查读取已到执行时间点的延迟热压缩用户。
-func (q *Queries) ListDueHotCompactions(ctx context.Context) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listDueHotCompactions)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []uuid.UUID
-	for rows.Next() {
-		var user_id uuid.UUID
-		if err := rows.Scan(&user_id); err != nil {
-			return nil, err
-		}
-		items = append(items, user_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listMainWork = `-- name: ListMainWork :many
-SELECT user_id FROM main_work ORDER BY user_id
-`
-
-// 启动与周期补查读取当前有待办的 Main 用户。
-func (q *Queries) ListMainWork(ctx context.Context) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listMainWork)
+// 启动与周期补查读取当前有待处理消息的用户（跳过后台静默热压缩摘要，排除已卡在失败边界上的用户）。
+func (q *Queries) ListPendingUsers(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listPendingUsers)
 	if err != nil {
 		return nil, err
 	}
@@ -685,31 +633,4 @@ func (q *Queries) StartStep(ctx context.Context, arg StartStepParams) (uuid.UUID
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
-}
-
-const upsertPendingHotCompaction = `-- name: UpsertPendingHotCompaction :exec
-INSERT INTO pending_hot_compactions (user_id, step_id, reply_id, due_at)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (user_id) DO UPDATE SET
-    step_id = EXCLUDED.step_id,
-    reply_id = EXCLUDED.reply_id,
-    due_at = EXCLUDED.due_at
-`
-
-type UpsertPendingHotCompactionParams struct {
-	UserID  uuid.UUID
-	StepID  uuid.UUID
-	ReplyID uuid.UUID
-	DueAt   time.Time
-}
-
-// 记录或顺延最终回复后的延迟热压缩待办，单用户只保留最新一条。
-func (q *Queries) UpsertPendingHotCompaction(ctx context.Context, arg UpsertPendingHotCompactionParams) error {
-	_, err := q.db.Exec(ctx, upsertPendingHotCompaction,
-		arg.UserID,
-		arg.StepID,
-		arg.ReplyID,
-		arg.DueAt,
-	)
-	return err
 }

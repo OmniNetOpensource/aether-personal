@@ -484,10 +484,10 @@ func MainPromptSections(hasCollector, hasArchivedHistory bool, displayCaps sandb
 func AuxiliaryPrompts() []AuxiliaryPrompt {
 	compactText := joinSections(
 		"[compactInstructions]\n"+strings.TrimSpace(compactInstructions),
-		"[hotCompactPrompt]\n"+strings.TrimSpace(hotCompactPrompt),
-		"[hotCompactPartialTailNote]\n"+strings.TrimSpace(hotCompactPartialTailNote),
+		"[idleCompactPrompt]\n"+strings.TrimSpace(idleCompactPrompt),
+		"[idleCompactPartialTailNote]\n"+strings.TrimSpace(idleCompactPartialTailNote),
 		"[runtimeCompactPrompt]\n"+strings.TrimSpace(runtimeCompactPrompt),
-		"[hotContextSummaryPrompt]\n"+strings.TrimSpace(hotContextSummaryPrompt),
+		"[idleContextSummaryPrompt]\n"+strings.TrimSpace(idleContextSummaryPrompt),
 		"[runtimeContextSummaryPrompt]\n"+strings.TrimSpace(runtimeContextSummaryPrompt),
 	)
 	eventText := joinSections(
@@ -502,8 +502,8 @@ func AuxiliaryPrompts() []AuxiliaryPrompt {
 		{
 			Key:         "compact_prompts",
 			Title:       "上下文压缩",
-			Description: "压缩请求复用 Main 系统提示词以命中前缀缓存，并在末尾注入压缩指令与高密度交接摘要模板（热压缩四段式支持压旧留新、运行中三段式）。",
-			Meta:        "热压缩 80k / 运行中 200k",
+			Description: "压缩请求复用 Main 系统提示词以命中前缀缓存，并在末尾注入压缩指令与高密度交接摘要模板（空闲回归四段式支持压旧留新、运行中三段式）。",
+			Meta:        "空闲 80k+25m / 运行中 200k",
 			Text:        compactText,
 		},
 		{
@@ -527,11 +527,11 @@ func joinSections(sections ...string) string {
 	return strings.Join(trimmed, "\n\n")
 }
 
-// 上下文压缩提示词：按热压缩（空闲后四段式高密度交接，支持压旧留新）与运行中压缩（长工具链三段式续跑）拆分模板及落库引导前缀。
+// 上下文压缩提示词：在请求前阶段按空闲回归（80k 且距上轮 ≥25m，四段式支持压旧留新）与运行中兜底（200k，三段式续跑）拆分模板及落库引导前缀。
 const (
 	compactInstructions = `本次请求仅用于上下文压缩。保留系统指令与工具定义只是为了复用前缀缓存——不要按它们继续干活，也不要总结或复述它们。你唯一的任务是把上面的对话整理成一份高密度、忠实于事实的交接摘要。不要调用任何工具、不要发出函数调用、不要回复用户，也不要执行待办操作。只返回纯文本摘要即可。`
 
-	hotCompactPrompt = `写一份高密度的四段式交接摘要，让下一轮不仅能无缝衔接对话，还能保留关键事实与中间探索成果。全文按实际信息密度弹性控制，上限约 3,500 字（英文约 2,200 词）：内容简单就写短，干货和排查过程多就写扎实，宁可保留关键依据与排除项，也不要为了凑短而吞掉细节。直接陈述事实，各段之间不要重复同一内容。
+	idleCompactPrompt = `写一份高密度的四段式交接摘要，让下一轮不仅能无缝衔接对话，还能保留关键事实与中间探索成果。全文按实际信息密度弹性控制，上限约 3,500 字（英文约 2,200 词）：内容简单就写短，干货和排查过程多就写扎实，宁可保留关键依据与排除项，也不要为了凑短而吞掉细节。直接陈述事实，各段之间不要重复同一内容。
 
 严格使用以下四段结构（跟随当前对话语言，如“1. 当前话题与上下文”“2. 已核实事实与过程发现”“3. 未完结事项”“4. 近期话题脉络”）：
 
@@ -557,7 +557,7 @@ const (
 - 照抄或改写系统指令里的规则（语气、风格禁令、工具协议、安全规则）。
 - 密码、API Key、凭据密文或未脱敏的保密表单字段。`
 
-	hotCompactPartialTailNote = `补充说明：本次为“压旧留新”部分压缩，更近的对话原文将原样保留在本摘要之后。请聚焦上面输入的这部分历史，把已核实事实、中间过程发现、已排除路径与仍在推进的脉络整理扎实，便于与后续保留的原文自然衔接。`
+	idleCompactPartialTailNote = `补充说明：本次为“压旧留新”部分压缩，更近的对话原文将原样保留在本摘要之后。请聚焦上面输入的这部分历史，把已核实事实、中间过程发现、已排除路径与仍在推进的脉络整理扎实，便于与后续保留的原文自然衔接。`
 
 	runtimeCompactPrompt = `写一份高密度的三段式续跑摘要，用于正在进行的多步骤任务在下一轮立刻接着执行。全文按信息密度弹性控制，上限约 4,500 字（英文约 2,800 词），只写事实，不要重复。
 
@@ -576,7 +576,7 @@ const (
 - 长期用户画像、人际/背景档案或领域熟悉度清单（由个人记忆维护）、定时任务 ID/列表（由调度器处理）以及系统指令规则。
 - 原始日志、过时截图、凭据信息或旧摘要里的陈旧历史。`
 
-	hotContextSummaryPrompt = `近期对话交接摘要。用于衔接较早对话与过程发现；需要长期用户背景时通过 GET $AETHER_API_URL/api/agent/v1/memories 读取个人记忆，需要更早的对话原文细节时通过 GET $AETHER_API_URL/api/agent/v1/history 检索归档历史，如需补查归档轮次中省略的工具输出可给 GET $AETHER_API_URL/api/agent/v1/history/read 传 include_process=true。`
+	idleContextSummaryPrompt = `近期对话交接摘要。用于衔接较早对话与过程发现；需要长期用户背景时通过 GET $AETHER_API_URL/api/agent/v1/memories 读取个人记忆，需要更早的对话原文细节时通过 GET $AETHER_API_URL/api/agent/v1/history 检索归档历史，如需补查归档轮次中省略的工具输出可给 GET $AETHER_API_URL/api/agent/v1/history/read 传 include_process=true。`
 
 	runtimeContextSummaryPrompt = `进行中任务上下文摘要。从记录的状态继续执行尚未完成的已授权工作；彼此独立的请求保持分开，仅在需要时查询 /api/agent/v1/memories 或 /api/agent/v1/history（可配 include_process=true 回查归档工具过程）。`
 )

@@ -161,7 +161,7 @@ func (s *server) loadMainStatus(ctx context.Context, userID uuid.UUID) (thinking
 	if err != nil {
 		return false, "", false, err
 	}
-	// 最终回复落库后的静默热压缩仍持有 Main 租约，此时无待办不亮状态；压缩中途收到新输入后 main_work 变真立刻亮起。
+	// 仅在数据库存在待办且 Redis 持有活跃执行租约时亮起状态，避免租约释放前短暂残留误亮。
 	if status.Thinking && s.agents != nil {
 		if active, label := s.agents.ActiveStatus(ctx, userID); active {
 			return true, label, status.Failed, nil

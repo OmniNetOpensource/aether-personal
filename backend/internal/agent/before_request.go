@@ -1,5 +1,5 @@
-// 本文件是 agent loop 的请求前阶段：收拾上次中断残留、为未完成 bash 补写 interrupted 回执（绝不重跑）、必要时在发请求前执行
-// 200k 运行中自动压缩，再读账号个人模型设置、开步骤，并组装这一次的模型请求。
+// 本文件是 agent loop 的请求前阶段：收拾上次中断残留、为未完成 bash 补写 interrupted 回执（绝不重跑）、按需在发请求前执行
+// 上下文自动压缩（200k 运行中硬兜底 / 80k 且距上轮 ≥25m 压旧留新），再读账号个人模型设置、开步骤，并组装这一次的模型请求。
 
 package agent
 
@@ -36,10 +36,6 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 		if err := txQueries.FailUnfinishedSteps(ctx, database.FailUnfinishedStepsParams{UserID: r.userID, Error: &interrupted}); err != nil {
 			return fmt.Errorf("recover unfinished steps: %w", err)
 		}
-		// 新一轮请求即将展开，取消先前挂起的延迟热压缩待办，避免追问期间被旧待办截断上下文。
-		if err := txQueries.DeletePendingHotCompaction(ctx, r.userID); err != nil {
-			return fmt.Errorf("cancel pending hot compaction: %w", err)
-		}
 		return nil
 	})
 	if err != nil {
@@ -71,8 +67,8 @@ func (r *Runner) beforeRequest(ctx context.Context, retry *modelRetry, through *
 			*through = max(*through, row.Sequence)
 		}
 	}
-	// 上一步输入已达运行中压缩线时，在开新步骤前复用上一步热前缀压缩，覆盖多轮工具链与连续纯对话两种场景。
-	compacted, err := r.maybeRuntimeCompact(ctx, rows)
+	// 发主请求前统一检查是否达到自动压缩条件：200k 运行中硬兜底，或 80k 且距上一轮结束已满 25 分钟时压旧留新。
+	compacted, err := r.maybeCompactBeforeRequest(ctx, rows)
 	if err != nil {
 		return modelRequest{}, uuid.Nil, err
 	}
@@ -307,11 +303,116 @@ func pendingToolCalls(rows []database.ListAgentContextRowsRow) ([]toolCall, uuid
 	return nil, uuid.Nil
 }
 
-// maybeRuntimeCompact 在请求前检查当前世代最后一条助手回复的输入 Token 是否达到运行中压缩线；
-// 无工具调用时截断到该助手回复，有工具调用时截断到其最后一条连续工具回执（中间夹入新输入则本轮跳过），
-// 复用上一步模型的热前缀生成 purpose="compact" 摘要，并把新到达的用户输入原文完整保留在新摘要之后。
+const (
+	// idleCompactAtTokens 与 idleCompactAfter 控制空闲回归时的自动压缩条件：上一步输入达 80k 且距上一轮结束满 25 分钟时压旧留新。
+	idleCompactAtTokens int32 = 80000
+	idleCompactAfter          = 25 * time.Minute
+	// runtimeCompactAtTokens 是连续对话或长工具链的运行中硬兜底压缩线，防止上下文无限膨胀。
+	runtimeCompactAtTokens int32 = 200000
+	// idleCompactKeepMaxTurns 与 idleCompactKeepMaxBytes 控制空闲压旧留新时保留尾部原文的轮次与字节上限，
+	// 既避免刚聊完就断片，也防止留尾过大导致下一轮立刻再次撞上 80k 触发线。
+	idleCompactKeepMaxTurns = 2
+	idleCompactKeepMaxBytes = 40 * 1024
+)
+
+// sumContextRowBytes 统计给定消息切片原始 JSON 内容的总字节数，用作压旧留新切分时的轻量体量估算。
+func sumContextRowBytes(rows []database.ListAgentContextRowsRow) int {
+	total := 0
+	for _, row := range rows {
+		total += len(row.Content)
+	}
+	return total
+}
+
+// isCleanCompactionBoundary 检查在 cutIndex 处切分时，左右两侧的工具调用与工具回执是否各自完全闭合，
+// 防止并发插话把同一组 assistant(tool_calls) 与 tool 回执拆散到摘要前后。
+func isCleanCompactionBoundary(rows []database.ListAgentContextRowsRow, cutIndex int) bool {
+	leftCalls := map[string]bool{}
+	leftResults := map[string]bool{}
+	for _, row := range rows[:cutIndex+1] {
+		message := parseContextMessage(row.Content)
+		switch message.Role {
+		case "assistant":
+			for _, call := range message.ToolCalls {
+				leftCalls[call.ID] = true
+			}
+		case "tool":
+			leftResults[message.ToolCallID] = true
+		}
+	}
+	if len(leftCalls) != len(leftResults) {
+		return false
+	}
+	for callID := range leftCalls {
+		if !leftResults[callID] {
+			return false
+		}
+	}
+	rightCalls := map[string]bool{}
+	for _, row := range rows[cutIndex+1:] {
+		message := parseContextMessage(row.Content)
+		if message.Role == "assistant" {
+			for _, call := range message.ToolCalls {
+				rightCalls[call.ID] = true
+			}
+		}
+	}
+	for _, row := range rows[cutIndex+1:] {
+		message := parseContextMessage(row.Content)
+		if message.Role == "tool" && !rightCalls[message.ToolCallID] {
+			return false
+		}
+	}
+	return true
+}
+
+// selectIdleCompactionCut 为空闲回归压缩选择“压旧留新”的严格前缀切分点：
+// 优先保留上一轮历史尾部最近 2 轮完整原文（其次退到 1 轮），前提是待压缩段包含非摘要消息、尾段不超过 40 KiB 且不超过整代一半、
+// 且切分边界不拆散任何工具调用对；不满足时回退为压缩整个上一轮历史前缀。
+func selectIdleCompactionCut(rows []database.ListAgentContextRowsRow) (cutIndex int, keptTail bool) {
+	fullCut := len(rows) - 1
+	if len(rows) == 0 {
+		return -1, false
+	}
+	firstNonSummary := 0
+	if rows[0].IsSummary {
+		firstNonSummary = 1
+	}
+	var turnStarts []int
+	for index := firstNonSummary; index < len(rows); index++ {
+		message := parseContextMessage(rows[index].Content)
+		if message.Role == "user" {
+			turnStarts = append(turnStarts, index)
+		}
+	}
+	if len(turnStarts) <= 1 {
+		return fullCut, false
+	}
+	totalBytes := sumContextRowBytes(rows)
+	maxKeep := min(idleCompactKeepMaxTurns, len(turnStarts)-1)
+	for keepTurns := maxKeep; keepTurns >= 1; keepTurns-- {
+		tailStart := turnStarts[len(turnStarts)-keepTurns]
+		candidate := tailStart - 1
+		if candidate < firstNonSummary {
+			continue
+		}
+		tailBytes := sumContextRowBytes(rows[tailStart:])
+		if tailBytes > idleCompactKeepMaxBytes || tailBytes*2 > totalBytes {
+			continue
+		}
+		if !isCleanCompactionBoundary(rows, candidate) {
+			continue
+		}
+		return candidate, true
+	}
+	return fullCut, false
+}
+
+// maybeCompactBeforeRequest 在请求前统一检查当前世代是否满足压缩条件：
+// 1）上一步输入 ≥ 200k：硬兜底全压到上一轮末尾（含连续工具回执），保护本次新输入原文；
+// 2）上一步输入 ≥ 80k 且距上一轮结束 ≥ 25 分钟：压旧留新（保留最近 1–2 轮旧原文与本次新输入）。
 // 仅在上下文取消或租约失效时返回错误中止本轮，其余失败记日志后沿用原上下文继续。
-func (r *Runner) maybeRuntimeCompact(ctx context.Context, rows []database.ListAgentContextRowsRow) (bool, error) {
+func (r *Runner) maybeCompactBeforeRequest(ctx context.Context, rows []database.ListAgentContextRowsRow) (bool, error) {
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
@@ -357,23 +458,123 @@ func (r *Runner) maybeRuntimeCompact(ctx context.Context, rows []database.ListAg
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		slog.Error("load step usage for runtime compaction failed", "user_id", r.userID, "step_id", stepID, "error", err)
+		slog.Error("load step usage for compaction failed", "user_id", r.userID, "step_id", stepID, "error", err)
 		return false, nil
 	}
-	if usage.InputTokens == nil || *usage.InputTokens < runtimeCompactAtTokens {
+	if usage.InputTokens == nil {
 		return false, nil
 	}
+	runtimeDue := *usage.InputTokens >= runtimeCompactAtTokens
+	idleDue := !runtimeDue && *usage.InputTokens >= idleCompactAtTokens && time.Since(rows[compactEndIndex].CreatedAt) >= idleCompactAfter
+	if !runtimeDue && !idleDue {
+		return false, nil
+	}
+
+	historyRows := rows[:compactEndIndex+1]
+	targetRows := historyRows
+	through := rows[compactEndIndex].Sequence
+	prompt := runtimeCompactPrompt
+	summaryPrefix := runtimeContextSummaryPrompt
+	if idleDue {
+		cutIndex, keptTail := selectIdleCompactionCut(historyRows)
+		targetRows = historyRows[:cutIndex+1]
+		through = historyRows[cutIndex].Sequence
+		prompt = idleCompactPrompt
+		if keptTail {
+			prompt += "\n\n" + idleCompactPartialTailNote
+		}
+		summaryPrefix = idleContextSummaryPrompt
+	}
+
 	// 上一轮流式输出可能将租约状态留在“正在回复”，压缩前切回默认思考文案避免前端误展示。
 	r.setStatus(DefaultThinkingStatus)
-	if err := r.compactContext(compactCtx, rows[:compactEndIndex+1], rows[compactEndIndex].Sequence, usage.Model, "compact", false); err != nil {
+	if err := r.compactContext(compactCtx, targetRows, through, usage.Model, prompt, summaryPrefix); err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
 		if errors.Is(err, errLostLease) {
 			return false, err
 		}
-		slog.Error("runtime compaction failed", "user_id", r.userID, "step_id", stepID, "error", err)
+		slog.Error("before-request compaction failed", "user_id", r.userID, "step_id", stepID, "idle_due", idleDue, "error", err)
 		return false, nil
 	}
 	return true, nil
+}
+
+// compactContext 在当前 Main 租约保护下复用旧世代前缀生成压缩摘要，并以 purpose="compact" 与步骤用量原子提交。
+func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentContextRowsRow, through int64, model, prompt, summaryPrefix string) error {
+	queries := database.New(r.databasePool)
+	hasCollector, err := queries.HasCollectorAccess(ctx, r.userID)
+	if err != nil {
+		return err
+	}
+	memoryRoot, err := loadMemoryRoot(ctx, queries, r.userID)
+	if err != nil {
+		return err
+	}
+	request := r.buildAgentRequest(rows, model, hasCollector, memoryRoot)
+	request.Messages = append(request.Messages, runtimeMessage("compaction", compactInstructions+"\n\n"+prompt))
+	var compactStepID uuid.UUID
+	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
+		txQueries := database.New(tx)
+		if err := r.lockAndVerifyLease(ctx, txQueries); err != nil {
+			return err
+		}
+		var err error
+		compactStepID, err = txQueries.StartCompactStep(ctx, database.StartCompactStepParams{
+			UserID:  r.userID,
+			Model:   model,
+			Purpose: "compact",
+		})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if committed {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		failure := "compaction did not commit; original context preserved"
+		_ = queries.FinishStep(cleanup, database.FinishStepParams{ID: compactStepID, Error: &failure})
+	}()
+	result, _, err := r.sendModelRequest(ctx, request)
+	if err != nil {
+		return fmt.Errorf("compact context: %w", err)
+	}
+	message := result.Choices[0].Message
+	summary := AssistantTextToUser(message)
+	if summary == "" || len(parseContextMessage(message).ToolCalls) > 0 {
+		return errors.New("compact response must contain summary text without tool calls")
+	}
+	summaryJSON, _ := json.Marshal(map[string]any{"role": "user", "name": "context_summary", "content": summaryPrefix + "\n\n" + summary})
+	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
+		q := database.New(tx)
+		if err := r.lockAndVerifyLease(ctx, q); err != nil {
+			return err
+		}
+		if err := q.InsertContextSummary(ctx, database.InsertContextSummaryParams{
+			UserID:                 r.userID,
+			Content:                summaryJSON,
+			StepID:                 &compactStepID,
+			SummaryThroughSequence: &through,
+		}); err != nil {
+			return err
+		}
+		return q.FinishStep(ctx, database.FinishStepParams{
+			ID:                compactStepID,
+			InputTokens:       result.Usage.PromptTokens,
+			CachedInputTokens: result.Usage.CachedTokens,
+			OutputTokens:      result.Usage.CompletionTokens,
+			Cost:              result.Usage.Cost,
+		})
+	})
+	if err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }

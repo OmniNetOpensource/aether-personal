@@ -110,7 +110,7 @@ func triageEvents(
 	ctx context.Context,
 	pool *pgxpool.Pool,
 	serviceSettings *services.Store,
-	manager *agent.Manager,
+	agents *agent.Executor,
 	httpClient *http.Client,
 	userID uuid.UUID,
 	now time.Time,
@@ -240,7 +240,7 @@ func triageEvents(
 	}
 
 	if shouldWake {
-		return deliverDigest(ctx, pool, manager, userID, deliveryMeta{
+		return deliverDigest(ctx, pool, agents, userID, deliveryMeta{
 			TriggerReason:  "urgent",
 			TriageCategory: category,
 			TriageScore:    &wakeProb,

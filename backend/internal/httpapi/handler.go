@@ -23,32 +23,32 @@ import (
 
 // server 共享请求处理所需的连接池、Redis 客户端、服务配置与对象存储。
 type server struct {
-	wsCtx            context.Context
-	drainCtx         context.Context
-	databasePool     *pgxpool.Pool
-	redisClient      *redis.Client
-	queries          *database.Queries
-	appConfig        config.Config
-	httpClient       *http.Client
-	speechHTTPClient *http.Client
-	amapHTTPClient   *http.Client
-	previewClient    *http.Client
-	previewSlots     chan struct{}
-	cfAccess         *cfAccessVerifier
-	connections      *chatConnections
-	services         *services.Store
-	agents           *agent.Manager
-	storage          *storage.Store
+	wsCtx              context.Context
+	drainCtx           context.Context
+	databasePool       *pgxpool.Pool
+	redisClient        *redis.Client
+	queries            *database.Queries
+	appConfig          config.Config
+	httpClient         *http.Client
+	speechHTTPClient   *http.Client
+	amapHTTPClient     *http.Client
+	previewClient      *http.Client
+	previewSlots       chan struct{}
+	cfAccess           *cfAccessVerifier
+	connections        *chatConnections
+	services           *services.Store
+	agents             *agent.Executor
+	storage            *storage.Store
 	sandbox            *sandbox.Store
 	execTokens         *sandbox.ExecTokenStore
 	agentHistorySem    chan struct{}
 	agentFileUploadSem chan struct{}
 	push               *push.Service
-	analytics        *analytics.Sink
+	analytics          *analytics.Sink
 }
 
-// NewHandler 装配聊天与管理接口；聊天输入落库后经 Redis 跨实例唤醒 Agent 与聊天推送，排空时摘流并在关闭 HTTP 时断开 WebSocket。
-func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, redisClient *redis.Client, appConfig config.Config, serviceSettings *services.Store, agents *agent.Manager, objectStore *storage.Store, pushService *push.Service, analyticsSink *analytics.Sink) http.Handler {
+// NewHandler 装配聊天与管理接口；聊天输入落库后直接唤醒本机 Agent 执行器并经 Redis 广播聊天推送，排空时摘流并在关闭 HTTP 时断开 WebSocket。
+func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, redisClient *redis.Client, appConfig config.Config, serviceSettings *services.Store, agents *agent.Executor, objectStore *storage.Store, pushService *push.Service, analyticsSink *analytics.Sink) http.Handler {
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 	s := &server{
 		wsCtx:        wsCtx,
@@ -85,17 +85,17 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 				return nil
 			},
 		},
-		cfAccess:    newCFAccessVerifier(appConfig.CFAccessTeamDomain, appConfig.CFAccessAUD, httpClient),
-		connections: newChatConnections(),
-		services:    serviceSettings,
-		agents:      agents,
-		storage:     objectStore,
+		cfAccess:           newCFAccessVerifier(appConfig.CFAccessTeamDomain, appConfig.CFAccessAUD, httpClient),
+		connections:        newChatConnections(),
+		services:           serviceSettings,
+		agents:             agents,
+		storage:            objectStore,
 		sandbox:            sandbox.New(databasePool, redisClient, serviceSettings, objectStore, appConfig.Sandbox),
 		execTokens:         sandbox.NewExecTokenStore(redisClient),
 		agentHistorySem:    make(chan struct{}, agentHistoryMaxConcurrent),
 		agentFileUploadSem: make(chan struct{}, agentFileUploadMaxConcurrent),
 		push:               pushService,
-		analytics:   analyticsSink,
+		analytics:          analyticsSink,
 	}
 	go s.listenForUserMessages(wsCtx)
 
