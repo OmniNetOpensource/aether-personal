@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	mathrand "math/rand/v2"
 	"net/http"
 	"strings"
 	"sync"
@@ -40,6 +41,7 @@ const (
 	leaseTTL            = 30 * time.Second
 	leaseRenewInterval  = 10 * time.Second
 	recoveryInterval    = 5 * time.Second
+	recoveryJitter      = time.Second
 	// gracefulStopTimeout 是收到停机信号后等待在飞 step 收尾并落库的硬上限，必须留足余量小于 Docker 的 stop_grace_period。
 	gracefulStopTimeout = 60 * time.Second
 )
@@ -158,8 +160,12 @@ func (e *Executor) Start(ctx context.Context) error {
 		return fmt.Errorf("recover pending agents: %w", err)
 	}
 
-	ticker := time.NewTicker(recoveryInterval)
-	defer ticker.Stop()
+	// 每次巡检在 [4s, 6s) 之间加入随机抖动，错开多实例扫库节拍，减少同毫秒撞锁。
+	nextRecoveryDelay := func() time.Duration {
+		return recoveryInterval - recoveryJitter + mathrand.N(2*recoveryJitter)
+	}
+	timer := time.NewTimer(nextRecoveryDelay())
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -170,31 +176,51 @@ func (e *Executor) Start(ctx context.Context) error {
 			e.running.Wait()
 			hardStopTimer.Stop()
 			return nil
-		case <-ticker.C:
+		case <-timer.C:
 			scanCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 			err := e.recoverPending(scanCtx)
 			cancel()
 			if err != nil && ctx.Err() == nil {
 				slog.Error("periodic agent recovery failed", "error", err)
 			}
+			timer.Reset(nextRecoveryDelay())
 		}
 	}
 }
 
-// recoverPending 对照数据库恢复无活跃租约的 Main 待办，兜底停机交棒、进程崩溃、满槽与 Redis 重启。
+// recoverPending 对照数据库批量排查无活跃租约的 Main 待办，并打散限量认领，避免多实例惊群撞锁与单机吞活。
 func (e *Executor) recoverPending(ctx context.Context) error {
+	freeSlots := cap(e.slots) - len(e.slots)
+	if freeSlots <= 0 {
+		return nil
+	}
 	users, err := database.New(e.databasePool).ListPendingUsers(ctx)
+	if err != nil || len(users) == 0 {
+		return err
+	}
+	keys := make([]string, len(users))
+	for i, userID := range users {
+		keys[i] = leaseKey(userID)
+	}
+	leases, err := e.redisClient.MGet(ctx, keys...).Result()
 	if err != nil {
 		return err
 	}
-	for _, userID := range users {
-		exists, err := e.redisClient.Exists(ctx, leaseKey(userID)).Result()
-		if err != nil {
-			return err
+	unclaimed := make([]uuid.UUID, 0, len(users))
+	for i, lease := range leases {
+		if lease == nil {
+			unclaimed = append(unclaimed, users[i])
 		}
-		if exists == 0 {
-			e.tryStart(userID)
-		}
+	}
+	if len(unclaimed) == 0 {
+		return nil
+	}
+	mathrand.Shuffle(len(unclaimed), func(i, j int) {
+		unclaimed[i], unclaimed[j] = unclaimed[j], unclaimed[i]
+	})
+	claimLimit := min(len(unclaimed), max(1, freeSlots/2))
+	for _, userID := range unclaimed[:claimLimit] {
+		e.tryStart(userID)
 	}
 	return nil
 }
