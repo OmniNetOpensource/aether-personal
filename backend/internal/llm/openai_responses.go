@@ -17,7 +17,17 @@ import (
 
 // prepareOpenAIResponsesRequest 将统一消息与工具定义转为 Responses API 的流式请求，同模型历史原样回放原生输出项以保住加密推理连续性。
 func prepareOpenAIResponsesRequest(ctx context.Context, config Config, prepared Request) (OutgoingRequest, error) {
-	inputItems := make([]any, 0, len(prepared.Messages))
+	inputItems := make([]any, 0, len(prepared.Messages)+1)
+	// 系统指令放进 input 首位 developer 消息而非顶层 instructions，保证 GPT-6 系列将其纳入不可变前缀缓存。
+	if prepared.System != "" {
+		inputItems = append(inputItems, map[string]any{
+			"type": "message",
+			"role": "developer",
+			"content": []map[string]string{
+				{"type": "input_text", "text": prepared.System},
+			},
+		})
+	}
 	for _, raw := range prepared.Messages {
 		var message struct {
 			Role                  string            `json:"role"`
@@ -118,9 +128,6 @@ func prepareOpenAIResponsesRequest(ctx context.Context, config Config, prepared 
 		"stream":  true,
 		"store":   false,
 		"include": []string{"reasoning.encrypted_content"},
-	}
-	if prepared.System != "" {
-		bodyFields["instructions"] = prepared.System
 	}
 	if config.SendSessionID && prepared.SessionID != "" {
 		bodyFields["prompt_cache_key"] = prepared.SessionID
