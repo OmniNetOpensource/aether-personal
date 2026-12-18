@@ -352,7 +352,7 @@ func (r *Runner) runDueHotCompaction(ctx context.Context) error {
 		if err := r.lockAndVerifyLease(compactCtx, q); err != nil {
 			return err
 		}
-		hasWork, err := q.HasMainWork(compactCtx, r.userID)
+		hasWork, err := q.HasPendingWork(compactCtx, r.userID)
 		if err != nil {
 			return err
 		}

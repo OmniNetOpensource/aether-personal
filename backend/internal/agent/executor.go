@@ -173,7 +173,7 @@ func (e *Executor) Start(ctx context.Context) error {
 // recoverPending 对照数据库恢复无活跃租约的 Main 待办与已到期的延迟热压缩，兜底停机交棒、进程崩溃、满槽与 Redis 重启。
 func (e *Executor) recoverPending(ctx context.Context) error {
 	queries := database.New(e.databasePool)
-	users, err := queries.ListMainWork(ctx)
+	users, err := queries.ListPendingUsers(ctx)
 	if err != nil {
 		return err
 	}
@@ -256,7 +256,7 @@ func (e *Executor) runOnce(userID uuid.UUID) bool {
 			return err
 		}
 		var err error
-		hasWork, err = queries.HasMainWork(e.runCtx, userID)
+		hasWork, err = queries.HasPendingWork(e.runCtx, userID)
 		if err != nil {
 			return err
 		}
@@ -360,7 +360,7 @@ func (e *Executor) hasPendingWork(userID uuid.UUID) bool {
 	checkCtx, cancel := context.WithTimeout(e.runCtx, 3*time.Second)
 	defer cancel()
 	queries := database.New(e.databasePool)
-	hasWork, err := queries.HasMainWork(checkCtx, userID)
+	hasWork, err := queries.HasPendingWork(checkCtx, userID)
 	if err != nil {
 		if e.runCtx.Err() == nil {
 			slog.Error("recheck Main work after release failed", "user_id", userID, "error", err)

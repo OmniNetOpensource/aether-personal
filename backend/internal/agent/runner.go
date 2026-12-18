@@ -61,7 +61,7 @@ func (r *Runner) lockAndVerifyLease(ctx context.Context, queries *database.Queri
 
 // hasWork 判断当前用户的 Main 是否还有待处理工作。
 func (r *Runner) hasWork(ctx context.Context) (bool, error) {
-	return database.New(r.databasePool).HasMainWork(ctx, r.userID)
+	return database.New(r.databasePool).HasPendingWork(ctx, r.userID)
 }
 
 // notifyChat 使用独立短超时向 Redis 广播聊天状态更新，唤醒持有该用户 WebSocket 的实例查表推送。

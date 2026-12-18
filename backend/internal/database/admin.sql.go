@@ -16,11 +16,21 @@ import (
 const getAdminAgentStatus = `-- name: GetAdminAgentStatus :one
 SELECT u.id AS user_id, u.username,
 	CASE
-		WHEN EXISTS (SELECT 1 FROM main_work w WHERE w.user_id = u.id) THEN 'processing'
+		WHEN latest.sequence > coalesce(u.main_failed_through_sequence, 0)
+			AND (latest.generating OR latest.role <> 'assistant'
+				OR (jsonb_typeof(latest.content -> 'tool_calls') = 'array' AND latest.content -> 'tool_calls' <> '[]'::jsonb))
+			THEN 'processing'
 		WHEN u.main_failed_through_sequence >= (SELECT max(m.sequence) FROM messages m WHERE m.user_id = u.id) THEN 'failed'
 		ELSE 'idle'
 	END::text AS status
 FROM users u
+LEFT JOIN LATERAL (
+	SELECT m.sequence, m.role, m.content, m.generating
+	FROM messages m
+	WHERE m.user_id = u.id
+		AND NOT EXISTS (SELECT 1 FROM steps s WHERE m.is_summary AND s.id = m.step_id AND s.purpose = 'hot_compact')
+	ORDER BY m.sequence DESC LIMIT 1
+) latest ON true
 WHERE u.id = $1::uuid
 `
 

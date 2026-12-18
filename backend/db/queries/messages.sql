@@ -45,9 +45,21 @@ FROM messages
 WHERE user_id = sqlc.arg(user_id) AND client_message_id = sqlc.arg(client_message_id)
     AND NOT EXISTS (SELECT 1 FROM inserted);
 
--- name: ListMainWork :many
--- 启动与周期补查读取当前有待办的 Main 用户。
-SELECT user_id FROM main_work ORDER BY user_id;
+-- name: ListPendingUsers :many
+-- 启动与周期补查读取当前有待处理消息的用户（跳过后台静默热压缩摘要，排除已卡在失败边界上的用户）。
+SELECT u.id AS user_id
+FROM users AS u
+CROSS JOIN LATERAL (
+    SELECT m.sequence, m.role, m.content, m.generating
+    FROM messages AS m
+    WHERE m.user_id = u.id
+      AND NOT EXISTS (SELECT 1 FROM steps AS s WHERE m.is_summary AND s.id = m.step_id AND s.purpose = 'hot_compact')
+    ORDER BY m.sequence DESC LIMIT 1
+) AS latest
+WHERE latest.sequence > coalesce(u.main_failed_through_sequence, 0)
+  AND (latest.generating OR latest.role <> 'assistant'
+    OR (jsonb_typeof(latest.content -> 'tool_calls') = 'array' AND latest.content -> 'tool_calls' <> '[]'::jsonb))
+ORDER BY u.id;
 
 -- name: InsertAgentMessage :exec
 INSERT INTO messages (user_id, role, content, step_id, sender, visible)
@@ -81,13 +93,41 @@ DELETE FROM messages
 WHERE user_id = sqlc.arg(user_id)
     AND generating;
 
--- name: HasMainWork :one
--- 判断 Main 自身是否有待处理消息。
-SELECT EXISTS (SELECT 1 FROM main_work WHERE user_id = sqlc.arg(user_id)::uuid);
+-- name: HasPendingWork :one
+-- 判断该用户当前是否有待处理消息（跳过后台静默热压缩摘要，排除已卡在失败边界上的状态）。
+SELECT EXISTS (
+    SELECT 1
+    FROM users AS u
+    CROSS JOIN LATERAL (
+        SELECT m.sequence, m.role, m.content, m.generating
+        FROM messages AS m
+        WHERE m.user_id = u.id
+          AND NOT EXISTS (SELECT 1 FROM steps AS s WHERE m.is_summary AND s.id = m.step_id AND s.purpose = 'hot_compact')
+        ORDER BY m.sequence DESC LIMIT 1
+    ) AS latest
+    WHERE u.id = sqlc.arg(user_id)::uuid
+      AND latest.sequence > coalesce(u.main_failed_through_sequence, 0)
+      AND (latest.generating OR latest.role <> 'assistant'
+        OR (jsonb_typeof(latest.content -> 'tool_calls') = 'array' AND latest.content -> 'tool_calls' <> '[]'::jsonb))
+);
 
 -- name: GetMainStatus :one
--- 返回聊天界面所需的 Main 处理中与失败状态。
-SELECT EXISTS (SELECT 1 FROM main_work WHERE user_id = sqlc.arg(user_id)::uuid)::boolean AS thinking,
+-- 返回聊天界面所需的处理中与失败状态。
+SELECT EXISTS (
+    SELECT 1
+    FROM users AS u
+    CROSS JOIN LATERAL (
+        SELECT m.sequence, m.role, m.content, m.generating
+        FROM messages AS m
+        WHERE m.user_id = u.id
+          AND NOT EXISTS (SELECT 1 FROM steps AS s WHERE m.is_summary AND s.id = m.step_id AND s.purpose = 'hot_compact')
+        ORDER BY m.sequence DESC LIMIT 1
+    ) AS latest
+    WHERE u.id = sqlc.arg(user_id)::uuid
+      AND latest.sequence > coalesce(u.main_failed_through_sequence, 0)
+      AND (latest.generating OR latest.role <> 'assistant'
+        OR (jsonb_typeof(latest.content -> 'tool_calls') = 'array' AND latest.content -> 'tool_calls' <> '[]'::jsonb))
+)::boolean AS thinking,
     EXISTS (SELECT 1 FROM users WHERE id = sqlc.arg(user_id)::uuid
         AND main_failed_through_sequence >= (SELECT max(sequence) FROM messages WHERE user_id = sqlc.arg(user_id)::uuid)) AS failed;
 

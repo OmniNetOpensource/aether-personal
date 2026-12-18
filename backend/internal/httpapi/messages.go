@@ -161,7 +161,7 @@ func (s *server) loadMainStatus(ctx context.Context, userID uuid.UUID) (thinking
 	if err != nil {
 		return false, "", false, err
 	}
-	// 最终回复落库后的静默热压缩仍持有 Main 租约，此时无待办不亮状态；压缩中途收到新输入后 main_work 变真立刻亮起。
+	// 最终回复落库后的静默热压缩仍持有 Main 租约，此时无待办不亮状态；压缩中途收到新输入后待办状态变真立刻亮起。
 	if status.Thinking && s.agents != nil {
 		if active, label := s.agents.ActiveStatus(ctx, userID); active {
 			return true, label, status.Failed, nil
