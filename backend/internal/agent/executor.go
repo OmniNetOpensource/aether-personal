@@ -170,23 +170,13 @@ func (e *Executor) Start(ctx context.Context) error {
 	}
 }
 
-// recoverPending 对照数据库恢复无活跃租约的 Main 待办与已到期的延迟热压缩，兜底停机交棒、进程崩溃、满槽与 Redis 重启。
+// recoverPending 对照数据库恢复无活跃租约的 Main 待办，兜底停机交棒、进程崩溃、满槽与 Redis 重启。
 func (e *Executor) recoverPending(ctx context.Context) error {
-	queries := database.New(e.databasePool)
-	users, err := queries.ListPendingUsers(ctx)
+	users, err := database.New(e.databasePool).ListPendingUsers(ctx)
 	if err != nil {
 		return err
 	}
-	dueCompactions, err := queries.ListDueHotCompactions(ctx)
-	if err != nil {
-		return err
-	}
-	seen := make(map[uuid.UUID]struct{}, len(users)+len(dueCompactions))
-	for _, userID := range append(users, dueCompactions...) {
-		if _, duplicated := seen[userID]; duplicated {
-			continue
-		}
-		seen[userID] = struct{}{}
+	for _, userID := range users {
 		exists, err := e.redisClient.Exists(ctx, leaseKey(userID)).Result()
 		if err != nil {
 			return err
@@ -249,7 +239,6 @@ func (e *Executor) runOnce(userID uuid.UUID) bool {
 
 	var leaseEpoch int64
 	var hasWork bool
-	var hasDueHotCompact bool
 	err = pgx.BeginFunc(e.runCtx, e.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
 		if err := queries.LockUserMessages(e.runCtx, userID); err != nil {
@@ -257,19 +246,13 @@ func (e *Executor) runOnce(userID uuid.UUID) bool {
 		}
 		var err error
 		hasWork, err = queries.HasPendingWork(e.runCtx, userID)
-		if err != nil {
+		if err != nil || !hasWork {
 			return err
-		}
-		if !hasWork {
-			hasDueHotCompact, err = queries.HasDueHotCompaction(e.runCtx, userID)
-			if err != nil || !hasDueHotCompact {
-				return err
-			}
 		}
 		leaseEpoch, err = queries.ClaimUserLeaseEpoch(e.runCtx, userID)
 		return err
 	})
-	if err != nil || (!hasWork && !hasDueHotCompact) {
+	if err != nil || !hasWork {
 		if err != nil && e.runCtx.Err() == nil {
 			slog.Error("claim user lease epoch failed", "user_id", userID, "error", err)
 		}
@@ -298,13 +281,8 @@ func (e *Executor) runOnce(userID uuid.UUID) bool {
 		e.keepKeyLeaseAlive(renewCtx, key, leasePrefix, cancelRunner)
 	}()
 
-	var runErr error
-	if hasWork {
-		runner.notifyChat()
-		runErr = runner.run(runnerCtx)
-	} else {
-		runErr = runner.runDueHotCompaction(runnerCtx)
-	}
+	runner.notifyChat()
+	runErr := runner.run(runnerCtx)
 	stopRenew()
 	<-renewDone
 	cancelRunner(nil)
@@ -355,27 +333,16 @@ func (e *Executor) releaseKeyLease(userID uuid.UUID, key, leasePrefix string) {
 	}
 }
 
-// hasPendingWork 在释放 Main 租约后复查数据库持久待办与到期热压缩，判断退出临界区内是否已有新工作到达。
+// hasPendingWork 在释放 Main 租约后复查数据库持久待办，判断退出临界区内是否已有新工作到达。
 func (e *Executor) hasPendingWork(userID uuid.UUID) bool {
 	checkCtx, cancel := context.WithTimeout(e.runCtx, 3*time.Second)
 	defer cancel()
-	queries := database.New(e.databasePool)
-	hasWork, err := queries.HasPendingWork(checkCtx, userID)
+	hasWork, err := database.New(e.databasePool).HasPendingWork(checkCtx, userID)
 	if err != nil {
 		if e.runCtx.Err() == nil {
 			slog.Error("recheck Main work after release failed", "user_id", userID, "error", err)
 		}
 		return false
 	}
-	if hasWork {
-		return true
-	}
-	hasDueHotCompact, err := queries.HasDueHotCompaction(checkCtx, userID)
-	if err != nil {
-		if e.runCtx.Err() == nil {
-			slog.Error("recheck due hot compaction after release failed", "user_id", userID, "error", err)
-		}
-		return false
-	}
-	return hasDueHotCompact
+	return hasWork
 }
