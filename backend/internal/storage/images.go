@@ -1,9 +1,10 @@
-// 本文件封装聊天视觉图片的 R2 预签名直传、服务端写入、魔数与 Range 探查，以及模型请求前的并发展开。
+// 本文件封装聊天视觉图片的 R2 预签名直传、服务端写入、魔数与 Range 探查，以及模型请求前的并发展开与进程内 LRU 缓存。
 
 package storage
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -23,8 +25,77 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// MaxImageBytes 是单张内联图片的字节上限（20 MiB）；单条消息全部附件合计上限由 MaxFileBytes 控制。
-const MaxImageBytes = 20 << 20
+const (
+	// MaxImageBytes 是单张内联图片的字节上限（20 MiB）；单条消息全部附件合计上限由 MaxFileBytes 控制。
+	MaxImageBytes = 20 << 20
+	// imageCacheMaxBytes 是单实例已编码视觉图片的进程内 LRU 缓存总上限（64 MiB）。
+	imageCacheMaxBytes = 64 << 20
+	// imageCacheMaxEntryBytes 是单条已编码图片进入缓存的字节上限（16 MiB），避免超大单图驱逐全部热点图片。
+	imageCacheMaxEntryBytes = 16 << 20
+)
+
+// imageCacheEntry 保存单条不可变 oss:// 引用及其 base64 data URL 编码结果，作为 LRU 双向链表节点的值。
+type imageCacheEntry struct {
+	ref     string
+	dataURL string
+	size    int64
+}
+
+// imageCache 是按编码后字节数限容的进程内并发安全 LRU 缓存；R2 图片以随机对象名且禁止覆盖写入，内容不可变，无需失效逻辑。
+type imageCache struct {
+	mu            sync.Mutex
+	maxBytes      int64
+	maxEntryBytes int64
+	usedBytes     int64
+	order         *list.List
+	entries       map[string]*list.Element
+}
+
+// newImageCache 创建按总字节数与单条字节上限限容的图片内存 LRU 缓存。
+func newImageCache(maxBytes, maxEntryBytes int64) *imageCache {
+	return &imageCache{
+		maxBytes:      maxBytes,
+		maxEntryBytes: maxEntryBytes,
+		order:         list.New(),
+		entries:       make(map[string]*list.Element),
+	}
+}
+
+// get 按 oss:// 引用查找已编码的 data URL，命中时将节点移至队头标记为最近使用。
+func (c *imageCache) get(ref string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	elem, ok := c.entries[ref]
+	if !ok {
+		return "", false
+	}
+	c.order.MoveToFront(elem)
+	return elem.Value.(imageCacheEntry).dataURL, true
+}
+
+// put 写入一条已编码图片并在超出总字节上限时从队尾淘汰最久未用条目；单条超过单张上限时直接跳过。
+func (c *imageCache) put(ref, dataURL string) {
+	size := int64(len(dataURL))
+	if size > c.maxEntryBytes || size > c.maxBytes {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if elem, ok := c.entries[ref]; ok {
+		c.order.MoveToFront(elem)
+		return
+	}
+	elem := c.order.PushFront(imageCacheEntry{ref: ref, dataURL: dataURL, size: size})
+	c.entries[ref] = elem
+	c.usedBytes += size
+	for c.usedBytes > c.maxBytes {
+		oldest := c.order.Back()
+		entry := oldest.Value.(imageCacheEntry)
+		c.order.Remove(oldest)
+		delete(c.entries, entry.ref)
+		c.usedBytes -= entry.size
+	}
+}
 
 // Image 的 StorageURL 是持久引用，URL 只用于界面预览，不写入数据库。
 type Image struct {
@@ -177,7 +248,7 @@ func (s *Store) loadImageBytes(ctx context.Context, reference string) ([]byte, s
 	return data, mime, nil
 }
 
-// ResolveMessages 在渠道适配之前将消息中的 oss:// 引用并发从 R2 读取并替换为 base64 data URL；同一张图在单次请求内只拉取一次。
+// ResolveMessages 在渠道适配之前将消息中的 oss:// 引用替换为 base64 data URL：优先命中进程内 LRU 缓存，未命中项再去重并发回源 R2。
 func (s *Store) ResolveMessages(ctx context.Context, messages []json.RawMessage) ([]json.RawMessage, error) {
 	resolved := make([]json.RawMessage, len(messages))
 	copy(resolved, messages)
@@ -232,27 +303,38 @@ func (s *Store) ResolveMessages(ctx context.Context, messages []json.RawMessage)
 		return resolved, nil
 	}
 
-	// 按唯一引用并行从 R2 读取并编码，写入按索引隔离的结果切片以避免共享写入竞争。
-	encodedByRef := make([]string, len(refs))
-	group, loadCtx := errgroup.WithContext(ctx)
-	group.SetLimit(8)
-	for index, ref := range refs {
-		group.Go(func() error {
-			data, mime, err := s.loadImageBytes(loadCtx, ref)
-			if err != nil {
-				return err
-			}
-			encodedByRef[index] = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
-			return nil
-		})
-	}
-	if err := group.Wait(); err != nil {
-		return nil, err
-	}
-
+	// 优先命中进程内 LRU 缓存，只把未命中的唯一引用并发回源 R2，网络 IO 全程不持锁。
 	encoded := make(map[string]string, len(refs))
-	for index, ref := range refs {
-		encoded[ref] = encodedByRef[index]
+	var missing []string
+	for _, ref := range refs {
+		if dataURL, ok := s.imageCache.get(ref); ok {
+			encoded[ref] = dataURL
+			continue
+		}
+		missing = append(missing, ref)
+	}
+	if len(missing) > 0 {
+		// 按未命中引用并行从 R2 读取并编码，写入按索引隔离的结果切片以避免共享写入竞争。
+		encodedMissing := make([]string, len(missing))
+		group, loadCtx := errgroup.WithContext(ctx)
+		group.SetLimit(8)
+		for index, ref := range missing {
+			group.Go(func() error {
+				data, mime, err := s.loadImageBytes(loadCtx, ref)
+				if err != nil {
+					return err
+				}
+				encodedMissing[index] = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+				return nil
+			})
+		}
+		if err := group.Wait(); err != nil {
+			return nil, err
+		}
+		for index, ref := range missing {
+			encoded[ref] = encodedMissing[index]
+			s.imageCache.put(ref, encodedMissing[index])
+		}
 	}
 	for _, item := range pending {
 		for blockIndex, ref := range item.urls {
