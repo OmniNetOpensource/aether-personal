@@ -1,4 +1,4 @@
-// 本文件跨后端实例对等调度 Main：Redis 传递去重唤醒队列与临时租约，PostgreSQL 保存全部持久状态。
+// 本文件跨后端实例对等调度 Main：收到唤醒时由当前实例直接抢占 Redis 临时租约执行，PostgreSQL 保存全部持久状态并由周期巡检兜底。
 
 package agent
 
@@ -36,20 +36,11 @@ const (
 	// MultiToolStatus 是同轮存在两种及以上不同文案的工具并发执行时的汇总状态文案。
 	MultiToolStatus = "正在执行多项操作"
 
-	agentWakeQueueKey   = "agent:wake_queue"
 	leaseValueSeparator = "\t"
 	leaseTTL            = 30 * time.Second
 	leaseRenewInterval  = 10 * time.Second
 	recoveryInterval    = 5 * time.Second
 )
-
-// enqueueWakeLua 在队列中尚无该标识时追加到队尾，避免高频输入或双实例补偿扫描重复入队。
-const enqueueWakeLua = `
-if redis.call("LPOS", KEYS[1], ARGV[1]) == false then
-	return redis.call("RPUSH", KEYS[1], ARGV[1])
-end
-return 0
-`
 
 // renewLeaseLua 仅在当前实例仍持有原租约前缀（<token>\t）时延长过期时间，防止覆盖新接管实例的租约。
 const renewLeaseLua = `
@@ -109,8 +100,10 @@ func (m *Manager) ActiveStatus(ctx context.Context, userID uuid.UUID) (bool, str
 	return true, status
 }
 
-// Manager 在对等实例内管理 Main 的并发名额池以及本机活跃的 Runner。
+// Manager 在对等实例内管理 Main 的并发名额池与本机活跃执行循环。
+// active 以用户为键记录本机在飞循环，值为 true 表示运行期间本机又收到过新唤醒，退出前须复查以免错过同机临界区新输入。
 type Manager struct {
+	runCtx       context.Context
 	databasePool *pgxpool.Pool
 	redisClient  *redis.Client
 	modelClient  *http.Client
@@ -120,17 +113,19 @@ type Manager struct {
 	push         *push.Service
 	slots        chan struct{}
 	mutex        sync.Mutex
-	runners      map[uuid.UUID]*Runner
+	active       map[uuid.UUID]bool
+	stopping     bool
 	running      sync.WaitGroup
 }
 
-// NewManager 创建对等实例内的调度器。
-func NewManager(pool *pgxpool.Pool, redisClient *redis.Client, settings config.Config, serviceSettings *services.Store, objectStore *storage.Store, pushService *push.Service) *Manager {
+// NewManager 创建对等实例内的调度器，并绑定进程级 runCtx 用于控制异步启动的 Runner 生命周期。
+func NewManager(runCtx context.Context, pool *pgxpool.Pool, redisClient *redis.Client, settings config.Config, serviceSettings *services.Store, objectStore *storage.Store, pushService *push.Service) *Manager {
 	capacity := int(settings.AgentCapacity)
 	if capacity == 0 {
 		capacity = max(1, int(pool.Config().MaxConns)-4)
 	}
 	return &Manager{
+		runCtx:       runCtx,
 		databasePool: pool,
 		redisClient:  redisClient,
 		storage:      objectStore,
@@ -139,21 +134,16 @@ func NewManager(pool *pgxpool.Pool, redisClient *redis.Client, settings config.C
 		push:         pushService,
 		modelClient:  &http.Client{Timeout: modelRequestTimeout},
 		slots:        make(chan struct{}, capacity),
-		runners:      map[uuid.UUID]*Runner{},
+		active:       map[uuid.UUID]bool{},
 	}
 }
 
-// Wake 在新输入或定时触发提交后将用户推入去重唤醒队列；使用独立超时避免客户端断线截断信号。
-func (m *Manager) Wake(ctx context.Context, userID uuid.UUID) {
-	wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	defer cancel()
-	if err := m.enqueueWake(wakeCtx, userID); err != nil {
-		slog.Error("publish agent wake signal failed", "user_id", userID, "error", err)
-	}
+// Wake 在新输入或定时触发提交后尝试在本机直接抢占租约并启动 Runner；不绑定调用方请求上下文，避免客户端断连中断后台执行。
+func (m *Manager) Wake(_ context.Context, userID uuid.UUID) {
+	m.tryStart(userID)
 }
 
-// Start 启动恢复持久待办并并行运行周期补偿与 Main 队列消费；
-// 收到停机上下文取消时立刻打断所有在飞 Main，待其释放租约并重入队交棒后退出。
+// Start 启动恢复持久待办并定期巡检兜底；收到停机上下文取消时立刻打断所有在飞 Main，待其释放租约后退出。
 func (m *Manager) Start(ctx context.Context) error {
 	if err := m.recoverPending(ctx); err != nil {
 		if ctx.Err() != nil {
@@ -162,48 +152,16 @@ func (m *Manager) Start(ctx context.Context) error {
 		return fmt.Errorf("recover pending agents: %w", err)
 	}
 
-	var workers sync.WaitGroup
-	workers.Go(func() { m.periodicRecovery(ctx) })
-
-	for {
-		select {
-		case <-ctx.Done():
-			m.running.Wait()
-			workers.Wait()
-			return nil
-		case m.slots <- struct{}{}:
-		}
-
-		popped, err := m.redisClient.BLPop(ctx, 5*time.Second, agentWakeQueueKey).Result()
-		if err != nil {
-			<-m.slots
-			if errors.Is(err, redis.Nil) || ctx.Err() != nil {
-				continue
-			}
-			slog.Error("pop agent wake queue failed", "error", err)
-			select {
-			case <-ctx.Done():
-			case <-time.After(time.Second):
-			}
-			continue
-		}
-		userID, err := uuid.Parse(popped[1])
-		if err != nil {
-			<-m.slots
-			continue
-		}
-		m.tryStartRunner(ctx, userID)
-	}
-}
-
-// periodicRecovery 定期扫描数据库持久待办，兜底 Redis 重启清空或瞬时网络抖动导致的唤醒遗漏。
-func (m *Manager) periodicRecovery(ctx context.Context) {
 	ticker := time.NewTicker(recoveryInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			m.mutex.Lock()
+			m.stopping = true
+			m.mutex.Unlock()
+			m.running.Wait()
+			return nil
 		case <-ticker.C:
 			scanCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 			err := m.recoverPending(scanCtx)
@@ -215,7 +173,7 @@ func (m *Manager) periodicRecovery(ctx context.Context) {
 	}
 }
 
-// recoverPending 对照数据库恢复无活跃租约的 Main 待办与已到期的延迟热压缩。
+// recoverPending 对照数据库恢复无活跃租约的 Main 待办与已到期的延迟热压缩，兜底停机交棒、进程崩溃、满槽与 Redis 重启。
 func (m *Manager) recoverPending(ctx context.Context) error {
 	queries := database.New(m.databasePool)
 	users, err := queries.ListMainWork(ctx)
@@ -233,9 +191,9 @@ func (m *Manager) recoverPending(ctx context.Context) error {
 		}
 		seen[userID] = struct{}{}
 		m.mutex.Lock()
-		runner := m.runners[userID]
+		_, runningLocally := m.active[userID]
 		m.mutex.Unlock()
-		if runner != nil {
+		if runningLocally {
 			continue
 		}
 		exists, err := m.redisClient.Exists(ctx, leaseKey(userID)).Result()
@@ -243,79 +201,132 @@ func (m *Manager) recoverPending(ctx context.Context) error {
 			return err
 		}
 		if exists == 0 {
-			if err := m.enqueueWake(ctx, userID); err != nil {
-				return err
-			}
+			m.tryStart(userID)
 		}
 	}
 	return nil
 }
 
-// enqueueWake 将待处理 Main 用户去重推入 Redis 唤醒列表。
-func (m *Manager) enqueueWake(ctx context.Context, userID uuid.UUID) error {
-	return m.redisClient.Eval(ctx, enqueueWakeLua, []string{agentWakeQueueKey}, userID.String()).Err()
+// tryStart 在本机未停机、未运行该用户且尚有并发槽位时，启动一个后台协程直接抢锁执行。
+// 若该用户正在本机运行，仅置脏标记让原协程在退出临界区复查，避免多余占槽与重复抢锁。
+func (m *Manager) tryStart(userID uuid.UUID) {
+	if m.runCtx.Err() != nil {
+		return
+	}
+	m.mutex.Lock()
+	if m.stopping {
+		m.mutex.Unlock()
+		return
+	}
+	if _, exists := m.active[userID]; exists {
+		m.active[userID] = true
+		m.mutex.Unlock()
+		return
+	}
+	select {
+	case m.slots <- struct{}{}:
+	default:
+		m.mutex.Unlock()
+		return
+	}
+	m.active[userID] = false
+	m.running.Add(1)
+	m.mutex.Unlock()
+
+	go func() {
+		defer func() {
+			m.mutex.Lock()
+			delete(m.active, userID)
+			m.mutex.Unlock()
+			<-m.slots
+			m.running.Done()
+		}()
+		m.runUserLoop(userID)
+	}()
 }
 
-// tryStartRunner 为已占用本机并发槽位的 Main 用户抢占 Redis 租约并递增数据库代数，成功后启动独占 Runner 与租约续期协程。
-// 若抢占期间进程开始停机，立即将用户放回唤醒队列供存活实例接手。
-func (m *Manager) tryStartRunner(ctx context.Context, userID uuid.UUID) {
-	if ctx.Err() != nil {
-		m.requeueIfHasWork(userID)
-		<-m.slots
+// runUserLoop 持有一个本机并发槽位循环尝试抢锁并消费该用户的全部待办：
+// 正常释放租约后复查本机脏标记与数据库持久待办，有新活则原地再抢锁继续消费，彻底堵住退出临界区竞态。
+func (m *Manager) runUserLoop(userID uuid.UUID) {
+	for {
+		if !m.runOnce(userID) {
+			return
+		}
+		// 先清本机脏标记再查数据库，确保查库期间新到达的同机 Wake 会重新把脏标记置为 true。
+		m.mutex.Lock()
+		dirty := m.active[userID]
+		m.active[userID] = false
+		stopping := m.stopping
+		m.mutex.Unlock()
+		if stopping || m.runCtx.Err() != nil {
+			return
+		}
+		if dirty || m.hasPendingWork(userID) {
+			continue
+		}
+		// 退出前在锁内再次确认查库窗口内未到达新唤醒，无新唤醒则原子移除活跃记录后结束。
+		m.mutex.Lock()
+		if m.active[userID] && !m.stopping && m.runCtx.Err() == nil {
+			m.active[userID] = false
+			m.mutex.Unlock()
+			continue
+		}
+		delete(m.active, userID)
+		m.mutex.Unlock()
 		return
+	}
+}
+
+// runOnce 执行一轮完整的“抢 Redis 租约 → 校验 PG 待办并递增代数 → 运行 Runner → 释放租约”；
+// 仅当正常跑完并释放自身租约时返回 true，通知外层复查退出临界区是否到达新工作。
+func (m *Manager) runOnce(userID uuid.UUID) bool {
+	if m.runCtx.Err() != nil {
+		return false
 	}
 	key := leaseKey(userID)
 	leasePrefix := rand.Text() + leaseValueSeparator
-	acquired, err := m.redisClient.SetNX(ctx, key, leasePrefix+DefaultThinkingStatus, leaseTTL).Result()
+	acquired, err := m.redisClient.SetNX(m.runCtx, key, leasePrefix+DefaultThinkingStatus, leaseTTL).Result()
 	if err != nil {
-		if ctx.Err() != nil {
-			m.requeueIfHasWork(userID)
-		} else {
+		if m.runCtx.Err() == nil {
 			slog.Error("acquire agent lease failed", "user_id", userID, "error", err)
 		}
-		<-m.slots
-		return
+		return false
 	}
 	if !acquired {
-		<-m.slots
-		return
+		return false
 	}
 
 	var leaseEpoch int64
 	var hasWork bool
 	var hasDueHotCompact bool
-	err = pgx.BeginFunc(ctx, m.databasePool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(m.runCtx, m.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
-		if err := queries.LockUserMessages(ctx, userID); err != nil {
+		if err := queries.LockUserMessages(m.runCtx, userID); err != nil {
 			return err
 		}
 		var err error
-		hasWork, err = queries.HasMainWork(ctx, userID)
+		hasWork, err = queries.HasMainWork(m.runCtx, userID)
 		if err != nil {
 			return err
 		}
 		if !hasWork {
-			hasDueHotCompact, err = queries.HasDueHotCompaction(ctx, userID)
+			hasDueHotCompact, err = queries.HasDueHotCompaction(m.runCtx, userID)
 			if err != nil || !hasDueHotCompact {
 				return err
 			}
 		}
-		leaseEpoch, err = queries.ClaimUserLeaseEpoch(ctx, userID)
+		leaseEpoch, err = queries.ClaimUserLeaseEpoch(m.runCtx, userID)
 		return err
 	})
 	if err != nil || (!hasWork && !hasDueHotCompact) {
-		if err != nil && ctx.Err() == nil {
+		if err != nil && m.runCtx.Err() == nil {
 			slog.Error("claim user lease epoch failed", "user_id", userID, "error", err)
 		}
 		m.releaseKeyLease(userID, key, leasePrefix)
-		if err == nil || ctx.Err() != nil {
-			m.requeueIfHasWork(userID)
-		}
-		<-m.slots
-		return
+		return err == nil && m.runCtx.Err() == nil
 	}
 
-	runnerCtx, cancelRunner := context.WithCancelCause(ctx)
+	runnerCtx, cancelRunner := context.WithCancelCause(m.runCtx)
 	runner := &Runner{
 		manager:      m,
 		databasePool: m.databasePool,
@@ -328,49 +339,33 @@ func (m *Manager) tryStartRunner(ctx context.Context, userID uuid.UUID) {
 		leaseEpoch:   leaseEpoch,
 		leasePrefix:  leasePrefix,
 	}
-	m.mutex.Lock()
-	m.runners[userID] = runner
-	m.mutex.Unlock()
-	m.running.Add(1)
 
+	renewCtx, stopRenew := context.WithCancel(runnerCtx)
+	renewDone := make(chan struct{})
 	go func() {
-		defer func() {
-			<-m.slots
-			m.running.Done()
-		}()
-		renewCtx, stopRenew := context.WithCancel(runnerCtx)
-		renewDone := make(chan struct{})
-		go func() {
-			defer close(renewDone)
-			m.keepKeyLeaseAlive(renewCtx, key, leasePrefix, cancelRunner)
-		}()
-
-		var runErr error
-		if hasWork {
-			runner.notifyChat()
-			runErr = runner.run(runnerCtx)
-		} else {
-			runErr = runner.runDueHotCompaction(runnerCtx)
-		}
-		stopRenew()
-		<-renewDone
-		cancelRunner(nil)
-
-		m.mutex.Lock()
-		delete(m.runners, userID)
-		m.mutex.Unlock()
-		m.releaseKeyLease(userID, key, leasePrefix)
-
-		runner.notifyChat()
-
-		lostLease := errors.Is(runErr, errLostLease) || errors.Is(context.Cause(runnerCtx), errLostLease)
-		if !lostLease {
-			m.requeueIfHasWork(userID)
-		}
-		if runErr != nil && ctx.Err() == nil && !lostLease {
-			slog.Error("agent run stopped", "user_id", userID, "error", runErr)
-		}
+		defer close(renewDone)
+		m.keepKeyLeaseAlive(renewCtx, key, leasePrefix, cancelRunner)
 	}()
+
+	var runErr error
+	if hasWork {
+		runner.notifyChat()
+		runErr = runner.run(runnerCtx)
+	} else {
+		runErr = runner.runDueHotCompaction(runnerCtx)
+	}
+	stopRenew()
+	<-renewDone
+	cancelRunner(nil)
+
+	m.releaseKeyLease(userID, key, leasePrefix)
+	runner.notifyChat()
+
+	lostLease := errors.Is(runErr, errLostLease) || errors.Is(context.Cause(runnerCtx), errLostLease)
+	if runErr != nil && m.runCtx.Err() == nil && !lostLease {
+		slog.Error("agent run stopped", "user_id", userID, "error", runErr)
+	}
+	return runErr == nil && !lostLease && m.runCtx.Err() == nil
 }
 
 // keepKeyLeaseAlive 在 Runner 运行期间定时续期 Redis 租约；租约被取代或超期无法续上时立即中止本机执行。
@@ -409,26 +404,27 @@ func (m *Manager) releaseKeyLease(userID uuid.UUID, key, leasePrefix string) {
 	}
 }
 
-// requeueIfHasWork 在释放 Main 租约后复查数据库持久待办与到期热压缩：有未完工作（含停机打断或退出临界区到达的新输入）时立即重新入队。
-func (m *Manager) requeueIfHasWork(userID uuid.UUID) {
-	cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+// hasPendingWork 在释放 Main 租约后复查数据库持久待办与到期热压缩，判断退出临界区内是否已有新工作到达。
+func (m *Manager) hasPendingWork(userID uuid.UUID) bool {
+	checkCtx, cancel := context.WithTimeout(m.runCtx, 3*time.Second)
 	defer cancel()
 	queries := database.New(m.databasePool)
-	hasWork, err := queries.HasMainWork(cleanup, userID)
+	hasWork, err := queries.HasMainWork(checkCtx, userID)
 	if err != nil {
-		slog.Error("recheck Main work after release failed", "user_id", userID, "error", err)
-		return
-	}
-	if !hasWork {
-		hasWork, err = queries.HasDueHotCompaction(cleanup, userID)
-		if err != nil {
-			slog.Error("recheck due hot compaction after release failed", "user_id", userID, "error", err)
-			return
+		if m.runCtx.Err() == nil {
+			slog.Error("recheck Main work after release failed", "user_id", userID, "error", err)
 		}
+		return false
 	}
 	if hasWork {
-		if err := m.enqueueWake(cleanup, userID); err != nil {
-			slog.Error("requeue pending user failed", "user_id", userID, "error", err)
-		}
+		return true
 	}
+	hasDueHotCompact, err := queries.HasDueHotCompaction(checkCtx, userID)
+	if err != nil {
+		if m.runCtx.Err() == nil {
+			slog.Error("recheck due hot compaction after release failed", "user_id", userID, "error", err)
+		}
+		return false
+	}
+	return hasDueHotCompact
 }

@@ -99,7 +99,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer pushService.Wait()
-	manager := agent.NewManager(databasePool, redisClient, appConfig, serviceSettings, objectStore, pushService)
+	manager := agent.NewManager(stopCtx, databasePool, redisClient, appConfig, serviceSettings, objectStore, pushService)
 	managerDone := make(chan error, 1)
 	go func() {
 		err := manager.Start(stopCtx)
