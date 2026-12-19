@@ -315,7 +315,7 @@ export const cycleSpeechSpeedAtom = appRuntime.fn((_arg: void, get) =>
   withSpeechPlayer(get, (player) => player.cycleSpeed),
 );
 
-// transcribeAudioAtom 调用后端 OpenRouter ASR 转写单段 WAV 语音，供输入框实时听写使用。
+// transcribeAudioAtom 调用后端 OpenRouter ASR 转写整段 WAV 语音，供输入框语音输入使用。
 export const transcribeAudioAtom = appRuntime.fn<{
   readonly token: string;
   readonly wav: Uint8Array;
