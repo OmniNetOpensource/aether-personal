@@ -1012,14 +1012,30 @@
     @apply max-w-[520px] rounded-lg border border-line bg-file-surface px-[15px] shadow-card;
   }
 
-  /* 行内视频嵌入 Card 时收为 10px 同心圆角并随父容器铺满，避免双层嵌套与宽度受限。 */
+  /* 行内视频与 Image 共用 468px 宽边界与 16px 圆角；嵌入 Card 时收为 10px 同心圆角并随父容器铺满，统一放在 components 层避免被 utilities 覆盖。 */
+  .openui-video {
+    @apply w-fit min-w-[min(174px,100%)] max-w-[min(468px,100%)];
+
+    & > .openui-video-surface {
+      @apply rounded-lg;
+
+      & > .openui-video-element {
+        @apply h-auto w-auto;
+      }
+
+      & > .openui-video-element.openui-video-pending {
+        @apply min-h-[180px] w-[min(320px,100%)];
+      }
+    }
+  }
+
   .openui-body > .openui-video {
-    @apply w-full max-w-full;
+    @apply w-full min-w-0 max-w-full;
 
     & > .openui-video-surface {
       @apply w-full rounded-md;
 
-      & > video {
+      & > .openui-video-element {
         @apply mx-auto w-full object-contain;
       }
     }

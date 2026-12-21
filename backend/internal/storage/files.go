@@ -338,26 +338,90 @@ func PlayableVideoMIME(mimeType string) bool {
 	}
 }
 
-// DetectVideoMIME 基于容器头部魔数识别浏览器可播视频格式（MP4、WebM、QuickTime MOV），避免依赖不完整的标准库嗅探或误放行 MKV/图片/纯音频。
-func DetectVideoMIME(head []byte) (string, bool) {
-	// WebM 使用 EBML 头（0x1A45DFA3），并要求 DocType 声明 webm，与浏览器不原生支持的 Matroska（mkv）区分。
-	if len(head) >= 4 && bytes.Equal(head[:4], []byte{0x1A, 0x45, 0xDF, 0xA3}) {
-		if bytes.Contains(head, []byte("webm")) {
-			return "video/webm", true
+// parseEBMLVint 读取 EBML 变长无符号整数，返回解码值、消耗字节数及是否合法。
+func parseEBMLVint(data []byte, keepMarker bool) (uint64, int, bool) {
+	if len(data) == 0 || data[0] == 0 {
+		return 0, 0, false
+	}
+	width := 1
+	mask := byte(0x80)
+	for width <= 8 && (data[0]&mask) == 0 {
+		mask >>= 1
+		width++
+	}
+	if width > 8 || width > len(data) {
+		return 0, 0, false
+	}
+	value := uint64(data[0])
+	if !keepMarker {
+		value &= uint64(mask - 1)
+	}
+	for i := 1; i < width; i++ {
+		value = (value << 8) | uint64(data[i])
+	}
+	return value, width, true
+}
+
+// isWebMHeader 按 EBML 规范解析头部的 DocType 元素（ID 0x4282），仅在精确声明 "webm" 时返回 true。
+func isWebMHeader(head []byte) bool {
+	if len(head) < 5 || !bytes.Equal(head[:4], []byte{0x1A, 0x45, 0xDF, 0xA3}) {
+		return false
+	}
+	headerSize, sizeWidth, ok := parseEBMLVint(head[4:], false)
+	if !ok {
+		return false
+	}
+	pos := 4 + sizeWidth
+	end := len(head)
+	if headerSize < uint64(end-pos) {
+		end = pos + int(headerSize)
+	}
+	for pos < end {
+		elemID, idWidth, ok := parseEBMLVint(head[pos:end], true)
+		if !ok {
+			return false
 		}
+		pos += idWidth
+		elemSize, elemSizeWidth, ok := parseEBMLVint(head[pos:end], false)
+		if !ok {
+			return false
+		}
+		pos += elemSizeWidth
+		if elemSize > uint64(end-pos) {
+			return false
+		}
+		payload := head[pos : pos+int(elemSize)]
+		if elemID == 0x4282 {
+			return string(bytes.TrimRight(payload, "\x00")) == "webm"
+		}
+		pos += int(elemSize)
+	}
+	return false
+}
+
+// DetectVideoMIME 基于容器头部魔数识别浏览器可播视频格式（MP4、WebM、QuickTime MOV），严格排除 MKV、纯音频 M4A 及图片容器。
+func DetectVideoMIME(head []byte) (string, bool) {
+	if isWebMHeader(head) {
+		return "video/webm", true
+	}
+	// ISO BMFF ftyp 盒最小结构为 16 字节（size[4] + "ftyp"[4] + major_brand[4] + minor_version[4]），且总长按 4 字节对齐。
+	if len(head) < 16 || !bytes.Equal(head[4:8], []byte("ftyp")) {
 		return "", false
 	}
-	// ISO BMFF 容器：前 4 字节为大端盒长，第 4..8 字节为 "ftyp"，第 8..12 字节为主品牌，第 16 字节起为兼容品牌列表。
-	if len(head) < 12 || !bytes.Equal(head[4:8], []byte("ftyp")) {
+	boxSize := binary.BigEndian.Uint32(head[:4])
+	if boxSize < 16 || boxSize%4 != 0 {
 		return "", false
 	}
-	boxSize := int(binary.BigEndian.Uint32(head[:4]))
-	if boxSize < 12 {
-		return "", false
+	limit := len(head)
+	if uint64(boxSize) < uint64(limit) {
+		limit = int(boxSize)
 	}
-	limit := min(len(head), boxSize)
 	major := string(head[8:12])
-	if major == "qt  " {
+	// 明确拒绝主品牌为纯音频或静态/动态图片的 ISO BMFF 容器（如 FFmpeg 生成的 M4A 常携带 isom/iso2 兼容品牌）。
+	switch major {
+	case "M4A ", "M4B ", "M4P ", "avif", "avis", "heic", "heix", "hevc", "mif1", "msf1", "jp2 ", "jpx ":
+		return "", false
+	case "qt  ":
 		return "video/quicktime", true
 	}
 	isMP4Brand := func(brand string) bool {
@@ -424,8 +488,17 @@ func (s *Store) OpenMediaRange(ctx context.Context, key, rangeHeader string) (Me
 		}
 		var respErr *smithyhttp.ResponseError
 		if input.Range != nil && errors.As(err, &respErr) && respErr.HTTPStatusCode() == http.StatusRequestedRangeNotSatisfiable {
-			contentRange := "bytes */*"
-			if head, headErr := client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)}); headErr == nil && head.ContentLength != nil {
+			head, headErr := client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+			if headErr != nil {
+				var headNoSuchKey *s3types.NoSuchKey
+				var headNotFound *s3types.NotFound
+				if errors.As(headErr, &headNoSuchKey) || errors.As(headErr, &headNotFound) {
+					return MediaStream{}, ErrObjectNotFound
+				}
+				return MediaStream{}, headErr
+			}
+			contentRange := ""
+			if head.ContentLength != nil {
 				contentRange = fmt.Sprintf("bytes */%d", *head.ContentLength)
 			}
 			return MediaStream{StatusCode: http.StatusRequestedRangeNotSatisfiable, ContentRange: contentRange}, nil

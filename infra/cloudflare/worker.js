@@ -23,24 +23,24 @@ async function serveMedia(response, request, env, isVideo) {
   }
 
   headers.set('Accept-Ranges', 'bytes');
-  const rangeHeaders = request.headers.has('Range') && !request.headers.has('If-Range')
-    ? request.headers
-    : undefined;
+  const rawRange = (request.headers.get('Range') || '').trim();
+  const hasSingleRange = !request.headers.has('If-Range') && rawRange.startsWith('bytes=') && !rawRange.includes(',');
   let object;
   try {
-    object = await env.MEDIA.get(key, rangeHeaders ? { range: rangeHeaders } : undefined);
+    object = await env.MEDIA.get(key, hasSingleRange ? { range: request.headers } : undefined);
   } catch (error) {
-    // R2 对越界或无法满足的字节范围返回错误码 10039，按 HTTP 416 返回真实对象总长。
+    // R2 对越界或无法满足的字节范围返回错误码 10039，按 RFC 9110 返回 404 或带总长的 416。
     if (error instanceof Error && error.message.includes('(10039)')) {
       const head = await env.MEDIA.head(key);
-      headers.set('Content-Range', `bytes */${head ? head.size : '*'}`);
+      if (!head) return new Response(null, { status: 404, headers });
+      headers.set('Content-Range', `bytes */${head.size}`);
       return new Response(null, { status: 416, headers });
     }
     throw error;
   }
   if (!object) return new Response(null, { status: 404, headers });
 
-  if (object.range) {
+  if (hasSingleRange && object.range) {
     const size = object.size;
     let offset = 0;
     let length = size;

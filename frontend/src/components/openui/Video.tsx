@@ -138,15 +138,15 @@ function VideoPlayer({
 
   const label = caption || file.name;
   return (
-    <figure className="openui-video m-0 w-fit min-w-[min(174px,100%)] max-w-[min(468px,100%)]">
+    <figure className="openui-video m-0">
       <div
         ref={containerRef}
-        className="openui-video-surface group relative overflow-hidden rounded-lg bg-surface-muted outline-1 -outline-offset-1 outline-line"
+        className="openui-video-surface group relative overflow-hidden bg-surface-muted outline-1 -outline-offset-1 outline-line"
       >
         <video
           key={attempt}
           ref={videoRef}
-          className={`block max-h-[312px] max-w-full bg-surface-muted ${metadataReady ? 'h-auto w-auto' : 'min-h-[180px] w-[min(320px,100%)]'}`}
+          className={`openui-video-element block max-h-[312px] max-w-full bg-surface-muted ${metadataReady ? '' : 'openui-video-pending'}`}
           src={videoURL(file.storage_url)}
           preload="metadata"
           playsInline
@@ -157,6 +157,7 @@ function VideoPlayer({
             setDuration(formatDuration(currentTarget.duration));
           }}
           onPlay={() => {
+            if (!message.expanded) message.onExpandedChange(true);
             setStarted(true);
             setPlaying(true);
             setActive(id);

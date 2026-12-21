@@ -190,8 +190,14 @@ func (s *server) handleAgentFileUpload(w http.ResponseWriter, r *http.Request, g
 	} else if videoMIME, ok := storage.DetectVideoMIME(headBuf[:n]); ok {
 		component = "Video"
 		targetMIME = videoMIME
-	} else if targetMIME == "" {
-		targetMIME = sniffed
+	} else {
+		if targetMIME == "" {
+			targetMIME = sniffed
+		}
+		// 未通过专用视频魔数核验的文件不得以可播视频 MIME 登记，防止扩展名伪装或 MKV 进入 /api/media/video。
+		if storage.PlayableVideoMIME(targetMIME) {
+			targetMIME = "application/octet-stream"
+		}
 	}
 
 	uploadCtx, cancel := context.WithTimeout(r.Context(), agentFileTransferTimeout)
