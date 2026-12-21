@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -284,34 +285,60 @@ func isRetryableResponsesError(code, errType string) bool {
 	return false
 }
 
-// extractOpenAIResponsesStreamTextDelta 从单条 Responses API SSE 事件中提取输出正文增量，忽略推理摘要与工具调用。
-func extractOpenAIResponsesStreamTextDelta(payload []byte) string {
-	if string(payload) == "[DONE]" {
-		return ""
-	}
-	var event struct {
-		Type  string `json:"type"`
-		Delta string `json:"delta"`
-	}
-	if json.Unmarshal(payload, &event) != nil || event.Type != "response.output_text.delta" {
-		return ""
-	}
-	return event.Delta
+// openAIResponsesStreamTracker 追踪 Responses API 流式响应中的多条 message 项：
+// 仅在某个 item 首次出现非空白正文字符时分配递增的 0-based 消息下标，并补发此前缓冲的前导空白，避免空消息产生空白气泡。
+type openAIResponsesStreamTracker struct {
+	nextIndex    int
+	itemIndex    map[string]int
+	leadingSpace map[string]string
 }
 
-// extractOpenAIResponsesStreamThoughtDelta 从单条 Responses API SSE 事件中提取推理摘要文本增量。
-func extractOpenAIResponsesStreamThoughtDelta(payload []byte) string {
+// newOpenAIResponsesStreamTracker 创建单次 Responses 流式请求使用的消息序号追踪器。
+func newOpenAIResponsesStreamTracker() openAIResponsesStreamTracker {
+	return openAIResponsesStreamTracker{
+		itemIndex:    map[string]int{},
+		leadingSpace: map[string]string{},
+	}
+}
+
+// extract 从单条 Responses API SSE 事件中提取推理摘要或带消息下标的正文增量。
+func (t *openAIResponsesStreamTracker) extract(payload []byte) StreamDelta {
 	if string(payload) == "[DONE]" {
-		return ""
+		return StreamDelta{}
 	}
 	var event struct {
-		Type  string `json:"type"`
-		Delta string `json:"delta"`
+		Type        string `json:"type"`
+		Delta       string `json:"delta"`
+		ItemID      string `json:"item_id"`
+		OutputIndex int    `json:"output_index"`
 	}
-	if json.Unmarshal(payload, &event) != nil || event.Type != "response.reasoning_summary_text.delta" {
-		return ""
+	if json.Unmarshal(payload, &event) != nil || event.Delta == "" {
+		return StreamDelta{}
 	}
-	return event.Delta
+	switch event.Type {
+	case "response.reasoning_summary_text.delta":
+		return StreamDelta{Thought: event.Delta}
+	case "response.output_text.delta":
+		key := event.ItemID
+		if key == "" {
+			key = strconv.Itoa(event.OutputIndex)
+		}
+		if idx, ok := t.itemIndex[key]; ok {
+			return StreamDelta{MessageIndex: idx, Text: event.Delta}
+		}
+		pending := t.leadingSpace[key] + event.Delta
+		if strings.TrimSpace(pending) == "" {
+			t.leadingSpace[key] = pending
+			return StreamDelta{}
+		}
+		delete(t.leadingSpace, key)
+		idx := t.nextIndex
+		t.nextIndex++
+		t.itemIndex[key] = idx
+		return StreamDelta{MessageIndex: idx, Text: pending}
+	default:
+		return StreamDelta{}
+	}
 }
 
 // decodeOpenAIResponsesStream 解析 Responses API SSE 事件，拼回统一 llm.Response 并保留原生 output 项供同模型续接。
@@ -430,8 +457,17 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 		}
 	}
 
-	var textBuilder strings.Builder
-	var reasoningBuilder strings.Builder
+	// 按非空 message 切分原生输出项：每段保留自身及前置 reasoning，尾部 reasoning 与全部工具调用挂在最后一条上；
+	// 下一轮请求依次展开每条的 openai_responses_output 即可无损还原原始顺序与加密推理前缀。
+	type responsesSegment struct {
+		text         string
+		reasoning    string
+		nativeOutput []json.RawMessage
+		toolCalls    []map[string]any
+	}
+	var segments []responsesSegment
+	var pendingOutput []json.RawMessage
+	var pendingReasoning strings.Builder
 	toolCalls := []map[string]any{}
 	for _, rawItem := range nativeOutput {
 		var item struct {
@@ -452,23 +488,34 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 		if err := json.Unmarshal(rawItem, &item); err != nil {
 			return response, false, fmt.Errorf("decode OpenAI Responses output item: %w", err)
 		}
+		pendingOutput = append(pendingOutput, rawItem)
 		switch item.Type {
 		case "message":
+			var msgText strings.Builder
 			for _, part := range item.Content {
 				switch part.Type {
 				case "output_text", "text":
-					textBuilder.WriteString(part.Text)
+					msgText.WriteString(part.Text)
 				case "refusal":
-					textBuilder.WriteString(part.Refusal)
+					msgText.WriteString(part.Refusal)
 				}
+			}
+			if strings.TrimSpace(msgText.String()) != "" {
+				segments = append(segments, responsesSegment{
+					text:         msgText.String(),
+					reasoning:    pendingReasoning.String(),
+					nativeOutput: pendingOutput,
+				})
+				pendingOutput = nil
+				pendingReasoning.Reset()
 			}
 		case "reasoning":
 			for _, part := range item.Summary {
 				if part.Text != "" {
-					if reasoningBuilder.Len() > 0 {
-						reasoningBuilder.WriteString("\n")
+					if pendingReasoning.Len() > 0 {
+						pendingReasoning.WriteString("\n")
 					}
-					reasoningBuilder.WriteString(part.Text)
+					pendingReasoning.WriteString(part.Text)
 				}
 			}
 		case "function_call":
@@ -493,40 +540,73 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 		}
 	}
 
-	text := textBuilder.String()
-	if text == "" {
-		text = deltaText.String()
-	}
-	reasoning := reasoningBuilder.String()
-	if reasoning == "" {
-		reasoning = deltaReasoning.String()
-	}
-	if string(prepared.ToolChoice) == `"none"` && strings.TrimSpace(text) == "" {
-		return response, false, fmt.Errorf("OpenAI Responses returned no summary text")
+	if len(segments) == 0 {
+		reasoning := pendingReasoning.String()
+		if reasoning == "" {
+			reasoning = deltaReasoning.String()
+		}
+		segments = []responsesSegment{{
+			text:         deltaText.String(),
+			reasoning:    reasoning,
+			nativeOutput: pendingOutput,
+			toolCalls:    toolCalls,
+		}}
+	} else {
+		last := &segments[len(segments)-1]
+		last.nativeOutput = append(last.nativeOutput, pendingOutput...)
+		if trailing := pendingReasoning.String(); trailing != "" {
+			if last.reasoning != "" {
+				last.reasoning += "\n" + trailing
+			} else {
+				last.reasoning = trailing
+			}
+		}
+		last.toolCalls = toolCalls
 	}
 
-	messageFields := map[string]any{
-		"role":                    "assistant",
-		"content":                 text,
-		"tool_calls":              toolCalls,
-		"openai_responses_output": nativeOutput,
-		"openai_responses_model":  prepared.Model,
+	if string(prepared.ToolChoice) == `"none"` {
+		hasText := false
+		for _, seg := range segments {
+			if strings.TrimSpace(seg.text) != "" {
+				hasText = true
+				break
+			}
+		}
+		if !hasText {
+			return response, false, fmt.Errorf("OpenAI Responses returned no summary text")
+		}
 	}
-	if reasoning != "" {
-		messageFields["reasoning"] = reasoning
+
+	response.Messages = make([]json.RawMessage, 0, len(segments))
+	for _, seg := range segments {
+		calls := seg.toolCalls
+		if calls == nil {
+			calls = []map[string]any{}
+		}
+		output := seg.nativeOutput
+		if output == nil {
+			output = []json.RawMessage{}
+		}
+		messageFields := map[string]any{
+			"role":                    "assistant",
+			"content":                 seg.text,
+			"tool_calls":              calls,
+			"openai_responses_output": output,
+			"openai_responses_model":  prepared.Model,
+		}
+		if seg.reasoning != "" {
+			messageFields["reasoning"] = seg.reasoning
+		}
+		message, err := json.Marshal(messageFields)
+		if err != nil {
+			return response, false, err
+		}
+		response.Messages = append(response.Messages, message)
 	}
-	message, err := json.Marshal(messageFields)
-	if err != nil {
-		return response, false, err
-	}
-	finishReason := "stop"
+	response.FinishReason = "stop"
 	if len(toolCalls) > 0 {
-		finishReason = "tool_calls"
+		response.FinishReason = "tool_calls"
 	}
-	response.Choices = append(response.Choices, struct {
-		Message      json.RawMessage `json:"message"`
-		FinishReason string          `json:"finish_reason"`
-	}{message, finishReason})
 	return response, false, nil
 }
 

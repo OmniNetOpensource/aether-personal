@@ -311,6 +311,46 @@ func (q *Queries) InsertContextSummary(ctx context.Context, arg InsertContextSum
 	return err
 }
 
+const insertMainReply = `-- name: InsertMainReply :one
+INSERT INTO messages (user_id, role, content, step_id, visible)
+VALUES (
+    $1,
+    'assistant',
+    ($2::jsonb - 'parts') ||
+    CASE WHEN cardinality($3::text[]) > 0 THEN
+        (SELECT jsonb_build_object('parts', coalesce(jsonb_agg(jsonb_build_object(
+            'type','file','file',jsonb_build_object('storage_url',u.source,'name',u.name,'size',u.size,'mime_type',u.mime_type)
+        ) ORDER BY array_position($3::text[], u.source)), '[]'::jsonb))
+         FROM workspace_uploads u WHERE u.user_id = $1 AND u.source = ANY($3::text[]))
+    ELSE '{}'::jsonb END,
+    $4,
+    $5::boolean
+)
+RETURNING id
+`
+
+type InsertMainReplyParams struct {
+	UserID  uuid.UUID
+	Content []byte
+	Sources []string
+	StepID  *uuid.UUID
+	Visible bool
+}
+
+// 在一次模型响应包含多条可见消息且未发生并发插话时，紧接占位行之后写入后续助手消息并附加可信文件 parts，返回新行 ID。
+func (q *Queries) InsertMainReply(ctx context.Context, arg InsertMainReplyParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, insertMainReply,
+		arg.UserID,
+		arg.Content,
+		arg.Sources,
+		arg.StepID,
+		arg.Visible,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertUserMessage = `-- name: InsertUserMessage :one
 WITH inserted AS (
 INSERT INTO messages (user_id, role, content, sender, client_message_id, visible)

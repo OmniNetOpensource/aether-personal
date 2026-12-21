@@ -16,6 +16,7 @@ import (
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/errorcollector"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/llm"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/google/uuid"
@@ -45,18 +46,17 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 			activeModel = retry.backupModel
 		}
 		retry.reset()
-		var message assistantMessage
-		_ = json.Unmarshal(response.Choices[0].Message, &message)
-		replyText := AssistantTextToUser(response.Choices[0].Message)
-		final := len(message.ToolCalls) == 0
-		if err := r.saveReply(ctx, stepID, replyID, response, replyText, through, final); err != nil {
+		var lastMessage assistantMessage
+		_ = json.Unmarshal(response.Messages[len(response.Messages)-1], &lastMessage)
+		final := len(lastMessage.ToolCalls) == 0
+		if err := r.saveReply(ctx, stepID, replyID, response, through, final); err != nil {
 			return r.failRun(ctx, through, err)
 		}
 		// 最终回复已落库，推送已发起，延迟热压缩待办已在同事务登记。
 		if final {
 			return roundDone, nil
 		}
-		if err := r.executeToolCalls(ctx, stepID, message.ToolCalls, DisplayCapabilitiesFor(activeModel)); err != nil {
+		if err := r.executeToolCalls(ctx, stepID, lastMessage.ToolCalls, DisplayCapabilitiesFor(activeModel)); err != nil {
 			return r.failRun(ctx, through, err)
 		}
 		return roundDone, nil
@@ -131,19 +131,37 @@ func (r *Runner) abandonAttempt(ctx context.Context, stepID uuid.UUID, reason st
 	return nil
 }
 
-// saveReply 在同一租约事务内发布助手消息、交互请求、步骤记账和延迟热压缩登记。
-func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, response chatResponse, replyText string, through int64, final bool) error {
+// saveReply 在同一租约事务内发布助手消息（多消息且无并发插话时拆成连续多行）、交互请求、步骤记账和延迟热压缩登记。
+func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, response chatResponse, through int64, final bool) error {
 	// 在用户消息锁外处理模型输出。交互声明不合法时只展示正文，不让错误定义覆盖已有请求。
-	sources := inlineFileSources(replyText)
+	type preparedReply struct {
+		content json.RawMessage
+		text    string
+		sources []string
+	}
+	replies := make([]preparedReply, len(response.Messages))
+	var visibleTexts []string
+	for index, raw := range response.Messages {
+		text := AssistantTextToUser(raw)
+		replies[index] = preparedReply{
+			content: raw,
+			text:    text,
+			sources: inlineFileSources(text),
+		}
+		if text != "" {
+			visibleTexts = append(visibleTexts, text)
+		}
+	}
+	lastText := replies[len(replies)-1].text
 	var pushText string
 	var interaction *inlineRequest
 	if final {
 		var err error
-		interaction, err = inlineInteraction(replyText, r.userID, replyID)
+		interaction, err = inlineInteraction(lastText, r.userID, replyID)
 		if err != nil {
 			slog.Warn("invalid OpenUI interaction", "reply_id", replyID, "error", err)
 		} else if interaction == nil {
-			pushText = replyText
+			pushText = strings.Join(visibleTexts, "\n\n")
 		} else if interaction.credential != nil {
 			// 声明登录不再需要先执行沙箱命令。没有浏览器可供代填时只展示回复，不创建凭据请求。
 			available, err := r.sandbox.Available(ctx, r.userID)
@@ -155,37 +173,86 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 			}
 		}
 	}
-	scheduleHotCompact := final && replyText != "" && response.Usage.PromptTokens != nil && *response.Usage.PromptTokens >= hotCompactAtTokens
+	scheduleHotCompact := final && len(visibleTexts) > 0 && response.Usage.PromptTokens != nil && *response.Usage.PromptTokens >= hotCompactAtTokens
 	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
 		if err := r.lockAndVerifyLease(ctx, queries); err != nil {
 			return err
 		}
-		if err := queries.CompleteMainReply(ctx, database.CompleteMainReplyParams{ID: replyID, Content: response.Choices[0].Message, Visible: replyText != "", Sources: sources}); err != nil {
-			return err
-		}
-		// 模型请求发出后不会中断。若已有更新输入，保留原回复但不开放过时的按钮。
-		if interaction != nil {
-			newer, err := queries.HasNewMainInput(ctx, database.HasNewMainInputParams{UserID: r.userID, Through: through})
+		var newer bool
+		if len(replies) > 1 || interaction != nil {
+			var err error
+			newer, err = queries.HasNewMainInput(ctx, database.HasNewMainInputParams{UserID: r.userID, Through: through})
 			if err != nil {
 				return err
 			}
-			if !newer {
-				if err := queries.SupersedePendingInteractions(ctx, r.userID); err != nil {
+		}
+		lastReplyID := replyID
+		if len(replies) == 1 {
+			if err := queries.CompleteMainReply(ctx, database.CompleteMainReplyParams{
+				ID:      replyID,
+				Content: replies[0].content,
+				Visible: replies[0].text != "",
+				Sources: replies[0].sources,
+			}); err != nil {
+				return err
+			}
+		} else if newer {
+			// 请求期间已有并发新输入：合并写回原占位行，保持新输入稳居队尾以便 main_work 立刻拉起下一轮。
+			mergedContent, err := llm.MergeAssistantMessages(response.Messages)
+			if err != nil {
+				return err
+			}
+			mergedText := AssistantTextToUser(mergedContent)
+			if err := queries.CompleteMainReply(ctx, database.CompleteMainReplyParams{
+				ID:      replyID,
+				Content: mergedContent,
+				Visible: mergedText != "",
+				Sources: inlineFileSources(mergedText),
+			}); err != nil {
+				return err
+			}
+		} else {
+			if err := queries.CompleteMainReply(ctx, database.CompleteMainReplyParams{
+				ID:      replyID,
+				Content: replies[0].content,
+				Visible: replies[0].text != "",
+				Sources: replies[0].sources,
+			}); err != nil {
+				return err
+			}
+			for _, reply := range replies[1:] {
+				nextID, err := queries.InsertMainReply(ctx, database.InsertMainReplyParams{
+					UserID:  r.userID,
+					Content: reply.content,
+					StepID:  &stepID,
+					Visible: reply.text != "",
+					Sources: reply.sources,
+				})
+				if err != nil {
 					return err
 				}
-				// 登录通知只展示登记的域名，普通交互只展示问题，避免把声明或默认值发到锁屏。
-				if login := interaction.credential; login != nil {
-					if err := queries.InsertCredentialRequest(ctx, *login); err != nil {
-						return err
-					}
-					pushText = "请确认登录 " + login.Site
-				} else {
-					if _, err := queries.InsertFormRequest(ctx, *interaction.form); err != nil {
-						return err
-					}
-					pushText = interaction.form.Title
+				lastReplyID = nextID
+			}
+		}
+		// 模型请求发出后不会中断。若已有更新输入，保留原回复但不开放过时的按钮。
+		if interaction != nil && !newer {
+			if err := queries.SupersedePendingInteractions(ctx, r.userID); err != nil {
+				return err
+			}
+			// 登录通知只展示登记的域名，普通交互只展示问题，避免把声明或默认值发到锁屏。
+			if login := interaction.credential; login != nil {
+				login.MessageID = &lastReplyID
+				if err := queries.InsertCredentialRequest(ctx, *login); err != nil {
+					return err
 				}
+				pushText = "请确认登录 " + login.Site
+			} else {
+				interaction.form.MessageID = &lastReplyID
+				if _, err := queries.InsertFormRequest(ctx, *interaction.form); err != nil {
+					return err
+				}
+				pushText = interaction.form.Title
 			}
 		}
 		if err := queries.FinishStep(ctx, database.FinishStepParams{
@@ -201,7 +268,7 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 			return queries.UpsertPendingHotCompaction(ctx, database.UpsertPendingHotCompactionParams{
 				UserID:  r.userID,
 				StepID:  stepID,
-				ReplyID: replyID,
+				ReplyID: lastReplyID,
 				DueAt:   time.Now().UTC().Add(hotCompactDelay),
 			})
 		}
@@ -467,7 +534,10 @@ func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentCo
 	if err != nil {
 		return fmt.Errorf("compact context: %w", err)
 	}
-	message := result.Choices[0].Message
+	message, err := llm.MergeAssistantMessages(result.Messages)
+	if err != nil {
+		return fmt.Errorf("compact context: %w", err)
+	}
 	summary := AssistantTextToUser(message)
 	if summary == "" || len(parseContextMessage(message).ToolCalls) > 0 {
 		return errors.New("compact response must contain summary text without tool calls")

@@ -376,10 +376,8 @@ func decodeGeminiResponse(body []byte, prepared Request) (Response, error) {
 	if len(calls) > 0 {
 		finish = "tool_calls"
 	}
-	response.Choices = append(response.Choices, struct {
-		Message      json.RawMessage `json:"message"`
-		FinishReason string          `json:"finish_reason"`
-	}{message, finish})
+	response.Messages = []json.RawMessage{message}
+	response.FinishReason = finish
 	return response, nil
 }
 

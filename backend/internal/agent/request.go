@@ -71,16 +71,26 @@ func (r *Runner) sendRequest(ctx, budget context.Context, stepID uuid.UUID, requ
 		statusUpdated = true
 		r.setStatus(title)
 	})
-	onTextDelta := func(delta string) {
+	onThoughtDelta := func(delta string) {
+		// 多条消息之间再次进入推理时，先刷出上一段正文缓冲并把状态条切回思考态，便于前端展示新阶段标题。
+		if replyingAnnounced {
+			broadcaster.flush()
+			replyingAnnounced = false
+			statusUpdated = true
+			r.setStatus(DefaultThinkingStatus)
+		}
+		thoughts.push(delta)
+	}
+	onTextDelta := func(index int, delta string) {
 		if !replyingAnnounced && strings.TrimSpace(delta) != "" {
 			thoughts.flush()
 			replyingAnnounced = true
 			statusUpdated = true
 			r.setStatus(ReplyingStatus)
 		}
-		broadcaster.push(delta)
+		broadcaster.push(index, delta)
 	}
-	response, retryable, err := r.sendModelRequestWithStream(budget, request, onTextDelta, thoughts.push)
+	response, retryable, err := r.sendModelRequestWithStream(budget, request, onTextDelta, onThoughtDelta)
 	if err != nil {
 		r.resetStream(replyID)
 		if statusUpdated {
@@ -99,7 +109,7 @@ func (r *Runner) sendModelRequest(ctx context.Context, prepared modelRequest) (r
 }
 
 // sendModelRequestWithStream 发送一次已组装好的模型请求：按当前模型能力降级不兼容的历史图片引用，再展开图片并解析供应商配置，边读 SSE 边回调可见正文与思考摘要增量，流结束后统一解码。
-func (r *Runner) sendModelRequestWithStream(ctx context.Context, prepared modelRequest, onTextDelta, onThoughtDelta func(string)) (response chatResponse, retryable bool, err error) {
+func (r *Runner) sendModelRequestWithStream(ctx context.Context, prepared modelRequest, onTextDelta func(int, string), onThoughtDelta func(string)) (response chatResponse, retryable bool, err error) {
 	if !DisplayCapabilitiesFor(prepared.Model).Image {
 		prepared.Messages = degradeImageBlocks(prepared.Messages)
 	}
@@ -145,17 +155,14 @@ func (r *Runner) sendModelRequestWithStream(ctx context.Context, prepared modelR
 	}
 	var onPayload func([]byte)
 	if onTextDelta != nil || onThoughtDelta != nil {
-		protocol := llmConfig.Protocol
+		extractor := llm.NewStreamExtractor(llmConfig.Protocol)
 		onPayload = func(payload []byte) {
-			if onThoughtDelta != nil {
-				if thoughtDelta := llm.ExtractStreamThoughtDelta(protocol, payload); thoughtDelta != "" {
-					onThoughtDelta(thoughtDelta)
-				}
+			delta := extractor.Extract(payload)
+			if onThoughtDelta != nil && delta.Thought != "" {
+				onThoughtDelta(delta.Thought)
 			}
-			if onTextDelta != nil {
-				if delta := llm.ExtractStreamTextDelta(protocol, payload); delta != "" {
-					onTextDelta(delta)
-				}
+			if onTextDelta != nil && delta.Text != "" {
+				onTextDelta(delta.MessageIndex, delta.Text)
 			}
 		}
 	}
@@ -214,15 +221,16 @@ func (r *Runner) sendModelRequestWithStream(ctx context.Context, prepared modelR
 			"routing_headers", routingHeaders,
 		)
 	}
-	if len(response.Choices) == 0 {
-		return response, false, fmt.Errorf("model provider returned no choices")
+	if len(response.Messages) == 0 {
+		return response, false, fmt.Errorf("model provider returned no messages")
 	}
-	var message struct {
-		Role      string     `json:"role"`
-		ToolCalls []toolCall `json:"tool_calls"`
-	}
-	if json.Unmarshal(response.Choices[0].Message, &message) != nil || message.Role != "assistant" {
-		return response, false, fmt.Errorf("model provider returned invalid assistant message")
+	for _, raw := range response.Messages {
+		var message struct {
+			Role string `json:"role"`
+		}
+		if json.Unmarshal(raw, &message) != nil || message.Role != "assistant" {
+			return response, false, fmt.Errorf("model provider returned invalid assistant message")
+		}
 	}
 	return response, false, nil
 }
