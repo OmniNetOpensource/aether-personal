@@ -10,7 +10,7 @@ import { BTN_PRIMARY_CLASS, DIALOG_CLOSE_CLASS } from '../ModalDialog.js';
 import { WorkspaceFiles } from './files.js';
 
 // 只有真实消息正文提供展开能力。分享图片单独渲染 Markdown，只展示标题。
-type ArtifactMessageState = {
+export type ArtifactMessageState = {
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
 };

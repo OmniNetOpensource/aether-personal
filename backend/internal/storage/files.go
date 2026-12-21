@@ -1,13 +1,15 @@
-// 本文件管理聊天工作区文件的 R2 预签名直传、短时效直读签名、纯文本直读与下载签名：文件保存在用户专属子目录，下载链接按原文件名返回。
+// 本文件管理聊天工作区文件的 R2 预签名直传、短时效直读签名、纯文本直读、视频魔数识别与范围流式读取：文件保存在用户专属子目录，下载链接按原文件名返回。
 
 package storage
 
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -18,6 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/google/uuid"
 )
 
@@ -325,6 +328,133 @@ func (s *Store) ReadTextFile(ctx context.Context, reference string, maxBytes int
 	return size, string(bytes.TrimPrefix(data, utf8BOM)), true, nil
 }
 
+// PlayableVideoMIME 判断媒体类型是否属于浏览器可安全内联播放的视频格式白名单。
+func PlayableVideoMIME(mimeType string) bool {
+	switch cleanMIMEType(mimeType) {
+	case "video/mp4", "video/webm", "video/quicktime":
+		return true
+	default:
+		return false
+	}
+}
+
+// parseEBMLVint 读取 EBML 变长无符号整数，返回解码值、消耗字节数及是否合法。
+func parseEBMLVint(data []byte, keepMarker bool) (uint64, int, bool) {
+	if len(data) == 0 || data[0] == 0 {
+		return 0, 0, false
+	}
+	width := 1
+	mask := byte(0x80)
+	for width <= 8 && (data[0]&mask) == 0 {
+		mask >>= 1
+		width++
+	}
+	if width > 8 || width > len(data) {
+		return 0, 0, false
+	}
+	value := uint64(data[0])
+	if !keepMarker {
+		value &= uint64(mask - 1)
+	}
+	for i := 1; i < width; i++ {
+		value = (value << 8) | uint64(data[i])
+	}
+	return value, width, true
+}
+
+// isWebMHeader 按 EBML 规范解析头部的 DocType 元素（ID 0x4282），仅在精确声明 "webm" 时返回 true。
+func isWebMHeader(head []byte) bool {
+	if len(head) < 5 || !bytes.Equal(head[:4], []byte{0x1A, 0x45, 0xDF, 0xA3}) {
+		return false
+	}
+	headerSize, sizeWidth, ok := parseEBMLVint(head[4:], false)
+	if !ok {
+		return false
+	}
+	pos := 4 + sizeWidth
+	end := len(head)
+	if headerSize < uint64(end-pos) {
+		end = pos + int(headerSize)
+	}
+	for pos < end {
+		elemID, idWidth, ok := parseEBMLVint(head[pos:end], true)
+		if !ok {
+			return false
+		}
+		pos += idWidth
+		elemSize, elemSizeWidth, ok := parseEBMLVint(head[pos:end], false)
+		if !ok {
+			return false
+		}
+		pos += elemSizeWidth
+		if elemSize > uint64(end-pos) {
+			return false
+		}
+		payload := head[pos : pos+int(elemSize)]
+		if elemID == 0x4282 {
+			return string(bytes.TrimRight(payload, "\x00")) == "webm"
+		}
+		pos += int(elemSize)
+	}
+	return false
+}
+
+// DetectVideoMIME 基于容器头部魔数识别浏览器可播视频格式（MP4、WebM、QuickTime MOV），严格排除 MKV、纯音频 M4A 及图片容器。
+func DetectVideoMIME(head []byte) (string, bool) {
+	if isWebMHeader(head) {
+		return "video/webm", true
+	}
+	// ISO BMFF ftyp 盒最小结构为 16 字节（size[4] + "ftyp"[4] + major_brand[4] + minor_version[4]），且总长按 4 字节对齐。
+	if len(head) < 16 || !bytes.Equal(head[4:8], []byte("ftyp")) {
+		return "", false
+	}
+	boxSize := binary.BigEndian.Uint32(head[:4])
+	if boxSize < 16 || boxSize%4 != 0 {
+		return "", false
+	}
+	limit := len(head)
+	if uint64(boxSize) < uint64(limit) {
+		limit = int(boxSize)
+	}
+	major := string(head[8:12])
+	// 明确拒绝主品牌为纯音频或静态/动态图片的 ISO BMFF 容器（如 FFmpeg 生成的 M4A 常携带 isom/iso2 兼容品牌）。
+	switch major {
+	case "M4A ", "M4B ", "M4P ", "avif", "avis", "heic", "heix", "hevc", "mif1", "msf1", "jp2 ", "jpx ":
+		return "", false
+	case "qt  ":
+		return "video/quicktime", true
+	}
+	isMP4Brand := func(brand string) bool {
+		switch brand {
+		case "mp41", "mp42", "isom", "iso2", "iso5", "iso6", "avc1", "M4V ", "dash":
+			return true
+		default:
+			return false
+		}
+	}
+	if isMP4Brand(major) {
+		return "video/mp4", true
+	}
+	for offset := 16; offset+4 <= limit; offset += 4 {
+		brand := string(head[offset : offset+4])
+		if isMP4Brand(brand) {
+			return "video/mp4", true
+		}
+		if brand == "qt  " {
+			return "video/quicktime", true
+		}
+	}
+	return "", false
+}
+
+// MediaStream 描述开发模式下从 R2 流式读取的媒体响应，兼容整包 200 与范围传输 206 / 416。
+type MediaStream struct {
+	Body          io.ReadCloser
+	StatusCode    int
+	ContentLength int64
+	ContentRange  string
+}
+
 // OpenMedia 为开发模式下直连 Go 的浏览器流式读取已通过归属检查的附件。
 func (s *Store) OpenMedia(ctx context.Context, key string) (io.ReadCloser, error) {
 	client, bucket, err := s.client()
@@ -336,4 +466,54 @@ func (s *Store) OpenMedia(ctx context.Context, key string) (io.ReadCloser, error
 		return nil, err
 	}
 	return obj.Body, nil
+}
+
+// OpenMediaRange 为开发模式下直连 Go 的浏览器流式读取视频对象，透传单个字节范围请求以支持进度拖动与 Safari 探测。
+func (s *Store) OpenMediaRange(ctx context.Context, key, rangeHeader string) (MediaStream, error) {
+	client, bucket, err := s.client()
+	if err != nil {
+		return MediaStream{}, err
+	}
+	input := &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)}
+	trimmedRange := strings.TrimSpace(rangeHeader)
+	if strings.HasPrefix(trimmedRange, "bytes=") && !strings.Contains(trimmedRange, ",") {
+		input.Range = aws.String(trimmedRange)
+	}
+	obj, err := client.GetObject(ctx, input)
+	if err != nil {
+		var noSuchKey *s3types.NoSuchKey
+		var notFound *s3types.NotFound
+		if errors.As(err, &noSuchKey) || errors.As(err, &notFound) {
+			return MediaStream{}, ErrObjectNotFound
+		}
+		var respErr *smithyhttp.ResponseError
+		if input.Range != nil && errors.As(err, &respErr) && respErr.HTTPStatusCode() == http.StatusRequestedRangeNotSatisfiable {
+			head, headErr := client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+			if headErr != nil {
+				var headNoSuchKey *s3types.NoSuchKey
+				var headNotFound *s3types.NotFound
+				if errors.As(headErr, &headNoSuchKey) || errors.As(headErr, &headNotFound) {
+					return MediaStream{}, ErrObjectNotFound
+				}
+				return MediaStream{}, headErr
+			}
+			contentRange := ""
+			if head.ContentLength != nil {
+				contentRange = fmt.Sprintf("bytes */%d", *head.ContentLength)
+			}
+			return MediaStream{StatusCode: http.StatusRequestedRangeNotSatisfiable, ContentRange: contentRange}, nil
+		}
+		return MediaStream{}, err
+	}
+	status := http.StatusOK
+	contentRange := aws.ToString(obj.ContentRange)
+	if contentRange != "" {
+		status = http.StatusPartialContent
+	}
+	return MediaStream{
+		Body:          obj.Body,
+		StatusCode:    status,
+		ContentLength: aws.ToInt64(obj.ContentLength),
+		ContentRange:  contentRange,
+	}, nil
 }
