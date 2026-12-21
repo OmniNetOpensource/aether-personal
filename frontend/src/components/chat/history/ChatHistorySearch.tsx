@@ -50,10 +50,12 @@ export function ChatHistorySearch({
   const [text, setText] = useState('');
   const [selected, setSelected] = useState<HistorySelection | null>(null);
 
-  // 只截取打开时已落库的六条消息。后续推送不会把用户正在点的条目向下挤。
-  const [recent] = useState<readonly ChatSearchHit[]>(() =>
-    Effect.runSync(session.getState)
-      .messages.slice(-6)
+  // 只截取打开时最新落库的六条消息（即使主列表处于历史窗口也保持显示最近聊天），后续推送不会挤动正在点的条目。
+  const [recent] = useState<readonly ChatSearchHit[]>(() => {
+    const current = Effect.runSync(session.getState);
+    const source = current.hasMoreNewer ? current.recentMessages : current.messages.slice(-6);
+    return source
+      .slice(-6)
       .reverse()
       .map((message) => {
         // 只有附件或引用的消息也保留能辨认的内容。
@@ -71,8 +73,8 @@ export function ChatHistorySearch({
           created_at: message.createdAt.toISOString(),
           excerpt: excerpt.slice(0, 240) || '消息',
         };
-      }),
-  );
+      });
+  });
   const [state, setState] = useState<SearchState>({
     status: 'ready',
     keyword: '',

@@ -213,18 +213,22 @@ export const signOutAtom = appRuntime.fn((_arg: void, get) =>
   }),
 );
 
+// loadHistoryAtom 按方向拉取更早的历史页，或重新拉取首屏最新消息。
 export const loadHistoryAtom = appRuntime.fn<boolean>()((older, get) =>
   withChatSession(get, (session) => session.loadHistory(older)),
 );
 
+// loadNewerHistoryAtom 在历史锚定窗口模式下向更新方向翻页，触达最新后无缝切回实时模式。
 export const loadNewerHistoryAtom = appRuntime.fn((_arg: void, get) =>
   withChatSession(get, (session) => session.loadNewerHistory),
 );
 
+// returnToLatestAtom 退出历史锚定窗口模式，拉回最新一页消息并滚回最新底部。
 export const returnToLatestAtom = appRuntime.fn((_arg: void, get) =>
   withChatSession(get, (session) => session.returnToLatest),
 );
 
+// trimOlderMessagesAtom 在停留在最新底部时回收头部超出窗口的旧消息。
 export const trimOlderMessagesAtom = appRuntime.fn<number | undefined>()((maxCount, get) =>
   withChatSession(get, (session) => session.trimOlderMessages(maxCount)),
 );

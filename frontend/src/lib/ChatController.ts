@@ -34,6 +34,7 @@ import type {
   AuthToken,
   ChatBookmarksResult,
   ChatSearchResults,
+  InitialMessages,
   MessageContextResult,
   UpdateAccountInput,
 } from './chatApi.js';
@@ -82,9 +83,16 @@ export interface MessageContextWindow {
   readonly hasMoreAfter: boolean;
 }
 
+// NewerHistoryError 记录底部向下翻页或回到最新聊天失败时的提示及对应重试动作。
+export interface NewerHistoryError {
+  readonly message: string;
+  readonly action: 'newer' | 'latest';
+}
+
 // ChatState 是对外发布的不可变界面状态快照，供 SubscriptionRef 与细粒度 Atom 订阅。
 export interface ChatState {
   readonly messages: readonly ChatMessage[];
+  readonly recentMessages: readonly ChatMessage[];
   readonly streamingDraft: StreamingDraft | null;
   readonly initializing: boolean;
   readonly connected: boolean;
@@ -95,9 +103,10 @@ export interface ChatState {
   readonly pendingFormRequest: PendingFormRequest | null;
   readonly loadingHistory: boolean;
   readonly hasMoreHistory: boolean;
+  readonly historyErrorRetryOlder: boolean;
   readonly loadingNewer: boolean;
   readonly hasMoreNewer: boolean;
-  readonly newerError: string | null;
+  readonly newerError: NewerHistoryError | null;
   readonly latestResetSeq: number;
   readonly bookmarkOverrides: Readonly<Record<string, boolean>>;
   readonly username: string;
@@ -112,6 +121,7 @@ export interface ChatState {
 // initialChatState 作为首帧加载前的默认状态，保持各字段不可变引用稳定。
 export const initialChatState: ChatState = {
   messages: [],
+  recentMessages: [],
   streamingDraft: null,
   initializing: true,
   connected: false,
@@ -122,6 +132,7 @@ export const initialChatState: ChatState = {
   pendingFormRequest: null,
   loadingHistory: false,
   hasMoreHistory: true,
+  historyErrorRetryOlder: false,
   loadingNewer: false,
   hasMoreNewer: false,
   newerError: null,
@@ -138,6 +149,10 @@ export const initialChatState: ChatState = {
 
 // 位于最新底部时主列表保留的最近消息条数；超出部分的旧历史会从头部回收，再次上翻时按游标向后端重新拉取。
 export const latestMessageWindow = 30;
+// 历史搜索默认展示的最近消息条数。
+const recentPreviewCount = 6;
+// 历史锚定窗口期间在内存缓冲的 WS 推送上限，超出后恢复最新时通过重连续推补齐。
+const maxAnchoredBufferedEvents = 60;
 
 // 断线自动重连退避阶梯（秒），推送连接完成 ready 握手后重置为首项。
 const reconnectDelaysSeconds = [1, 2, 4, 8, 15] as const;
@@ -268,7 +283,7 @@ export interface ChatSession {
   ) => Effect.Effect<boolean, ChatCommandError>;
 }
 
-// mergeMessageList 按消息 ID 去重合并并按 position 升序排列；无变化时返回原数组引用。
+// mergeMessageList 按消息 ID 去重合并并按 position 升序排列；空输入时返回原数组引用。
 function mergeMessageList(
   current: readonly ChatMessage[],
   incoming: readonly ChatMessage[],
@@ -305,6 +320,38 @@ function mergeRows(
   const rows = page.messages ?? [];
   if (rows.length === 0) return { messages: current, changed: false };
   return mergeMessageList(current, rows.map(chatMessageFromRow));
+}
+
+// collectMainBookmarks 收集服务端消息行中的助手收藏态，供后续统一解除过期本地覆盖。
+function collectMainBookmarks(
+  rows: readonly ChatMessageRow[] | null | undefined,
+  target = new Map<string, boolean>(),
+): Map<string, boolean> {
+  for (const row of rows ?? []) {
+    if (row.sender === 'main') target.set(row.id, row.bookmarked === true);
+  }
+  return target;
+}
+
+// parseChangeCursor 将服务端 int64 变更游标字符串解析为可比较的 BigInt，非法格式返回 null。
+function parseChangeCursor(raw?: string): bigint | null {
+  if (!raw || !/^\d+$/.test(raw)) return null;
+  return BigInt(raw);
+}
+
+// maxChangeCursor 保持客户端变更游标单调递增，避免旧 HTTP 快照回拨已有 WS 游标。
+function maxChangeCursor(
+  current: string | undefined,
+  incoming: string | undefined,
+): string | undefined {
+  if (!incoming) return current;
+  if (!current) return incoming;
+  const currentValue = parseChangeCursor(current);
+  const incomingValue = parseChangeCursor(incoming);
+  if (currentValue !== null && incomingValue !== null) {
+    return incomingValue > currentValue ? incoming : current;
+  }
+  return incoming;
 }
 
 // touchesLatestPage 判断当前历史窗口尾部是否已与最新一页有交集，避免直接拼合产生中间断层。
@@ -354,8 +401,18 @@ export const makeChatSession: Effect.Effect<
   // 重连按变更序号续推，历史分页只按已读取的历史页推进；迟到的旧回复不应跳过中间一页。
   let lastChangeCursor: string | undefined;
   let oldestHistoryPosition: string | undefined;
-  // 每次切换历史锚定窗口或重置回最新列表时递增，用于丢弃在途旧窗口请求的迟到回包。
-  let windowVersion = 0;
+  // committedWindowVersion 仅在消息窗口实际替换时递增；navigationSeq 记录最新导航意图；active*LoadSeq 追踪各方向在途分页。
+  let committedWindowVersion = 0;
+  let navigationSeq = 0;
+  let activeOlderLoadSeq = 0;
+  let activeNewerLoadSeq = 0;
+  // 历史锚定窗口期间暂存并发到达的 WS 推送，切回最新模式时按变更游标补合，避免快照与推送竞态丢消息。
+  type BufferedMessagesEvent = {
+    readonly cursor: bigint | null;
+    readonly event: Extract<ServerEvent, { type: 'messages' }>;
+  };
+  let anchoredBufferedEvents: BufferedMessagesEvent[] = [];
+  let anchoredBufferOverflowed = false;
   // 单消息收藏串行合并状态与后台写入协程：按 messageID 独立运行在会话 Scope 内，点击不同消息互不中断，同消息连点串行补发。
   type BookmarkWaiter = {
     readonly target: boolean;
@@ -433,7 +490,12 @@ export const makeChatSession: Effect.Effect<
     historyLoaded = false;
     lastChangeCursor = undefined;
     oldestHistoryPosition = undefined;
-    windowVersion += 1;
+    committedWindowVersion += 1;
+    navigationSeq += 1;
+    activeOlderLoadSeq += 1;
+    activeNewerLoadSeq += 1;
+    anchoredBufferedEvents = [];
+    anchoredBufferOverflowed = false;
     for (const worker of bookmarkWorkers.values()) {
       yield* Fiber.interrupt(worker);
     }
@@ -461,11 +523,13 @@ export const makeChatSession: Effect.Effect<
       streamingDraft: null,
       loadingHistory: false,
       hasMoreHistory: true,
+      historyErrorRetryOlder: false,
       loadingNewer: false,
       hasMoreNewer: false,
       newerError: null,
       bookmarkOverrides: {},
       messages: [],
+      recentMessages: [],
     }));
   });
 
@@ -489,7 +553,11 @@ export const makeChatSession: Effect.Effect<
     return {
       ...state,
       messages,
+      recentMessages: state.hasMoreNewer
+        ? state.recentMessages
+        : messages.slice(-recentPreviewCount),
       hasMoreHistory: trimmed || rows.length > 0,
+      historyErrorRetryOlder: false,
     };
   };
 
@@ -511,9 +579,7 @@ export const makeChatSession: Effect.Effect<
           return;
         }
         case 'messages': {
-          if (event.change_cursor) {
-            lastChangeCursor = event.change_cursor;
-          }
+          lastChangeCursor = maxChangeCursor(lastChangeCursor, event.change_cursor);
           const nextThinking = event.main_thinking === true;
           const nextStatus = resolveCurrentStatus(nextThinking, event.current_status);
           const nextFailed = event.main_failed === true;
@@ -522,10 +588,28 @@ export const makeChatSession: Effect.Effect<
           const hasPendingFormField = event.pending_form_request !== undefined;
           const nextPendingForm = event.pending_form_request ?? null;
           yield* updateState((state) => {
-            // 历史锚定窗口模式下不把最新推送拼入当前切片，避免历史与最新之间出现消息断层。
+            if (state.hasMoreNewer) {
+              // 历史锚定窗口下暂存并发到达的推送，并同步维护最新 6 条供历史搜索展示。
+              anchoredBufferedEvents.push({
+                cursor: parseChangeCursor(event.change_cursor),
+                event,
+              });
+              if (anchoredBufferedEvents.length > maxAnchoredBufferedEvents) {
+                anchoredBufferedEvents.shift();
+                anchoredBufferOverflowed = true;
+              }
+            }
             const merged = state.hasMoreNewer
               ? { messages: state.messages, changed: false }
               : mergeRows(state.messages, event);
+            const recentMerged = state.hasMoreNewer ? mergeRows(state.recentMessages, event) : null;
+            const nextRecent = state.hasMoreNewer
+              ? recentMerged!.changed
+                ? recentMerged!.messages.slice(-recentPreviewCount)
+                : state.recentMessages
+              : merged.changed
+                ? merged.messages.slice(-recentPreviewCount)
+                : state.recentMessages;
             const resolvedPending = hasPendingField ? nextPending : state.pendingCredentialRequest;
             const resolvedPendingForm = hasPendingFormField
               ? nextPendingForm
@@ -551,7 +635,8 @@ export const makeChatSession: Effect.Effect<
               state.error !== null ||
               pendingChanged ||
               pendingFormChanged ||
-              draftChanged;
+              draftChanged ||
+              nextRecent !== state.recentMessages;
             if (!statusChanged && !merged.changed) return state;
             return {
               ...state,
@@ -565,7 +650,9 @@ export const makeChatSession: Effect.Effect<
                 ? resolvedPendingForm
                 : state.pendingFormRequest,
               error: null,
+              historyErrorRetryOlder: false,
               messages: merged.messages,
+              recentMessages: nextRecent,
               streamingDraft: nextDraft,
             };
           });
@@ -573,7 +660,10 @@ export const makeChatSession: Effect.Effect<
         }
         case 'stream_delta': {
           yield* updateState((state) => {
-            if (state.messages.some((message) => message.id === event.reply_id)) {
+            if (
+              state.messages.some((message) => message.id === event.reply_id) ||
+              state.recentMessages.some((message) => message.id === event.reply_id)
+            ) {
               return state.streamingDraft?.replyId === event.reply_id
                 ? { ...state, streamingDraft: null }
                 : state;
@@ -604,7 +694,10 @@ export const makeChatSession: Effect.Effect<
         }
         case 'stream_snapshot': {
           yield* updateState((state) => {
-            if (state.messages.some((message) => message.id === event.reply_id)) {
+            if (
+              state.messages.some((message) => message.id === event.reply_id) ||
+              state.recentMessages.some((message) => message.id === event.reply_id)
+            ) {
               return state.streamingDraft?.replyId === event.reply_id
                 ? { ...state, streamingDraft: null }
                 : state;
@@ -885,7 +978,12 @@ export const makeChatSession: Effect.Effect<
       historyLoaded = false;
       lastChangeCursor = undefined;
       oldestHistoryPosition = undefined;
-      windowVersion += 1;
+      committedWindowVersion += 1;
+      navigationSeq += 1;
+      activeOlderLoadSeq += 1;
+      activeNewerLoadSeq += 1;
+      anchoredBufferedEvents = [];
+      anchoredBufferOverflowed = false;
       reconnectAttempt = 0;
       yield* updateState((state) => ({
         ...state,
@@ -1026,11 +1124,70 @@ export const makeChatSession: Effect.Effect<
     }),
   );
 
-  // resetToLatestWindow 从服务端拉取最新一页历史并切回最新模式，供回到最新按钮与历史窗口内发消息共用。
+  // mergeBufferedEventsAfterCursor 将 Anchored 期间晚于 HTTP 快照游标到达的 WS 增量补合进来，防止恢复 Live 丢消息或回退状态。
+  const mergeBufferedEventsAfterCursor = (
+    initial: InitialMessages,
+    baseMessages: readonly ChatMessage[],
+  ) => {
+    const initialCursor = parseChangeCursor(initial.change_cursor);
+    const newerEvents = anchoredBufferedEvents.filter(
+      (entry) => entry.cursor === null || (initialCursor !== null && entry.cursor > initialCursor),
+    );
+    const earliestBufferedCursor = anchoredBufferedEvents[0]?.cursor ?? null;
+    const needWsResync =
+      anchoredBufferOverflowed &&
+      initialCursor !== null &&
+      (earliestBufferedCursor === null || earliestBufferedCursor > initialCursor);
+
+    let messages = baseMessages;
+    let mainThinking = initial.main_thinking;
+    let currentStatus = resolveCurrentStatus(initial.main_thinking, initial.current_status);
+    let mainFailed = initial.main_failed;
+    let pendingCredentialRequest = initial.pending_credential_request ?? null;
+    let pendingFormRequest = initial.pending_form_request ?? null;
+    let cursor = initial.change_cursor;
+
+    for (const entry of newerEvents) {
+      const event = entry.event;
+      messages = mergeRows(messages, event).messages;
+      mainThinking = event.main_thinking === true;
+      currentStatus = resolveCurrentStatus(mainThinking, event.current_status);
+      mainFailed = event.main_failed === true;
+      if (event.pending_credential_request !== undefined) {
+        pendingCredentialRequest = event.pending_credential_request ?? null;
+      }
+      if (event.pending_form_request !== undefined) {
+        pendingFormRequest = event.pending_form_request ?? null;
+      }
+      cursor = maxChangeCursor(cursor, event.change_cursor) ?? cursor;
+    }
+
+    anchoredBufferedEvents = [];
+    anchoredBufferOverflowed = false;
+    lastChangeCursor = needWsResync
+      ? initial.change_cursor
+      : maxChangeCursor(lastChangeCursor, cursor);
+
+    return {
+      messages,
+      mainThinking,
+      currentStatus,
+      mainFailed,
+      pendingCredentialRequest,
+      pendingFormRequest,
+      needWsResync,
+    };
+  };
+
+  // resetToLatestWindow 从服务端拉取最新一页历史并切回最新模式，供回到最新按钮、历史窗口发消息与首屏重试共用。
   const resetToLatestWindow = (
     token: string,
-    version: number,
-    extraRow?: ChatMessageRow,
+    navSeq: number,
+    options?: {
+      readonly extraRow?: ChatMessageRow;
+      readonly failureMessage?: string;
+      readonly incrementResetSeq?: boolean;
+    },
   ): Effect.Effect<boolean> =>
     Effect.gen(function* () {
       const startedSeq = bookmarkMutationSeq;
@@ -1041,47 +1198,45 @@ export const makeChatSession: Effect.Effect<
           return false;
         }
         yield* updateState((state) => {
-          if (state.token !== token || version !== windowVersion) return state;
-          if (extraRow) {
-            const row = chatMessageFromRow(extraRow);
-            oldestHistoryPosition = row.position;
+          if (state.token !== token || navSeq !== navigationSeq) return state;
+          const fallback = options?.failureMessage ?? '回到最新聊天失败，请重试';
+          if (state.hasMoreNewer) {
             return {
               ...state,
-              messages: [row],
-              hasMoreHistory: true,
-              hasMoreNewer: false,
-              loadingHistory: false,
-              loadingNewer: false,
-              newerError: null,
-              latestResetSeq: state.latestResetSeq + 1,
-              error: formatUserError(result.failure, '最新聊天加载失败，点击重试'),
+              newerError: {
+                message: formatUserError(result.failure, fallback),
+                action: 'latest',
+              },
             };
           }
           return {
             ...state,
-            loadingNewer: false,
-            newerError: formatUserError(result.failure, '回到最新聊天失败，请重试'),
+            error: formatUserError(result.failure, fallback),
+            historyErrorRetryOlder: false,
           };
         });
         return false;
       }
 
       const initial = result.success;
-      const observed = new Map<string, boolean>();
-      for (const row of initial.messages ?? []) {
-        if (row.sender === 'main') observed.set(row.id, row.bookmarked === true);
-      }
-
+      const observed = collectMainBookmarks(initial.messages);
       let applied = false;
+      let needWsResync = false;
       yield* updateState((state) => {
-        if (state.token !== token || version !== windowVersion) return state;
+        if (state.token !== token || navSeq !== navigationSeq) return state;
         applied = true;
-        lastChangeCursor = initial.change_cursor;
+        committedWindowVersion += 1;
+        activeOlderLoadSeq += 1;
+        activeNewerLoadSeq += 1;
         historyLoaded = true;
         const rows = initial.messages ?? [];
         const base = mergeRows([], initial).messages;
-        const withExtra = extraRow ? mergeRows(base, { messages: [extraRow] }).messages : base;
-        let messages = withExtra;
+        const withExtra = options?.extraRow
+          ? mergeRows(base, { messages: [options.extraRow] }).messages
+          : base;
+        const reconciled = mergeBufferedEventsAfterCursor(initial, withExtra);
+        needWsResync = reconciled.needWsResync;
+        let messages = reconciled.messages;
         let trimmed = false;
         if (messages.length > latestMessageWindow) {
           messages = messages.slice(messages.length - latestMessageWindow);
@@ -1091,22 +1246,28 @@ export const makeChatSession: Effect.Effect<
         return {
           ...state,
           messages,
+          recentMessages: messages.slice(-recentPreviewCount),
           hasMoreHistory: trimmed || rows.length > 0,
+          historyErrorRetryOlder: false,
           hasMoreNewer: false,
           loadingHistory: false,
           loadingNewer: false,
           error: null,
           newerError: null,
-          latestResetSeq: state.latestResetSeq + 1,
-          mainThinking: initial.main_thinking,
-          currentStatus: resolveCurrentStatus(initial.main_thinking, initial.current_status),
-          mainFailed: initial.main_failed,
-          pendingCredentialRequest: initial.pending_credential_request ?? null,
-          pendingFormRequest: initial.pending_form_request ?? null,
+          latestResetSeq:
+            options?.incrementResetSeq === false ? state.latestResetSeq : state.latestResetSeq + 1,
+          mainThinking: reconciled.mainThinking,
+          currentStatus: reconciled.currentStatus,
+          mainFailed: reconciled.mainFailed,
+          pendingCredentialRequest: reconciled.pendingCredentialRequest,
+          pendingFormRequest: reconciled.pendingFormRequest,
         };
       });
       if (applied) {
         yield* reconcileServerBookmarks(observed, startedSeq);
+        if (needWsResync) {
+          yield* startConnectionLoop(true);
+        }
       }
       return applied;
     });
@@ -1114,7 +1275,7 @@ export const makeChatSession: Effect.Effect<
   // applyContextWindow 将连续的历史上下文窗口写入主列表；若尾部已接近最新则先对齐最新页，避免丢失期间新消息或产生断层。
   const applyContextWindow = (
     token: string,
-    version: number,
+    navSeq: number,
     window: MessageContextWindow,
   ): Effect.Effect<boolean, ChatCommandError> =>
     Effect.gen(function* () {
@@ -1122,13 +1283,24 @@ export const makeChatSession: Effect.Effect<
       if (window.hasMoreAfter) {
         let applied = false;
         yield* updateState((state) => {
-          if (state.token !== token || version !== windowVersion) return state;
+          if (state.token !== token || navSeq !== navigationSeq) return state;
           applied = true;
+          committedWindowVersion += 1;
+          activeOlderLoadSeq += 1;
+          activeNewerLoadSeq += 1;
+          if (!state.hasMoreNewer) {
+            anchoredBufferedEvents = [];
+            anchoredBufferOverflowed = false;
+          }
           oldestHistoryPosition = window.messages[0]?.position;
           return {
             ...state,
             messages: window.messages,
+            recentMessages: state.hasMoreNewer
+              ? state.recentMessages
+              : state.messages.slice(-recentPreviewCount),
             hasMoreHistory: window.hasMoreBefore,
+            historyErrorRetryOlder: false,
             hasMoreNewer: true,
             loadingHistory: false,
             loadingNewer: false,
@@ -1146,42 +1318,54 @@ export const makeChatSession: Effect.Effect<
         ),
       );
       const latestMessages = (initial.messages ?? []).map(chatMessageFromRow);
-      const observed = new Map<string, boolean>();
-      for (const row of initial.messages ?? []) {
-        if (row.sender === 'main') observed.set(row.id, row.bookmarked === true);
-      }
+      const observed = collectMainBookmarks(initial.messages);
 
       let applied = false;
+      let needWsResync = false;
       yield* updateState((state) => {
-        if (state.token !== token || version !== windowVersion) return state;
+        if (state.token !== token || navSeq !== navigationSeq) return state;
         applied = true;
+        committedWindowVersion += 1;
+        activeOlderLoadSeq += 1;
+        activeNewerLoadSeq += 1;
         if (touchesLatestPage(window.messages, latestMessages)) {
-          lastChangeCursor = initial.change_cursor;
-          const merged = mergeMessageList(window.messages, latestMessages).messages;
-          oldestHistoryPosition = merged[0]?.position;
+          const combined = mergeMessageList(window.messages, latestMessages).messages;
+          const reconciled = mergeBufferedEventsAfterCursor(initial, combined);
+          needWsResync = reconciled.needWsResync;
+          oldestHistoryPosition = reconciled.messages[0]?.position;
           return {
             ...state,
-            messages: merged,
+            messages: reconciled.messages,
+            recentMessages: reconciled.messages.slice(-recentPreviewCount),
             hasMoreHistory:
               window.hasMoreBefore ||
-              (latestMessages.length > 0 && merged[0]?.id !== window.messages[0]?.id),
+              (latestMessages.length > 0 && reconciled.messages[0]?.id !== window.messages[0]?.id),
+            historyErrorRetryOlder: false,
             hasMoreNewer: false,
             loadingHistory: false,
             loadingNewer: false,
             error: null,
             newerError: null,
-            mainThinking: initial.main_thinking,
-            currentStatus: resolveCurrentStatus(initial.main_thinking, initial.current_status),
-            mainFailed: initial.main_failed,
-            pendingCredentialRequest: initial.pending_credential_request ?? null,
-            pendingFormRequest: initial.pending_form_request ?? null,
+            mainThinking: reconciled.mainThinking,
+            currentStatus: reconciled.currentStatus,
+            mainFailed: reconciled.mainFailed,
+            pendingCredentialRequest: reconciled.pendingCredentialRequest,
+            pendingFormRequest: reconciled.pendingFormRequest,
           };
+        }
+        if (!state.hasMoreNewer) {
+          anchoredBufferedEvents = [];
+          anchoredBufferOverflowed = false;
         }
         oldestHistoryPosition = window.messages[0]?.position;
         return {
           ...state,
           messages: window.messages,
+          recentMessages: state.hasMoreNewer
+            ? state.recentMessages
+            : state.messages.slice(-recentPreviewCount),
           hasMoreHistory: window.hasMoreBefore,
+          historyErrorRetryOlder: false,
           hasMoreNewer: true,
           loadingHistory: false,
           loadingNewer: false,
@@ -1191,6 +1375,9 @@ export const makeChatSession: Effect.Effect<
       });
       if (applied) {
         yield* reconcileServerBookmarks(observed, startedSeq);
+        if (needWsResync) {
+          yield* startConnectionLoop(true);
+        }
       }
       return applied;
     });
@@ -1265,20 +1452,41 @@ export const makeChatSession: Effect.Effect<
               : { messages: state.messages, changed: false };
           if (!form && !login && !merged.changed) return state;
           const messageID = form?.message_id ?? login?.message_id;
+          const nextMessages = messageID
+            ? merged.messages.map((message) =>
+                message.id === messageID ? { ...message, formStatus: status } : message,
+              )
+            : merged.messages;
           return {
             ...state,
             pendingFormRequest: form ? null : state.pendingFormRequest,
             pendingCredentialRequest: login ? null : state.pendingCredentialRequest,
-            messages: messageID
-              ? merged.messages.map((message) =>
-                  message.id === messageID ? { ...message, formStatus: status } : message,
-                )
-              : merged.messages,
+            messages: nextMessages,
+            recentMessages: state.hasMoreNewer
+              ? submittedMessage
+                ? mergeRows(state.recentMessages, { messages: [submittedMessage] }).messages.slice(
+                    -recentPreviewCount,
+                  )
+                : state.recentMessages
+              : nextMessages.slice(-recentPreviewCount),
           };
         });
         if (shouldReturnToLatest && submittedMessage) {
-          windowVersion += 1;
-          yield* resetToLatestWindow(token, windowVersion, submittedMessage);
+          const navSeq = ++navigationSeq;
+          const loadSeq = ++activeNewerLoadSeq;
+          yield* updateState((state) => ({ ...state, loadingNewer: true, newerError: null }));
+          yield* resetToLatestWindow(token, navSeq, {
+            extraRow: submittedMessage,
+            failureMessage: '已提交表单，但刷新最新聊天失败，请重试',
+          }).pipe(
+            Effect.ensuring(
+              updateState((state) =>
+                state.token === token && loadSeq === activeNewerLoadSeq
+                  ? { ...state, loadingNewer: false }
+                  : state,
+              ),
+            ),
+          );
         }
       }),
 
@@ -1307,6 +1515,9 @@ export const makeChatSession: Effect.Effect<
             pendingCredentialRequest: initial.pending_credential_request ?? null,
             pendingFormRequest: initial.pending_form_request ?? null,
             messages: merged.messages,
+            recentMessages: state.hasMoreNewer
+              ? state.recentMessages
+              : merged.messages.slice(-recentPreviewCount),
           };
         });
       }),
@@ -1316,53 +1527,52 @@ export const makeChatSession: Effect.Effect<
         const current = yield* getState;
         if (current.loadingHistory || !current.token || (older && !current.hasMoreHistory)) return;
         const token = current.token;
-        const version = older ? windowVersion : ++windowVersion;
-        yield* updateState((state) => ({ ...state, loadingHistory: true }));
+
+        if (!older) {
+          // 刷新首屏或回到最新：走统一替换逻辑，禁止将最新页直接拼进历史锚定窗口。
+          const navSeq = ++navigationSeq;
+          const loadSeq = ++activeOlderLoadSeq;
+          yield* updateState((state) => ({
+            ...state,
+            loadingHistory: true,
+            error: null,
+            historyErrorRetryOlder: false,
+          }));
+          yield* resetToLatestWindow(token, navSeq, {
+            failureMessage: '历史消息加载失败，点击重试',
+            incrementResetSeq: current.hasMoreNewer,
+          }).pipe(
+            Effect.ensuring(
+              updateState((state) =>
+                state.token === token && loadSeq === activeOlderLoadSeq
+                  ? { ...state, loadingHistory: false }
+                  : state,
+              ),
+            ),
+          );
+          return;
+        }
+
+        const beforePosition = oldestHistoryPosition;
+        if (!beforePosition) return;
+        const winVer = committedWindowVersion;
+        const loadSeq = ++activeOlderLoadSeq;
+        yield* updateState((state) => ({
+          ...state,
+          loadingHistory: true,
+          error: null,
+          historyErrorRetryOlder: false,
+        }));
 
         const task = Effect.gen(function* () {
           const startedSeq = bookmarkMutationSeq;
-          if (older && oldestHistoryPosition) {
-            const page = yield* provideApi(fetchOlderMessagesEffect(token, oldestHistoryPosition));
-            const observed = new Map<string, boolean>();
-            for (const row of page.messages ?? []) {
-              if (row.sender === 'main') observed.set(row.id, row.bookmarked === true);
-            }
-            let applied = false;
-            yield* updateState((state) => {
-              if (state.token !== token || version !== windowVersion) return state;
-              applied = true;
-              return applyHistory({ ...state, error: null }, page);
-            });
-            if (applied) {
-              yield* reconcileServerBookmarks(observed, startedSeq);
-            }
-            return;
-          }
-          const initial = yield* provideApi(fetchInitialMessagesEffect(token));
-          const observed = new Map<string, boolean>();
-          for (const row of initial.messages ?? []) {
-            if (row.sender === 'main') observed.set(row.id, row.bookmarked === true);
-          }
+          const page = yield* provideApi(fetchOlderMessagesEffect(token, beforePosition));
+          const observed = collectMainBookmarks(page.messages);
           let applied = false;
           yield* updateState((state) => {
-            if (state.token !== token || version !== windowVersion) return state;
+            if (state.token !== token || winVer !== committedWindowVersion) return state;
             applied = true;
-            lastChangeCursor = initial.change_cursor;
-            return applyHistory(
-              {
-                ...state,
-                hasMoreNewer: false,
-                loadingNewer: false,
-                newerError: null,
-                mainThinking: initial.main_thinking,
-                currentStatus: resolveCurrentStatus(initial.main_thinking, initial.current_status),
-                mainFailed: initial.main_failed,
-                pendingCredentialRequest: initial.pending_credential_request ?? null,
-                pendingFormRequest: initial.pending_form_request ?? null,
-                error: null,
-              },
-              initial,
-            );
+            return applyHistory({ ...state, error: null }, page);
           });
           if (applied) {
             yield* reconcileServerBookmarks(observed, startedSeq);
@@ -1377,15 +1587,19 @@ export const makeChatSession: Effect.Effect<
                 return;
               }
               yield* updateState((state) =>
-                state.token === token && version === windowVersion
-                  ? { ...state, error: formatUserError(error, '历史消息加载失败，点击重试') }
+                state.token === token && winVer === committedWindowVersion
+                  ? {
+                      ...state,
+                      error: formatUserError(error, '历史消息加载失败，点击重试'),
+                      historyErrorRetryOlder: true,
+                    }
                   : state,
               );
             }),
           ),
           Effect.ensuring(
             updateState((state) =>
-              state.token === token && version === windowVersion
+              state.token === token && loadSeq === activeOlderLoadSeq
                 ? { ...state, loadingHistory: false }
                 : state,
             ),
@@ -1399,21 +1613,19 @@ export const makeChatSession: Effect.Effect<
       const anchor = current.messages.at(-1);
       if (!current.token || !current.hasMoreNewer || current.loadingNewer || !anchor) return;
       const token = current.token;
-      const version = windowVersion;
+      const winVer = committedWindowVersion;
+      const loadSeq = ++activeNewerLoadSeq;
       yield* updateState((state) => ({ ...state, loadingNewer: true, newerError: null }));
 
       const task = Effect.gen(function* () {
         const startedSeq = bookmarkMutationSeq;
         const page = yield* provideApi(fetchMessageContextEffect(token, anchor.id, 'newer'));
-        const observed = new Map<string, boolean>();
-        for (const row of page.messages ?? []) {
-          if (row.sender === 'main') observed.set(row.id, row.bookmarked === true);
-        }
+        const observed = collectMainBookmarks(page.messages);
         const incoming = (page.messages ?? []).map(chatMessageFromRow);
         if (page.has_more_after) {
           let applied = false;
           yield* updateState((state) => {
-            if (state.token !== token || version !== windowVersion) return state;
+            if (state.token !== token || winVer !== committedWindowVersion) return state;
             applied = true;
             const merged = mergeMessageList(state.messages, incoming);
             return {
@@ -1429,31 +1641,31 @@ export const makeChatSession: Effect.Effect<
           return;
         }
 
-        // 向下翻页已触达最新一侧，再补拉一次最新页以衔接窗口期间的新消息并恢复实时推送。
-        const initialStartedSeq = bookmarkMutationSeq;
+        // 向下翻页已触达最新一侧，再补拉一次最新页并与并发 WS 推送合并，无缝恢复实时模式。
         const initial = yield* provideApi(fetchInitialMessagesEffect(token));
         const latestMessages = (initial.messages ?? []).map(chatMessageFromRow);
-        for (const row of initial.messages ?? []) {
-          if (row.sender === 'main') observed.set(row.id, row.bookmarked === true);
-        }
+        collectMainBookmarks(initial.messages, observed);
         let applied = false;
+        let needWsResync = false;
         yield* updateState((state) => {
-          if (state.token !== token || version !== windowVersion) return state;
+          if (state.token !== token || winVer !== committedWindowVersion) return state;
           applied = true;
           const afterPage = mergeMessageList(state.messages, incoming).messages;
           if (touchesLatestPage(afterPage, latestMessages)) {
-            lastChangeCursor = initial.change_cursor;
-            const merged = mergeMessageList(afterPage, latestMessages).messages;
+            const combined = mergeMessageList(afterPage, latestMessages).messages;
+            const reconciled = mergeBufferedEventsAfterCursor(initial, combined);
+            needWsResync = reconciled.needWsResync;
             return {
               ...state,
-              messages: merged,
+              messages: reconciled.messages,
+              recentMessages: reconciled.messages.slice(-recentPreviewCount),
               hasMoreNewer: false,
               newerError: null,
-              mainThinking: initial.main_thinking,
-              currentStatus: resolveCurrentStatus(initial.main_thinking, initial.current_status),
-              mainFailed: initial.main_failed,
-              pendingCredentialRequest: initial.pending_credential_request ?? null,
-              pendingFormRequest: initial.pending_form_request ?? null,
+              mainThinking: reconciled.mainThinking,
+              currentStatus: reconciled.currentStatus,
+              mainFailed: reconciled.mainFailed,
+              pendingCredentialRequest: reconciled.pendingCredentialRequest,
+              pendingFormRequest: reconciled.pendingFormRequest,
             };
           }
           return {
@@ -1464,7 +1676,10 @@ export const makeChatSession: Effect.Effect<
           };
         });
         if (applied) {
-          yield* reconcileServerBookmarks(observed, Math.min(startedSeq, initialStartedSeq));
+          yield* reconcileServerBookmarks(observed, startedSeq);
+          if (needWsResync) {
+            yield* startConnectionLoop(true);
+          }
         }
       });
 
@@ -1476,15 +1691,21 @@ export const makeChatSession: Effect.Effect<
               return;
             }
             yield* updateState((state) =>
-              state.token === token && version === windowVersion
-                ? { ...state, newerError: formatUserError(error, '后续消息加载失败，点击重试') }
+              state.token === token && winVer === committedWindowVersion
+                ? {
+                    ...state,
+                    newerError: {
+                      message: formatUserError(error, '后续消息加载失败，点击重试'),
+                      action: 'newer',
+                    },
+                  }
                 : state,
             );
           }),
         ),
         Effect.ensuring(
           updateState((state) =>
-            state.token === token && version === windowVersion
+            state.token === token && loadSeq === activeNewerLoadSeq
               ? { ...state, loadingNewer: false }
               : state,
           ),
@@ -1492,21 +1713,21 @@ export const makeChatSession: Effect.Effect<
       );
     }),
 
-    // jumpToMessage 将主聊天流定位到指定历史消息：已在当前列表直接命中，否则复用已加载预览或拉取上下文切入历史窗口。
+    // jumpToMessage 将主聊天流定位到指定历史消息：已在当前列表原地命中，否则复用预取上下文或拉取上下文切入历史窗口。
     jumpToMessage: (messageID, prefetched) =>
       Effect.gen(function* () {
         const current = yield* getState;
         if (!current.token) {
           return yield* Effect.fail(new AuthError({ message: '登录已过期，请重新登录' }));
         }
+        const navSeq = ++navigationSeq;
+        // 原地命中时不替换窗口，也不影响当前窗口正在进行的翻页请求。
         if (current.messages.some((message) => message.id === messageID)) {
-          windowVersion += 1;
           return true;
         }
         const token = current.token;
-        const version = ++windowVersion;
         if (prefetched && prefetched.messages.some((message) => message.id === messageID)) {
-          return yield* applyContextWindow(token, version, prefetched);
+          return yield* applyContextWindow(token, navSeq, prefetched);
         }
         const startedSeq = bookmarkMutationSeq;
         const result = yield* provideApi(
@@ -1517,15 +1738,12 @@ export const makeChatSession: Effect.Effect<
           ),
         );
         const latest = yield* getState;
-        if (latest.token !== token || version !== windowVersion) {
+        if (latest.token !== token || navSeq !== navigationSeq) {
           return false;
         }
-        const observed = new Map<string, boolean>();
-        for (const row of result.messages ?? []) {
-          if (row.sender === 'main') observed.set(row.id, row.bookmarked === true);
-        }
+        const observed = collectMainBookmarks(result.messages);
         const messages = (result.messages ?? []).map(chatMessageFromRow);
-        const applied = yield* applyContextWindow(token, version, {
+        const applied = yield* applyContextWindow(token, navSeq, {
           messages,
           hasMoreBefore: result.has_more_before,
           hasMoreAfter: result.has_more_after,
@@ -1540,7 +1758,7 @@ export const makeChatSession: Effect.Effect<
     returnToLatest: Effect.gen(function* () {
       const current = yield* getState;
       if (!current.token) return;
-      const version = ++windowVersion;
+      const navSeq = ++navigationSeq;
       if (!current.hasMoreNewer) {
         yield* updateState((state) => ({
           ...state,
@@ -1549,8 +1767,17 @@ export const makeChatSession: Effect.Effect<
         return;
       }
       const token = current.token;
+      const loadSeq = ++activeNewerLoadSeq;
       yield* updateState((state) => ({ ...state, loadingNewer: true, newerError: null }));
-      yield* resetToLatestWindow(token, version);
+      yield* resetToLatestWindow(token, navSeq).pipe(
+        Effect.ensuring(
+          updateState((state) =>
+            state.token === token && loadSeq === activeNewerLoadSeq
+              ? { ...state, loadingNewer: false }
+              : state,
+          ),
+        ),
+      );
     }),
 
     searchMessages: (keyword, before) =>
@@ -1784,9 +2011,33 @@ export const makeChatSession: Effect.Effect<
         );
         const latest = yield* getState;
         if (latest.token === token && latest.hasMoreNewer) {
-          // 历史锚定窗口下发送新消息后立即切回最新模式，避免新消息与历史切片拼接断层。
-          const version = ++windowVersion;
-          yield* resetToLatestWindow(token, version, created.message);
+          // 历史锚定窗口下发送新消息后立即切回最新模式，避免新消息与历史切片拼接断层；先更新最近消息缓存。
+          const navSeq = ++navigationSeq;
+          const loadSeq = ++activeNewerLoadSeq;
+          yield* updateState((state) =>
+            state.token === token
+              ? {
+                  ...state,
+                  loadingNewer: true,
+                  newerError: null,
+                  recentMessages: mergeRows(state.recentMessages, {
+                    messages: [created.message],
+                  }).messages.slice(-recentPreviewCount),
+                }
+              : state,
+          );
+          yield* resetToLatestWindow(token, navSeq, {
+            extraRow: created.message,
+            failureMessage: '消息已发送，但刷新最新聊天失败，请重试',
+          }).pipe(
+            Effect.ensuring(
+              updateState((state) =>
+                state.token === token && loadSeq === activeNewerLoadSeq
+                  ? { ...state, loadingNewer: false }
+                  : state,
+              ),
+            ),
+          );
         } else {
           // 仅合并刚落库的消息，不把 lastChangeCursor 直接跳到该值，避免跳过此前尚未推到的助手消息。
           yield* updateState((state) => {
@@ -1795,6 +2046,7 @@ export const makeChatSession: Effect.Effect<
             return {
               ...state,
               messages: merged.messages,
+              recentMessages: merged.messages.slice(-recentPreviewCount),
               error: null,
             };
           });

@@ -26,8 +26,10 @@ interface LocateTarget {
   readonly messageID: string;
   readonly quote: MessageQuote | null;
   readonly searchPattern: RegExp | null;
+  readonly focusViewport?: boolean;
 }
 
+// ChatJumpRequest 是带递增序号的原文跳转请求，由 ChatPage 传递给主聊天列表消费。
 export interface ChatJumpRequest extends ChatJumpTarget {
   readonly seq: number;
 }
@@ -42,11 +44,13 @@ const listTrackClass = 'flow-root mx-auto w-full max-w-[800px] px-6 max-[699px]:
 export function ChatMessageList({
   onQuote,
   jumpRequest = null,
+  onJumpConsumed,
   focusSpeechRequest = 0,
   onSpeechOffscreenChange,
 }: {
   onQuote: (quote: MessageQuote) => void;
   jumpRequest?: ChatJumpRequest | null;
+  onJumpConsumed?: (seq: number) => void;
   focusSpeechRequest?: number;
   onSpeechOffscreenChange?: (offscreen: boolean) => void;
 }) {
@@ -79,6 +83,10 @@ export function ChatMessageList({
   const mainFailed = useAtomValue(chatStateAtom, (state) => state.mainFailed);
   const loadingHistory = useAtomValue(chatStateAtom, (state) => state.loadingHistory);
   const hasMoreHistory = useAtomValue(chatStateAtom, (state) => state.hasMoreHistory);
+  const historyErrorRetryOlder = useAtomValue(
+    chatStateAtom,
+    (state) => state.historyErrorRetryOlder,
+  );
   const chatError = useAtomValue(chatStateAtom, (state) => state.error);
   const activeSpeechMessageID = useAtomValue(speechPlayerStateAtom, (state) =>
     state.status === 'loading' || state.status === 'playing' || state.status === 'paused'
@@ -375,30 +383,35 @@ export function ChatMessageList({
     scrollToEnd();
   }, [latestResetSeq, scrollToEnd]);
 
-  // 人已经贴在底部时，新消息插入、流式内容增长或失败提示出现立即跟到底部；正在看更早消息或历史窗口时保持原地不动。
+  // 人已经贴在底部时，仅在原本就处于实时模式期间，新消息插入、流式内容增长或失败提示出现才跟到底部；
+  // 向下翻页触底自然切回实时模式时保留当前阅读位置，不跳过刚加载的最后一批消息。
   const tailMessageID = messages.at(-1)?.id;
   const streamingSeq = streamingDraft?.seq ?? 0;
   const footerActive = mainFailed && !hasMoreNewer;
   const previousTailMessageID = useRef<string | undefined>(tailMessageID);
   const previousFooterActive = useRef(footerActive);
+  const previousHasMoreNewer = useRef(hasMoreNewer);
   useEffect(() => {
     const previousTail = previousTailMessageID.current;
     const previousFooter = previousFooterActive.current;
+    const wasAnchored = previousHasMoreNewer.current;
     previousTailMessageID.current = tailMessageID;
     previousFooterActive.current = footerActive;
+    previousHasMoreNewer.current = hasMoreNewer;
 
     const tailAppended = Boolean(previousTail && tailMessageID && tailMessageID !== previousTail);
     const footerAppeared = footerActive && !previousFooter;
     if (
       (tailAppended || footerAppeared) &&
+      !wasAnchored &&
+      !hasMoreNewer &&
       atBottomRef.current &&
-      !navigation.current &&
-      !hasMoreNewerRef.current
+      !navigation.current
     ) {
       browsingHistory.current = false;
       scrollToEnd();
     }
-  }, [tailMessageID, footerActive, scrollToEnd]);
+  }, [tailMessageID, footerActive, hasMoreNewer, scrollToEnd]);
 
   // 流式输出期间若用户仍停在底部，随每个增量帧平滑跟底，避免新渲染出的正文或 OpenUI 卡片滚出视口。
   useEffect(() => {
@@ -423,7 +436,16 @@ export function ChatMessageList({
     [],
   );
 
-  // locateMessage 统一处理「跳转至原文」与「点击引用回看」：先确保目标消息进入主列表，再展开并定位高亮。
+  // finishNavigation 统一释放当前定位状态，避免失败或异常提前返回时残留 navigation.current 阻塞后续跟底。
+  const finishNavigation = useCallback((target: LocateTarget, errorMessage?: string) => {
+    if (navigation.current !== target) return;
+    navigation.current = null;
+    setNavigatingTarget(false);
+    setLocateTarget(null);
+    if (errorMessage) setLocateError(errorMessage);
+  }, []);
+
+  // locateMessage 统一处理「跳转至原文」、「点击引用回看」与「回跳离窗朗读消息」：先确保目标消息进入主列表，再展开并定位高亮。
   const locateMessage = useCallback(
     async (target: LocateTarget, prefetched?: MessageContextWindow | null) => {
       if (!AsyncResult.isSuccess(sessionResult)) return;
@@ -441,29 +463,26 @@ export function ChatMessageList({
       );
       if (navigation.current !== target) return;
       if (Exit.isFailure(exit) || !exit.value) {
-        setNavigatingTarget(false);
-        setLocateError(target.quote ? '暂时找不到引用原文，请重试' : '找不到这条历史消息，请重试');
+        finishNavigation(
+          target,
+          target.quote ? '暂时找不到引用原文，请重试' : '找不到这条历史消息，请重试',
+        );
         return;
       }
       setExpandedMessages((set) => new Set(set).add(target.messageID));
       setLocateTarget(target);
     },
-    [sessionResult],
+    [finishNavigation, sessionResult],
   );
 
-  // 响应历史搜索或收藏架的「跳转至原文」请求。
+  // 响应历史搜索或收藏架的「跳转至原文」请求，消费后立刻通知父组件释放预取上下文。
   useEffect(() => {
     if (!jumpRequest || jumpRequest.seq === lastJumpSeq.current) return;
     lastJumpSeq.current = jumpRequest.seq;
-    void locateMessage(
-      {
-        messageID: jumpRequest.messageID,
-        quote: jumpRequest.quote,
-        searchPattern: jumpRequest.searchPattern,
-      },
-      jumpRequest.context,
-    );
-  }, [jumpRequest, locateMessage]);
+    const { seq, messageID, quote, searchPattern, context } = jumpRequest;
+    onJumpConsumed?.(seq);
+    void locateMessage({ messageID, quote, searchPattern, focusViewport: true }, context);
+  }, [jumpRequest, locateMessage, onJumpConsumed]);
 
   const handleQuoteNavigate = useCallback(
     (quote: MessageQuote) => {
@@ -481,15 +500,14 @@ export function ChatMessageList({
     if (!locateTarget) return;
     const index = messages.findIndex((message) => message.id === locateTarget.messageID);
     if (index < 0) {
-      setNavigatingTarget(false);
-      setLocateTarget(null);
-      setLocateError(
+      finishNavigation(
+        locateTarget,
         locateTarget.quote ? '暂时找不到引用原文，请重试' : '找不到这条历史消息，请重试',
       );
       return;
     }
     virtualizer.scrollToIndex(index, { align: 'center', behavior: 'auto' });
-  }, [messages, locateTarget, virtualizer]);
+  }, [finishNavigation, messages, locateTarget, virtualizer]);
 
   const virtualItems = virtualizer.getVirtualItems();
   const locateTargetMounted = Boolean(
@@ -503,32 +521,40 @@ export function ChatMessageList({
     const frame = requestAnimationFrame(() => {
       if (navigation.current !== target) return;
       virtualizer.cancelScroll();
-      navigation.current = null;
-      setNavigatingTarget(false);
-      setLocateTarget(null);
       const element = viewport.current;
-      if (!element) return;
+      if (!element) {
+        finishNavigation(target);
+        return;
+      }
 
       if (target.quote) {
         const body = element.querySelector<HTMLElement>(
           `[data-quote-body][data-message-id="${target.messageID}"]`,
         );
         if (!body) {
-          setLocateError('暂时找不到引用原文，请重试');
+          finishNavigation(target, '暂时找不到引用原文，请重试');
           return;
         }
+        finishNavigation(target);
         const clear = highlightQuote(body, target.quote, element);
-        const timer = setTimeout(clear, 3000);
-        clearHighlight.current = () => {
+        if (target.focusViewport) element.focus({ preventScroll: true });
+        const release = () => {
           clearTimeout(timer);
           clear();
+          if (clearHighlight.current === release) clearHighlight.current = () => {};
         };
+        const timer = setTimeout(release, 3000);
+        clearHighlight.current = release;
         return;
       }
 
       const row = element.querySelector<HTMLElement>(`[data-chat-row="${target.messageID}"]`);
       const bubble = row?.querySelector<HTMLElement>('[data-chat-bubble]');
-      if (!row || !bubble) return;
+      if (!row || !bubble) {
+        finishNavigation(target, '找不到这条历史消息，请重试');
+        return;
+      }
+      finishNavigation(target);
       const highlighted = target.searchPattern
         ? highlightSearchKeyword(bubble, target.searchPattern)
         : null;
@@ -536,18 +562,18 @@ export function ChatMessageList({
       element.scrollTop +=
         rect.top - element.getBoundingClientRect().top - element.clientHeight / 3;
       if (!highlighted?.firstRange) row.setAttribute('data-located', '');
-      const clear = () => {
+      if (target.focusViewport) element.focus({ preventScroll: true });
+      const release = () => {
+        clearTimeout(timer);
         row.removeAttribute('data-located');
         highlighted?.cleanup();
+        if (clearHighlight.current === release) clearHighlight.current = () => {};
       };
-      const timer = setTimeout(clear, 3000);
-      clearHighlight.current = () => {
-        clearTimeout(timer);
-        clear();
-      };
+      const timer = setTimeout(release, 3000);
+      clearHighlight.current = release;
     });
     return () => cancelAnimationFrame(frame);
-  }, [locateTarget, locateTargetMounted, virtualizer]);
+  }, [finishNavigation, locateTarget, locateTargetMounted, virtualizer]);
 
   // 记录用户主动切换展开或收起的目标消息，供 TanStack Virtual 同帧决定是否补偿 scrollTop。
   const handleExpandedChange = useCallback((messageID: string, expanded: boolean) => {
@@ -572,7 +598,7 @@ export function ChatMessageList({
 
   const hasMessages = messages.length > 0;
 
-  // 检测正在朗读的消息气泡是否滚出当前可视区，仅滚出视口时通知右上角显示回跳小胶囊。
+  // 检测正在朗读的消息气泡是否滚出可视区或已随历史跳转离开当前窗口，保证右上角回跳胶囊始终可控。
   const speechIndex = activeSpeechMessageID
     ? messages.findIndex((message) => message.id === activeSpeechMessageID)
     : -1;
@@ -581,8 +607,8 @@ export function ChatMessageList({
   const scrollerEl = viewport.current;
   const speechOffscreen = Boolean(
     activeSpeechMessageID &&
-    speechIndex >= 0 &&
-    (!speechVirtualItem ||
+    (speechIndex < 0 ||
+      !speechVirtualItem ||
       !scrollerEl ||
       speechVirtualItem.end <= scrollerEl.scrollTop ||
       speechVirtualItem.start >= scrollerEl.scrollTop + scrollerEl.clientHeight),
@@ -595,17 +621,42 @@ export function ChatMessageList({
     onSpeechOffscreenChange(speechOffscreen);
   }, [onSpeechOffscreenChange, speechOffscreen]);
 
-  // 点击右上角回跳小胶囊时平滑滚回正在朗读的气泡所在位置。
+  // 点击右上角回跳小胶囊时，在当前窗口内平滑滚回，若该消息已离开当前窗口则切回其所在上下文。
   useEffect(() => {
     if (focusSpeechRequest === lastFocusSpeechRequest.current) return;
     lastFocusSpeechRequest.current = focusSpeechRequest;
     const speechID = activeSpeechMessageIDRef.current;
     if (!speechID) return;
     const index = messagesRef.current.findIndex((message) => message.id === speechID);
-    if (index < 0) return;
+    if (index < 0) {
+      void locateMessage({
+        messageID: speechID,
+        quote: null,
+        searchPattern: null,
+        focusViewport: true,
+      });
+      return;
+    }
     browsingHistory.current = true;
     virtualizer.scrollToIndex(index, { align: 'center', behavior: 'smooth' });
-  }, [focusSpeechRequest, virtualizer]);
+  }, [focusSpeechRequest, locateMessage, virtualizer]);
+
+  const floatingNotice =
+    newerError?.action === 'latest'
+      ? {
+          message: newerError.message,
+          actionLabel: loadingNewer ? '正在重试…' : '重试',
+          disabled: loadingNewer,
+          onAction: scrollToBottom,
+        }
+      : locateError
+        ? {
+            message: locateError,
+            actionLabel: '关闭',
+            disabled: false,
+            onAction: () => setLocateError(''),
+          }
+        : null;
 
   return (
     <>
@@ -620,16 +671,11 @@ export function ChatMessageList({
         onKeyDown={handleUserScrollStart}
       >
         <div data-chat-list-header className={`${listTrackClass} pt-[64px]`}>
-          {locateError && (
-            <p className="text-[16px] text-on-forest-error" role="status">
-              {locateError}
-            </p>
-          )}
           {chatError && (
             <button
               type="button"
               className="bg-transparent p-[8px] text-left text-[16px] text-on-forest-error"
-              onClick={() => void loadHistory(false)}
+              onClick={() => void loadHistory(historyErrorRetryOlder)}
             >
               {chatError}
             </button>
@@ -684,9 +730,9 @@ export function ChatMessageList({
         <div data-chat-list-footer className={`${listTrackClass} pb-chat-footer`}>
           {hasMoreNewer && hasMessages && (
             <div className="mt-[18px] text-center">
-              {newerError && (
+              {newerError?.action === 'newer' && (
                 <p className="mb-1 text-[14px] leading-5 text-on-forest-error" role="alert">
-                  {newerError}
+                  {newerError.message}
                 </p>
               )}
               <button
@@ -695,7 +741,11 @@ export function ChatMessageList({
                 disabled={loadingNewer}
                 onClick={loadNewer}
               >
-                {loadingNewer ? '正在加载…' : newerError ? '重试' : '加载更新的消息'}
+                {loadingNewer
+                  ? '正在加载…'
+                  : newerError?.action === 'newer'
+                    ? '重试'
+                    : '加载更新的消息'}
               </button>
             </div>
           )}
@@ -707,30 +757,52 @@ export function ChatMessageList({
         </div>
       </div>
       <QuoteSelection container={viewport} onQuote={onQuote} />
-      {(!atBottom || hasMoreNewer) && (
-        <button
-          type="button"
-          data-scroll-to-bottom
-          className="absolute bottom-scroll-btn left-1/2 z-[3] grid size-[42px] -translate-x-1/2 place-items-center rounded-full border border-bubble-border bg-surface p-0 text-accent-text shadow-card transition-[background-color,scale] duration-[140ms] ease-in-out hover:bg-surface-muted active:scale-[0.95] motion-reduce:transition-none [&_svg]:size-[24px]" // enter-guard-allow: floating scroll-to-bottom button over message feed
-          aria-label={hasMoreNewer ? '回到最新聊天' : '滚动到底部'}
-          title={hasMoreNewer ? '回到最新聊天' : '滚动到底部'}
-          disabled={loadingNewer}
-          onPointerDown={(event) => {
-            // 鼠标按下时保留输入焦点；WebKit 需要触摸的默认行为才能随后发出 click。
-            if (event.pointerType === 'mouse') event.preventDefault();
-          }}
-          onClick={scrollToBottom}
+      {(floatingNotice || !atBottom || hasMoreNewer) && (
+        <div
+          className="pointer-events-none absolute bottom-scroll-btn left-1/2 z-[3] flex w-[min(calc(100%-28px),520px)] -translate-x-1/2 flex-col items-center gap-2" // enter-guard-allow: floating scroll-to-bottom control and status strip over message feed
         >
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              d="M12 5v14m-6-6 6 6 6-6"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
+          {floatingNotice && (
+            <div
+              role="alert"
+              className="pointer-events-auto flex max-w-full items-center gap-3 rounded-md bg-error-soft px-3 py-2 text-[14px] leading-5 text-error"
+            >
+              <span className="min-w-0 wrap-anywhere">{floatingNotice.message}</span>
+              <button
+                type="button"
+                disabled={floatingNotice.disabled}
+                className="shrink-0 bg-transparent p-0 text-[14px] leading-5 font-medium text-current underline"
+                onClick={floatingNotice.onAction}
+              >
+                {floatingNotice.actionLabel}
+              </button>
+            </div>
+          )}
+          {(!atBottom || hasMoreNewer) && (
+            <button
+              type="button"
+              data-scroll-to-bottom
+              className="pointer-events-auto grid size-[42px] place-items-center rounded-full border border-bubble-border bg-surface p-0 text-accent-text shadow-card transition-[background-color,scale] duration-[140ms] ease-in-out hover:bg-surface-muted active:scale-[0.95] motion-reduce:transition-none [&_svg]:size-[24px]"
+              aria-label={hasMoreNewer ? '回到最新聊天' : '滚动到底部'}
+              title={hasMoreNewer ? '回到最新聊天' : '滚动到底部'}
+              disabled={loadingNewer}
+              onPointerDown={(event) => {
+                // 鼠标按下时保留输入焦点；WebKit 需要触摸的默认行为才能随后发出 click。
+                if (event.pointerType === 'mouse') event.preventDefault();
+              }}
+              onClick={scrollToBottom}
+            >
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="M12 5v14m-6-6 6 6 6-6"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          )}
+        </div>
       )}
     </>
   );

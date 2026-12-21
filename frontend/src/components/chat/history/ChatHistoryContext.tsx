@@ -306,5 +306,12 @@ export function highlightSearchKeyword(root: HTMLElement, pattern: RegExp) {
   }
   if (!firstRange) return null;
   CSS.highlights.set('chat-search-match', highlight);
-  return { firstRange, cleanup: () => CSS.highlights.delete('chat-search-match') };
+  return {
+    firstRange,
+    cleanup: () => {
+      if (CSS.highlights.get('chat-search-match') === highlight) {
+        CSS.highlights.delete('chat-search-match');
+      }
+    },
+  };
 }
