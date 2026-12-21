@@ -5,7 +5,11 @@ import type { Dialog } from '@base-ui/react/dialog';
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { useAtomSuspense } from '@effect/atom-react';
 import { Cause, Effect, Exit } from 'effect';
-import { chatMessageFromRow, type ChatMessage } from '../../../lib/ChatController.js';
+import {
+  chatMessageFromRow,
+  type ChatMessage,
+  type MessageContextWindow,
+} from '../../../lib/ChatController.js';
 import { formatCauseError } from '../../../lib/errors.js';
 import type { MessageQuote } from '../../../lib/messageAttachments.js';
 import { chatSessionAtom } from '../../../lib/runtime.js';
@@ -16,6 +20,14 @@ import { highlightQuote } from '../messages/QuoteSelection.js';
 
 // id 保留最初选中的消息，quote 指向正在读的引用。即使两者指向同一条消息，每次定位也有独立的选择。
 export type HistorySelection = { readonly id: string; readonly quote: MessageQuote | null };
+
+// ChatJumpTarget 描述从历史搜索或收藏架跳转至主聊天原文所需的目标消息、可选引文/关键词与已预取上下文。
+export interface ChatJumpTarget {
+  readonly messageID: string;
+  readonly quote: MessageQuote | null;
+  readonly searchPattern: RegExp | null;
+  readonly context: MessageContextWindow | null;
+}
 
 // 翻页按钮卸载后焦点可能回到弹窗本身，在 Popup 上先收起链接预览，再处理返回。
 export function useHistoryPreview(onBack?: () => void) {
@@ -54,12 +66,15 @@ export function HistoryMessages({
   onQuoteNavigate,
   preview,
   searchPattern,
+  onContextChange,
 }: {
   selected: HistorySelection;
   onQuoteNavigate: (quote: MessageQuote) => void;
   preview: PreviewCard.Handle<SourceLink>;
   // 传入关键词正则用于高亮定位，查看最近消息时传 null。
   searchPattern: RegExp | null;
+  // 向上同步已加载的连续上下文窗口，供「跳转至原文」直接复用而无需二次拉取。
+  onContextChange?: (context: MessageContextWindow | null) => void;
 }) {
   const { value: session } = useAtomSuspense(chatSessionAtom);
   const viewport = useRef<HTMLDivElement>(null);
@@ -114,6 +129,22 @@ export function HistoryMessages({
       },
     });
   }, [session, messageID, state]);
+
+  // 将已加载完成的连续上下文窗口同步给外层浮层，切换目标或卸载时清空避免跨消息误用。
+  useEffect(() => {
+    if (!onContextChange) return;
+    if (state.messages.length === 0) {
+      onContextChange(null);
+      return;
+    }
+    onContextChange({
+      messages: state.messages,
+      hasMoreBefore: state.hasMoreBefore,
+      hasMoreAfter: state.hasMoreAfter,
+    });
+  }, [onContextChange, state.messages, state.hasMoreBefore, state.hasMoreAfter]);
+
+  useEffect(() => () => onContextChange?.(null), [onContextChange]);
 
   // 上翻时抵消新增高度，下翻时保留当前视口，不重复跳转到命中消息。
   useLayoutEffect(() => {
@@ -239,7 +270,7 @@ export function HistoryMessages({
 }
 
 // highlightSearchKeyword 在已渲染的正文中建立高亮范围，不改 Markdown DOM，也不影响复制与代码按钮。
-function highlightSearchKeyword(root: HTMLElement, pattern: RegExp) {
+export function highlightSearchKeyword(root: HTMLElement, pattern: RegExp) {
   if (!('highlights' in CSS) || typeof Highlight === 'undefined') return null;
   const nodes: Text[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);

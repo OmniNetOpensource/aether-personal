@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtomSuspense } from '@effect/atom-react';
 import { Cause, Effect, Exit } from 'effect';
+import type { MessageContextWindow } from '../../../lib/ChatController.js';
 import { formatCauseError } from '../../../lib/errors.js';
 import type { MessageQuote } from '../../../lib/messageAttachments.js';
 import { chatSessionAtom } from '../../../lib/runtime.js';
@@ -14,7 +15,12 @@ import {
   ModalDialog,
 } from '../../ModalDialog.js';
 import { MessageTimestamp, messageDayLabel, sameDay } from '../messages/MessageTimestamp.js';
-import { HistoryMessages, type HistorySelection, useHistoryPreview } from './ChatHistoryContext.js';
+import {
+  HistoryMessages,
+  type ChatJumpTarget,
+  type HistorySelection,
+  useHistoryPreview,
+} from './ChatHistoryContext.js';
 
 // 首次搜索与翻页共用一次请求。是否保留已有结果由本次查询的游标决定。
 type SearchState = {
@@ -26,19 +32,20 @@ type SearchState = {
   | { readonly status: 'error'; readonly error: string }
 );
 
-// ChatHistorySearch 的生命周期与弹窗一致。关闭时不保存搜索词，也不改变实时聊天的历史断点。
+// ChatHistorySearch 的生命周期与弹窗一致。关闭时不保存搜索词，仅在点击跳转至原文时把目标交给主聊天流。
 export function ChatHistorySearch({
   onClose,
-  onLatest,
+  onJump,
 }: {
   onClose: () => void;
-  onLatest: () => void;
+  onJump: (target: ChatJumpTarget) => void;
 }) {
   const { value: session } = useAtomSuspense(chatSessionAtom);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const trigger = useRef<{ button: HTMLButtonElement; top: number } | null>(null);
+  const contextRef = useRef<MessageContextWindow | null>(null);
   const composing = useRef(false);
   const [text, setText] = useState('');
   const [selected, setSelected] = useState<HistorySelection | null>(null);
@@ -150,12 +157,15 @@ export function ChatHistorySearch({
   const quote = selected?.quote;
   const anchorID = quote?.message_id ?? selected?.id;
 
-  // 复用引用事件处理函数，让搜索结果翻页时已挂载的消息气泡能跳过重绘。
+  // 复用引用与上下文回调，避免搜索翻页或上下文同步引起整棵弹窗树重绘。
   const navigateQuote = useCallback((source: MessageQuote) => {
     setSelected((current) => current && { id: current.id, quote: source });
   }, []);
+  const handleContextChange = useCallback((context: MessageContextWindow | null) => {
+    contextRef.current = context;
+  }, []);
 
-  // 返回只退出当前阅读层，关闭和回到最新聊天分别由主页面处理。
+  // 返回只退出当前阅读层，关闭与跳转至主聊天原文由主页面处理。
   const goBack = () => {
     setSelected(selected && quote ? { id: selected.id, quote: null } : null);
   };
@@ -421,11 +431,18 @@ export function ChatHistorySearch({
               <button
                 type="button"
                 className="mr-1 inline-flex h-9 shrink-0 items-center gap-1 rounded-sm bg-transparent px-2 text-sm leading-5 font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink"
-                onClick={onLatest}
+                onClick={() =>
+                  onJump({
+                    messageID: anchorID,
+                    quote: quote ?? null,
+                    searchPattern: quote ? null : pattern,
+                    context: contextRef.current,
+                  })
+                }
               >
-                回到最新聊天
+                跳转至原文
                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M12 4v15m-6-6 6 6 6-6" />
+                  <path d="M7 17 17 7M9 7h8v8" />
                 </svg>
               </button>
               {closeButton}
@@ -436,6 +453,7 @@ export function ChatHistorySearch({
               onQuoteNavigate={navigateQuote}
               preview={preview}
               searchPattern={pattern}
+              onContextChange={handleContextChange}
             />
           </section>
         )}

@@ -217,6 +217,14 @@ export const loadHistoryAtom = appRuntime.fn<boolean>()((older, get) =>
   withChatSession(get, (session) => session.loadHistory(older)),
 );
 
+export const loadNewerHistoryAtom = appRuntime.fn((_arg: void, get) =>
+  withChatSession(get, (session) => session.loadNewerHistory),
+);
+
+export const returnToLatestAtom = appRuntime.fn((_arg: void, get) =>
+  withChatSession(get, (session) => session.returnToLatest),
+);
+
 export const trimOlderMessagesAtom = appRuntime.fn<number | undefined>()((maxCount, get) =>
   withChatSession(get, (session) => session.trimOlderMessages(maxCount)),
 );

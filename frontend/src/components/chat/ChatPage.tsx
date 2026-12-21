@@ -10,10 +10,11 @@ import { AetherBrandIcon, ThemeModeIcon } from '../AetherBrandIcon.js';
 import { SourcePreviews } from '../markdown/SourcePreviews.js';
 import type { MessageComposerHandle } from './composer/MessageComposer.js';
 import { FormSessionProvider } from './forms/FormSessionProvider.js';
-import { ChatMessageList } from './messages/ChatMessageList.js';
+import { ChatMessageList, type ChatJumpRequest } from './messages/ChatMessageList.js';
 import { MessageComposer } from './composer/MessageComposer.js';
 import { ChatBookmarks } from './bookmarks/ChatBookmarks.js';
 import { ChatHistorySearch } from './history/ChatHistorySearch.js';
+import type { ChatJumpTarget } from './history/ChatHistoryContext.js';
 import { ChatAccountSettings } from './account/ChatAccountSettings.js';
 import { ChatSavedCredentials } from './credentials/ChatSavedCredentials.js';
 
@@ -34,9 +35,16 @@ export function ChatPage() {
   const [credentialsOpen, setCredentialsOpen] = useState(false);
   const accountButton = useRef<HTMLButtonElement>(null);
   const [signOutStatus, setSignOutStatus] = useState<'idle' | 'pending' | 'failed'>('idle');
-  const [latestRequest, setLatestRequest] = useState(0);
+  const [jumpRequest, setJumpRequest] = useState<ChatJumpRequest | null>(null);
   const [speechOffscreen, setSpeechOffscreen] = useState(false);
   const [focusSpeechRequest, setFocusSpeechRequest] = useState(0);
+
+  // 关闭当前阅读弹窗并将目标消息交给主聊天流定位高亮。
+  const jumpToMessage = (target: ChatJumpTarget) => {
+    setBookmarksOpen(false);
+    setSearchOpen(false);
+    setJumpRequest((current) => ({ ...target, seq: (current?.seq ?? 0) + 1 }));
+  };
 
   // 登录后挂载埋点会话与前后台生命周期，退出或卸载时自动刷完缓冲队列。
   useEffect(() => bindAnalyticsSession(token), [token]);
@@ -89,7 +97,7 @@ export function ChatPage() {
         <FormSessionProvider>
           <SourcePreviews>
             <ChatMessageList
-              latestRequest={latestRequest}
+              jumpRequest={jumpRequest}
               focusSpeechRequest={focusSpeechRequest}
               onSpeechOffscreenChange={setSpeechOffscreen}
               onQuote={(quote) => {
@@ -319,22 +327,10 @@ export function ChatPage() {
         />
       )}
       {bookmarksOpen && (
-        <ChatBookmarks
-          onClose={() => setBookmarksOpen(false)}
-          onLatest={() => {
-            setBookmarksOpen(false);
-            setLatestRequest((value) => value + 1);
-          }}
-        />
+        <ChatBookmarks onClose={() => setBookmarksOpen(false)} onJump={jumpToMessage} />
       )}
       {searchOpen && (
-        <ChatHistorySearch
-          onClose={() => setSearchOpen(false)}
-          onLatest={() => {
-            setSearchOpen(false);
-            setLatestRequest((value) => value + 1);
-          }}
-        />
+        <ChatHistorySearch onClose={() => setSearchOpen(false)} onJump={jumpToMessage} />
       )}
     </main>
   );
