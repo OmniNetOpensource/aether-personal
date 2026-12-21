@@ -201,6 +201,7 @@ export function AssistantMessageBubble({
   const attachments = message.parts.filter((part) => part.type === 'image' || part.type === 'file');
   const hasText = message.text.trim() !== '';
   const isStreaming = message.isStreaming === true;
+  const hasActiveQuestion = message.questions?.some((item) => item.status === 'active') === true;
   // 连续图片只保留画面本身，纯文件沿用原有卡片。独立附件的时间仍放在下方。
   const images =
     attachments.length > 0 && attachments.every((part) => part.type === 'image')
@@ -228,7 +229,7 @@ export function AssistantMessageBubble({
           <CollapsibleMessage
             variant="assistant"
             expanded={expanded}
-            disableCollapse={isStreaming || message.formStatus === 'pending'}
+            disableCollapse={isStreaming || message.formStatus === 'pending' || hasActiveQuestion}
             stickyFooter={stickyFooter}
             onExpandedChange={onExpandedChange}
             footerActions={

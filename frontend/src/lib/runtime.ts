@@ -21,7 +21,12 @@ import {
   updateCredentialPasswordEffect,
 } from './credentials.js';
 import type { SubmitCredentialInput } from './credentials.js';
-import { cancelFormRequestEffect, submitFormRequestEffect } from './forms.js';
+import {
+  answerQuestionEffect,
+  cancelFormRequestEffect,
+  skipQuestionEffect,
+  submitFormRequestEffect,
+} from './forms.js';
 import type { FormFieldValue } from './forms.js';
 import { SessionStorageLive } from './platform.js';
 import { completeDefaultPushEffect } from './push.js';
@@ -412,6 +417,39 @@ export const cancelFormRequestAtom = appRuntime.fn<{
 
 export const syncInteractionAtom = appRuntime.fn<string>()((requestID, get) =>
   withChatSession(get, (session) => session.syncInteraction(requestID)),
+);
+
+// ---- 消息内独立 Question 卡片的回答、跳过与定点同步 ----
+
+export const answerQuestionAtom = Atom.family((questionID: string) =>
+  appRuntime.fn<{
+    readonly token: string;
+    readonly answer: string;
+  }>()((args, get) =>
+    Effect.gen(function* () {
+      const response = yield* answerQuestionEffect(args.token, questionID, args.answer);
+      trackEvent('resolve_form_request', { action: 'submit' });
+      yield* withChatSession(get, (session) =>
+        session.resolveQuestion(args.token, response.question, response.message),
+      );
+    }),
+  ),
+);
+
+export const skipQuestionAtom = Atom.family((questionID: string) =>
+  appRuntime.fn<{ readonly token: string }>()((args, get) =>
+    Effect.gen(function* () {
+      const response = yield* skipQuestionEffect(args.token, questionID);
+      trackEvent('resolve_form_request', { action: 'cancel' });
+      yield* withChatSession(get, (session) =>
+        session.resolveQuestion(args.token, response.question),
+      );
+    }),
+  ),
+);
+
+export const syncQuestionMessageAtom = appRuntime.fn<string>()((messageID, get) =>
+  withChatSession(get, (session) => session.syncQuestionMessage(messageID)),
 );
 
 // ---- Web Push 设备通知 Atom ----

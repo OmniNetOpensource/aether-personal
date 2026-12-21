@@ -19,7 +19,6 @@ import {
   cancelCredentialRequestAtom,
   cancelFormRequestAtom,
   chatStateAtom,
-  sendMessageAtom,
   submitCredentialRequestAtom,
   submitFormRequestAtom,
   syncInteractionAtom,
@@ -149,7 +148,6 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
   const submitLogin = useAtomSet(loginAction, { mode: 'promiseExit' });
   const resetLogin = useAtomSet(loginAction);
   const cancelLogin = useAtomSet(cancelCredentialRequestAtom, { mode: 'promiseExit' });
-  const send = useAtomSet(sendMessageAtom, { mode: 'promiseExit' });
   const formState = useRequestState(request?.id);
   const loginState = useRequestState(login?.id);
   const [draft, setDraft] = useState(() => formDraft(request));
@@ -163,13 +161,6 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
         : null,
     [token, sandboxAvailable],
   );
-
-  // 已完成的问答只追加更正，不会重新打开服务端请求或再次执行确认动作。
-  async function correct(text: string, clientMessageID: string) {
-    const result = await send({ parts: [{ type: 'text', text }], clientMessageID });
-    if (Exit.isFailure(result)) return formatCauseError(result.cause, '发送失败，请重试。');
-    return result.value ? '' : '发送失败，请重试。';
-  }
 
   // 只在点击时收集可见的普通字段。若上传在保存期间完成，仍需再暂存新附件。
   function saveDraft() {
@@ -235,7 +226,7 @@ export function FormSessionProvider({ children }: { children: ReactNode }) {
         }
       : null;
   return (
-    <InteractionContext value={{ active, credential, sandboxAvailable, correct }}>
+    <InteractionContext value={{ active, credential, sandboxAvailable, token }}>
       {active &&
         token &&
         Object.entries(active.values).map(([name, value]) =>
