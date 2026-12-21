@@ -32,23 +32,20 @@ type messagesEvent struct {
 	chatMessages
 }
 
-// streamDeltaEvent 推送模型正在生成中的助手可见文本增量，按 seq 递增拼接到 reply_id 对应下标的临时草稿气泡。
+// streamDeltaEvent 推送模型正在生成中的助手可见文本增量，按 seq 递增拼接到 reply_id 对应的临时草稿。
 type streamDeltaEvent struct {
 	Type    string `json:"type"`
 	ReplyID string `json:"reply_id"`
 	Seq     int    `json:"seq"`
-	Index   int    `json:"index,omitempty"`
 	Delta   string `json:"delta"`
 }
 
 // streamSnapshotEvent 在 WebSocket 首连或断线重连后下发正在进行中的流式草稿快照，避免刷新后丢失半截流式内容。
-// Messages 保存按序拆分的各气泡草稿正文；Text 保留合并文本供滚动升级期间的旧前端兼容。
 type streamSnapshotEvent struct {
-	Type     string   `json:"type"`
-	ReplyID  string   `json:"reply_id"`
-	Seq      int      `json:"seq"`
-	Text     string   `json:"text"`
-	Messages []string `json:"messages"`
+	Type    string `json:"type"`
+	ReplyID string `json:"reply_id"`
+	Seq     int    `json:"seq"`
+	Text    string `json:"text"`
 }
 
 // streamResetEvent 在模型重试、切换备用模型或失败时通知前端清掉未落库的临时流式草稿。

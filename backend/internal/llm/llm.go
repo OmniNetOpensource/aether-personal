@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/shopspring/decimal"
 )
@@ -58,13 +57,14 @@ type Request struct {
 }
 
 // Response 是任意协议交回上层的统一响应：正文、工具调用与用量都已整理成与协议无关的形状。
-// Messages 按上游输出顺序保存本次响应拆出的助手消息（多数协议为 1 条，Responses API 多条正文时为多条，所有工具调用统一挂在最后一条）。
 type Response struct {
-	ID           string            `json:"id"`
-	Model        string            `json:"model"`
-	Messages     []json.RawMessage `json:"messages"`
-	FinishReason string            `json:"finish_reason"`
-	Usage        struct {
+	ID      string `json:"id"`
+	Model   string `json:"model"`
+	Choices []struct {
+		Message      json.RawMessage `json:"message"`
+		FinishReason string          `json:"finish_reason"`
+	} `json:"choices"`
+	Usage struct {
 		PromptTokens     *int32           `json:"prompt_tokens"`
 		CachedTokens     *int32           `json:"cached_tokens"`
 		CompletionTokens *int32           `json:"completion_tokens"`
@@ -72,14 +72,43 @@ type Response struct {
 	} `json:"usage"`
 }
 
-// StreamDelta 表示从单条 SSE 载荷中提取出的实时增量；MessageIndex 标识本次响应中非空可见消息的 0-based 序号。
-type StreamDelta struct {
-	MessageIndex int
-	Text         string
-	Thought      string
+// OutgoingRequest 是按协议构造好的 HTTP 请求；PreventRedirect 防止自定义密钥头在重定向时泄露给其他主机。
+type OutgoingRequest struct {
+	Request         *http.Request
+	Body            []byte
+	PreventRedirect bool
 }
 
-// StreamExtractor 在单次流式请求内按协议有状态地解析 SSE 分片，识别思考增量、正文增量与多条消息切换。
+// historyToolCall 是从历史消息中读出的共用工具调用形状，Gemini 转换工具历史时使用。
+type historyToolCall struct {
+	ID       string `json:"id"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+// PrepareRequest 按 Config.Protocol 将统一请求转为对应协议的流式 HTTP 请求。
+func PrepareRequest(ctx context.Context, config Config, request Request) (OutgoingRequest, error) {
+	switch config.Protocol {
+	case ProtocolOpenAI:
+		return prepareOpenAIRequest(ctx, config, request)
+	case ProtocolOpenAIResponses:
+		return prepareOpenAIResponsesRequest(ctx, config, request)
+	case ProtocolGemini:
+		return prepareGeminiRequest(ctx, config, request)
+	default:
+		return OutgoingRequest{}, fmt.Errorf("unsupported model protocol: %s", config.Protocol)
+	}
+}
+
+// StreamDelta 表示单条 SSE 载荷提取出的实时增量，分别对应用户可见正文与模型思考摘要。
+type StreamDelta struct {
+	Text    string
+	Thought string
+}
+
+// StreamExtractor 在单次流式请求内按协议有状态地解析 SSE 分片；Responses API 切换不同 message 项时自动补分段空行。
 type StreamExtractor struct {
 	protocol         Protocol
 	responsesTracker openAIResponsesStreamTracker
@@ -110,94 +139,6 @@ func (e *StreamExtractor) Extract(payload []byte) StreamDelta {
 		}
 	default:
 		return StreamDelta{}
-	}
-}
-
-// MergeAssistantMessages 将一次响应拆出的多条助手消息无损合并回单条（供并发插话回退与上下文压缩复用）：
-// 正文按段落拼接，原生输出项与工具调用按原顺序合并以完整保留加密推理与缓存前缀。
-func MergeAssistantMessages(messages []json.RawMessage) (json.RawMessage, error) {
-	if len(messages) == 0 {
-		return nil, fmt.Errorf("cannot merge empty assistant messages")
-	}
-	if len(messages) == 1 {
-		return messages[0], nil
-	}
-	var texts []string
-	var reasonings []string
-	toolCalls := []json.RawMessage{}
-	var responsesOutput []json.RawMessage
-	var responsesModel string
-	for _, raw := range messages {
-		var item struct {
-			Content               json.RawMessage   `json:"content"`
-			Reasoning             string            `json:"reasoning"`
-			ToolCalls             []json.RawMessage `json:"tool_calls"`
-			OpenAIResponsesOutput []json.RawMessage `json:"openai_responses_output"`
-			OpenAIResponsesModel  string            `json:"openai_responses_model"`
-		}
-		if err := json.Unmarshal(raw, &item); err != nil {
-			return nil, fmt.Errorf("decode assistant message for merge: %w", err)
-		}
-		text, err := decodePlainTextContent(item.Content)
-		if err != nil {
-			return nil, err
-		}
-		if trimmed := strings.TrimSpace(text); trimmed != "" {
-			texts = append(texts, trimmed)
-		}
-		if item.Reasoning != "" {
-			reasonings = append(reasonings, item.Reasoning)
-		}
-		toolCalls = append(toolCalls, item.ToolCalls...)
-		responsesOutput = append(responsesOutput, item.OpenAIResponsesOutput...)
-		if responsesModel == "" && item.OpenAIResponsesModel != "" {
-			responsesModel = item.OpenAIResponsesModel
-		}
-	}
-	merged := map[string]any{
-		"role":       "assistant",
-		"content":    strings.Join(texts, "\n\n"),
-		"tool_calls": toolCalls,
-	}
-	if len(reasonings) > 0 {
-		merged["reasoning"] = strings.Join(reasonings, "\n")
-	}
-	if len(responsesOutput) > 0 {
-		merged["openai_responses_output"] = responsesOutput
-	}
-	if responsesModel != "" {
-		merged["openai_responses_model"] = responsesModel
-	}
-	return json.Marshal(merged)
-}
-
-// OutgoingRequest 是按协议构造好的 HTTP 请求；PreventRedirect 防止自定义密钥头在重定向时泄露给其他主机。
-type OutgoingRequest struct {
-	Request         *http.Request
-	Body            []byte
-	PreventRedirect bool
-}
-
-// historyToolCall 是从历史消息中读出的共用工具调用形状，Gemini 转换工具历史时使用。
-type historyToolCall struct {
-	ID       string `json:"id"`
-	Function struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"function"`
-}
-
-// PrepareRequest 按 Config.Protocol 将统一请求转为对应协议的流式 HTTP 请求。
-func PrepareRequest(ctx context.Context, config Config, request Request) (OutgoingRequest, error) {
-	switch config.Protocol {
-	case ProtocolOpenAI:
-		return prepareOpenAIRequest(ctx, config, request)
-	case ProtocolOpenAIResponses:
-		return prepareOpenAIResponsesRequest(ctx, config, request)
-	case ProtocolGemini:
-		return prepareGeminiRequest(ctx, config, request)
-	default:
-		return OutgoingRequest{}, fmt.Errorf("unsupported model protocol: %s", config.Protocol)
 	}
 }
 

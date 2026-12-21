@@ -67,21 +67,18 @@ export function ChatMessageList({
     if (committedMessages.some((message) => message.id === streamingDraft.replyId)) {
       return committedMessages;
     }
-    const draftMessages: ChatMessage[] = [];
-    streamingDraft.messages.forEach((text, index) => {
-      if (text === '') return;
-      draftMessages.push({
-        id: index === 0 ? streamingDraft.replyId : `${streamingDraft.replyId}:draft:${index}`,
-        text,
-        parts: [{ type: 'text', text }],
+    return [
+      ...committedMessages,
+      {
+        id: streamingDraft.replyId,
+        text: streamingDraft.text,
+        parts: [{ type: 'text', text: streamingDraft.text }],
         isUser: false,
         createdAt: streamingDraft.startedAt,
-        position: `stream:${streamingDraft.replyId}:${String(index).padStart(4, '0')}`,
+        position: `stream:${streamingDraft.replyId}`,
         isStreaming: true,
-      });
-    });
-    if (draftMessages.length === 0) return committedMessages;
-    return [...committedMessages, ...draftMessages];
+      },
+    ];
   }, [committedMessages, streamingDraft, hasMoreNewer]);
   const mainFailed = useAtomValue(chatStateAtom, (state) => state.mainFailed);
   const loadingHistory = useAtomValue(chatStateAtom, (state) => state.loadingHistory);
@@ -129,46 +126,14 @@ export function ChatMessageList({
   const [expandedMessages, setExpandedMessages] = useState(() => new Set<string>());
   const [atBottom, setAtBottom] = useState(true);
 
-  // 草稿与第 1 条正式回复共用 ID；按本轮流式产生的气泡数量限定展开范围，避免重连或连续工具步骤误展开后续步骤的回复。
-  const activeStreamingDraftRef = useRef<{ replyId: string; count: number } | null>(null);
+  // 草稿与正式回复共用 ID。每条流式回复只在开始时记录展开状态，结束后仍可手动收起。
   const streamingReplyID = streamingDraft?.replyId;
-  const streamingBubbleCount = useMemo(
-    () => (streamingDraft ? streamingDraft.messages.filter((text) => text !== '').length : 0),
-    [streamingDraft],
-  );
   useEffect(() => {
     if (!streamingReplyID) return;
-    const count = Math.max(1, streamingBubbleCount);
-    const previous = activeStreamingDraftRef.current;
-    activeStreamingDraftRef.current = {
-      replyId: streamingReplyID,
-      count: previous && previous.replyId === streamingReplyID ? Math.max(previous.count, count) : count,
-    };
     setExpandedMessages((current) =>
       current.has(streamingReplyID) ? current : new Set(current).add(streamingReplyID),
     );
-  }, [streamingReplyID, streamingBubbleCount]);
-
-  useLayoutEffect(() => {
-    const pending = activeStreamingDraftRef.current;
-    if (!pending) return;
-    const startIndex = committedMessages.findIndex((message) => message.id === pending.replyId);
-    if (startIndex < 0) return;
-    activeStreamingDraftRef.current = null;
-    const endIndex = Math.min(committedMessages.length, startIndex + pending.count);
-    const idsToExpand: string[] = [];
-    for (let i = startIndex; i < endIndex; i++) {
-      const item = committedMessages[i];
-      if (item.isUser) break;
-      idsToExpand.push(item.id);
-    }
-    setExpandedMessages((current) => {
-      if (idsToExpand.every((id) => current.has(id))) return current;
-      const next = new Set(current);
-      for (const id of idsToExpand) next.add(id);
-      return next;
-    });
-  }, [committedMessages]);
+  }, [streamingReplyID]);
 
   const messagesRef = useRef(messages);
   messagesRef.current = messages;

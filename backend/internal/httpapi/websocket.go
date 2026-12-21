@@ -322,7 +322,6 @@ func (s *server) pushStreamEvent(ctx context.Context, relay *eventRelay, event a
 			Type:    agent.StreamEventDelta,
 			ReplyID: event.ReplyID.String(),
 			Seq:     event.Seq,
-			Index:   event.Index,
 			Delta:   event.Delta,
 		})
 	case agent.StreamEventReset:
@@ -350,11 +349,10 @@ func (s *server) pushStreamSnapshot(ctx context.Context, relay *eventRelay, user
 		return nil
 	}
 	return relay.send(ctx, streamSnapshotEvent{
-		Type:     "stream_snapshot",
-		ReplyID:  draft.ReplyID.String(),
-		Seq:      draft.Seq,
-		Text:     draft.Text,
-		Messages: draft.Messages,
+		Type:    "stream_snapshot",
+		ReplyID: draft.ReplyID.String(),
+		Seq:     draft.Seq,
+		Text:    draft.Text,
 	})
 }
 

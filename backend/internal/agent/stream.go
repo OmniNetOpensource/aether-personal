@@ -32,23 +32,19 @@ const (
 )
 
 // StreamEvent 是通过 Redis Pub/Sub 在多实例之间传递的流式广播帧，仅承载对用户可见的正文增量或重置信号。
-// Index 标识同一响应中多条助手消息的 0-based 序号，前端据此渲染为各自独立的流式草稿气泡。
 type StreamEvent struct {
 	UserID  uuid.UUID `json:"user_id"`
 	Type    string    `json:"type"`
 	ReplyID uuid.UUID `json:"reply_id"`
 	Seq     int       `json:"seq,omitempty"`
-	Index   int       `json:"index,omitempty"`
 	Delta   string    `json:"delta,omitempty"`
 }
 
 // StreamDraft 缓存在 Redis 中的当前活跃流式草稿快照，用于浏览器断线重连或刷新页面时立即接续展示。
-// Messages 保存当前响应中按序生成的各条气泡正文；Text 保留合并文本供滚动升级期间的旧连接兼容读取。
 type StreamDraft struct {
-	ReplyID  uuid.UUID `json:"reply_id"`
-	Seq      int       `json:"seq"`
-	Messages []string  `json:"messages,omitempty"`
-	Text     string    `json:"text,omitempty"`
+	ReplyID uuid.UUID `json:"reply_id"`
+	Seq     int       `json:"seq"`
+	Text    string    `json:"text"`
 }
 
 // streamDraftKey 生成单个用户当前活跃流式草稿的 Redis 键名。
@@ -72,24 +68,8 @@ func LoadStreamDraft(ctx context.Context, redisClient *redis.Client, userID uuid
 	if err := json.Unmarshal(raw, &draft); err != nil {
 		return nil, err
 	}
-	if draft.ReplyID == uuid.Nil {
+	if draft.ReplyID == uuid.Nil || draft.Text == "" {
 		return nil, nil
-	}
-	if len(draft.Messages) == 0 && draft.Text != "" {
-		draft.Messages = []string{draft.Text}
-	}
-	hasContent := false
-	for _, message := range draft.Messages {
-		if message != "" {
-			hasContent = true
-			break
-		}
-	}
-	if !hasContent {
-		return nil, nil
-	}
-	if draft.Text == "" {
-		draft.Text = strings.Join(draft.Messages, "\n\n")
 	}
 	return &draft, nil
 }
@@ -100,9 +80,7 @@ type streamBroadcaster struct {
 	userID      uuid.UUID
 	replyID     uuid.UUID
 	pending     strings.Builder
-	messages    []string
-	activeIndex int
-	hasActive   bool
+	accumulated strings.Builder
 	seq         int
 	lastFlush   time.Time
 }
@@ -116,20 +94,13 @@ func newStreamBroadcaster(redisClient *redis.Client, userID, replyID uuid.UUID) 
 	}
 }
 
-// push 接收单个 SSE 分片提取出的文本增量；切换消息序号时先刷出旧段，首帧、换行、积满阈值或到达节流窗口时立即合并刷出。
-func (b *streamBroadcaster) push(index int, delta string) {
-	if b == nil || b.redisClient == nil || b.replyID == uuid.Nil || delta == "" || index < 0 {
+// push 接收单个 SSE 分片提取出的文本增量；首帧、换行、积满阈值或到达节流窗口时立即合并刷出。
+func (b *streamBroadcaster) push(delta string) {
+	if b == nil || b.redisClient == nil || b.replyID == uuid.Nil || delta == "" {
 		return
 	}
-	if b.hasActive && b.activeIndex != index {
-		b.flush()
-	}
-	isFirstInMessage := index >= len(b.messages) || b.messages[index] == ""
-	b.activeIndex = index
-	b.hasActive = true
 	b.pending.WriteString(delta)
 	if b.seq == 0 ||
-		isFirstInMessage ||
 		strings.ContainsRune(delta, '\n') ||
 		b.pending.Len() >= streamFlushMinBytes ||
 		time.Since(b.lastFlush) >= streamFlushInterval {
@@ -137,17 +108,14 @@ func (b *streamBroadcaster) push(index int, delta string) {
 	}
 }
 
-// flush 把缓冲区中的累计增量与最新多气泡草稿快照通过单次 Redis Pipeline 原子往返发出。
+// flush 把缓冲区中的累计增量与最新草稿快照通过单次 Redis Pipeline 原子往返发出。
 func (b *streamBroadcaster) flush() {
 	if b == nil || b.redisClient == nil || b.replyID == uuid.Nil || b.pending.Len() == 0 {
 		return
 	}
 	delta := b.pending.String()
 	b.pending.Reset()
-	for len(b.messages) <= b.activeIndex {
-		b.messages = append(b.messages, "")
-	}
-	b.messages[b.activeIndex] += delta
+	b.accumulated.WriteString(delta)
 	b.seq++
 	b.lastFlush = time.Now()
 
@@ -156,17 +124,15 @@ func (b *streamBroadcaster) flush() {
 		Type:    StreamEventDelta,
 		ReplyID: b.replyID,
 		Seq:     b.seq,
-		Index:   b.activeIndex,
 		Delta:   delta,
 	})
 	if err != nil {
 		return
 	}
 	draftBytes, err := json.Marshal(StreamDraft{
-		ReplyID:  b.replyID,
-		Seq:      b.seq,
-		Messages: b.messages,
-		Text:     strings.Join(b.messages, "\n\n"),
+		ReplyID: b.replyID,
+		Seq:     b.seq,
+		Text:    b.accumulated.String(),
 	})
 	if err != nil {
 		return
@@ -246,7 +212,7 @@ func (e *thoughtHeadingExtractor) push(delta string) {
 	}
 }
 
-// flush 在思考流结束时检查尾部未带换行的残余行，并清空上次标题记录以便多消息间隙再次思考时可重新展示同名标题。
+// flush 在思考流结束时检查尾部未带换行的残余行，并清空上次标题记录以便多段消息之间再次思考时可重新展示同名标题。
 func (e *thoughtHeadingExtractor) flush() {
 	if e == nil || e.onTitle == nil {
 		return

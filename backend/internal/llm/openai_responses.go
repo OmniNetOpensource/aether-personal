@@ -285,23 +285,23 @@ func isRetryableResponsesError(code, errType string) bool {
 	return false
 }
 
-// openAIResponsesStreamTracker 追踪 Responses API 流式响应中的多条 message 项：
-// 仅在某个 item 首次出现非空白正文字符时分配递增的 0-based 消息下标，并补发此前缓冲的前导空白，避免空消息产生空白气泡。
+// openAIResponsesStreamTracker 追踪单次 Responses 流式响应中的多个 message 项：
+// 仅在某个 item 首次出现非空白正文字符时才视作有效段落，若此前已有段落输出则自动补 "\n\n"，避免两段回复或代码块首尾粘连。
 type openAIResponsesStreamTracker struct {
-	nextIndex    int
-	itemIndex    map[string]int
+	seenMessages int
+	started      map[string]bool
 	leadingSpace map[string]string
 }
 
-// newOpenAIResponsesStreamTracker 创建单次 Responses 流式请求使用的消息序号追踪器。
+// newOpenAIResponsesStreamTracker 创建单次 Responses 流式请求使用的消息边界追踪器。
 func newOpenAIResponsesStreamTracker() openAIResponsesStreamTracker {
 	return openAIResponsesStreamTracker{
-		itemIndex:    map[string]int{},
+		started:      map[string]bool{},
 		leadingSpace: map[string]string{},
 	}
 }
 
-// extract 从单条 Responses API SSE 事件中提取推理摘要或带消息下标的正文增量。
+// extract 从单条 Responses API SSE 事件中提取推理摘要或已处理段间换行的正文增量。
 func (t *openAIResponsesStreamTracker) extract(payload []byte) StreamDelta {
 	if string(payload) == "[DONE]" {
 		return StreamDelta{}
@@ -323,8 +323,8 @@ func (t *openAIResponsesStreamTracker) extract(payload []byte) StreamDelta {
 		if key == "" {
 			key = strconv.Itoa(event.OutputIndex)
 		}
-		if idx, ok := t.itemIndex[key]; ok {
-			return StreamDelta{MessageIndex: idx, Text: event.Delta}
+		if t.started[key] {
+			return StreamDelta{Text: event.Delta}
 		}
 		pending := t.leadingSpace[key] + event.Delta
 		if strings.TrimSpace(pending) == "" {
@@ -332,10 +332,13 @@ func (t *openAIResponsesStreamTracker) extract(payload []byte) StreamDelta {
 			return StreamDelta{}
 		}
 		delete(t.leadingSpace, key)
-		idx := t.nextIndex
-		t.nextIndex++
-		t.itemIndex[key] = idx
-		return StreamDelta{MessageIndex: idx, Text: pending}
+		t.started[key] = true
+		prefix := ""
+		if t.seenMessages > 0 {
+			prefix = "\n\n"
+		}
+		t.seenMessages++
+		return StreamDelta{Text: prefix + pending}
 	default:
 		return StreamDelta{}
 	}
@@ -345,7 +348,7 @@ func (t *openAIResponsesStreamTracker) extract(payload []byte) StreamDelta {
 func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response, bool, error) {
 	var response Response
 	streamTracker := newOpenAIResponsesStreamTracker()
-	var deltaMessages []string
+	var deltaText strings.Builder
 	var deltaReasoning strings.Builder
 	doneItems := map[int]json.RawMessage{}
 	var completedOutput []json.RawMessage
@@ -356,10 +359,7 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 			continue
 		}
 		if delta := streamTracker.extract(payload); delta.Text != "" {
-			for len(deltaMessages) <= delta.MessageIndex {
-				deltaMessages = append(deltaMessages, "")
-			}
-			deltaMessages[delta.MessageIndex] += delta.Text
+			deltaText.WriteString(delta.Text)
 		}
 		var event struct {
 			Type        string                `json:"type"`
@@ -462,17 +462,8 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 		}
 	}
 
-	// 按非空 message 切分原生输出项：每段保留自身及前置 reasoning，尾部 reasoning 与全部工具调用挂在最后一条上；
-	// 下一轮请求依次展开每条的 openai_responses_output 即可无损还原原始顺序与加密推理前缀。
-	type responsesSegment struct {
-		text         string
-		reasoning    string
-		nativeOutput []json.RawMessage
-		toolCalls    []map[string]any
-	}
-	var segments []responsesSegment
-	var pendingOutput []json.RawMessage
-	var pendingReasoning strings.Builder
+	var messageTexts []string
+	var reasoningBuilder strings.Builder
 	toolCalls := []map[string]any{}
 	for _, rawItem := range nativeOutput {
 		var item struct {
@@ -493,7 +484,6 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 		if err := json.Unmarshal(rawItem, &item); err != nil {
 			return response, false, fmt.Errorf("decode OpenAI Responses output item: %w", err)
 		}
-		pendingOutput = append(pendingOutput, rawItem)
 		switch item.Type {
 		case "message":
 			var msgText strings.Builder
@@ -505,22 +495,16 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 					msgText.WriteString(part.Refusal)
 				}
 			}
-			if strings.TrimSpace(msgText.String()) != "" {
-				segments = append(segments, responsesSegment{
-					text:         msgText.String(),
-					reasoning:    pendingReasoning.String(),
-					nativeOutput: pendingOutput,
-				})
-				pendingOutput = nil
-				pendingReasoning.Reset()
+			if trimmed := strings.TrimSpace(msgText.String()); trimmed != "" {
+				messageTexts = append(messageTexts, trimmed)
 			}
 		case "reasoning":
 			for _, part := range item.Summary {
 				if part.Text != "" {
-					if pendingReasoning.Len() > 0 {
-						pendingReasoning.WriteString("\n")
+					if reasoningBuilder.Len() > 0 {
+						reasoningBuilder.WriteString("\n")
 					}
-					pendingReasoning.WriteString(part.Text)
+					reasoningBuilder.WriteString(part.Text)
 				}
 			}
 		case "function_call":
@@ -545,91 +529,40 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 		}
 	}
 
-	if len(segments) == 0 {
-		reasoning := pendingReasoning.String()
-		if reasoning == "" {
-			reasoning = deltaReasoning.String()
-		}
-		for _, text := range deltaMessages {
-			if strings.TrimSpace(text) != "" {
-				segments = append(segments, responsesSegment{text: text})
-			}
-		}
-		if len(segments) == 0 {
-			segments = []responsesSegment{{text: ""}}
-		}
-		last := &segments[len(segments)-1]
-		last.reasoning = reasoning
-		last.nativeOutput = pendingOutput
-		last.toolCalls = toolCalls
-	} else {
-		last := &segments[len(segments)-1]
-		last.nativeOutput = append(last.nativeOutput, pendingOutput...)
-		if trailing := pendingReasoning.String(); trailing != "" {
-			if last.reasoning != "" {
-				last.reasoning += "\n" + trailing
-			} else {
-				last.reasoning = trailing
-			}
-		}
-		if deltaReasoning.Len() > 0 {
-			hasReasoning := false
-			for _, seg := range segments {
-				if seg.reasoning != "" {
-					hasReasoning = true
-					break
-				}
-			}
-			if !hasReasoning {
-				last.reasoning = deltaReasoning.String()
-			}
-		}
-		last.toolCalls = toolCalls
+	text := strings.Join(messageTexts, "\n\n")
+	if text == "" {
+		text = deltaText.String()
+	}
+	reasoning := reasoningBuilder.String()
+	if reasoning == "" {
+		reasoning = deltaReasoning.String()
+	}
+	if string(prepared.ToolChoice) == `"none"` && strings.TrimSpace(text) == "" {
+		return response, false, fmt.Errorf("OpenAI Responses returned no summary text")
 	}
 
-	if string(prepared.ToolChoice) == `"none"` {
-		hasText := false
-		for _, seg := range segments {
-			if strings.TrimSpace(seg.text) != "" {
-				hasText = true
-				break
-			}
-		}
-		if !hasText {
-			return response, false, fmt.Errorf("OpenAI Responses returned no summary text")
-		}
+	messageFields := map[string]any{
+		"role":                    "assistant",
+		"content":                 text,
+		"tool_calls":              toolCalls,
+		"openai_responses_output": nativeOutput,
+		"openai_responses_model":  prepared.Model,
 	}
-
-	response.Messages = make([]json.RawMessage, 0, len(segments))
-	for _, seg := range segments {
-		calls := seg.toolCalls
-		if calls == nil {
-			calls = []map[string]any{}
-		}
-		output := seg.nativeOutput
-		if output == nil {
-			output = []json.RawMessage{}
-		}
-		messageFields := map[string]any{
-			"role":                    "assistant",
-			"content":                 seg.text,
-			"tool_calls":              calls,
-			"openai_responses_output": output,
-			"openai_responses_model":  prepared.Model,
-		}
-		if seg.reasoning != "" {
-			messageFields["reasoning"] = seg.reasoning
-		}
-		message, err := json.Marshal(messageFields)
-		if err != nil {
-			return response, false, err
-		}
-		response.Messages = append(response.Messages, message)
+	if reasoning != "" {
+		messageFields["reasoning"] = reasoning
 	}
-	response.FinishReason = "stop"
+	message, err := json.Marshal(messageFields)
+	if err != nil {
+		return response, false, err
+	}
+	finishReason := "stop"
 	if len(toolCalls) > 0 {
-		response.FinishReason = "tool_calls"
+		finishReason = "tool_calls"
 	}
+	response.Choices = append(response.Choices, struct {
+		Message      json.RawMessage `json:"message"`
+		FinishReason string          `json:"finish_reason"`
+	}{message, finishReason})
 	return response, false, nil
 }
 

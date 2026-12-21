@@ -68,25 +68,12 @@ export interface ChatMessage {
   readonly bookmarked?: boolean;
 }
 
-// StreamingDraft 记录当前正在通过 WebSocket 流式接收中的多段助手正文草稿；正式消息落库后按 replyId 原子替换。
+// StreamingDraft 记录当前正在通过 WebSocket 流式接收中的助手正文草稿；正式消息落库后按 replyId 原地替换。
 export interface StreamingDraft {
   readonly replyId: string;
   readonly seq: number;
-  readonly messages: readonly string[];
+  readonly text: string;
   readonly startedAt: Date;
-}
-
-// appendStreamDraftDelta 按 0-based 消息下标把流式文本增量追加到对应草稿气泡中，保持数组不可变。
-function appendStreamDraftDelta(
-  existing: readonly string[],
-  index: number,
-  delta: string,
-): readonly string[] {
-  const safeIndex = Math.max(0, index);
-  const next = existing.slice();
-  while (next.length <= safeIndex) next.push('');
-  next[safeIndex] += delta;
-  return next;
 }
 
 // MessageContextWindow 描述以某条历史消息为锚点拉取的连续上下文窗口快照，供预览区与主列表无缝交接。
@@ -681,7 +668,6 @@ export const makeChatSession: Effect.Effect<
                 ? { ...state, streamingDraft: null }
                 : state;
             }
-            const index = event.index ?? 0;
             const current = state.streamingDraft;
             if (current && current.replyId === event.reply_id) {
               if (event.seq <= current.seq) return state;
@@ -690,7 +676,7 @@ export const makeChatSession: Effect.Effect<
                 streamingDraft: {
                   ...current,
                   seq: event.seq,
-                  messages: appendStreamDraftDelta(current.messages, index, event.delta),
+                  text: current.text + event.delta,
                 },
               };
             }
@@ -699,7 +685,7 @@ export const makeChatSession: Effect.Effect<
               streamingDraft: {
                 replyId: event.reply_id,
                 seq: event.seq,
-                messages: appendStreamDraftDelta([], index, event.delta),
+                text: event.delta,
                 startedAt: new Date(),
               },
             };
@@ -720,19 +706,12 @@ export const makeChatSession: Effect.Effect<
             if (current && current.replyId === event.reply_id && event.seq < current.seq) {
               return state;
             }
-            const snapshotMessages =
-              event.messages && event.messages.length > 0
-                ? event.messages
-                : event.text
-                  ? [event.text]
-                  : [];
-            if (snapshotMessages.every((text) => text === '')) return state;
             return {
               ...state,
               streamingDraft: {
                 replyId: event.reply_id,
                 seq: event.seq,
-                messages: snapshotMessages,
+                text: event.text,
                 startedAt:
                   current && current.replyId === event.reply_id ? current.startedAt : new Date(),
               },

@@ -153,15 +153,13 @@ export const ServerEventSchema = Schema.Union([
     type: Schema.Literal('stream_delta'),
     reply_id: Schema.String,
     seq: Schema.Number,
-    index: Schema.optional(Schema.Number),
     delta: Schema.String,
   }),
   Schema.Struct({
     type: Schema.Literal('stream_snapshot'),
     reply_id: Schema.String,
     seq: Schema.Number,
-    text: Schema.optional(Schema.String),
-    messages: Schema.optional(Schema.Array(Schema.String)),
+    text: Schema.String,
   }),
   Schema.Struct({
     type: Schema.Literal('stream_reset'),

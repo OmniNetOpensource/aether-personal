@@ -205,8 +205,10 @@ func decodeOpenAIStream(payloads [][]byte) (Response, bool, error) {
 	if err != nil {
 		return response, false, err
 	}
-	response.Messages = []json.RawMessage{message}
-	response.FinishReason = finishReason
+	response.Choices = append(response.Choices, struct {
+		Message      json.RawMessage `json:"message"`
+		FinishReason string          `json:"finish_reason"`
+	}{message, finishReason})
 	return response, false, nil
 }
 

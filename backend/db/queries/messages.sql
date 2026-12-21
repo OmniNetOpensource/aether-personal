@@ -76,24 +76,6 @@ UPDATE messages m SET content = (sqlc.arg(content)::jsonb - 'parts') ||
     generating = false, visible = sqlc.arg(visible)::boolean
 WHERE m.id = $1 AND m.generating;
 
--- name: InsertMainReply :one
--- 在一次模型响应包含多条可见消息且未发生并发插话时，紧接占位行之后写入后续助手消息并附加可信文件 parts，返回新行 ID。
-INSERT INTO messages (user_id, role, content, step_id, visible)
-VALUES (
-    sqlc.arg(user_id),
-    'assistant',
-    (sqlc.arg(content)::jsonb - 'parts') ||
-    CASE WHEN cardinality(sqlc.arg(sources)::text[]) > 0 THEN
-        (SELECT jsonb_build_object('parts', coalesce(jsonb_agg(jsonb_build_object(
-            'type','file','file',jsonb_build_object('storage_url',u.source,'name',u.name,'size',u.size,'mime_type',u.mime_type)
-        ) ORDER BY array_position(sqlc.arg(sources)::text[], u.source)), '[]'::jsonb))
-         FROM workspace_uploads u WHERE u.user_id = sqlc.arg(user_id) AND u.source = ANY(sqlc.arg(sources)::text[]))
-    ELSE '{}'::jsonb END,
-    sqlc.arg(step_id),
-    sqlc.arg(visible)::boolean
-)
-RETURNING id;
-
 -- name: DiscardGeneratingReply :exec
 DELETE FROM messages
 WHERE user_id = sqlc.arg(user_id)
