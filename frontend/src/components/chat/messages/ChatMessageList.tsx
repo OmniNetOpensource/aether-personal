@@ -67,18 +67,21 @@ export function ChatMessageList({
     if (committedMessages.some((message) => message.id === streamingDraft.replyId)) {
       return committedMessages;
     }
-    return [
-      ...committedMessages,
-      {
-        id: streamingDraft.replyId,
-        text: streamingDraft.text,
-        parts: [{ type: 'text', text: streamingDraft.text }],
+    const draftMessages: ChatMessage[] = [];
+    streamingDraft.messages.forEach((text, index) => {
+      if (text === '') return;
+      draftMessages.push({
+        id: index === 0 ? streamingDraft.replyId : `${streamingDraft.replyId}:draft:${index}`,
+        text,
+        parts: [{ type: 'text', text }],
         isUser: false,
         createdAt: streamingDraft.startedAt,
-        position: `stream:${streamingDraft.replyId}`,
+        position: `stream:${streamingDraft.replyId}:${String(index).padStart(4, '0')}`,
         isStreaming: true,
-      },
-    ];
+      });
+    });
+    if (draftMessages.length === 0) return committedMessages;
+    return [...committedMessages, ...draftMessages];
   }, [committedMessages, streamingDraft, hasMoreNewer]);
   const mainFailed = useAtomValue(chatStateAtom, (state) => state.mainFailed);
   const loadingHistory = useAtomValue(chatStateAtom, (state) => state.loadingHistory);
@@ -126,14 +129,36 @@ export function ChatMessageList({
   const [expandedMessages, setExpandedMessages] = useState(() => new Set<string>());
   const [atBottom, setAtBottom] = useState(true);
 
-  // 草稿与正式回复共用 ID。每条流式回复只在开始时记录展开状态，结束后仍可手动收起。
+  // 草稿与第 1 条正式回复共用 ID；若整轮提交成多条连续助手消息，落库瞬间一并保持全部新气泡展开，结束后仍可手动收起。
+  const activeStreamingReplyIDRef = useRef<string | null>(null);
   const streamingReplyID = streamingDraft?.replyId;
   useEffect(() => {
     if (!streamingReplyID) return;
+    activeStreamingReplyIDRef.current = streamingReplyID;
     setExpandedMessages((current) =>
       current.has(streamingReplyID) ? current : new Set(current).add(streamingReplyID),
     );
   }, [streamingReplyID]);
+
+  useLayoutEffect(() => {
+    const pendingReplyID = activeStreamingReplyIDRef.current;
+    if (!pendingReplyID) return;
+    const startIndex = committedMessages.findIndex((message) => message.id === pendingReplyID);
+    if (startIndex < 0) return;
+    activeStreamingReplyIDRef.current = null;
+    const idsToExpand: string[] = [];
+    for (let i = startIndex; i < committedMessages.length; i++) {
+      const item = committedMessages[i];
+      if (item.isUser) break;
+      idsToExpand.push(item.id);
+    }
+    setExpandedMessages((current) => {
+      if (idsToExpand.every((id) => current.has(id))) return current;
+      const next = new Set(current);
+      for (const id of idsToExpand) next.add(id);
+      return next;
+    });
+  }, [committedMessages]);
 
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
