@@ -862,6 +862,7 @@ export function MessageComposer({
 
   return (
     <div
+      data-composer-dock=""
       className="absolute inset-x-0 bottom-0 z-[3] mx-auto w-full max-w-[800px] bg-transparent pointer-events-none pt-2.5 px-6 pb-composer-safe max-[699px]:px-[14px] max-[699px]:pb-composer-safe-sm" // enter-guard-allow: 输入框底部悬浮于消息列表上方
       ref={composerPadding}
     >

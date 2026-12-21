@@ -29,6 +29,15 @@ interface LocateTarget {
   readonly focusViewport?: boolean;
 }
 
+// PendingToggle 记录用户主动点击展开或收起时的锚定快照，供虚拟列表在尺寸变化同帧决定滚动补偿。
+interface PendingToggle {
+  readonly id: string;
+  readonly action: 'expand' | 'collapse';
+  readonly stickyCollapse?: {
+    readonly keepTop: boolean;
+    readonly footerBottomInViewport: number;
+  };
+}
 // ChatJumpRequest 是带递增序号的原文跳转请求，由 ChatPage 传递给主聊天列表消费。
 export interface ChatJumpRequest extends ChatJumpTarget {
   readonly seq: number;
@@ -117,7 +126,7 @@ export function ChatMessageList({
   const scrollToEndRef = useRef<() => void>(() => {});
   const navigation = useRef<LocateTarget | null>(null);
   const clearHighlight = useRef<() => void>(() => {});
-  const pendingToggle = useRef<{ id: string; action: 'expand' | 'collapse' } | null>(null);
+  const pendingToggle = useRef<PendingToggle | null>(null);
   const [headerHeight, setHeaderHeight] = useState(0);
   const [locateTarget, setLocateTarget] = useState<LocateTarget | null>(null);
   const [locateError, setLocateError] = useState('');
@@ -204,13 +213,26 @@ export function ChatMessageList({
   });
 
   // 显式控制单条消息尺寸变化时是否调整 scrollTop：
-  // 展开锁行顶（不补偿）、收起锁按钮与下方内容（同步补偿）、停在最新底部时继续贴底，其余沿用视口上方补偿规则。
+  // 展开锁行顶（不补偿）、非吸附收起锁按钮与下方内容（同步补偿）、吸附态收起按顶部可见性保头或回正按钮位置、停在最新底部时继续贴底，其余沿用视口上方补偿规则。
   useLayoutEffect(() => {
-    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
+    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta, instance) => {
       if (pendingToggle.current?.id === item.key) {
-        const { action } = pendingToggle.current;
+        const pending = pendingToggle.current;
         pendingToggle.current = null;
-        return action === 'collapse';
+        if (pending.action !== 'collapse') return false;
+        if (pending.stickyCollapse) {
+          if (pending.stickyCollapse.keepTop) return false;
+          const targetScrollTop = Math.max(
+            0,
+            item.end + delta - pending.stickyCollapse.footerBottomInViewport,
+          );
+          // 等本轮 resizeItem 提交新高度与各行位置后，在同一帧绘制前把视口回正到按钮原位。
+          queueMicrotask(() => {
+            instance.scrollToOffset(targetScrollTop, { behavior: 'auto' });
+          });
+          return false;
+        }
+        return true;
       }
       if (
         instance.isAtEnd(pinnedBottomThreshold) &&
@@ -575,11 +597,27 @@ export function ChatMessageList({
     return () => cancelAnimationFrame(frame);
   }, [finishNavigation, locateTarget, locateTargetMounted, virtualizer]);
 
-  // 记录用户主动切换展开或收起的目标消息，供 TanStack Virtual 同帧决定是否补偿 scrollTop。
+  // 记录用户主动切换展开或收起的目标消息；若在操作栏吸附态收起，同步记录消息顶与操作栏在视口内的相对位置。
   const handleExpandedChange = useCallback((messageID: string, expanded: boolean) => {
-    const toggle = {
+    let stickyCollapse: PendingToggle['stickyCollapse'];
+    if (!expanded) {
+      const scroller = viewport.current;
+      const row = scroller?.querySelector<HTMLElement>(`[data-chat-row="${messageID}"]`);
+      const footer = row?.querySelector<HTMLElement>('[data-message-footer]');
+      if (scroller && row && footer?.dataset.stuck === 'true') {
+        const scrollerRect = scroller.getBoundingClientRect();
+        const rowTopInViewport = row.getBoundingClientRect().top - scrollerRect.top;
+        const footerBottomInViewport = footer.getBoundingClientRect().bottom - scrollerRect.top;
+        stickyCollapse = {
+          keepTop: rowTopInViewport >= 0,
+          footerBottomInViewport,
+        };
+      }
+    }
+    const toggle: PendingToggle = {
       id: messageID,
-      action: expanded ? ('expand' as const) : ('collapse' as const),
+      action: expanded ? 'expand' : 'collapse',
+      stickyCollapse,
     };
     pendingToggle.current = toggle;
     requestAnimationFrame(() => {
@@ -640,6 +678,8 @@ export function ChatMessageList({
     browsingHistory.current = true;
     virtualizer.scrollToIndex(index, { align: 'center', behavior: 'smooth' });
   }, [focusSpeechRequest, locateMessage, virtualizer]);
+
+  const speechOnscreen = Boolean(activeSpeechMessageID) && !speechOffscreen;
 
   const floatingNotice =
     newerError?.action === 'latest'
@@ -721,6 +761,7 @@ export function ChatMessageList({
                     onExpandedChange={handleExpandedChange}
                     onQuoteNavigate={handleQuoteNavigate}
                     enableSpeech
+                    stickyFooter
                   />
                 </div>
               </div>
@@ -757,51 +798,57 @@ export function ChatMessageList({
         </div>
       </div>
       <QuoteSelection container={viewport} onQuote={onQuote} />
-      {(floatingNotice || !atBottom || hasMoreNewer) && (
+      {floatingNotice && (
         <div
-          className="pointer-events-none absolute bottom-scroll-btn left-1/2 z-[3] flex w-[min(calc(100%-28px),520px)] -translate-x-1/2 flex-col items-center gap-2" // enter-guard-allow: floating scroll-to-bottom control and status strip over message feed
+          className={`pointer-events-none absolute left-1/2 z-[3] flex w-[min(calc(100%-28px),520px)] -translate-x-1/2 justify-center transition-[bottom] duration-[160ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${
+            speechOnscreen ? 'bottom-floating-notice-speech' : 'bottom-floating-notice'
+          }`} // enter-guard-allow: floating status strip centered over message feed
         >
-          {floatingNotice && (
-            <div
-              role="alert"
-              className="pointer-events-auto flex max-w-full items-center gap-3 rounded-md bg-error-soft px-3 py-2 text-[14px] leading-5 text-error"
-            >
-              <span className="min-w-0 wrap-anywhere">{floatingNotice.message}</span>
-              <button
-                type="button"
-                disabled={floatingNotice.disabled}
-                className="shrink-0 bg-transparent p-0 text-[14px] leading-5 font-medium text-current underline"
-                onClick={floatingNotice.onAction}
-              >
-                {floatingNotice.actionLabel}
-              </button>
-            </div>
-          )}
-          {(!atBottom || hasMoreNewer) && (
+          <div
+            role="alert"
+            className="pointer-events-auto flex max-w-full items-center gap-3 rounded-md bg-error-soft px-3 py-2 text-[14px] leading-5 text-error"
+          >
+            <span className="min-w-0 wrap-anywhere">{floatingNotice.message}</span>
             <button
               type="button"
-              data-scroll-to-bottom
-              className="pointer-events-auto grid size-[42px] place-items-center rounded-full border border-bubble-border bg-surface p-0 text-accent-text shadow-card transition-[background-color,scale] duration-[140ms] ease-in-out hover:bg-surface-muted active:scale-[0.95] motion-reduce:transition-none [&_svg]:size-[24px]"
-              aria-label={hasMoreNewer ? '回到最新聊天' : '滚动到底部'}
-              title={hasMoreNewer ? '回到最新聊天' : '滚动到底部'}
-              disabled={loadingNewer}
-              onPointerDown={(event) => {
-                // 鼠标按下时保留输入焦点；WebKit 需要触摸的默认行为才能随后发出 click。
-                if (event.pointerType === 'mouse') event.preventDefault();
-              }}
-              onClick={scrollToBottom}
+              disabled={floatingNotice.disabled}
+              className="shrink-0 bg-transparent p-0 text-[14px] leading-5 font-medium text-current underline"
+              onClick={floatingNotice.onAction}
             >
-              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path
-                  d="M12 5v14m-6-6 6 6 6-6"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+              {floatingNotice.actionLabel}
             </button>
-          )}
+          </div>
+        </div>
+      )}
+      {(!atBottom || hasMoreNewer) && (
+        <div
+          className={`pointer-events-none absolute inset-x-0 z-[3] mx-auto flex w-full max-w-[800px] justify-end px-6 transition-[bottom] duration-[160ms] ease-[cubic-bezier(0.32,0.72,0,1)] max-[699px]:px-[14px] motion-reduce:transition-none ${
+            speechOnscreen ? 'bottom-scroll-btn-speech' : 'bottom-scroll-btn'
+          }`} // enter-guard-allow: floating scroll-to-bottom control aligned to right edge of reading track
+        >
+          <button
+            type="button"
+            data-scroll-to-bottom
+            className="pointer-events-auto grid size-9 place-items-center rounded-full border border-bubble-border bg-surface p-0 text-accent-text shadow-card transition-[background-color,scale] duration-[140ms] ease-in-out hover:bg-surface-muted active:scale-[0.95] pointer-coarse:size-10 motion-reduce:transition-none [&_svg]:size-[18px]"
+            aria-label={hasMoreNewer ? '回到最新聊天' : '滚动到底部'}
+            title={hasMoreNewer ? '回到最新聊天' : '滚动到底部'}
+            disabled={loadingNewer}
+            onPointerDown={(event) => {
+              // 鼠标按下时保留输入焦点；WebKit 需要触摸的默认行为才能随后发出 click。
+              if (event.pointerType === 'mouse') event.preventDefault();
+            }}
+            onClick={scrollToBottom}
+          >
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M12 5v14m-6-6 6 6 6-6"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
         </div>
       )}
     </>

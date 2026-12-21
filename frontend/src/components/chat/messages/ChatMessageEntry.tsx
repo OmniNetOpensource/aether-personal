@@ -26,6 +26,7 @@ export const ChatMessageEntry = memo(function ChatMessageEntry({
   expanded,
   onExpandedChange,
   enableSpeech = false,
+  stickyFooter = false,
 }: {
   message: ChatMessage;
   joinedWithPrevious: boolean;
@@ -34,6 +35,7 @@ export const ChatMessageEntry = memo(function ChatMessageEntry({
   expanded: boolean;
   onExpandedChange: (messageID: string, expanded: boolean) => void;
   enableSpeech?: boolean;
+  stickyFooter?: boolean;
 }) {
   const handleExpandedChange = useCallback(
     (nextExpanded: boolean) => {
@@ -58,6 +60,7 @@ export const ChatMessageEntry = memo(function ChatMessageEntry({
       expanded={expanded}
       onExpandedChange={handleExpandedChange}
       enableSpeech={enableSpeech}
+      stickyFooter={stickyFooter}
     />
   );
 });
