@@ -28,6 +28,7 @@ import { LineChart, AreaChart, PieChart, Progress } from './charts.js';
 import { Artifact } from './Artifact.js';
 import { File, FileList } from './files.js';
 import { Image, ImageGallery, EntityList, Carousel, VisualCard, LinkCard } from './media.js';
+import { Video } from './Video.js';
 
 // 给卡片中的引导语、正文与备注提供不同阅读层级。
 const TextBlock = defineComponent({
@@ -425,6 +426,7 @@ const LeafUnion = z.union([
   File.ref,
   FileList.ref,
   Artifact.ref,
+  Video.ref,
   Image.ref,
   ImageGallery.ref,
   Carousel.ref,
@@ -597,6 +599,7 @@ export const aetherOpenUILibrary = createLibrary({
     File,
     FileList,
     Artifact,
+    Video,
     Image,
     ImageGallery,
     Carousel,

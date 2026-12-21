@@ -1012,6 +1012,19 @@
     @apply max-w-[520px] rounded-lg border border-line bg-file-surface px-[15px] shadow-card;
   }
 
+  /* 行内视频嵌入 Card 时收为 10px 同心圆角并随父容器铺满，避免双层嵌套与宽度受限。 */
+  .openui-body > .openui-video {
+    @apply w-full max-w-full;
+
+    & > .openui-video-surface {
+      @apply w-full rounded-md;
+
+      & > video {
+        @apply mx-auto w-full object-contain;
+      }
+    }
+  }
+
   /* 独立网页链接卡与文件卡同宽，采用 16px/8px 同心圆角与容器查询适配；嵌入卡片时去除外框和内边距并启用标题悬停下划线。 */
   .openui-link {
     container-type: inline-size;
