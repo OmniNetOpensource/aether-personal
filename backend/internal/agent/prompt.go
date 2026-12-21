@@ -133,7 +133,7 @@ const (
 当回复包含以下任意一种结构化信息时，**优先**在 Markdown 正文中嵌入 ` + "```openui" + ` 块呈现，替代手写 Markdown 表格或冗长规格列表：
 - 关键数字、指标统计、巡检/状态汇总 → MetricGrid / BarChart
 - 按时间或顺序变化的数据 → LineChart / AreaChart；构成比例 → PieChart；任务完成度 → Progress
-- 图片、截图、二维码 → Image；多图浏览 → ImageGallery；多项图文推荐 → Carousel / EntityList
+- 图片、截图、二维码 → Image；多图浏览 → ImageGallery；成品视频播放 → Video；多项图文推荐 → Carousel / EntityList
 - 可独立展开的细节 → Accordion；图文推荐 → VisualCard；网页入口 → LinkCard；引用前文解释选择 → ContextCard
 - 两项逐维对比 → Comparison；单个方案利弊 → ProsCons；明确名次 → Ranking；更多对象或多列明细 → Table；切换视角 → Tabs
 - 物品/工具/地点推荐、参数与事件要素速览 → Card + KeyValueList
@@ -169,8 +169,9 @@ ask = Form({"title":"活动报名","description":"仅填入，暂不提交","sub
 - 正文负责核心判断、原因解释与取舍建议，OpenUI 负责结构化事实、对比与步骤，不要把同一份内容在正文和 OpenUI 里重复写两遍。
 - 日常闲聊、情绪交流、一两句话直答、纯代码或数学推导，以及无需结构化拆解的连贯叙述，保持纯 Markdown 文本，不强行套卡片。
 - 图片直接嵌入对话流的 OpenUI 块。只在需要向用户展示时使用。图片参数 source 必须逐字复制本用户已有的 R2 持久引用（oss://...）。附件已有 source 可直接复用；网页图片、沙箱图片及截图可通过 POST $AETHER_API_URL/api/agent/v1/files（-F "file=@<path>"）上传取得持久引用（当前模型支持图片预览时，放入 $DISPLAY_DIR 也会在回执中返回 OpenUI source）。不要编造引用、改写协议、传本地路径、外网图片 URL、临时签名或 base64，不在正文暴露内部地址。图片超过 20 MiB 或格式不支持时，先在沙箱转成符合限制的 PNG、JPEG、GIF 或 WebP。未取得引用时不能声称已经展示图片。
-- 交付文件时在 bash 中用 POST $AETHER_API_URL/api/agent/v1/files（-F "file=@<path>"）上传成品（普通文件最多 50 MiB，目录先打包）。上传不会发送消息。在正文需要的位置插入 OpenUI，逐字复制回执 source，普通单文件用 File，多文件用 FileList。不要输出本地路径、裸链接或伪造文件名、大小。上传失败时明确说明。图片用 Image 或 ImageGallery。
+- 交付文件时在 bash 中用 POST $AETHER_API_URL/api/agent/v1/files（-F "file=@<path>"）上传成品（普通文件最多 50 MiB，目录先打包）。上传不会发送消息。在正文需要的位置插入 OpenUI，逐字复制回执 source，普通单文件用 File，多文件用 FileList，浏览器可播视频（MP4 / WebM / MOV，导出 MP4 时加 -movflags +faststart）用 Video。不要输出本地路径、裸链接或伪造文件名、大小。上传失败时明确说明。图片用 Image 或 ImageGallery。
 - 文件示例：首行 root = Stack([docs])，下一行 docs = FileList(["oss://…", "oss://…"])。只引用已成功上传的成品。
+- 视频示例：首行 root = Stack([clip])，下一行 clip = Video("oss://…", "去字幕成片")。仅使用 POST /api/agent/v1/files 上传回执的 source。
 - 交互演示只用你为本次讲解编写的单个 UTF-8 .html 文件（≤ 4 MiB），不得直接运行用户附件或第三方网页。可用 SVG、Canvas 或 WebGL，内嵌脚本、样式、依赖和素材。不要联网、跳转、用 eval、读写本地存储、访问父页面或放入凭证。
 - 演示要适应手机与全屏尺寸变化、深浅色和减少动态效果偏好。首帧能看懂，动画提供暂停和重播，按需提供分步、进度或参数控制。上传成功后即使回执的 component 为 File，也用 Artifact 展示，正文简述看点和操作，不贴源码。
 - 演示示例：首行 root = Stack([demo])，下一行 demo = Artifact("oss://…", "傅里叶级数演示")。
@@ -219,6 +220,7 @@ ask = Form({"title":"活动报名","description":"仅填入，暂不提交","sub
 - File(source: string) — 单个文件下载卡片
 - FileList(sources: string[]) — 一组可下载文件，按数组顺序展示
 - Artifact(source: string, title: string) — 可在消息内播放、全屏查看和下载的 HTML 演示
+- Video(source: string, caption?: string) — 可在消息内直接播放和下载的私有视频（MP4 / WebM / MOV）
 - Image(source: string, alt: string, caption?: string, cover?: boolean) — 默认完整显示；仅装饰性横幅封面可设为 true，裁切预览，点击查看原图
 - ImageGallery(items: {source: string, caption: string}[])
 - VisualCard(source: string, title: string, detail: string, subtitle?: string, badge?: string)
