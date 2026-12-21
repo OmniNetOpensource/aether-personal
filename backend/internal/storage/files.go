@@ -1,13 +1,15 @@
-// 本文件管理聊天工作区文件的 R2 预签名直传、短时效直读签名、纯文本直读与下载签名：文件保存在用户专属子目录，下载链接按原文件名返回。
+// 本文件管理聊天工作区文件的 R2 预签名直传、短时效直读签名、纯文本直读、视频魔数识别与范围流式读取：文件保存在用户专属子目录，下载链接按原文件名返回。
 
 package storage
 
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -18,6 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/google/uuid"
 )
 
@@ -325,6 +328,69 @@ func (s *Store) ReadTextFile(ctx context.Context, reference string, maxBytes int
 	return size, string(bytes.TrimPrefix(data, utf8BOM)), true, nil
 }
 
+// PlayableVideoMIME 判断媒体类型是否属于浏览器可安全内联播放的视频格式白名单。
+func PlayableVideoMIME(mimeType string) bool {
+	switch cleanMIMEType(mimeType) {
+	case "video/mp4", "video/webm", "video/quicktime":
+		return true
+	default:
+		return false
+	}
+}
+
+// DetectVideoMIME 基于容器头部魔数识别浏览器可播视频格式（MP4、WebM、QuickTime MOV），避免依赖不完整的标准库嗅探或误放行 MKV/图片/纯音频。
+func DetectVideoMIME(head []byte) (string, bool) {
+	// WebM 使用 EBML 头（0x1A45DFA3），并要求 DocType 声明 webm，与浏览器不原生支持的 Matroska（mkv）区分。
+	if len(head) >= 4 && bytes.Equal(head[:4], []byte{0x1A, 0x45, 0xDF, 0xA3}) {
+		if bytes.Contains(head, []byte("webm")) {
+			return "video/webm", true
+		}
+		return "", false
+	}
+	// ISO BMFF 容器：前 4 字节为大端盒长，第 4..8 字节为 "ftyp"，第 8..12 字节为主品牌，第 16 字节起为兼容品牌列表。
+	if len(head) < 12 || !bytes.Equal(head[4:8], []byte("ftyp")) {
+		return "", false
+	}
+	boxSize := int(binary.BigEndian.Uint32(head[:4]))
+	if boxSize < 12 {
+		return "", false
+	}
+	limit := min(len(head), boxSize)
+	major := string(head[8:12])
+	if major == "qt  " {
+		return "video/quicktime", true
+	}
+	isMP4Brand := func(brand string) bool {
+		switch brand {
+		case "mp41", "mp42", "isom", "iso2", "iso5", "iso6", "avc1", "M4V ", "dash":
+			return true
+		default:
+			return false
+		}
+	}
+	if isMP4Brand(major) {
+		return "video/mp4", true
+	}
+	for offset := 16; offset+4 <= limit; offset += 4 {
+		brand := string(head[offset : offset+4])
+		if isMP4Brand(brand) {
+			return "video/mp4", true
+		}
+		if brand == "qt  " {
+			return "video/quicktime", true
+		}
+	}
+	return "", false
+}
+
+// MediaStream 描述开发模式下从 R2 流式读取的媒体响应，兼容整包 200 与范围传输 206 / 416。
+type MediaStream struct {
+	Body          io.ReadCloser
+	StatusCode    int
+	ContentLength int64
+	ContentRange  string
+}
+
 // OpenMedia 为开发模式下直连 Go 的浏览器流式读取已通过归属检查的附件。
 func (s *Store) OpenMedia(ctx context.Context, key string) (io.ReadCloser, error) {
 	client, bucket, err := s.client()
@@ -336,4 +402,45 @@ func (s *Store) OpenMedia(ctx context.Context, key string) (io.ReadCloser, error
 		return nil, err
 	}
 	return obj.Body, nil
+}
+
+// OpenMediaRange 为开发模式下直连 Go 的浏览器流式读取视频对象，透传单个字节范围请求以支持进度拖动与 Safari 探测。
+func (s *Store) OpenMediaRange(ctx context.Context, key, rangeHeader string) (MediaStream, error) {
+	client, bucket, err := s.client()
+	if err != nil {
+		return MediaStream{}, err
+	}
+	input := &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)}
+	trimmedRange := strings.TrimSpace(rangeHeader)
+	if strings.HasPrefix(trimmedRange, "bytes=") && !strings.Contains(trimmedRange, ",") {
+		input.Range = aws.String(trimmedRange)
+	}
+	obj, err := client.GetObject(ctx, input)
+	if err != nil {
+		var noSuchKey *s3types.NoSuchKey
+		var notFound *s3types.NotFound
+		if errors.As(err, &noSuchKey) || errors.As(err, &notFound) {
+			return MediaStream{}, ErrObjectNotFound
+		}
+		var respErr *smithyhttp.ResponseError
+		if input.Range != nil && errors.As(err, &respErr) && respErr.HTTPStatusCode() == http.StatusRequestedRangeNotSatisfiable {
+			contentRange := "bytes */*"
+			if head, headErr := client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)}); headErr == nil && head.ContentLength != nil {
+				contentRange = fmt.Sprintf("bytes */%d", *head.ContentLength)
+			}
+			return MediaStream{StatusCode: http.StatusRequestedRangeNotSatisfiable, ContentRange: contentRange}, nil
+		}
+		return MediaStream{}, err
+	}
+	status := http.StatusOK
+	contentRange := aws.ToString(obj.ContentRange)
+	if contentRange != "" {
+		status = http.StatusPartialContent
+	}
+	return MediaStream{
+		Body:          obj.Body,
+		StatusCode:    status,
+		ContentLength: aws.ToInt64(obj.ContentLength),
+		ContentRange:  contentRange,
+	}, nil
 }

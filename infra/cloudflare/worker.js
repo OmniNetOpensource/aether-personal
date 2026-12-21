@@ -5,8 +5,8 @@ const protocolMethods = new Map([
   ['/healthz', 'GET'],
 ]);
 
-// 只消费 Go 核准的对象键与响应头，不暴露私桶签名或允许客户端指定读取的桶。
-async function serveMedia(response, env) {
+// 只消费 Go 核准的对象键与响应头，不暴露私桶签名或允许客户端指定读取的桶；视频请求支持单段字节范围传输。
+async function serveMedia(response, request, env, isVideo) {
   const { key, contentType, disposition } = await response.json();
   const headers = new Headers({
     'Cache-Control': 'private, no-store',
@@ -15,8 +15,46 @@ async function serveMedia(response, env) {
     'Content-Type': contentType,
   });
   if (disposition) headers.set('Content-Disposition', disposition);
-  const object = await env.MEDIA.get(key);
+  if (!isVideo) {
+    const object = await env.MEDIA.get(key);
+    if (!object) return new Response(null, { status: 404, headers });
+    headers.set('Content-Length', String(object.size));
+    return new Response(object.body, { headers });
+  }
+
+  headers.set('Accept-Ranges', 'bytes');
+  const rangeHeaders = request.headers.has('Range') && !request.headers.has('If-Range')
+    ? request.headers
+    : undefined;
+  let object;
+  try {
+    object = await env.MEDIA.get(key, rangeHeaders ? { range: rangeHeaders } : undefined);
+  } catch (error) {
+    // R2 对越界或无法满足的字节范围返回错误码 10039，按 HTTP 416 返回真实对象总长。
+    if (error instanceof Error && error.message.includes('(10039)')) {
+      const head = await env.MEDIA.head(key);
+      headers.set('Content-Range', `bytes */${head ? head.size : '*'}`);
+      return new Response(null, { status: 416, headers });
+    }
+    throw error;
+  }
   if (!object) return new Response(null, { status: 404, headers });
+
+  if (object.range) {
+    const size = object.size;
+    let offset = 0;
+    let length = size;
+    if ('suffix' in object.range && object.range.suffix !== undefined) {
+      length = Math.min(object.range.suffix, size);
+      offset = size - length;
+    } else {
+      offset = object.range.offset ?? 0;
+      length = object.range.length ?? Math.max(0, size - offset);
+    }
+    headers.set('Content-Range', `bytes ${offset}-${offset + length - 1}/${size}`);
+    headers.set('Content-Length', String(length));
+    return new Response(object.body, { status: 206, headers });
+  }
   headers.set('Content-Length', String(object.size));
   return new Response(object.body, { headers });
 }
@@ -39,10 +77,17 @@ export default {
       });
     }
 
-    // 预览只允许同源图片请求。下载另走站内显式操作，由源站强制 attachment。
-    const media = url.pathname === '/api/media/image' || url.pathname === '/api/media/download';
-    if (media && (request.method !== 'GET' || request.headers.get('Sec-Fetch-Site') !== 'same-origin' ||
-        (url.pathname === '/api/media/image' && request.headers.get('Sec-Fetch-Dest') !== 'image'))) {
+    // 预览只允许同源图片或视频请求。下载另走站内显式操作，由源站强制 attachment。
+    const isVideo = url.pathname === '/api/media/video';
+    const media = url.pathname === '/api/media/image' || isVideo || url.pathname === '/api/media/download';
+    const dest = request.headers.get('Sec-Fetch-Dest');
+    if (
+      media &&
+      (request.method !== 'GET' ||
+        request.headers.get('Sec-Fetch-Site') !== 'same-origin' ||
+        (url.pathname === '/api/media/image' && dest !== 'image') ||
+        (isVideo && dest !== 'video'))
+    ) {
       return new Response('Forbidden', { status: 403, headers: { 'Cache-Control': 'no-store' } });
     }
 
@@ -71,9 +116,13 @@ export default {
     const clientIP = request.headers.get('CF-Connecting-IP');
     if (clientIP) forwarded.headers.set('X-Aether-Client-IP', clientIP);
     forwarded.headers.set('Cache-Control', 'no-store');
+    if (isVideo) {
+      forwarded.headers.delete('Range');
+      forwarded.headers.delete('If-Range');
+    }
     try {
       const response = await fetch(forwarded, { redirect: 'manual' });
-      if (media && response.ok) return await serveMedia(response, env);
+      if (media && response.ok) return await serveMedia(response, request, env, isVideo);
       if (response.status === 101) return response;
       if (response.status >= 300 && response.status < 400) {
         return new Response('Unexpected origin redirect', {

@@ -187,6 +187,9 @@ func (s *server) handleAgentFileUpload(w http.ResponseWriter, r *http.Request, g
 		}
 		component = "Image"
 		targetMIME = sniffed
+	} else if videoMIME, ok := storage.DetectVideoMIME(headBuf[:n]); ok {
+		component = "Video"
+		targetMIME = videoMIME
 	} else if targetMIME == "" {
 		targetMIME = sniffed
 	}

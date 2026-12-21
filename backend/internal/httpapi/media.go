@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
@@ -44,14 +45,18 @@ func mediaURL(source, name string) string {
 	return "/api/media/download?source=" + url.QueryEscape(source) + "&name=" + url.QueryEscape(name)
 }
 
-// readMedia 在每次读取时重新校验会话、桶、对象前缀与资源用途，禁止把普通文件作为网页或图片加载。
+// readMedia 在每次读取时重新校验会话、桶、对象前缀与资源用途，禁止把普通文件作为网页、图片或视频加载。
 func (s *server) readMedia(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	preview := r.PathValue("action") == "image"
+	action := r.PathValue("action")
 	dest := r.Header.Get("Sec-Fetch-Dest")
-	if r.Header.Get("Sec-Fetch-Site") != "same-origin" || (preview && dest != "image") || (!preview && (r.PathValue("action") != "download" || (dest != "empty" && dest != "document"))) {
+	allowed := r.Header.Get("Sec-Fetch-Site") == "same-origin" && (
+		(action == "image" && dest == "image") ||
+			(action == "video" && dest == "video") ||
+			(action == "download" && (dest == "empty" || dest == "document")))
+	if !allowed {
 		http.Error(w, "禁止直接访问", http.StatusForbidden)
 		return
 	}
@@ -74,25 +79,81 @@ func (s *server) readMedia(w http.ResponseWriter, r *http.Request) {
 	// 解析后只将当前用户的对象键交给存储，拒绝跨桶、跨用户和目录穿越。
 	source := r.URL.Query().Get("source")
 	parsed, err := url.Parse(source)
-	if err != nil || parsed.Host != s.appConfig.R2.Bucket || !(storage.OwnedReference(source, userID) || (!preview && storage.OwnedFileReference(source, userID))) {
+	owned := false
+	switch action {
+	case "image":
+		owned = storage.OwnedReference(source, userID)
+	case "video":
+		owned = storage.OwnedFileReference(source, userID)
+	case "download":
+		owned = storage.OwnedReference(source, userID) || storage.OwnedFileReference(source, userID)
+	}
+	if err != nil || parsed.Host != s.appConfig.R2.Bucket || !owned {
 		http.NotFound(w, r)
 		return
 	}
 	key := strings.TrimPrefix(parsed.Path, "/")
 	contentType := "application/octet-stream"
 	disposition := ""
-	if preview {
+	switch action {
+	case "image":
 		contentType = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}[path.Ext(key)]
 		if contentType == "" {
 			http.NotFound(w, r)
 			return
 		}
-	} else {
+	case "video":
+		rows, err := s.queries.ResolveWorkspaceFiles(r.Context(), database.ResolveWorkspaceFilesParams{
+			UserID:  userID,
+			Sources: []string{source},
+		})
+		if err != nil {
+			internalError(w, r, "resolve video media", err)
+			return
+		}
+		if len(rows) == 0 || !storage.PlayableVideoMIME(rows[0].MimeType) {
+			http.NotFound(w, r)
+			return
+		}
+		contentType = rows[0].MimeType
+	default:
 		disposition = mime.FormatMediaType("attachment", map[string]string{"filename": storage.CleanFileName(r.URL.Query().Get("name"))})
 	}
 	// 生产由 Worker 直读 R2，开发时 Vite 直连 Go，没有 Worker 绑定。
 	if s.appConfig.AppEnv == "prod" {
 		writeAdminJSON(w, map[string]string{"key": key, "contentType": contentType, "disposition": disposition})
+		return
+	}
+	if action == "video" {
+		stream, err := s.storage.OpenMediaRange(r.Context(), key, r.Header.Get("Range"))
+		if errors.Is(err, storage.ErrObjectNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			internalError(w, r, "open video media", err)
+			return
+		}
+		w.Header().Set("Accept-Ranges", "bytes")
+		if stream.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+			if stream.ContentRange != "" {
+				w.Header().Set("Content-Range", stream.ContentRange)
+			}
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		defer stream.Body.Close()
+		w.Header().Set("Content-Type", contentType)
+		if stream.ContentRange != "" {
+			w.Header().Set("Content-Range", stream.ContentRange)
+		}
+		if stream.ContentLength > 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(stream.ContentLength, 10))
+		}
+		w.WriteHeader(stream.StatusCode)
+		if _, err := io.Copy(w, stream.Body); err != nil {
+			panic(http.ErrAbortHandler)
+		}
 		return
 	}
 	body, err := s.storage.OpenMedia(r.Context(), key)
