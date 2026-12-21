@@ -344,7 +344,8 @@ func (t *openAIResponsesStreamTracker) extract(payload []byte) StreamDelta {
 // decodeOpenAIResponsesStream 解析 Responses API SSE 事件，拼回统一 llm.Response 并保留原生 output 项供同模型续接。
 func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response, bool, error) {
 	var response Response
-	var deltaText strings.Builder
+	streamTracker := newOpenAIResponsesStreamTracker()
+	var deltaMessages []string
 	var deltaReasoning strings.Builder
 	doneItems := map[int]json.RawMessage{}
 	var completedOutput []json.RawMessage
@@ -353,6 +354,12 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 	for _, payload := range payloads {
 		if string(payload) == "[DONE]" {
 			continue
+		}
+		if delta := streamTracker.extract(payload); delta.Text != "" {
+			for len(deltaMessages) <= delta.MessageIndex {
+				deltaMessages = append(deltaMessages, "")
+			}
+			deltaMessages[delta.MessageIndex] += delta.Text
 		}
 		var event struct {
 			Type        string                `json:"type"`
@@ -387,8 +394,6 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 					response.Model = event.Response.Model
 				}
 			}
-		case "response.output_text.delta":
-			deltaText.WriteString(event.Delta)
 		case "response.reasoning_summary_text.delta":
 			deltaReasoning.WriteString(event.Delta)
 		case "response.output_item.done":
@@ -545,12 +550,18 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 		if reasoning == "" {
 			reasoning = deltaReasoning.String()
 		}
-		segments = []responsesSegment{{
-			text:         deltaText.String(),
-			reasoning:    reasoning,
-			nativeOutput: pendingOutput,
-			toolCalls:    toolCalls,
-		}}
+		for _, text := range deltaMessages {
+			if strings.TrimSpace(text) != "" {
+				segments = append(segments, responsesSegment{text: text})
+			}
+		}
+		if len(segments) == 0 {
+			segments = []responsesSegment{{text: ""}}
+		}
+		last := &segments[len(segments)-1]
+		last.reasoning = reasoning
+		last.nativeOutput = pendingOutput
+		last.toolCalls = toolCalls
 	} else {
 		last := &segments[len(segments)-1]
 		last.nativeOutput = append(last.nativeOutput, pendingOutput...)
@@ -559,6 +570,18 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 				last.reasoning += "\n" + trailing
 			} else {
 				last.reasoning = trailing
+			}
+		}
+		if deltaReasoning.Len() > 0 {
+			hasReasoning := false
+			for _, seg := range segments {
+				if seg.reasoning != "" {
+					hasReasoning = true
+					break
+				}
+			}
+			if !hasReasoning {
+				last.reasoning = deltaReasoning.String()
 			}
 		}
 		last.toolCalls = toolCalls

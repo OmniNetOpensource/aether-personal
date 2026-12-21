@@ -161,7 +161,8 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 		if err != nil {
 			slog.Warn("invalid OpenUI interaction", "reply_id", replyID, "error", err)
 		} else if interaction == nil {
-			pushText = strings.Join(visibleTexts, "\n\n")
+			// 锁屏预览仅取已通过交互声明校验的末条正文，避免非末条中意外出现的表单声明或默认值泄漏到通知。
+			pushText = lastText
 		} else if interaction.credential != nil {
 			// 声明登录不再需要先执行沙箱命令。没有浏览器可供代填时只展示回复，不创建凭据请求。
 			available, err := r.sandbox.Available(ctx, r.userID)

@@ -129,25 +129,35 @@ export function ChatMessageList({
   const [expandedMessages, setExpandedMessages] = useState(() => new Set<string>());
   const [atBottom, setAtBottom] = useState(true);
 
-  // 草稿与第 1 条正式回复共用 ID；若整轮提交成多条连续助手消息，落库瞬间一并保持全部新气泡展开，结束后仍可手动收起。
-  const activeStreamingReplyIDRef = useRef<string | null>(null);
+  // 草稿与第 1 条正式回复共用 ID；按本轮流式产生的气泡数量限定展开范围，避免重连或连续工具步骤误展开后续步骤的回复。
+  const activeStreamingDraftRef = useRef<{ replyId: string; count: number } | null>(null);
   const streamingReplyID = streamingDraft?.replyId;
+  const streamingBubbleCount = useMemo(
+    () => (streamingDraft ? streamingDraft.messages.filter((text) => text !== '').length : 0),
+    [streamingDraft],
+  );
   useEffect(() => {
     if (!streamingReplyID) return;
-    activeStreamingReplyIDRef.current = streamingReplyID;
+    const count = Math.max(1, streamingBubbleCount);
+    const previous = activeStreamingDraftRef.current;
+    activeStreamingDraftRef.current = {
+      replyId: streamingReplyID,
+      count: previous && previous.replyId === streamingReplyID ? Math.max(previous.count, count) : count,
+    };
     setExpandedMessages((current) =>
       current.has(streamingReplyID) ? current : new Set(current).add(streamingReplyID),
     );
-  }, [streamingReplyID]);
+  }, [streamingReplyID, streamingBubbleCount]);
 
   useLayoutEffect(() => {
-    const pendingReplyID = activeStreamingReplyIDRef.current;
-    if (!pendingReplyID) return;
-    const startIndex = committedMessages.findIndex((message) => message.id === pendingReplyID);
+    const pending = activeStreamingDraftRef.current;
+    if (!pending) return;
+    const startIndex = committedMessages.findIndex((message) => message.id === pending.replyId);
     if (startIndex < 0) return;
-    activeStreamingReplyIDRef.current = null;
+    activeStreamingDraftRef.current = null;
+    const endIndex = Math.min(committedMessages.length, startIndex + pending.count);
     const idsToExpand: string[] = [];
-    for (let i = startIndex; i < committedMessages.length; i++) {
+    for (let i = startIndex; i < endIndex; i++) {
       const item = committedMessages[i];
       if (item.isUser) break;
       idsToExpand.push(item.id);
