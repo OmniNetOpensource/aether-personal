@@ -24,7 +24,7 @@ def ssh_command(config, repo_root):
     if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]*", host):
         raise ValueError("ssh_host 必须为 SSH alias 或 user@host")
     command = [
-        "ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+        "ssh", "-T", "-C", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
         "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15",
         "-o", "ServerAliveCountMax=3",
     ]
@@ -58,8 +58,8 @@ def find_postgres_container(ssh):
     return containers[0]
 
 
-# 执行返回单列单行 JSON 的只读 SQL 查询，便于 Python 直接解析复杂正文。
-def query_json(ssh, container, sql):
+# 在只读事务与统一超时内执行 PostgreSQL 查询并返回原始 stdout。
+def run_readonly_sql(ssh, container, sql):
     wrapped = (
         "BEGIN READ ONLY;\n"
         "SET LOCAL statement_timeout = '30s';\n"
@@ -67,12 +67,17 @@ def query_json(ssh, container, sql):
         f"{sql.strip()}\n"
         "ROLLBACK;\n"
     )
-    output = docker(
+    return docker(
         ssh, "exec", "-i", container, "psql", "-U", "aether", "-d", "aether",
         "-X", "-q", "-t", "-A", "--no-password", "--set=ON_ERROR_STOP=1",
         "--pset=pager=off", "--file=-",
         input_text=wrapped,
-    ).strip()
+    )
+
+
+# 执行返回单列单行 JSON 的只读 SQL 查询，便于 Python 直接解析复杂正文。
+def query_json(ssh, container, sql):
+    output = run_readonly_sql(ssh, container, sql).strip()
     return json.loads(output) if output else None
 
 
@@ -143,27 +148,6 @@ def cmd_active_users(ssh, container, hours):
         """,
     )
     print(json.dumps(rows, ensure_ascii=False, indent=2))
-
-
-# 抽取消息 JSON 中适合离线排查的简洁文本，跳过工具参数细节与大段工具回执。
-def extract_message_text(content_obj):
-    if not isinstance(content_obj, dict):
-        return ""
-    raw = content_obj.get("content")
-    if isinstance(raw, str):
-        return raw.strip()
-    if isinstance(raw, list):
-        parts = []
-        for item in raw:
-            if not isinstance(item, dict):
-                continue
-            item_type = item.get("type")
-            if item_type == "text" and isinstance(item.get("text"), str):
-                parts.append(item["text"].strip())
-            elif item_type == "image_url":
-                parts.append("[image]")
-        return "\n".join(p for p in parts if p)
-    return ""
 
 
 # wiki_fingerprint_expr 返回在 PostgreSQL 内对单用户全部 wiki_pages 计算稳定 SHA-256 指纹的 SQL 表达式，供导出与写回锁内复用。
@@ -241,44 +225,66 @@ def cmd_export(ssh, container, user_identifier, hours, since, wiki_only, out_pat
                 raise ValueError("hours 必须在 1 到 720 之间")
             time_clause = f"created_at >= now() - interval '{hours} hours'"
 
-        raw_messages = query_json(
+        # 在 PostgreSQL 侧直接抽取消息正文、过滤纯工具调用空行并截断超长外部采集批次，按行输出 JSON 避免单行超大 json_agg 传输截断。
+        message_lines = run_readonly_sql(
             ssh,
             container,
             f"""
-            SELECT coalesce(
-                json_agg(
-                    json_build_object(
-                        'sequence', sequence,
-                        'role', role,
-                        'name', content ->> 'name',
-                        'created_at', created_at,
-                        'content', content
-                    ) ORDER BY sequence ASC
-                ),
-                '[]'::json
+            WITH extracted AS (
+                SELECT m.sequence,
+                       m.role,
+                       m.content ->> 'name' AS name,
+                       m.created_at,
+                       CASE jsonb_typeof(m.content -> 'content')
+                           WHEN 'string' THEN btrim(m.content ->> 'content', E' \\t\\r\\n')
+                           WHEN 'array' THEN coalesce(
+                               (
+                                   SELECT string_agg(part_text, E'\\n' ORDER BY ord)
+                                   FROM (
+                                       SELECT ord,
+                                              CASE
+                                                  WHEN jsonb_typeof(elem) = 'object'
+                                                   AND elem ->> 'type' = 'text'
+                                                   AND jsonb_typeof(elem -> 'text') = 'string'
+                                                  THEN btrim(elem ->> 'text', E' \\t\\r\\n')
+                                                  WHEN jsonb_typeof(elem) = 'object'
+                                                   AND elem ->> 'type' = 'image_url'
+                                                  THEN '[image]'
+                                                  ELSE ''
+                                              END AS part_text
+                                       FROM jsonb_array_elements(m.content -> 'content') WITH ORDINALITY AS arr(elem, ord)
+                                   ) parts
+                                   WHERE parts.part_text <> ''
+                               ),
+                               ''
+                           )
+                           ELSE ''
+                       END AS text
+                FROM messages m
+                WHERE m.user_id = '{user_id}'::uuid
+                  AND {time_clause}
+                  AND NOT m.is_summary
+                  AND m.role IN ('user', 'assistant')
+                  AND m.content ->> 'name' IS DISTINCT FROM 'current_time'
             )
-            FROM messages
-            WHERE user_id = '{user_id}'::uuid
-              AND {time_clause}
-              AND NOT is_summary
-              AND role IN ('user', 'assistant')
-              AND content ->> 'name' IS DISTINCT FROM 'current_time';
+            SELECT row_to_json(out)
+            FROM (
+                SELECT sequence,
+                       role,
+                       name,
+                       created_at,
+                       CASE
+                           WHEN name = 'collector_digest' AND char_length(text) > 2000
+                           THEN left(text, 2000) || E'\\n...[truncated collector_digest]'
+                           ELSE text
+                       END AS text
+                FROM extracted
+                WHERE text <> ''
+            ) out
+            ORDER BY out.sequence ASC;
             """,
         )
-        for item in raw_messages:
-            text = extract_message_text(item.get("content"))
-            if not text:
-                continue
-            # 外部采集批次正文可能较长，截断展示避免单条群聊刷屏挤占排查上下文。
-            if item.get("name") == "collector_digest" and len(text) > 2000:
-                text = text[:2000] + "\n...[truncated collector_digest]"
-            messages.append({
-                "sequence": item["sequence"],
-                "role": item["role"],
-                "name": item.get("name"),
-                "created_at": item["created_at"],
-                "text": text,
-            })
+        messages = [json.loads(line) for line in message_lines.splitlines() if line.strip()]
 
     payload = {
         "user": user,
