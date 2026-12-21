@@ -1246,7 +1246,11 @@
   }
   .ui-pill,
   .ui-suggestion {
-    @apply relative inline-flex min-h-[34px] max-w-full min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-line-strong bg-surface px-3 py-1.5 text-sm leading-5 font-medium text-ink-secondary [overflow-wrap:anywhere] hover:bg-surface-muted hover:text-ink max-[400px]:px-2.5 pointer-coarse:min-h-9;
+    @apply relative inline-flex min-h-[34px] max-w-full min-w-0 items-center justify-center gap-1.5 rounded-full border border-line-strong bg-surface px-3 py-1.5 text-sm leading-5 font-medium text-ink-secondary [overflow-wrap:anywhere] max-[400px]:px-2.5 pointer-coarse:min-h-9;
+  }
+  .ui-pill,
+  .ui-suggestion:not([data-readonly]) {
+    @apply cursor-pointer hover:bg-surface-muted hover:text-ink;
   }
   .ui-pill {
     & input {
@@ -1317,25 +1321,31 @@
     }
   }
 
-  /* 问答的数字键帽对应真实快捷键，正文和选项之间不再嵌套一层卡片。 */
+  /* 问答的数字键帽对应真实快捷键，正文和选项之间不再嵌套一层卡片；只读态复用相同排版并去掉悬停反馈。 */
   .ui-answers {
     @apply -mx-2 -mt-1 -mb-[5px] grid min-w-0;
   }
   .ui-answer {
-    @apply relative flex min-w-0 items-center gap-[13px] rounded-md px-[9px] py-3 text-left text-ink [overflow-wrap:anywhere] hover:bg-surface-muted focus-visible:bg-surface-muted max-[540px]:gap-[11px] max-[540px]:px-2;
+    @apply relative flex min-w-0 items-center gap-[13px] rounded-md px-[9px] py-3 text-left text-ink [overflow-wrap:anywhere] max-[540px]:gap-[11px] max-[540px]:px-2;
     & + &::before {
       @apply absolute inset-x-[9px] top-0 left-[45px] h-px bg-line max-[540px]:left-[43px];
       content: '';
     }
-    &:is(:focus-visible, :hover)::before,
-    &:is(:focus-visible, :hover) + &::before {
-      opacity: 0;
-    }
     & kbd {
       @apply grid size-6 shrink-0 place-items-center rounded-[7px] border border-line-strong font-sans text-[13px] leading-5 font-medium tabular-nums text-ink-secondary;
     }
-    &:is(:hover, :focus-visible) kbd {
-      @apply border-primary-action bg-primary-action text-primary-action-fg;
+    &[data-readonly] kbd {
+      @apply border-line text-ink-muted;
+    }
+    &:not([data-readonly]) {
+      @apply hover:bg-surface-muted focus-visible:bg-surface-muted;
+      &:is(:focus-visible, :hover)::before,
+      &:is(:focus-visible, :hover) + &::before {
+        opacity: 0;
+      }
+      &:is(:hover, :focus-visible) kbd {
+        @apply border-primary-action bg-primary-action text-primary-action-fg;
+      }
     }
   }
   .ui-free {
@@ -1351,7 +1361,13 @@
     @apply grid size-8 shrink-0 place-items-center rounded-full bg-primary-action text-primary-action-fg enabled:hover:bg-primary-action-hover disabled:bg-surface-muted disabled:text-ink-muted disabled:opacity-100 pointer-coarse:size-10;
   }
   .ui-suggestion {
-    @apply min-h-9 border-transparent bg-surface-muted py-[7px] text-ink enabled:hover:border-line-strong;
+    @apply min-h-9 border-transparent bg-surface-muted py-[7px] text-ink;
+    &:not([data-readonly]) {
+      @apply enabled:hover:border-line-strong;
+    }
+    &[data-readonly] {
+      @apply text-ink-secondary;
+    }
   }
 
   .openui-tab,

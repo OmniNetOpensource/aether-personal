@@ -20,15 +20,16 @@ import (
 const historyPageSize = 50
 
 type chatMessage struct {
-	ID              string        `json:"id"`
-	Position        uuid.UUID     `json:"position"`
-	ClientMessageID *uuid.UUID    `json:"client_message_id,omitempty"`
-	Sender          string        `json:"sender"`
-	Text            string        `json:"text"`
-	Parts           []messagePart `json:"parts,omitempty"`
-	CreatedAt       time.Time     `json:"created_at"`
-	FormStatus      string        `json:"form_status,omitempty"`
-	Bookmarked      bool          `json:"bookmarked,omitempty"`
+	ID              string            `json:"id"`
+	Position        uuid.UUID         `json:"position"`
+	ClientMessageID *uuid.UUID        `json:"client_message_id,omitempty"`
+	Sender          string            `json:"sender"`
+	Text            string            `json:"text"`
+	Parts           []messagePart     `json:"parts,omitempty"`
+	CreatedAt       time.Time         `json:"created_at"`
+	FormStatus      string            `json:"form_status,omitempty"`
+	Questions       []messageQuestion `json:"questions,omitempty"`
+	Bookmarked      bool              `json:"bookmarked,omitempty"`
 }
 
 type chatMessages struct {
@@ -190,7 +191,11 @@ func (s *server) historyPage(ctx context.Context, userID uuid.UUID, before uuid.
 		before = rows[len(rows)-1].ID
 	}
 	slices.Reverse(rowsNewestFirst)
-	return chatMessages{Messages: chatMessagesWithPreviews(rowsNewestFirst)}, nil
+	messages, err := s.chatMessagesWithQuestions(ctx, userID, rowsNewestFirst)
+	if err != nil {
+		return chatMessages{}, err
+	}
+	return chatMessages{Messages: messages}, nil
 }
 
 func chatMessagesFromRows(rows []database.ListChatRowsAfterRow) []chatMessage {

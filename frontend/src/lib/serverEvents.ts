@@ -3,6 +3,17 @@
 import { Schema } from 'effect';
 import { AttachmentPartSchema, MessagePartSchema } from './messageAttachments.js';
 
+// MessageQuestionSchema 描述单条助手消息内独立 Question 卡片的持久状态与最终回答。
+export const MessageQuestionSchema = Schema.Struct({
+  id: Schema.String,
+  message_id: Schema.optional(Schema.String),
+  position: Schema.Number,
+  title: Schema.String,
+  status: Schema.Literals(['active', 'answered', 'skipped']),
+  answer: Schema.optional(Schema.String),
+});
+export type MessageQuestion = typeof MessageQuestionSchema.Type;
+
 // ChatMessageRowSchema 描述后端返回的一条用户或助手聊天消息行。
 export const ChatMessageRowSchema = Schema.Struct({
   id: Schema.String,
@@ -15,6 +26,7 @@ export const ChatMessageRowSchema = Schema.Struct({
   form_status: Schema.optional(
     Schema.Literals(['pending', 'submitted', 'cancelled', 'superseded']),
   ),
+  questions: Schema.optional(Schema.Array(MessageQuestionSchema)),
   bookmarked: Schema.optional(Schema.Boolean),
 });
 export type ChatMessageRow = typeof ChatMessageRowSchema.Type;

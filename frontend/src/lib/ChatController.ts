@@ -50,6 +50,7 @@ import type { ServerEventConnection } from './ServerEventRelay.js';
 import type {
   ChatMessageRow,
   ChatPage,
+  MessageQuestion,
   PendingCredentialRequest,
   PendingFormRequest,
   ServerEvent,
@@ -65,6 +66,7 @@ export interface ChatMessage {
   readonly position: string;
   readonly isStreaming?: boolean;
   readonly formStatus?: ChatMessageRow['form_status'];
+  readonly questions?: readonly MessageQuestion[];
   readonly bookmarked?: boolean;
 }
 
@@ -216,6 +218,7 @@ export function chatMessageFromRow(row: ChatMessageRow): ChatMessage {
     createdAt: new Date(row.created_at),
     position: row.position,
     formStatus: row.form_status,
+    questions: row.questions,
     bookmarked: row.bookmarked === true,
   };
 }
@@ -251,6 +254,12 @@ export interface ChatSession {
     status: 'submitted' | 'cancelled',
     submittedMessage?: ChatMessageRow,
   ) => Effect.Effect<void>;
+  readonly resolveQuestion: (
+    token: string,
+    question: MessageQuestion,
+    submittedMessage?: ChatMessageRow,
+  ) => Effect.Effect<void>;
+  readonly syncQuestionMessage: (messageID: string) => Effect.Effect<void, ChatCommandError>;
   readonly syncInteraction: (requestID: string) => Effect.Effect<void, ApiError>;
   readonly loadHistory: (older?: boolean) => Effect.Effect<void>;
   readonly loadNewerHistory: Effect.Effect<void>;
@@ -298,15 +307,39 @@ function mergeMessageList(
     if (index < 0) {
       next.push(message);
     } else {
-      // HTTP 历史页可能晚于终态推送返回，同一消息的交互不能从终态退回待填。
-      const previousStatus = next[index].formStatus;
+      // HTTP 历史页可能晚于终态推送返回，同一消息的交互与独立问题都不能从终态退回活跃态。
+      const existing = next[index];
+      const previousStatus = existing.formStatus;
       if (message.formStatus === 'pending' && previousStatus && previousStatus !== 'pending')
         continue;
-      next[index] = message;
+      const mergedQuestions = mergeMessageQuestions(existing.questions, message.questions);
+      next[index] =
+        mergedQuestions === message.questions
+          ? message
+          : { ...message, questions: mergedQuestions };
     }
   }
   next.sort((a, b) => a.position.localeCompare(b.position));
   return { messages: next, changed: true };
+}
+
+// mergeMessageQuestions 保持每道 Question 状态单调推进，避免迟到的 HTTP 快照把已回答/已跳过问题回退为 active。
+function mergeMessageQuestions(
+  existing: readonly MessageQuestion[] | undefined,
+  incoming: readonly MessageQuestion[] | undefined,
+): readonly MessageQuestion[] | undefined {
+  if (!incoming || !existing || existing.length === 0) return incoming ?? existing;
+  let changed = false;
+  const existingByID = new Map(existing.map((item) => [item.id, item]));
+  const next = incoming.map((item) => {
+    const prev = existingByID.get(item.id);
+    if (prev && prev.status !== 'active' && item.status === 'active') {
+      changed = true;
+      return prev;
+    }
+    return item;
+  });
+  return changed ? next : incoming;
 }
 
 // mergeRows 把服务器发来的一页消息合并到已有列表并按 position 排序；无变化时返回原数组引用。
@@ -1488,6 +1521,100 @@ export const makeChatSession: Effect.Effect<
             ),
           );
         }
+      }),
+
+    // 独立 Question 回答或跳过后立即更新对应消息的问题终态，并合并新生成的用户回答气泡。
+    resolveQuestion: (token, question, submittedMessage) =>
+      Effect.gen(function* () {
+        let shouldReturnToLatest = false;
+        const targetMessageID = question.message_id;
+        yield* updateState((state) => {
+          if (state.token !== token) return state;
+          if (submittedMessage && state.hasMoreNewer) {
+            shouldReturnToLatest = true;
+          }
+          const merged =
+            submittedMessage && !state.hasMoreNewer
+              ? mergeRows(state.messages, { messages: [submittedMessage] })
+              : { messages: state.messages, changed: false };
+          const updateList = (list: readonly ChatMessage[]) =>
+            list.map((message) => {
+              if (targetMessageID && message.id !== targetMessageID) return message;
+              if (!message.questions?.some((item) => item.id === question.id)) return message;
+              return {
+                ...message,
+                questions: message.questions.map((item) =>
+                  item.id === question.id
+                    ? {
+                        id: question.id,
+                        position: question.position,
+                        title: question.title,
+                        status: question.status,
+                        answer: question.answer,
+                      }
+                    : item,
+                ),
+              };
+            });
+          const nextMessages = updateList(merged.messages);
+          const nextRecent = state.hasMoreNewer
+            ? submittedMessage
+              ? updateList(
+                  mergeRows(state.recentMessages, { messages: [submittedMessage] }).messages,
+                ).slice(-recentPreviewCount)
+              : updateList(state.recentMessages)
+            : nextMessages.slice(-recentPreviewCount);
+          return {
+            ...state,
+            messages: nextMessages,
+            recentMessages: nextRecent,
+          };
+        });
+        if (shouldReturnToLatest && submittedMessage) {
+          const navSeq = ++navigationSeq;
+          const loadSeq = ++activeNewerLoadSeq;
+          yield* updateState((state) => ({ ...state, loadingNewer: true, newerError: null }));
+          yield* resetToLatestWindow(token, navSeq, {
+            extraRow: submittedMessage,
+            failureMessage: '已提交回答，但刷新最新聊天失败，请重试',
+          }).pipe(
+            Effect.ensuring(
+              updateState((state) =>
+                state.token === token && loadSeq === activeNewerLoadSeq
+                  ? { ...state, loadingNewer: false }
+                  : state,
+              ),
+            ),
+          );
+        }
+      }),
+
+    // 当 Question 返回 409（已在其他端处理）时按消息 ID 定点刷新，即使该消息位于较早历史也能同步到最新终态。
+    syncQuestionMessage: (messageID) =>
+      Effect.gen(function* () {
+        const { token } = yield* getState;
+        if (!token) return;
+        const context = yield* provideApi(fetchMessageContextEffect(token, messageID, 'around'));
+        const updatedRow = (context.messages ?? []).find((row) => row.id === messageID);
+        if (!updatedRow) return;
+        const updatedMessage = chatMessageFromRow(updatedRow);
+        yield* updateState((state) => {
+          if (state.token !== token) return state;
+          const replaceIn = (list: readonly ChatMessage[]) =>
+            list.map((message) =>
+              message.id === messageID
+                ? {
+                    ...message,
+                    questions: mergeMessageQuestions(message.questions, updatedMessage.questions),
+                  }
+                : message,
+            );
+          return {
+            ...state,
+            messages: replaceIn(state.messages),
+            recentMessages: replaceIn(state.recentMessages),
+          };
+        });
       }),
 
     // 登录和普通交互可能互相取代，必须从同一快照恢复两类请求。推送已换题时舍弃迟到的快照。

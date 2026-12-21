@@ -147,6 +147,10 @@ func (s *server) messageContext(ctx context.Context, userID, messageID uuid.UUID
 			rows = append(rows, database.ListChatRowsAfterRow(row))
 		}
 	}
-	result.Messages = chatMessagesWithPreviews(rows)
+	messages, err := s.chatMessagesWithQuestions(ctx, userID, rows)
+	if err != nil {
+		return messageContextResponse{}, err
+	}
+	result.Messages = messages
 	return result, nil
 }
