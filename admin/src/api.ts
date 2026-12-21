@@ -244,26 +244,26 @@ export const AnalyticsSchema = Schema.Struct({
 });
 export type AnalyticsReport = typeof AnalyticsSchema.Type;
 
-// MemoryFileSummarySchema 描述用户记忆目录树中的单文件元信息。
-export const MemoryFileSummarySchema = Schema.Struct({
+// WikiPageSummarySchema 描述用户个人 Wiki 目录树中的单页元信息。
+export const WikiPageSummarySchema = Schema.Struct({
   path: Schema.String,
   chars: Schema.Number,
   bytes: Schema.Number,
   updated_at: Schema.String,
 });
-export type MemoryFileSummary = typeof MemoryFileSummarySchema.Type;
+export type WikiPageSummary = typeof WikiPageSummarySchema.Type;
 
-// MemoryListSchema 对应 GET /admin/memories 返回的文件清单与单文件字符上限策略。
-export const MemoryListSchema = Schema.Struct({
+// WikiListSchema 对应 GET /admin/wiki 返回的页面清单与单页字符上限策略。
+export const WikiListSchema = Schema.Struct({
   user_id: Schema.String,
-  max_file_chars: Schema.Number,
-  warn_file_chars: Schema.Number,
-  files: Schema.Array(MemoryFileSummarySchema),
+  max_page_chars: Schema.Number,
+  warn_page_chars: Schema.Number,
+  pages: Schema.Array(WikiPageSummarySchema),
 });
-export type MemoryList = typeof MemoryListSchema.Type;
+export type WikiList = typeof WikiListSchema.Type;
 
-// MemoryFileSchema 对应 GET /admin/memories/file 返回的单文件完整正文与元信息。
-export const MemoryFileSchema = Schema.Struct({
+// WikiPageSchema 对应 GET /admin/wiki/page 返回的单页完整正文与元信息。
+export const WikiPageSchema = Schema.Struct({
   user_id: Schema.String,
   path: Schema.String,
   content: Schema.String,
@@ -271,7 +271,7 @@ export const MemoryFileSchema = Schema.Struct({
   bytes: Schema.Number,
   updated_at: Schema.String,
 });
-export type MemoryFile = typeof MemoryFileSchema.Type;
+export type WikiPage = typeof WikiPageSchema.Type;
 
 // AdminScheduleItemSchema 描述管理看板中的单条定时安排及其归属账号信息。
 export const AdminScheduleItemSchema = Schema.Struct({

@@ -305,6 +305,14 @@ type UserSkill struct {
 	UpdatedAt   time.Time
 }
 
+type WikiPage struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	Path      string
+	Content   string
+	UpdatedAt time.Time
+}
+
 type WorkspaceUpload struct {
 	UserID   uuid.UUID
 	Source   string

@@ -30,7 +30,7 @@ const (
 1. 昨日复盘：
 - 结合当前对话上下文中的昨日记录；若存在已归档历史且触发事件标明昨日有消息（has_recent_messages=true），按事件提供的 yesterday_start 与 today_start 在 bash 中调用 GET $AETHER_API_URL/api/agent/v1/history（必要时 GET /api/agent/v1/history/read）补全昨日讨论。
 - 若触发事件标明有外部采集动态（has_recent_collector_events=true），在 bash 中调用 GET $AETHER_API_URL/api/agent/v1/collector/events（since=yesterday_start, until=delivered_at）查看昨日消息。
-- 按需在 bash 中调用 GET $AETHER_API_URL/api/agent/v1/memories（如 ?path=/memories/memory.md 及相关主题文件），把握用户在手项目与长期目标。
+- 按需在 bash 中调用 GET $AETHER_API_URL/api/agent/v1/wiki（如 ?path=/wiki/index.md 及相关主题页面），把握用户在手项目与长期目标。
 - 提炼昨日真正推进的事、未收尾的卡点或遗留事项；只写有据可查的事实，不编造、不流水账。
 
 2. 今日最重要的三件事：

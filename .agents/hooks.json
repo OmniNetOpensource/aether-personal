@@ -1,0 +1,11 @@
+{
+  "large-diff-review": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/check-diff-review.py",
+        "timeout": 10
+      }
+    ]
+  }
+}

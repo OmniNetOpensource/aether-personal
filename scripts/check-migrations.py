@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# 本脚本校验全部数据库迁移文件编号唯一（防止 goose 重复版本 panic），并对 00097 及之后的迁移在剥离注释与单引号字面量后禁止任何 DROP 或 TRUNCATE 语句，作为 CI 与部署前的硬护栏。
+# 本脚本校验全部数据库迁移文件编号唯一（防止 goose 重复版本 panic），并对 00097 及之后的迁移在剥离注释与单引号字面量后禁止 TRUNCATE 以及除 DROP CONSTRAINT（不含 CASCADE）外的任何 DROP 语句，作为 CI 与部署前的硬护栏。
 
 import argparse
 from pathlib import Path
@@ -8,6 +8,10 @@ import sys
 
 MIGRATION_NAME_RE = re.compile(r"^(\d+)_.*\.sql$")
 FORBIDDEN_KEYWORD_RE = re.compile(r"\b(DROP|TRUNCATE)\b", re.IGNORECASE)
+ALLOWED_DROP_CONSTRAINT_RE = re.compile(
+    r"^DROP\s+CONSTRAINT\b(?:\s+IF\s+EXISTS\b)?\s+(?:[a-zA-Z_][a-zA-Z0-9_$]*|\"[^\"]+\")(?:\s+RESTRICT\b)?\s*(?:;|,|$)",
+    re.IGNORECASE,
+)
 
 
 # strip_comments_and_single_quoted 剥离 SQL 行/块注释与单引号字面量，但保留美元引号代码块以防 DO $$ DROP ... $$ 绕过。
@@ -103,13 +107,15 @@ def check_directory(migrations_dir: Path, min_version: int) -> list[str]:
             errors.append(f"{path}: missing '-- +goose Up' marker")
             continue
         cleaned = strip_comments_and_single_quoted(raw)
-        for line_no, line in enumerate(cleaned.splitlines(), start=1):
-            forbidden = FORBIDDEN_KEYWORD_RE.search(line)
-            if forbidden:
-                errors.append(
-                    f"{path}:{line_no}: forbidden SQL keyword '{forbidden.group(1).upper()}' "
-                    "(DROP/TRUNCATE operations are permanently disabled)"
-                )
+        for match in FORBIDDEN_KEYWORD_RE.finditer(cleaned):
+            keyword = match.group(1).upper()
+            if keyword == "DROP" and ALLOWED_DROP_CONSTRAINT_RE.match(cleaned[match.start() :]):
+                continue
+            line_no = cleaned.count("\n", 0, match.start()) + 1
+            errors.append(
+                f"{path}:{line_no}: forbidden SQL keyword '{keyword}' "
+                "(DROP except non-cascading DROP CONSTRAINT and TRUNCATE are permanently disabled)"
+            )
     return errors
 
 

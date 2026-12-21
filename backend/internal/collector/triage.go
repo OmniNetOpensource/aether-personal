@@ -1,4 +1,4 @@
-// 本文件实现外部采集事件的紧急分流决策：维护 OpenRouter 决策问题集与策略常量，拼装用户根记忆、新事件与积压摘要调用决策模型，并处理审计记录、退避重试与降级。
+// 本文件实现外部采集事件的紧急分流决策：维护 OpenRouter 决策问题集与策略常量，拼装用户 Wiki 总索引、新事件与积压摘要调用决策模型，并处理审计记录、退避重试与降级。
 
 package collector
 
@@ -29,10 +29,10 @@ const (
 	triageThreshold = 0.70
 	// triageTimeout 限制单次决策模型 HTTP 调用的最长等待时间。
 	triageTimeout = 15 * time.Second
-	// maxTriageMemoryRunes 限制送入决策模型的用户根记忆字符预算，避免超长索引拖慢评估。
-	maxTriageMemoryRunes = 4000
-	// memoryPath 是采集决策读取的用户根记忆路径。
-	memoryPath = "/memories/memory.md"
+	// maxTriageWikiRunes 限制送入决策模型的用户 Wiki 总索引字符预算，避免超长索引拖慢评估。
+	maxTriageWikiRunes = 4000
+	// wikiIndexPath 是采集决策读取的用户个人 Wiki 总索引路径。
+	wikiIndexPath = "/wiki/index.md"
 	// maxTriageInputRunes 限制单次决策评估拼装的新增事件总字符预算。
 	maxTriageInputRunes = 16000
 )
@@ -98,7 +98,7 @@ var triageQuestions = map[string]llm.DecisionQuestion{
 		Criteria: map[string]string{
 			"direct_request":       "Urgent direct message, mention, or question requiring the user's prompt response.",
 			"deadline_or_schedule": "Imminent deadline, appointment, travel, or schedule change.",
-			"watched_topic":        "Matches a price, product, event, or topic the user is actively watching or cares about in memory.",
+			"watched_topic":        "Matches a price, product, event, or topic the user is actively watching or cares about in their personal wiki.",
 			"system_alert":         "Critical backend error, security, payment, account, or delivery alert.",
 			"routine":              "Casual group chatter, promotions, or routine non-urgent updates.",
 		},
@@ -132,12 +132,12 @@ func triageEvents(
 	if err != nil {
 		return fmt.Errorf("list triaged pending collector summary: %w", err)
 	}
-	memoryContent, err := queries.GetMemoryFile(ctx, database.GetMemoryFileParams{
+	wikiIndexContent, err := queries.GetWikiPage(ctx, database.GetWikiPageParams{
 		UserID: userID,
-		Path:   memoryPath,
+		Path:   wikiIndexPath,
 	})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("load user memory for collector triage: %w", err)
+		return fmt.Errorf("load user wiki index for collector triage: %w", err)
 	}
 
 	batchIDs := make([]uuid.UUID, 0, len(events))
@@ -145,7 +145,7 @@ func triageEvents(
 		batchIDs = append(batchIDs, event.ID)
 	}
 
-	triageInput := formatTriageInput(memoryContent, events, priorSummary, now)
+	triageInput := formatTriageInput(wikiIndexContent, events, priorSummary, now)
 	triageCtx, cancel := context.WithTimeout(ctx, triageTimeout)
 	result, triageErr := llm.EvaluateOpenRouterDecision(triageCtx, httpClient, openRouterConfig, triageInput, triageQuestions)
 	cancel()
@@ -249,9 +249,9 @@ func triageEvents(
 	return nil
 }
 
-// formatTriageInput 将用户根记忆、本次未决策事件与已有积压事件摘要组装为结构化纯文本输入，同时控制字符预算避免极端输入拖慢评估。
+// formatTriageInput 将用户 Wiki 总索引、本次未决策事件与已有积压事件摘要组装为结构化纯文本输入，同时控制字符预算避免极端输入拖慢评估。
 func formatTriageInput(
-	memoryContent string,
+	wikiIndexContent string,
 	events []database.ListUntriagedCollectorEventsForUserRow,
 	priorSummary []database.ListTriagedPendingCollectorSummaryForUserRow,
 	now time.Time,
@@ -259,12 +259,12 @@ func formatTriageInput(
 	var builder strings.Builder
 	builder.WriteString("Current time (Asia/Shanghai): ")
 	builder.WriteString(now.In(displayLocation).Format(time.RFC3339))
-	builder.WriteString("\n\n=== USER MEMORY (/memories/memory.md) ===\n")
-	trimmedMemory := strings.TrimSpace(memoryContent)
-	if trimmedMemory == "" {
+	builder.WriteString("\n\n=== USER WIKI INDEX (/wiki/index.md) ===\n")
+	trimmedWiki := strings.TrimSpace(wikiIndexContent)
+	if trimmedWiki == "" {
 		builder.WriteString("(empty)\n")
 	} else {
-		builder.WriteString(truncateRunes(trimmedMemory, maxTriageMemoryRunes))
+		builder.WriteString(truncateRunes(trimmedWiki, maxTriageWikiRunes))
 		builder.WriteString("\n")
 	}
 

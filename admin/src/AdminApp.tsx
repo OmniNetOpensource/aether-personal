@@ -1,4 +1,4 @@
-// 本文件是管理看板根组件：身份认证完全由 Cloudflare Access 托管，顶部提供「使用统计」「运行过程」「记忆」「定时安排」「系统提示词」与「Collector」六视图切换及账号/时间筛选。
+// 本文件是管理看板根组件：身份认证完全由 Cloudflare Access 托管，顶部提供「使用统计」「运行过程」「Wiki」「定时安排」「系统提示词」与「Collector」六视图切换及账号/时间筛选。
 
 import { useCallback, useEffect, useState } from 'react';
 import { useAtom, useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react';
@@ -7,9 +7,9 @@ import { AsyncResult } from 'effect/reactivity';
 import { AnalyticsPage } from './Analytics.js';
 import { formatAdminCause } from './api.js';
 import { CollectorPage } from './Collector.js';
-import { MemoriesPage } from './Memories.js';
 import { SchedulesPage } from './Schedules.js';
 import { SystemPromptPage } from './SystemPrompt.js';
+import { WikiPage } from './Wiki.js';
 import {
   activeTabAtom,
   analyticsDataAtom,
@@ -24,23 +24,19 @@ import {
   knownUsersAtom,
   loadEarlierCollectorAtom,
   loadEarlierTimelineAtom,
-  memoryFileDataAtom,
-  memoryFileLoadErrorAtom,
-  memoryListDataAtom,
-  memoryListLoadErrorAtom,
   notifyToastAtom,
   refreshAnalyticsAtom,
   refreshCollectorAtom,
-  refreshMemoriesAtom,
   refreshSchedulesAtom,
   refreshSystemPromptAtom,
   refreshTimelineAtom,
+  refreshWikiAtom,
   schedulesDataAtom,
   schedulesLoadErrorAtom,
   selectedCollectorEventIDAtom,
-  selectedMemoryPathAtom,
   selectedUserAtom,
-  selectMemoryFileAtom,
+  selectedWikiPathAtom,
+  selectWikiPageAtom,
   snapshotDataAtom,
   systemPromptDataAtom,
   systemPromptLoadErrorAtom,
@@ -48,6 +44,10 @@ import {
   timelineDataAtom,
   timelineLoadErrorAtom,
   toastMessageAtom,
+  wikiListDataAtom,
+  wikiListLoadErrorAtom,
+  wikiPageDataAtom,
+  wikiPageLoadErrorAtom,
   type AdminTab,
   type AnalyticsRange,
 } from './state.js';
@@ -65,13 +65,13 @@ const analyticsRangeOptions: readonly { readonly value: AnalyticsRange; readonly
 const tabOptions: readonly { readonly value: AdminTab; readonly label: string }[] = [
   { value: 'analytics', label: '使用统计' },
   { value: 'trace', label: '运行过程' },
-  { value: 'memory', label: '记忆' },
+  { value: 'wiki', label: 'Wiki' },
   { value: 'schedules', label: '定时安排' },
   { value: 'prompt', label: '系统提示词' },
   { value: 'collector', label: 'Collector' },
 ];
 
-// AdminApp 承载「使用统计」「运行过程」「记忆」「定时安排」「系统提示词」与「Collector」六视图，顶栏控件随当前视图切换。
+// AdminApp 承载「使用统计」「运行过程」「Wiki」「定时安排」「系统提示词」与「Collector」六视图，顶栏控件随当前视图切换。
 export function AdminApp() {
   useAtomMount(timelineAutoRefreshAtom);
 
@@ -85,11 +85,11 @@ export function AdminApp() {
   const timelineLoadError = useAtomValue(timelineLoadErrorAtom);
   const analyticsData = useAtomValue(analyticsDataAtom);
   const analyticsLoadError = useAtomValue(analyticsLoadErrorAtom);
-  const memoryListData = useAtomValue(memoryListDataAtom);
-  const memoryListLoadError = useAtomValue(memoryListLoadErrorAtom);
-  const selectedMemoryPath = useAtomValue(selectedMemoryPathAtom);
-  const memoryFileData = useAtomValue(memoryFileDataAtom);
-  const memoryFileLoadError = useAtomValue(memoryFileLoadErrorAtom);
+  const wikiListData = useAtomValue(wikiListDataAtom);
+  const wikiListLoadError = useAtomValue(wikiListLoadErrorAtom);
+  const selectedWikiPath = useAtomValue(selectedWikiPathAtom);
+  const wikiPageData = useAtomValue(wikiPageDataAtom);
+  const wikiPageLoadError = useAtomValue(wikiPageLoadErrorAtom);
   const schedulesData = useAtomValue(schedulesDataAtom);
   const schedulesLoadError = useAtomValue(schedulesLoadErrorAtom);
   const systemPromptData = useAtomValue(systemPromptDataAtom);
@@ -109,10 +109,10 @@ export function AdminApp() {
   const triggerRefreshTimeline = useAtomSet(refreshTimelineAtom);
   const refreshAnalyticsResult = useAtomValue(refreshAnalyticsAtom);
   const triggerRefreshAnalytics = useAtomSet(refreshAnalyticsAtom);
-  const refreshMemoriesResult = useAtomValue(refreshMemoriesAtom);
-  const triggerRefreshMemories = useAtomSet(refreshMemoriesAtom);
-  const selectMemoryFileResult = useAtomValue(selectMemoryFileAtom);
-  const triggerSelectMemoryFile = useAtomSet(selectMemoryFileAtom);
+  const refreshWikiResult = useAtomValue(refreshWikiAtom);
+  const triggerRefreshWiki = useAtomSet(refreshWikiAtom);
+  const selectWikiPageResult = useAtomValue(selectWikiPageAtom);
+  const triggerSelectWikiPage = useAtomSet(selectWikiPageAtom);
   const refreshSchedulesResult = useAtomValue(refreshSchedulesAtom);
   const triggerRefreshSchedules = useAtomSet(refreshSchedulesAtom);
   const refreshSystemPromptResult = useAtomValue(refreshSystemPromptAtom);
@@ -130,8 +130,8 @@ export function AdminApp() {
   useEffect(() => {
     if (activeTab === 'trace') {
       triggerRefreshTimeline(undefined);
-    } else if (activeTab === 'memory') {
-      triggerRefreshMemories(undefined);
+    } else if (activeTab === 'wiki') {
+      triggerRefreshWiki(undefined);
     } else if (activeTab === 'schedules') {
       triggerRefreshSchedules(undefined);
     } else if (activeTab === 'prompt') {
@@ -149,7 +149,7 @@ export function AdminApp() {
     collectorSource,
     collectorQuery,
     triggerRefreshTimeline,
-    triggerRefreshMemories,
+    triggerRefreshWiki,
     triggerRefreshSchedules,
     triggerRefreshSystemPrompt,
     triggerRefreshCollector,
@@ -183,7 +183,7 @@ export function AdminApp() {
   );
 
   const isAnalytics = activeTab === 'analytics';
-  const isMemory = activeTab === 'memory';
+  const isWiki = activeTab === 'wiki';
   const isSchedules = activeTab === 'schedules';
   const isPrompt = activeTab === 'prompt';
   const isCollector = activeTab === 'collector';
@@ -193,8 +193,8 @@ export function AdminApp() {
   const currentSchedules = (schedulesData?.key ?? '') === selectedUser ? schedulesData : null;
   const busy = isAnalytics
     ? AsyncResult.isWaiting(refreshAnalyticsResult)
-    : isMemory
-      ? AsyncResult.isWaiting(refreshMemoriesResult)
+    : isWiki
+      ? AsyncResult.isWaiting(refreshWikiResult)
       : isSchedules
         ? AsyncResult.isWaiting(refreshSchedulesResult)
         : isPrompt
@@ -204,8 +204,8 @@ export function AdminApp() {
             : AsyncResult.isWaiting(refreshTimelineResult);
   const loadError = isAnalytics
     ? analyticsLoadError
-    : isMemory
-      ? memoryListLoadError
+    : isWiki
+      ? wikiListLoadError
       : isSchedules
         ? schedulesLoadError
         : isPrompt
@@ -215,8 +215,8 @@ export function AdminApp() {
             : timelineLoadError;
   const hasPreviousData = isAnalytics
     ? Boolean(analyticsData)
-    : isMemory
-      ? Boolean(memoryListData)
+    : isWiki
+      ? Boolean(wikiListData)
       : isSchedules
         ? Boolean(currentSchedules)
         : isPrompt
@@ -226,8 +226,8 @@ export function AdminApp() {
             : Boolean(snapshot);
   const triggerRefresh = isAnalytics
     ? () => triggerRefreshAnalytics(undefined)
-    : isMemory
-      ? () => triggerRefreshMemories(undefined)
+    : isWiki
+      ? () => triggerRefreshWiki(undefined)
       : isSchedules
         ? () => triggerRefreshSchedules(undefined)
         : isPrompt
@@ -454,18 +454,18 @@ export function AdminApp() {
                 onSelectUser={setSelectedUser}
               />
             )
-          ) : isMemory ? (
-            <MemoriesPage
+          ) : isWiki ? (
+            <WikiPage
               userID={selectedUser}
-              list={memoryListData}
-              selectedPath={selectedMemoryPath}
-              file={memoryFileData}
-              fileLoading={
-                AsyncResult.isWaiting(selectMemoryFileResult) ||
-                AsyncResult.isWaiting(refreshMemoriesResult)
+              list={wikiListData}
+              selectedPath={selectedWikiPath}
+              page={wikiPageData}
+              pageLoading={
+                AsyncResult.isWaiting(selectWikiPageResult) ||
+                AsyncResult.isWaiting(refreshWikiResult)
               }
-              fileError={memoryFileLoadError}
-              onSelectFile={(path) => triggerSelectMemoryFile(path)}
+              pageError={wikiPageLoadError}
+              onSelectPage={(path) => triggerSelectWikiPage(path)}
               notify={notify}
             />
           ) : isSchedules ? (
