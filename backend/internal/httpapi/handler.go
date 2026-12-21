@@ -118,6 +118,8 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("PUT /api/form-requests/{id}/draft", s.requireChatUser(s.saveFormDraft))
 	mux.HandleFunc("POST /api/form-requests/{id}/submit", s.requireChatUser(s.submitFormRequest))
 	mux.HandleFunc("POST /api/form-requests/{id}/cancel", s.requireChatUser(s.cancelFormRequest))
+	mux.HandleFunc("POST /api/questions/{id}/answer", s.requireChatUser(s.answerQuestion))
+	mux.HandleFunc("POST /api/questions/{id}/skip", s.requireChatUser(s.skipQuestion))
 	mux.HandleFunc("GET /api/push/config", s.requireChatUser(s.getPushConfig))
 	mux.HandleFunc("POST /api/push/subscriptions", s.requireChatUser(s.upsertPushSubscription))
 	mux.HandleFunc("DELETE /api/push/subscriptions", s.requireChatUser(s.deletePushSubscription))

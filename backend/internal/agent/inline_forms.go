@@ -1,4 +1,4 @@
-// 本文件在请求后阶段识别最终回复中的独立 OpenUI 交互块。后端只接收固定两行结构和 JSON 字面量，不执行 OpenUI 表达式。
+// 本文件在请求后阶段识别最终回复中的 OpenUI 交互块：单槽表单/凭据限定末尾两行块，独立 Question 支持同消息多题按出现顺序登记。
 
 package agent
 
@@ -16,9 +16,14 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
+const maxQuestionsPerMessage = 20
+
 // 只识别根 Stack 唯一引用的声明，避免把展示组件的字符串或未引用的定义当作请求。
 var interactionRoot = regexp.MustCompile(`^root\s*=\s*Stack\(\s*\[\s*([a-zA-Z_]\w*)\s*\]\s*\)$`)
-var interactionCall = regexp.MustCompile(`^([a-zA-Z_]\w*)\s*=\s*(Form|Question|Choice|MultiChoice|Confirm|QuickReply|Credential)\s*\((.*)\)$`)
+var stackChildrenRoot = regexp.MustCompile(`^root\s*=\s*Stack\(\s*\[([^\]]*)\]`)
+var interactionCall = regexp.MustCompile(`^([a-zA-Z_]\w*)\s*=\s*(Form|Choice|MultiChoice|Confirm|QuickReply|Credential)\s*\((.*)\)$`)
+var questionCall = regexp.MustCompile(`^([a-zA-Z_]\w*)\s*=\s*Question\s*\((.*)\)$`)
+var openUIIdent = regexp.MustCompile(`^[a-zA-Z_]\w*$`)
 
 // 登录只接受裸域名。拒绝带账号的 URL、端口、路径、IP 和无效的域名标签。
 var credentialDomain = regexp.MustCompile(`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
@@ -26,21 +31,99 @@ var credentialDomain = regexp.MustCompile(`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA
 // Markdown 会吞掉原生 HTML 块中的围栏。含原生 HTML 的回复只作展示，不接收隐藏的填表请求。
 var rawHTMLBlock = regexp.MustCompile(`^<(?:!|\?|/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$))`)
 
-// inlineRequest 只登记其中一种请求。登录使用独立的凭据表，密码不会进入通用表单的答案。
+// inlineRequest 保存从助手回复中识别出的交互登记项：单槽表单/登录最多一项，独立 Question 可有多项。
 type inlineRequest struct {
 	form       *database.InsertFormRequestParams
 	credential *database.InsertCredentialRequestParams
+	questions  []database.InsertMessageQuestionParams
 }
 
-// inlineInteraction 扫描完整围栏，跳过其他语言或更长围栏里的代码示例。同一回复只允许一个交互。
+// inlineInteraction 扫描全部顶层 openui 围栏：单槽表单/凭据仍须独占回复末尾两行块，Question 按文档与 Stack 顺序收集多题。
 func inlineInteraction(text string, userID, messageID uuid.UUID) (*inlineRequest, error) {
 	if !strings.Contains(text, "openui") {
 		return nil, nil
 	}
-	var fence, root string
+	var fence string
 	var openUI bool
-	var lines int
-	var call []string
+	var blockLines []string
+	var singleCall []string
+	var questions []database.InsertMessageQuestionParams
+
+	// flushOpenUIBlock 在单个顶层 openui 围栏闭合时校验块内单槽交互或收集全部有效 Question。
+	flushOpenUIBlock := func() error {
+		defer func() { blockLines = blockLines[:0] }()
+		if len(blockLines) == 0 {
+			return nil
+		}
+
+		// 检查是否包含单槽交互组件（Form/Choice/MultiChoice/Confirm/QuickReply/Credential）。
+		var blockSingle []string
+		for i, line := range blockLines {
+			if match := interactionCall.FindStringSubmatch(line); match != nil {
+				rootMatch := interactionRoot.FindStringSubmatch(blockLines[0])
+				if singleCall != nil || len(blockLines) != 2 || i != 1 || rootMatch == nil || rootMatch[1] != match[1] || rootMatch[1] == "root" {
+					return errors.New("invalid or ambiguous interaction reference")
+				}
+				blockSingle = match
+			}
+		}
+		if blockSingle != nil {
+			singleCall = blockSingle
+			return nil
+		}
+
+		// 按 root = Stack([...]) 中的引用顺序收集块内全部 Question，跳过未引用的声明。
+		stackMatch := stackChildrenRoot.FindStringSubmatch(blockLines[0])
+		if stackMatch == nil {
+			return nil
+		}
+		questionDefs := make(map[string]string)
+		for _, line := range blockLines[1:] {
+			if match := questionCall.FindStringSubmatch(line); match != nil {
+				if _, dup := questionDefs[match[1]]; dup {
+					return errors.New("duplicate question identifier")
+				}
+				questionDefs[match[1]] = strings.TrimSpace(match[2])
+			}
+		}
+		if len(questionDefs) == 0 {
+			return nil
+		}
+		seen := make(map[string]bool, len(questionDefs))
+		for rawIdent := range strings.SplitSeq(stackMatch[1], ",") {
+			ident := strings.TrimSpace(rawIdent)
+			if !openUIIdent.MatchString(ident) {
+				continue
+			}
+			rawJSON, ok := questionDefs[ident]
+			if !ok {
+				continue
+			}
+			if seen[ident] {
+				return errors.New("duplicate question reference in stack")
+			}
+			seen[ident] = true
+			if len(questions) >= maxQuestionsPerMessage {
+				return errors.New("too many questions in a single message")
+			}
+			var input forms.Interaction
+			if err := decodeInteraction(rawJSON, &input); err != nil {
+				return err
+			}
+			prepared, err := input.PrepareInteraction("Question", userID, messageID)
+			if err != nil {
+				return err
+			}
+			questions = append(questions, database.InsertMessageQuestionParams{
+				MessageID: messageID,
+				UserID:    userID,
+				Position:  int32(len(questions)),
+				Title:     prepared.Title,
+			})
+		}
+		return nil
+	}
+
 	for raw := range strings.SplitSeq(text, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" {
@@ -55,7 +138,7 @@ func inlineInteraction(text string, userID, messageID uuid.UUID) (*inlineRequest
 		}
 		indented := strings.HasPrefix(raw, "    ") || strings.HasPrefix(raw, "\t")
 		if fence == "" {
-			if call != nil {
+			if singleCall != nil {
 				return nil, errors.New("interaction must end the reply")
 			}
 			if indented {
@@ -79,38 +162,35 @@ func inlineInteraction(text string, userID, messageID uuid.UUID) (*inlineRequest
 			fence = line[:len(line)-len(info)]
 			info = strings.TrimSpace(info)
 			openUI = fence == "```" && strings.HasPrefix(raw, fence) && (info == "openui" || info == "openui-lang")
-			root, lines = "", 0
+			blockLines = blockLines[:0]
 			continue
 		}
 		if !indented && strings.HasPrefix(line, fence) && strings.Trim(line, fence[:1]) == "" {
-			if openUI && call != nil && lines != 2 {
-				return nil, errors.New("interaction requires a dedicated block")
+			if openUI {
+				if err := flushOpenUIBlock(); err != nil {
+					return nil, err
+				}
 			}
 			fence = ""
+			openUI = false
 			continue
 		}
 		if !openUI {
 			continue
 		}
-		lines++
-		if lines == 1 {
-			if match := interactionRoot.FindStringSubmatch(line); match != nil {
-				root = match[1]
-			}
-		}
-		if match := interactionCall.FindStringSubmatch(line); match != nil {
-			if call != nil || lines != 2 || root != match[1] || root == "root" {
-				return nil, errors.New("invalid or ambiguous interaction reference")
-			}
-			call = match
-		}
+		blockLines = append(blockLines, line)
 	}
-	if call == nil || fence != "" {
+	if fence != "" || (singleCall == nil && len(questions) == 0) {
 		return nil, nil
 	}
 
-	raw := strings.TrimSpace(call[3])
-	if call[2] == "Credential" {
+	result := &inlineRequest{questions: questions}
+	if singleCall == nil {
+		return result, nil
+	}
+
+	raw := strings.TrimSpace(singleCall[3])
+	if singleCall[2] == "Credential" {
 		// 声明仅描述登录目的，不能指定账号、密码或提交地址。
 		var login struct {
 			Site   string `json:"site"`
@@ -132,20 +212,22 @@ func inlineInteraction(text string, userID, messageID uuid.UUID) (*inlineRequest
 		if _, err := publicsuffix.EffectiveTLDPlusOne(site); err != nil {
 			return nil, errors.New("login site cannot be a public suffix")
 		}
-		return &inlineRequest{credential: &database.InsertCredentialRequestParams{
+		result.credential = &database.InsertCredentialRequestParams{
 			UserID: userID, MessageID: &messageID, Site: site, SiteName: site, Reason: reason,
-		}}, nil
+		}
+		return result, nil
 	}
 
 	var input forms.Interaction
 	if err := decodeInteraction(raw, &input); err != nil {
 		return nil, err
 	}
-	params, err := input.PrepareInteraction(call[2], userID, messageID)
+	params, err := input.PrepareInteraction(singleCall[2], userID, messageID)
 	if err != nil {
 		return nil, err
 	}
-	return &inlineRequest{form: &params}, nil
+	result.form = &params
+	return result, nil
 }
 
 // decodeInteraction 只接受一个符合组件契约的 JSON 参数，拒绝重复键和尾随参数。
