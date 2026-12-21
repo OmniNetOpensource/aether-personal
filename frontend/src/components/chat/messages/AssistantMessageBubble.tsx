@@ -188,6 +188,7 @@ export function AssistantMessageBubble({
   expanded,
   onExpandedChange,
   enableSpeech = false,
+  stickyFooter = false,
 }: {
   message: ChatMessage;
   joinedWithPrevious: boolean;
@@ -195,6 +196,7 @@ export function AssistantMessageBubble({
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   enableSpeech?: boolean;
+  stickyFooter?: boolean;
 }) {
   const attachments = message.parts.filter((part) => part.type === 'image' || part.type === 'file');
   const hasText = message.text.trim() !== '';
@@ -227,6 +229,7 @@ export function AssistantMessageBubble({
             variant="assistant"
             expanded={expanded}
             disableCollapse={isStreaming || message.formStatus === 'pending'}
+            stickyFooter={stickyFooter}
             onExpandedChange={onExpandedChange}
             footerActions={
               hasText && !isStreaming ? (

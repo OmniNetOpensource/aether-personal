@@ -68,10 +68,9 @@
   --fade-bottom: linear-gradient(
     to top,
     var(--island-bg) 0%,
-    color-mix(in oklch, var(--island-bg) 92%, transparent) 16%,
-    color-mix(in oklch, var(--island-bg) 72%, transparent) 34%,
-    color-mix(in oklch, var(--island-bg) 44%, transparent) 56%,
-    color-mix(in oklch, var(--island-bg) 18%, transparent) 78%,
+    var(--island-bg) 78%,
+    color-mix(in oklch, var(--island-bg) 76%, transparent) 89%,
+    color-mix(in oklch, var(--island-bg) 32%, transparent) 96%,
     transparent 100%
   );
 
@@ -753,10 +752,25 @@
   height: calc(56px + env(safe-area-inset-top));
 }
 @utility h-edge-bottom {
-  height: calc(var(--composer-height, 96px) + 44px);
+  height: var(--composer-height, 96px);
+}
+@utility bottom-sticky-footer {
+  bottom: calc(var(--composer-height, 90px) - 10px);
+}
+@utility bg-sticky-footer-fade {
+  background: linear-gradient(to top, var(--island-bg), transparent);
 }
 @utility bottom-scroll-btn {
-  bottom: calc(var(--composer-height, 90px) + 12px);
+  bottom: calc(var(--composer-height, 90px) - 2px);
+}
+@utility bottom-scroll-btn-speech {
+  bottom: calc(var(--composer-height, 90px) + 78px);
+}
+@utility bottom-floating-notice {
+  bottom: calc(var(--composer-height, 90px) + 46px);
+}
+@utility bottom-floating-notice-speech {
+  bottom: calc(var(--composer-height, 90px) + 124px);
 }
 @utility pb-chat-footer {
   padding-bottom: calc(28px + var(--composer-height, 90px));
