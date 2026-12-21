@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -284,39 +285,69 @@ func isRetryableResponsesError(code, errType string) bool {
 	return false
 }
 
-// extractOpenAIResponsesStreamTextDelta 从单条 Responses API SSE 事件中提取输出正文增量，忽略推理摘要与工具调用。
-func extractOpenAIResponsesStreamTextDelta(payload []byte) string {
-	if string(payload) == "[DONE]" {
-		return ""
-	}
-	var event struct {
-		Type  string `json:"type"`
-		Delta string `json:"delta"`
-	}
-	if json.Unmarshal(payload, &event) != nil || event.Type != "response.output_text.delta" {
-		return ""
-	}
-	return event.Delta
+// openAIResponsesStreamTracker 追踪单次 Responses 流式响应中的多个 message 项：
+// 仅在某个 item 首次出现非空白正文字符时才视作有效段落，若此前已有段落输出则自动补 "\n\n"，避免两段回复或代码块首尾粘连。
+type openAIResponsesStreamTracker struct {
+	seenMessages int
+	started      map[string]bool
+	leadingSpace map[string]string
 }
 
-// extractOpenAIResponsesStreamThoughtDelta 从单条 Responses API SSE 事件中提取推理摘要文本增量。
-func extractOpenAIResponsesStreamThoughtDelta(payload []byte) string {
+// newOpenAIResponsesStreamTracker 创建单次 Responses 流式请求使用的消息边界追踪器。
+func newOpenAIResponsesStreamTracker() openAIResponsesStreamTracker {
+	return openAIResponsesStreamTracker{
+		started:      map[string]bool{},
+		leadingSpace: map[string]string{},
+	}
+}
+
+// extract 从单条 Responses API SSE 事件中提取推理摘要或已处理段间换行的正文增量。
+func (t *openAIResponsesStreamTracker) extract(payload []byte) StreamDelta {
 	if string(payload) == "[DONE]" {
-		return ""
+		return StreamDelta{}
 	}
 	var event struct {
-		Type  string `json:"type"`
-		Delta string `json:"delta"`
+		Type        string `json:"type"`
+		Delta       string `json:"delta"`
+		ItemID      string `json:"item_id"`
+		OutputIndex int    `json:"output_index"`
 	}
-	if json.Unmarshal(payload, &event) != nil || event.Type != "response.reasoning_summary_text.delta" {
-		return ""
+	if json.Unmarshal(payload, &event) != nil || event.Delta == "" {
+		return StreamDelta{}
 	}
-	return event.Delta
+	switch event.Type {
+	case "response.reasoning_summary_text.delta":
+		return StreamDelta{Thought: event.Delta}
+	case "response.output_text.delta":
+		key := event.ItemID
+		if key == "" {
+			key = strconv.Itoa(event.OutputIndex)
+		}
+		if t.started[key] {
+			return StreamDelta{Text: event.Delta}
+		}
+		pending := t.leadingSpace[key] + event.Delta
+		if strings.TrimSpace(pending) == "" {
+			t.leadingSpace[key] = pending
+			return StreamDelta{}
+		}
+		delete(t.leadingSpace, key)
+		t.started[key] = true
+		prefix := ""
+		if t.seenMessages > 0 {
+			prefix = "\n\n"
+		}
+		t.seenMessages++
+		return StreamDelta{Text: prefix + pending}
+	default:
+		return StreamDelta{}
+	}
 }
 
 // decodeOpenAIResponsesStream 解析 Responses API SSE 事件，拼回统一 llm.Response 并保留原生 output 项供同模型续接。
 func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response, bool, error) {
 	var response Response
+	streamTracker := newOpenAIResponsesStreamTracker()
 	var deltaText strings.Builder
 	var deltaReasoning strings.Builder
 	doneItems := map[int]json.RawMessage{}
@@ -326,6 +357,9 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 	for _, payload := range payloads {
 		if string(payload) == "[DONE]" {
 			continue
+		}
+		if delta := streamTracker.extract(payload); delta.Text != "" {
+			deltaText.WriteString(delta.Text)
 		}
 		var event struct {
 			Type        string                `json:"type"`
@@ -360,8 +394,6 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 					response.Model = event.Response.Model
 				}
 			}
-		case "response.output_text.delta":
-			deltaText.WriteString(event.Delta)
 		case "response.reasoning_summary_text.delta":
 			deltaReasoning.WriteString(event.Delta)
 		case "response.output_item.done":
@@ -430,7 +462,7 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 		}
 	}
 
-	var textBuilder strings.Builder
+	var messageTexts []string
 	var reasoningBuilder strings.Builder
 	toolCalls := []map[string]any{}
 	for _, rawItem := range nativeOutput {
@@ -454,13 +486,17 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 		}
 		switch item.Type {
 		case "message":
+			var msgText strings.Builder
 			for _, part := range item.Content {
 				switch part.Type {
 				case "output_text", "text":
-					textBuilder.WriteString(part.Text)
+					msgText.WriteString(part.Text)
 				case "refusal":
-					textBuilder.WriteString(part.Refusal)
+					msgText.WriteString(part.Refusal)
 				}
+			}
+			if trimmed := strings.TrimSpace(msgText.String()); trimmed != "" {
+				messageTexts = append(messageTexts, trimmed)
 			}
 		case "reasoning":
 			for _, part := range item.Summary {
@@ -493,7 +529,7 @@ func decodeOpenAIResponsesStream(payloads [][]byte, prepared Request) (Response,
 		}
 	}
 
-	text := textBuilder.String()
+	text := strings.Join(messageTexts, "\n\n")
 	if text == "" {
 		text = deltaText.String()
 	}

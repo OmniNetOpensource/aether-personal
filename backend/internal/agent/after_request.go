@@ -47,9 +47,9 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 		retry.reset()
 		var message assistantMessage
 		_ = json.Unmarshal(response.Choices[0].Message, &message)
-		replyText := AssistantTextToUser(response.Choices[0].Message)
+		replyTexts := AssistantTextsToUser(response.Choices[0].Message)
 		final := len(message.ToolCalls) == 0
-		if err := r.saveReply(ctx, stepID, replyID, response, replyText, through, final); err != nil {
+		if err := r.saveReply(ctx, stepID, replyID, response, replyTexts, through, final); err != nil {
 			return r.failRun(ctx, through, err)
 		}
 		// 最终回复已落库，推送已发起，延迟热压缩待办已在同事务登记。
@@ -132,18 +132,24 @@ func (r *Runner) abandonAttempt(ctx context.Context, stepID uuid.UUID, reason st
 }
 
 // saveReply 在同一租约事务内发布助手消息、交互请求、步骤记账和延迟热压缩登记。
-func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, response chatResponse, replyText string, through int64, final bool) error {
+func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, response chatResponse, replyTexts []string, through int64, final bool) error {
 	// 在用户消息锁外处理模型输出。交互声明不合法时只展示正文，不让错误定义覆盖已有请求。
+	replyText := strings.Join(replyTexts, "\n\n")
+	lastText := ""
+	if len(replyTexts) > 0 {
+		lastText = replyTexts[len(replyTexts)-1]
+	}
 	sources := inlineFileSources(replyText)
 	var pushText string
 	var interaction *inlineRequest
 	if final {
 		var err error
-		interaction, err = inlineInteraction(replyText, r.userID, replyID)
+		// 多段 message 时仅对末段识别交互声明并生成锁屏预览，避免前段意外包含声明内容泄漏到通知。
+		interaction, err = inlineInteraction(lastText, r.userID, replyID)
 		if err != nil {
 			slog.Warn("invalid OpenUI interaction", "reply_id", replyID, "error", err)
 		} else if interaction == nil {
-			pushText = replyText
+			pushText = lastText
 		} else if interaction.credential != nil {
 			// 声明登录不再需要先执行沙箱命令。没有浏览器可供代填时只展示回复，不创建凭据请求。
 			available, err := r.sandbox.Available(ctx, r.userID)

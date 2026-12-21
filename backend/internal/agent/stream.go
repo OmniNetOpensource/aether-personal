@@ -212,13 +212,16 @@ func (e *thoughtHeadingExtractor) push(delta string) {
 	}
 }
 
-// flush 在思考流结束时检查尾部未带换行的残余行，避免单行标题被漏掉。
+// flush 在思考流结束时检查尾部未带换行的残余行，并清空上次标题记录以便多段消息之间再次思考时可重新展示同名标题。
 func (e *thoughtHeadingExtractor) flush() {
-	if e == nil || e.onTitle == nil || e.line.Len() == 0 {
+	if e == nil || e.onTitle == nil {
 		return
 	}
-	e.inspectLine()
-	e.line.Reset()
+	if e.line.Len() > 0 {
+		e.inspectLine()
+		e.line.Reset()
+	}
+	e.lastTitle = ""
 }
 
 // inspectLine 判断缓冲行是否严格形如独占一行的 **短标题**，命中新标题时去重回调。
