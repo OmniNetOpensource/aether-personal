@@ -171,6 +171,18 @@ type Message struct {
 	ChatUpdatedSequence    *int64
 }
 
+type MessageQuestion struct {
+	ID         uuid.UUID
+	MessageID  uuid.UUID
+	UserID     uuid.UUID
+	Position   int32
+	Title      string
+	Status     string
+	Answer     string
+	CreatedAt  time.Time
+	AnsweredAt *time.Time
+}
+
 type MessageShare struct {
 	ID        uuid.UUID
 	UserID    uuid.UUID
