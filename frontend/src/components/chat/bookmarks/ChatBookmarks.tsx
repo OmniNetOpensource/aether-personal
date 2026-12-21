@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useAtomSuspense, useAtomValue } from '@effect/atom-react';
 import { Cause, Effect, Exit } from 'effect';
 import type { ChatBookmark } from '../../../lib/chatApi.js';
+import type { MessageContextWindow } from '../../../lib/ChatController.js';
 import { formatCauseError } from '../../../lib/errors.js';
 import type { MessageQuote } from '../../../lib/messageAttachments.js';
 import { chatSessionAtom, chatStateAtom } from '../../../lib/runtime.js';
@@ -14,7 +15,12 @@ import {
   ModalDialog,
 } from '../../ModalDialog.js';
 import { MessageTimestamp, messageDayLabel, sameDay } from '../messages/MessageTimestamp.js';
-import { HistoryMessages, type HistorySelection, useHistoryPreview } from '../history/ChatHistoryContext.js';
+import {
+  HistoryMessages,
+  type ChatJumpTarget,
+  type HistorySelection,
+  useHistoryPreview,
+} from '../history/ChatHistoryContext.js';
 
 // BookmarksState 统一记录当前筛选词、已拉取的收藏列表、翻页游标与加载/失败状态。
 type BookmarksState = {
@@ -29,10 +35,10 @@ type BookmarksState = {
 // ChatBookmarks 复用历史搜索的响应式双栏布局与 HistoryMessages 原文阅读区；右侧取消收藏时保留原文以防误触。
 export function ChatBookmarks({
   onClose,
-  onLatest,
+  onJump,
 }: {
   onClose: () => void;
-  onLatest: () => void;
+  onJump: (target: ChatJumpTarget) => void;
 }) {
   const { value: session } = useAtomSuspense(chatSessionAtom);
   const bookmarkOverrides = useAtomValue(chatStateAtom, (state) => state.bookmarkOverrides);
@@ -41,6 +47,7 @@ export function ChatBookmarks({
   const list = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const trigger = useRef<{ button: HTMLButtonElement; top: number; index: number } | null>(null);
+  const contextRef = useRef<MessageContextWindow | null>(null);
   const composing = useRef(false);
 
   const [text, setText] = useState('');
@@ -124,7 +131,9 @@ export function ChatBookmarks({
     } else if (!selected) {
       const fallback =
         container.querySelector<HTMLButtonElement>(`[data-bookmark-hit="${index}"]`) ??
-        container.querySelector<HTMLButtonElement>(`[data-bookmark-hit="${Math.max(0, index - 1)}"]`) ??
+        container.querySelector<HTMLButtonElement>(
+          `[data-bookmark-hit="${Math.max(0, index - 1)}"]`,
+        ) ??
         container.querySelector<HTMLButtonElement>('[data-bookmark-hit]');
       (fallback ?? input.current)?.focus({ preventScroll: true });
     }
@@ -150,6 +159,9 @@ export function ChatBookmarks({
 
   const navigateQuote = useCallback((source: MessageQuote) => {
     setSelected((current) => current && { id: current.id, quote: source });
+  }, []);
+  const handleContextChange = useCallback((context: MessageContextWindow | null) => {
+    contextRef.current = context;
   }, []);
 
   const goBack = () => {
@@ -202,7 +214,8 @@ export function ChatBookmarks({
               return;
             }
             if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-            const hit = target instanceof HTMLButtonElement ? target.dataset.bookmarkHit : undefined;
+            const hit =
+              target instanceof HTMLButtonElement ? target.dataset.bookmarkHit : undefined;
             if (!fromInput && hit === undefined) return;
             event.preventDefault();
             const current = fromInput ? -1 : Number(hit);
@@ -417,11 +430,18 @@ export function ChatBookmarks({
               <button
                 type="button"
                 className="mr-1 inline-flex h-9 shrink-0 items-center gap-1 rounded-sm bg-transparent px-2 text-sm leading-5 font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink"
-                onClick={onLatest}
+                onClick={() =>
+                  onJump({
+                    messageID: anchorID,
+                    quote: quote ?? null,
+                    searchPattern: quote ? null : pattern,
+                    context: contextRef.current,
+                  })
+                }
               >
-                回到最新聊天
+                跳转至原文
                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M12 4v15m-6-6 6 6 6-6" />
+                  <path d="M7 17 17 7M9 7h8v8" />
                 </svg>
               </button>
               {closeButton}
@@ -476,6 +496,7 @@ export function ChatBookmarks({
               onQuoteNavigate={navigateQuote}
               preview={preview}
               searchPattern={pattern}
+              onContextChange={handleContextChange}
             />
           </section>
         )}
