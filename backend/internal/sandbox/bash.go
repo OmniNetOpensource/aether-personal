@@ -34,6 +34,7 @@ const (
 	displayDirPrefix   = "/tmp/aether-display-"
 	displayStagePrefix = "/tmp/aether-stage-"
 	bashSpillPrefix    = "/tmp/aether-bash-"
+	sandboxCacheDir    = "/tmp/aether-cache"
 )
 
 // ErrInvalidBashRequest 表示模型或调用方传入了非法 Bash 参数（空命令或越界 cwd），无需唤醒沙箱。
@@ -87,6 +88,7 @@ SPILL_MAX_BYTES = 16 * 1024 * 1024
 cmd = os.environ.pop("AETHER_BASH_CMD")
 timeout_sec = float(os.environ.pop("AETHER_BASH_TIMEOUT_SEC"))
 spill_prefix = os.environ.pop("AETHER_BASH_SPILL_PREFIX")
+os.makedirs(os.environ["XDG_CACHE_HOME"], mode=0o700, exist_ok=True)
 
 
 def trim_utf8_right(data: bytes) -> str:
@@ -478,6 +480,8 @@ func (s *Store) RunBash(ctx context.Context, userID uuid.UUID, req BashRequest) 
 	// 3. 按配置签发作用域隔离的短期令牌；在命令结束瞬间立即撤销，不延后至预览图上传之后。
 	envs := map[string]string{
 		"DISPLAY_DIR":              displayDir,
+		"XDG_CACHE_HOME":           sandboxCacheDir,
+		"npm_config_cache":         sandboxCacheDir + "/npm",
 		"AGENT_BROWSER_CONFIG":     "/opt/aether/agent-browser.json",
 		"AGENT_BROWSER_SKILLS_DIR": "/opt/aether/agent-browser-skills",
 		"AETHER_BASH_CMD":          req.Command,

@@ -66,17 +66,19 @@ type PresignedUpload struct {
 	Attachment    File              `json:"attachment"`
 }
 
-// Store 复用启动时初始化好的 R2 客户端与存储桶配置，承担聊天图片、工作区文件与朗读语音的存取、校验与预签名。
+// Store 复用启动时初始化好的 R2 客户端、存储桶配置与图片内存缓存，承担聊天图片、工作区文件与朗读语音的存取、校验与预签名。
 type Store struct {
-	r2Client *s3.Client
-	r2Bucket string
+	r2Client   *s3.Client
+	r2Bucket   string
+	imageCache *imageCache
 }
 
-// NewStore 创建对象存储：启动时按部署环境变量构造单一 R2 客户端。
+// NewStore 创建对象存储：启动时按部署环境变量构造单一 R2 客户端与进程内图片 LRU 缓存。
 func NewStore(r2 R2Config) *Store {
 	return &Store{
-		r2Client: newR2Client(r2),
-		r2Bucket: r2.Bucket,
+		r2Client:   newR2Client(r2),
+		r2Bucket:   r2.Bucket,
+		imageCache: newImageCache(imageCacheMaxBytes, imageCacheMaxEntryBytes),
 	}
 }
 

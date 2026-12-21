@@ -376,8 +376,10 @@ export function highlightQuote(
       offset += node.length;
     }
   }
+  let highlight: Highlight | undefined;
   if ('highlights' in CSS && typeof Highlight !== 'undefined') {
-    CSS.highlights.set('quote-source', new Highlight(...ranges));
+    highlight = new Highlight(...ranges);
+    CSS.highlights.set('quote-source', highlight);
   }
   // 按引用首段的矩形滚动，避免很长的正文按整条消息居中后，引用仍在屏幕外。
   const target = ranges[0]?.getBoundingClientRect() ?? body.getBoundingClientRect();
@@ -390,6 +392,8 @@ export function highlightQuote(
   });
   return () => {
     body.removeAttribute('data-quote-target');
-    if ('highlights' in CSS) CSS.highlights.delete('quote-source');
+    if (highlight && 'highlights' in CSS && CSS.highlights.get('quote-source') === highlight) {
+      CSS.highlights.delete('quote-source');
+    }
   };
 }

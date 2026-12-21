@@ -462,7 +462,7 @@ export function fetchMessageSpeechEffect(
   });
 }
 
-// transcribeAudioEffect 将前端 VAD 切出的 16kHz 单声道 WAV 音频段发往后端识别为纯文本。
+// transcribeAudioEffect 将前端录制的整段 16kHz 单声道 WAV 音频发往后端识别为纯文本。
 export function transcribeAudioEffect(
   token: string,
   wav: Uint8Array,
@@ -473,7 +473,7 @@ export function transcribeAudioEffect(
       method: 'POST',
       headers: { Accept: 'application/json' },
       body: HttpBody.uint8Array(wav, 'audio/wav'),
-      timeout: '35 seconds',
+      timeout: '65 seconds',
       fallbackError: '语音识别失败，请稍后重试',
     });
   });

@@ -1,29 +1,18 @@
-// 本文件实现浏览器端 16kHz 单声道 PCM 麦克风采集、能量 VAD 自然停顿分句与内存 WAV 编码，供实时听写逐句上屏使用。
+// 本文件实现浏览器端 16kHz 单声道 PCM 整段麦克风录音与内存 WAV 编码，供语音输入一次性上传转写使用。
 
 const targetSampleRate = 16000;
 const chunkSamples = 1600; // 100ms @ 16kHz
-const preRollChunks = 3; // 300ms 句首预缓冲，避免吞掉开头音节
-const silenceSplitChunks = 7; // 说话后停顿约 700ms 触发分句转写
-const softMaxUtteranceChunks = 80; // 连续说话 8s 后遇短气口即切句
-const hardMaxUtteranceChunks = 120; // 连续无停顿最长 12s 强制切句
-const minSpeechChunks = 2; // 至少 200ms 有效人声，过滤瞬时杂音
+const minRecordingChunks = 2; // 至少录满 200ms，过滤误触短点
 
 export const maxDictationDurationMs = 180_000;
 
-// LiveDictationCallbacks 接收实时音量电平、VAD 切出的完整分句 WAV 以及麦克风异常中断通知。
-export interface LiveDictationCallbacks {
-  readonly onLevel: (level: number) => void;
-  readonly onUtterance: (wav: Uint8Array) => void;
-  readonly onInterrupted: () => void;
-}
-
-// LiveDictationController 管理单次听写采集生命周期：finish 冲刷缓冲区尾音，cancel 立即丢弃并释放硬件。
+// LiveDictationController 管理单次录音生命周期：finish 停止采集并输出整段 WAV，cancel 立即丢弃并释放麦克风。
 export interface LiveDictationController {
   readonly finish: () => Uint8Array | null;
   readonly cancel: () => void;
 }
 
-// pcmWorkletSource 在独立音频线程中将硬件采样率线性重采样至 16kHz Int16 PCM，每 100ms 零拷贝回传一帧与 RMS 电平。
+// pcmWorkletSource 在独立音频线程中将硬件采样率线性重采样至 16kHz Int16 PCM，每 100ms 零拷贝回传一帧。
 const pcmWorkletSource = `
 class AetherPcmCaptureProcessor extends AudioWorkletProcessor {
   constructor() {
@@ -33,7 +22,6 @@ class AetherPcmCaptureProcessor extends AudioWorkletProcessor {
     this.lastSample = 0;
     this.buffer = new Int16Array(${chunkSamples});
     this.offset = 0;
-    this.sumSq = 0;
   }
 
   process(inputs) {
@@ -50,16 +38,13 @@ class AetherPcmCaptureProcessor extends AudioWorkletProcessor {
       const sample = idx === 0 && pos < 1 ? channel[0] : s0 + (s1 - s0) * frac;
       const clamped = sample < -1 ? -1 : sample > 1 ? 1 : sample;
 
-      this.sumSq += clamped * clamped;
       this.buffer[this.offset++] = clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff);
 
       if (this.offset === ${chunkSamples}) {
-        const rms = Math.sqrt(this.sumSq / ${chunkSamples});
         const out = this.buffer;
-        this.port.postMessage({ pcm: out, rms }, [out.buffer]);
+        this.port.postMessage(out, [out.buffer]);
         this.buffer = new Int16Array(${chunkSamples});
         this.offset = 0;
-        this.sumSq = 0;
       }
       pos += this.ratio;
     }
@@ -133,9 +118,9 @@ export function formatDictationError(error: unknown): string {
   return '无法启动麦克风，请稍后重试';
 }
 
-// startLiveDictation 在用户手势内打开麦克风并启动 16kHz PCM + 能量 VAD 实时分句管线；若等待授权期间 signal 被中止则立即释放设备。
+// startLiveDictation 在用户手势内打开麦克风并持续采集 16kHz PCM；若等待授权期间 signal 被中止则立即释放设备。
 export async function startLiveDictation(
-  callbacks: LiveDictationCallbacks,
+  onInterrupted: (wav: Uint8Array | null) => void,
   signal?: AbortSignal,
 ): Promise<LiveDictationController> {
   if (
@@ -149,7 +134,7 @@ export async function startLiveDictation(
     window.AudioContext ??
     (window as Window & { readonly webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtx || typeof AudioWorkletNode === 'undefined') {
-    throw new Error('当前浏览器不支持实时语音采集');
+    throw new Error('当前浏览器不支持语音采集');
   }
 
   // 在同步点击手势链内先创建 AudioContext，避免 iOS Safari / PWA 将后续异步创建的上下文锁死在 suspended 状态。
@@ -231,70 +216,17 @@ export async function startLiveDictation(
     workletNode.connect(muteGain);
     muteGain.connect(audioContext.destination);
 
-    // 自适应能量 VAD 状态：静默期间追踪环境底噪，检测到人声时拼接预缓冲并按停顿或时长上限切句。
-    let noiseFloor = 0.006;
-    let inSpeech = false;
-    let speechChunks = 0;
-    let silentChunks = 0;
-    let preRoll: Int16Array[] = [];
-    let utteranceChunks: Int16Array[] = [];
-
-    const flushUtterance = (emitCallback: boolean): Uint8Array | null => {
-      const hasEnoughSpeech =
-        inSpeech && speechChunks >= minSpeechChunks && utteranceChunks.length > 0;
-      const wav = hasEnoughSpeech ? encodeWav16kMono(utteranceChunks) : null;
-      inSpeech = false;
-      speechChunks = 0;
-      silentChunks = 0;
-      preRoll = [];
-      utteranceChunks = [];
-      if (wav && emitCallback) {
-        callbacks.onUtterance(wav);
-      }
-      return wav;
+    let recordedChunks: Int16Array[] = [];
+    const takeWav = (): Uint8Array | null => {
+      const chunks = recordedChunks;
+      recordedChunks = [];
+      if (chunks.length < minRecordingChunks) return null;
+      return encodeWav16kMono(chunks);
     };
 
-    workletNode.port.onmessage = (
-      event: MessageEvent<{ readonly pcm: Int16Array; readonly rms: number }>,
-    ) => {
+    workletNode.port.onmessage = (event: MessageEvent<Int16Array>) => {
       if (closed) return;
-      const { pcm, rms } = event.data;
-      const visualLevel = Math.min(1, Math.pow(Math.max(0, rms - 0.004) * 10, 0.72));
-      callbacks.onLevel(visualLevel);
-
-      const threshold = Math.max(0.014, noiseFloor * 2.6);
-      if (!inSpeech) {
-        // 仅在静默态平滑更新环境底噪估计，防止长时间环境空调声导致误触发。
-        noiseFloor = Math.min(0.028, Math.max(0.004, noiseFloor * 0.92 + rms * 0.08));
-        preRoll.push(pcm);
-        if (preRoll.length > preRollChunks) {
-          preRoll.shift();
-        }
-        if (rms >= threshold) {
-          inSpeech = true;
-          utteranceChunks = preRoll;
-          preRoll = [];
-          speechChunks = 1;
-          silentChunks = 0;
-        }
-        return;
-      }
-
-      utteranceChunks.push(pcm);
-      if (rms >= threshold * 0.72) {
-        speechChunks += 1;
-        silentChunks = 0;
-      } else {
-        silentChunks += 1;
-      }
-
-      const reachedPause = silentChunks >= silenceSplitChunks;
-      const reachedSoftBreath =
-        utteranceChunks.length >= softMaxUtteranceChunks && silentChunks >= 2;
-      const reachedHardCap = utteranceChunks.length >= hardMaxUtteranceChunks;
-      if (reachedPause || reachedSoftBreath || reachedHardCap) {
-        flushUtterance(true);
-      }
+      recordedChunks.push(event.data);
     };
 
     const audioTrack = stream.getAudioTracks()[0];
@@ -302,9 +234,9 @@ export async function startLiveDictation(
       audioTrack.onended = () => {
         if (closed) return;
         closed = true;
-        flushUtterance(true);
+        const wav = takeWav();
         cleanupHardware();
-        callbacks.onInterrupted();
+        onInterrupted(wav);
       };
     }
 
@@ -312,16 +244,14 @@ export async function startLiveDictation(
       finish: () => {
         if (closed) return null;
         closed = true;
-        const trailing = flushUtterance(false);
+        const wav = takeWav();
         cleanupHardware();
-        return trailing;
+        return wav;
       },
       cancel: () => {
         if (closed) return;
         closed = true;
-        inSpeech = false;
-        utteranceChunks = [];
-        preRoll = [];
+        recordedChunks = [];
         cleanupHardware();
       },
     };

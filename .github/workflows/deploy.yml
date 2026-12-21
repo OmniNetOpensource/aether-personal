@@ -363,7 +363,8 @@ jobs:
               ["pnpm", "exec", "wrangler", "deployments", "list", "--json"],
               cwd=edge, text=True,
           ))
-          latest = deployments[0]
+          # wrangler deployments list --json 按 created_on 升序输出，末项才是最新生效部署（与 REST API 相反）。
+          latest = deployments[-1]
           if latest["versions"] != [{"version_id": version_id, "percentage": 100}]:
               raise SystemExit(f"Cloudflare 当前流量未全部指向本次版本：{latest['versions']}")
 

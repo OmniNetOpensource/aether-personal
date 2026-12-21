@@ -22,11 +22,13 @@ serve_browser() {
         exit 1
     fi
     umask 077
-    mkdir -p .config .cache .local/share browser-profile Downloads
+    mkdir -p .config .local/share browser-profile/Default Downloads
+    mkdir -p /tmp/aether-cache /tmp/aether-chrome-cache/disk-cache
     export DISPLAY=:1
     export XDG_CONFIG_HOME=/mnt/workspace/.config
-    export XDG_CACHE_HOME=/mnt/workspace/.cache
+    export XDG_CACHE_HOME=/tmp/aether-cache
     export XDG_DATA_HOME=/mnt/workspace/.local/share
+    export npm_config_cache=/tmp/aether-cache/npm
 
     # 先登记清理，再逐个启动子进程，启动途中失败也释放已启动的服务与浏览器锁。
     pids=()
@@ -60,11 +62,37 @@ if os.path.isfile(path):
     os.replace(tmp, path)
 PY
 
+    # 将 Chrome 纯缓存子目录重定向到临时盘，保留持久盘中的 Cookie、登录态与偏好配置，并在旧工作区首次启动时顺带回收历史缓存文件数。
+    rm -rf browser-profile/Default/Cache
+    chrome_cache_dirs=(
+        "Default/Code Cache"
+        "Default/GPUCache"
+        "Default/DawnGraphiteCache"
+        "Default/DawnWebGPUCache"
+        "GrShaderCache"
+        "GraphiteDawnCache"
+        "ShaderCache"
+        "Crashpad"
+        "BrowserMetrics"
+    )
+    for rel in "${chrome_cache_dirs[@]}"; do
+        key="${rel//\//__}"
+        key="${key// /_}"
+        target="/tmp/aether-chrome-cache/$key"
+        dst="browser-profile/$rel"
+        mkdir -p "$target"
+        if [[ ! -L "$dst" || "$(readlink "$dst")" != "$target" ]]; then
+            rm -rf "$dst"
+            ln -s "$target" "$dst"
+        fi
+    done
+
     /usr/bin/google-chrome-stable --no-sandbox --disable-dev-shm-usage --no-first-run --no-default-browser-check \
         --hide-crash-restore-bubble --disable-blink-features=AutomationControlled --lang=zh-CN \
         --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader \
         --force-renderer-accessibility --password-store=basic --remote-debugging-address=127.0.0.1 \
         --remote-debugging-port=9222 --user-data-dir=/mnt/workspace/browser-profile \
+        --disk-cache-dir=/tmp/aether-chrome-cache/disk-cache --disk-cache-size=268435456 \
         --window-position=0,0 --window-size=1440,900 about:blank &
     chrome_pid=$!
     pids+=("$chrome_pid")
