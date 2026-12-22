@@ -59,5 +59,5 @@ Use `video_edit.py` directly—do not install PyTorch/CUDA at runtime or write a
 5. Copy `<dir>/compare.jpg` into `$DISPLAY_DIR/` to verify clean removal before delivery.
 
 ## 6. Delivery
-- Upload **only the final `.mp4` (or final edited image)** via `curl -fsS -X POST "$AETHER_API_URL/api/agent/v1/files" -H "Authorization: Bearer $AETHER_EXEC_TOKEN" -F "file=@<path>"` and embed the returned `source` in OpenUI `File` / `FileList` / `Image`. Upload alone does not display it.
+- Upload **only the final `.mp4` (or final edited image)** via `curl -fsS -X POST "$AETHER_API_URL/api/agent/v1/files" -H "Authorization: Bearer $AETHER_EXEC_TOKEN" -F "file=@<path>"` and embed the returned `source` in OpenUI `Video` (ensure custom ffmpeg `.mp4` exports include `-movflags +faststart` for instant browser playback), `Image`, or `File` / `FileList`. Upload alone does not display it.
 - Cite concrete `[MM:SS]` timestamps and distinguish directly observed frames from audio/transcript and web corroboration.

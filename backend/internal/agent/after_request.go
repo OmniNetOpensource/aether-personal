@@ -47,12 +47,12 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 		retry.reset()
 		var message assistantMessage
 		_ = json.Unmarshal(response.Choices[0].Message, &message)
-		replyText := AssistantTextToUser(response.Choices[0].Message)
+		replyTexts := AssistantTextsToUser(response.Choices[0].Message)
 		final := len(message.ToolCalls) == 0
-		if err := r.saveReply(ctx, stepID, replyID, response, replyText, through, final); err != nil {
+		if err := r.saveReply(ctx, stepID, replyID, response, replyTexts, through, final); err != nil {
 			return r.failRun(ctx, through, err)
 		}
-		// 最终回复已落库，推送已发起，延迟热压缩待办已在同事务登记。
+		// 最终回复已落库，推送已发起。
 		if final {
 			return roundDone, nil
 		}
@@ -139,27 +139,38 @@ func (r *Runner) abandonAttempt(ctx context.Context, stepID uuid.UUID, reason st
 	return nil
 }
 
-// saveReply 在同一租约事务内发布助手消息、交互请求、步骤记账和延迟热压缩登记。
-func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, response chatResponse, replyText string, through int64, final bool) error {
+// saveReply 在同一租约事务内发布助手消息、交互请求与步骤记账。
+func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, response chatResponse, replyTexts []string, through int64, final bool) error {
 	// 在用户消息锁外处理模型输出。交互声明不合法时只展示正文，不让错误定义覆盖已有请求。
+	replyText := strings.Join(replyTexts, "\n\n")
+	lastText := ""
+	if len(replyTexts) > 0 {
+		lastText = replyTexts[len(replyTexts)-1]
+	}
 	sources := inlineFileSources(replyText)
 	var pushText string
 	var interaction *inlineRequest
 	if final {
 		var err error
+		// 扫描整条可见正文以按出现顺序登记独立 Question，同时保持单槽交互必须在回复末尾的约束。
 		interaction, err = inlineInteraction(replyText, r.userID, replyID)
 		if err != nil {
 			slog.Warn("invalid OpenUI interaction", "reply_id", replyID, "error", err)
 		} else if interaction == nil {
-			pushText = replyText
-		} else if interaction.credential != nil {
-			// 声明登录不再需要先执行沙箱命令。没有浏览器可供代填时只展示回复，不创建凭据请求。
-			available, err := r.sandbox.Available(ctx, r.userID)
-			if err != nil {
-				return err
+			pushText = lastText
+		} else {
+			if interaction.credential != nil {
+				// 声明登录不再需要先执行沙箱命令。没有浏览器可供代填时只展示回复，不创建凭据请求。
+				available, err := r.sandbox.Available(ctx, r.userID)
+				if err != nil {
+					return err
+				}
+				if !available {
+					interaction.credential = nil
+				}
 			}
-			if !available {
-				interaction = nil
+			if interaction.credential == nil && interaction.form == nil && len(interaction.questions) > 0 {
+				pushText = interaction.questions[0].Title
 			}
 		}
 	}
@@ -171,27 +182,35 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 		if err := queries.CompleteMainReply(ctx, database.CompleteMainReplyParams{ID: replyID, Content: response.Choices[0].Message, Visible: replyText != "", Sources: sources}); err != nil {
 			return err
 		}
-		// 模型请求发出后不会中断。若已有更新输入，保留原回复但不开放过时的按钮。
 		if interaction != nil {
-			newer, err := queries.HasNewMainInput(ctx, database.HasNewMainInputParams{UserID: r.userID, Through: through})
-			if err != nil {
-				return err
-			}
-			if !newer {
-				if err := queries.SupersedePendingInteractions(ctx, r.userID); err != nil {
+			// 独立 Question 各自维护生命周期，不因并发新输入跳过登记，也不覆盖其他未回答问题。
+			for _, question := range interaction.questions {
+				if err := queries.InsertMessageQuestion(ctx, question); err != nil {
 					return err
 				}
-				// 登录通知只展示登记的域名，普通交互只展示问题，避免把声明或默认值发到锁屏。
-				if login := interaction.credential; login != nil {
-					if err := queries.InsertCredentialRequest(ctx, *login); err != nil {
+			}
+			// 单槽交互（Form/Confirm/Choice/Credential）在已有更新输入时不开放过时按钮。
+			if interaction.credential != nil || interaction.form != nil {
+				newer, err := queries.HasNewMainInput(ctx, database.HasNewMainInputParams{UserID: r.userID, Through: through})
+				if err != nil {
+					return err
+				}
+				if !newer {
+					if err := queries.SupersedePendingInteractions(ctx, r.userID); err != nil {
 						return err
 					}
-					pushText = "请确认登录 " + login.Site
-				} else {
-					if _, err := queries.InsertFormRequest(ctx, *interaction.form); err != nil {
-						return err
+					// 登录通知只展示登记的域名，普通交互只展示问题，避免把声明或默认值发到锁屏。
+					if login := interaction.credential; login != nil {
+						if err := queries.InsertCredentialRequest(ctx, *login); err != nil {
+							return err
+						}
+						pushText = "请确认登录 " + login.Site
+					} else {
+						if _, err := queries.InsertFormRequest(ctx, *interaction.form); err != nil {
+							return err
+						}
+						pushText = interaction.form.Title
 					}
-					pushText = interaction.form.Title
 				}
 			}
 		}

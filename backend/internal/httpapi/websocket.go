@@ -390,10 +390,15 @@ func (s *server) pushChatMessages(ctx context.Context, relay *eventRelay, userID
 		slog.Error("load pending form request failed", "user_id", userID, "error", err)
 		return err
 	}
+	messages, err := s.chatMessagesWithQuestions(ctx, userID, rows)
+	if err != nil {
+		slog.Error("load chat message questions failed", "user_id", userID, "error", err)
+		return err
+	}
 	return relay.send(ctx, messagesEvent{
 		Type: "messages", MainThinking: thinking, CurrentStatus: currentStatus, MainFailed: failed, ChangeCursor: *changeCursor,
 		PendingCredentialRequest: pendingCredential,
 		PendingFormRequest:       pendingForm,
-		chatMessages:             chatMessages{Messages: chatMessagesWithPreviews(rows)},
+		chatMessages:             chatMessages{Messages: messages},
 	})
 }

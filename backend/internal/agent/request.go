@@ -71,6 +71,16 @@ func (r *Runner) sendRequest(ctx, budget context.Context, stepID uuid.UUID, requ
 		statusUpdated = true
 		r.setStatus(title)
 	})
+	onThoughtDelta := func(delta string) {
+		// 多段 message 之间再次进入推理时，先刷出上一段正文并把状态条切回思考态，便于前端展示新阶段标题。
+		if replyingAnnounced {
+			broadcaster.flush()
+			replyingAnnounced = false
+			statusUpdated = true
+			r.setStatus(DefaultThinkingStatus)
+		}
+		thoughts.push(delta)
+	}
 	onTextDelta := func(delta string) {
 		if !replyingAnnounced && strings.TrimSpace(delta) != "" {
 			thoughts.flush()
@@ -80,7 +90,7 @@ func (r *Runner) sendRequest(ctx, budget context.Context, stepID uuid.UUID, requ
 		}
 		broadcaster.push(delta)
 	}
-	response, retryable, err := r.sendModelRequestWithStream(budget, request, onTextDelta, thoughts.push)
+	response, retryable, err := r.sendModelRequestWithStream(budget, request, onTextDelta, onThoughtDelta)
 	if err != nil {
 		r.resetStream(replyID)
 		if statusUpdated {
@@ -145,17 +155,14 @@ func (r *Runner) sendModelRequestWithStream(ctx context.Context, prepared modelR
 	}
 	var onPayload func([]byte)
 	if onTextDelta != nil || onThoughtDelta != nil {
-		protocol := llmConfig.Protocol
+		extractor := llm.NewStreamExtractor(llmConfig.Protocol)
 		onPayload = func(payload []byte) {
-			if onThoughtDelta != nil {
-				if thoughtDelta := llm.ExtractStreamThoughtDelta(protocol, payload); thoughtDelta != "" {
-					onThoughtDelta(thoughtDelta)
-				}
+			delta := extractor.Extract(payload)
+			if onThoughtDelta != nil && delta.Thought != "" {
+				onThoughtDelta(delta.Thought)
 			}
-			if onTextDelta != nil {
-				if delta := llm.ExtractStreamTextDelta(protocol, payload); delta != "" {
-					onTextDelta(delta)
-				}
+			if onTextDelta != nil && delta.Text != "" {
+				onTextDelta(delta.Text)
 			}
 		}
 	}

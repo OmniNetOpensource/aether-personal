@@ -1,6 +1,6 @@
 // 本文件封装表单的手动暂存、提交和取消。暂存只写入表单记录，正式回答才返回消息。
 
-import { Effect } from 'effect';
+import { Effect, Schema } from 'effect';
 import { HttpBody } from 'effect/http';
 import { ApiClient } from './api.js';
 import type { ApiError } from './api.js';
@@ -8,6 +8,19 @@ import { CreateMessageResponseSchema } from './chatApi.js';
 import type { CreateMessageResponse } from './chatApi.js';
 import type { AuthError, HttpApiError, NetworkError } from './errors.js';
 import type { AttachmentKind, AttachmentPart } from './messageAttachments.js';
+import { ChatMessageRowSchema, MessageQuestionSchema } from './serverEvents.js';
+
+export const AnswerQuestionResponseSchema = Schema.Struct({
+  message: ChatMessageRowSchema,
+  change_cursor: Schema.String,
+  question: MessageQuestionSchema,
+});
+export type AnswerQuestionResponse = typeof AnswerQuestionResponseSchema.Type;
+
+export const SkipQuestionResponseSchema = Schema.Struct({
+  question: MessageQuestionSchema,
+});
+export type SkipQuestionResponse = typeof SkipQuestionResponseSchema.Type;
 
 // 本地 File 只用于上传和重试，暂存或提交时只发送已上传的附件。
 export type FormAttachment =
@@ -88,5 +101,51 @@ export function cancelFormRequestEffect(
       method: 'POST',
       fallbackError: '取消表单请求失败，请稍后重试',
     });
+  });
+}
+
+// answerQuestionEffect 提交独立问答卡片（单选、多选或自由文本）的回答并拿回新生成的用户消息与问题终态。
+export function answerQuestionEffect(
+  token: string,
+  questionID: string,
+  answer: string | readonly string[],
+): Effect.Effect<AnswerQuestionResponse, ApiError, ApiClient> {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return yield* api.requestJson(
+      `/api/questions/${encodeURIComponent(questionID)}/answer`,
+      token,
+      AnswerQuestionResponseSchema,
+      {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+        body: HttpBody.jsonUnsafe({
+          answer,
+          ...(timezone ? { timezone } : {}),
+        }),
+        fallbackError: '提交回答失败，请稍后重试',
+      },
+    );
+  });
+}
+
+// skipQuestionEffect 跳过指定 Question 卡片并通知 Main 继续后续流程。
+export function skipQuestionEffect(
+  token: string,
+  questionID: string,
+): Effect.Effect<SkipQuestionResponse, ApiError, ApiClient> {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    return yield* api.requestJson(
+      `/api/questions/${encodeURIComponent(questionID)}/skip`,
+      token,
+      SkipQuestionResponseSchema,
+      {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+        fallbackError: '跳过问题失败，请稍后重试',
+      },
+    );
   });
 }

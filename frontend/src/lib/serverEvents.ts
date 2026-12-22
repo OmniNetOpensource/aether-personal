@@ -3,6 +3,70 @@
 import { Schema } from 'effect';
 import { AttachmentPartSchema, MessagePartSchema } from './messageAttachments.js';
 
+// 消息中的表单与抽屉共用字段类型，保留旧请求的密码字段。
+export const PendingFormFieldTypeSchema = Schema.Literals([
+  'text',
+  'otp',
+  'password',
+  'textarea',
+  'number',
+  'select',
+  'multiselect',
+  'checkbox',
+  'date',
+  'file',
+]);
+export type PendingFormFieldType = typeof PendingFormFieldTypeSchema.Type;
+
+// PendingFormFieldSchema 描述通用表单与独立问答卡片共用的字段定义，与后端 forms.Field 一一对应。
+export const PendingFormFieldSchema = Schema.Struct({
+  name: Schema.String,
+  label: Schema.String,
+  type: PendingFormFieldTypeSchema,
+  group: Schema.optional(Schema.String),
+  show_if: Schema.optional(
+    Schema.Struct({
+      field: Schema.String,
+      equals: Schema.Union([Schema.String, Schema.Boolean]),
+    }),
+  ),
+  cascade: Schema.optional(
+    Schema.Struct({
+      field: Schema.String,
+      cases: Schema.Array(
+        Schema.Struct({ value: Schema.String, options: Schema.Array(Schema.String) }),
+      ),
+    }),
+  ),
+  searchable: Schema.optional(Schema.Boolean),
+  required: Schema.optional(Schema.Boolean),
+  secret: Schema.optional(Schema.Boolean),
+  placeholder: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  options: Schema.optional(Schema.Array(Schema.String)),
+  default_value: Schema.optional(Schema.Unknown),
+  max_selected: Schema.optional(Schema.Number),
+  unit: Schema.optional(Schema.String),
+  min_date: Schema.optional(Schema.String),
+  max_date: Schema.optional(Schema.String),
+});
+export type PendingFormField = typeof PendingFormFieldSchema.Type;
+
+// MessageQuestionSchema 描述单条助手消息内独立问答卡片（Question/Choice/MultiChoice/QuickReply）的持久状态与选项定义。
+export const MessageQuestionSchema = Schema.Struct({
+  id: Schema.String,
+  message_id: Schema.optional(Schema.String),
+  position: Schema.Number,
+  component: Schema.optional(Schema.Literals(['Question', 'Choice', 'MultiChoice', 'QuickReply'])),
+  title: Schema.String,
+  description: Schema.optional(Schema.String),
+  submit_label: Schema.optional(Schema.String),
+  fields: Schema.optional(Schema.Array(PendingFormFieldSchema)),
+  status: Schema.Literals(['active', 'answered', 'skipped']),
+  answer: Schema.optional(Schema.String),
+});
+export type MessageQuestion = typeof MessageQuestionSchema.Type;
+
 // ChatMessageRowSchema 描述后端返回的一条用户或助手聊天消息行。
 export const ChatMessageRowSchema = Schema.Struct({
   id: Schema.String,
@@ -15,6 +79,7 @@ export const ChatMessageRowSchema = Schema.Struct({
   form_status: Schema.optional(
     Schema.Literals(['pending', 'submitted', 'cancelled', 'superseded']),
   ),
+  questions: Schema.optional(Schema.Array(MessageQuestionSchema)),
   bookmarked: Schema.optional(Schema.Boolean),
 });
 export type ChatMessageRow = typeof ChatMessageRowSchema.Type;
@@ -52,55 +117,6 @@ export const PendingCredentialRequestSchema = Schema.Struct({
   created_at: Schema.String,
 });
 export type PendingCredentialRequest = typeof PendingCredentialRequestSchema.Type;
-
-// 消息中的表单与抽屉共用字段类型，保留旧请求的密码字段。
-export const PendingFormFieldTypeSchema = Schema.Literals([
-  'text',
-  'otp',
-  'password',
-  'textarea',
-  'number',
-  'select',
-  'multiselect',
-  'checkbox',
-  'date',
-  'file',
-]);
-export type PendingFormFieldType = typeof PendingFormFieldTypeSchema.Type;
-
-// PendingFormFieldSchema 描述通用表单中的单个字段定义，与后端 forms.Field 一一对应。
-export const PendingFormFieldSchema = Schema.Struct({
-  name: Schema.String,
-  label: Schema.String,
-  type: PendingFormFieldTypeSchema,
-  group: Schema.optional(Schema.String),
-  show_if: Schema.optional(
-    Schema.Struct({
-      field: Schema.String,
-      equals: Schema.Union([Schema.String, Schema.Boolean]),
-    }),
-  ),
-  cascade: Schema.optional(
-    Schema.Struct({
-      field: Schema.String,
-      cases: Schema.Array(
-        Schema.Struct({ value: Schema.String, options: Schema.Array(Schema.String) }),
-      ),
-    }),
-  ),
-  searchable: Schema.optional(Schema.Boolean),
-  required: Schema.optional(Schema.Boolean),
-  secret: Schema.optional(Schema.Boolean),
-  placeholder: Schema.optional(Schema.String),
-  description: Schema.optional(Schema.String),
-  options: Schema.optional(Schema.Array(Schema.String)),
-  default_value: Schema.optional(Schema.Unknown),
-  max_selected: Schema.optional(Schema.Number),
-  unit: Schema.optional(Schema.String),
-  min_date: Schema.optional(Schema.String),
-  max_date: Schema.optional(Schema.String),
-});
-export type PendingFormField = typeof PendingFormFieldSchema.Type;
 
 // PendingFormRequestSchema 绑定当前账号唯一可操作的请求和它所在的助手消息。
 export const PendingFormRequestSchema = Schema.Struct({

@@ -21,7 +21,12 @@ import {
   updateCredentialPasswordEffect,
 } from './credentials.js';
 import type { SubmitCredentialInput } from './credentials.js';
-import { cancelFormRequestEffect, submitFormRequestEffect } from './forms.js';
+import {
+  answerQuestionEffect,
+  cancelFormRequestEffect,
+  skipQuestionEffect,
+  submitFormRequestEffect,
+} from './forms.js';
 import type { FormFieldValue } from './forms.js';
 import { SessionStorageLive } from './platform.js';
 import { completeDefaultPushEffect } from './push.js';
@@ -213,10 +218,22 @@ export const signOutAtom = appRuntime.fn((_arg: void, get) =>
   }),
 );
 
+// loadHistoryAtom 按方向拉取更早的历史页，或重新拉取首屏最新消息。
 export const loadHistoryAtom = appRuntime.fn<boolean>()((older, get) =>
   withChatSession(get, (session) => session.loadHistory(older)),
 );
 
+// loadNewerHistoryAtom 在历史锚定窗口模式下向更新方向翻页，触达最新后无缝切回实时模式。
+export const loadNewerHistoryAtom = appRuntime.fn((_arg: void, get) =>
+  withChatSession(get, (session) => session.loadNewerHistory),
+);
+
+// returnToLatestAtom 退出历史锚定窗口模式，拉回最新一页消息并滚回最新底部。
+export const returnToLatestAtom = appRuntime.fn((_arg: void, get) =>
+  withChatSession(get, (session) => session.returnToLatest),
+);
+
+// trimOlderMessagesAtom 在停留在最新底部时回收头部超出窗口的旧消息。
 export const trimOlderMessagesAtom = appRuntime.fn<number | undefined>()((maxCount, get) =>
   withChatSession(get, (session) => session.trimOlderMessages(maxCount)),
 );
@@ -315,7 +332,7 @@ export const cycleSpeechSpeedAtom = appRuntime.fn((_arg: void, get) =>
   withSpeechPlayer(get, (player) => player.cycleSpeed),
 );
 
-// transcribeAudioAtom 调用后端 OpenRouter ASR 转写单段 WAV 语音，供输入框实时听写使用。
+// transcribeAudioAtom 调用后端 OpenRouter ASR 转写整段 WAV 语音，供输入框语音输入使用。
 export const transcribeAudioAtom = appRuntime.fn<{
   readonly token: string;
   readonly wav: Uint8Array;
@@ -400,6 +417,39 @@ export const cancelFormRequestAtom = appRuntime.fn<{
 
 export const syncInteractionAtom = appRuntime.fn<string>()((requestID, get) =>
   withChatSession(get, (session) => session.syncInteraction(requestID)),
+);
+
+// ---- 消息内独立 Question 卡片的回答、跳过与定点同步 ----
+
+export const answerQuestionAtom = Atom.family((questionID: string) =>
+  appRuntime.fn<{
+    readonly token: string;
+    readonly answer: string | readonly string[];
+  }>()((args, get) =>
+    Effect.gen(function* () {
+      const response = yield* answerQuestionEffect(args.token, questionID, args.answer);
+      trackEvent('resolve_form_request', { action: 'submit' });
+      yield* withChatSession(get, (session) =>
+        session.resolveQuestion(args.token, response.question, response.message),
+      );
+    }),
+  ),
+);
+
+export const skipQuestionAtom = Atom.family((questionID: string) =>
+  appRuntime.fn<{ readonly token: string }>()((args, get) =>
+    Effect.gen(function* () {
+      const response = yield* skipQuestionEffect(args.token, questionID);
+      trackEvent('resolve_form_request', { action: 'cancel' });
+      yield* withChatSession(get, (session) =>
+        session.resolveQuestion(args.token, response.question),
+      );
+    }),
+  ),
+);
+
+export const syncQuestionMessageAtom = appRuntime.fn<string>()((messageID, get) =>
+  withChatSession(get, (session) => session.syncQuestionMessage(messageID)),
 );
 
 // ---- Web Push 设备通知 Atom ----

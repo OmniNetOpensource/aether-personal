@@ -171,6 +171,22 @@ type Message struct {
 	ChatUpdatedSequence    *int64
 }
 
+type MessageQuestion struct {
+	ID          uuid.UUID
+	MessageID   uuid.UUID
+	UserID      uuid.UUID
+	Position    int32
+	Title       string
+	Status      string
+	Answer      string
+	CreatedAt   time.Time
+	AnsweredAt  *time.Time
+	Component   string
+	Description string
+	SubmitLabel string
+	Fields      []byte
+}
+
 type MessageShare struct {
 	ID        uuid.UUID
 	UserID    uuid.UUID
@@ -303,6 +319,14 @@ type UserSkill struct {
 	Enabled     bool
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+type WikiPage struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	Path      string
+	Content   string
+	UpdatedAt time.Time
 }
 
 type WorkspaceUpload struct {

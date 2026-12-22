@@ -1,8 +1,10 @@
 // 本文件定义 aether 的 OpenUI 生成式界面组件库：使用 Zod 校验 props 并基于 DESIGN.md Neutral Zinc 令牌渲染结构化与交互组件。
 
-import { useState } from 'react';
+import { Fragment, useContext, useState } from 'react';
 import { createLibrary, defineComponent } from '@openuidev/react-lang';
 import { z } from 'zod/v4';
+import { OpenUIBlockMeta, QuestionPosition } from '../chat/forms/context.js';
+import { isQuestionComponent } from './QuestionCard.js';
 import { interactionComponents } from './interactions.js';
 import { Weather, WeatherForecast, Route, Ticket, Schedule, Receipt } from './daily.js';
 import {
@@ -28,6 +30,7 @@ import { LineChart, AreaChart, PieChart, Progress } from './charts.js';
 import { Artifact } from './Artifact.js';
 import { File, FileList } from './files.js';
 import { Image, ImageGallery, EntityList, Carousel, VisualCard, LinkCard } from './media.js';
+import { Video } from './Video.js';
 
 // 给卡片中的引导语、正文与备注提供不同阅读层级。
 const TextBlock = defineComponent({
@@ -425,6 +428,7 @@ const LeafUnion = z.union([
   File.ref,
   FileList.ref,
   Artifact.ref,
+  Video.ref,
   Image.ref,
   ImageGallery.ref,
   Carousel.ref,
@@ -556,15 +560,31 @@ const Stack = defineComponent({
     direction: z.enum(['vertical', 'horizontal']).optional(),
     gap: z.enum(['sm', 'md', 'lg']).optional(),
   }),
-  component: ({ props, renderNode }) => {
+  component: function StackView({ props, renderNode }) {
+    const { questionOffset } = useContext(OpenUIBlockMeta);
     const dirClass =
       props.direction === 'horizontal'
         ? 'flex-row flex-wrap items-stretch [&>*]:min-w-[min(200px,100%)] [&>*]:flex-1'
         : 'flex-col';
     const gapClass = props.gap === 'sm' ? 'gap-2' : props.gap === 'lg' ? 'gap-5' : 'gap-3';
+    const children = props.children ?? [];
+    let nextQuestionPosition = questionOffset;
     return (
       <div className={`flex min-w-0 tabular-nums ${dirClass} ${gapClass}`}>
-        {renderNode(props.children ?? [])}
+        {children.map((child, index) => {
+          const isQuestion =
+            typeof child === 'object' &&
+            child !== null &&
+            'typeName' in child &&
+            isQuestionComponent(child.typeName);
+          if (!isQuestion) return <Fragment key={index}>{renderNode(child)}</Fragment>;
+          const position = questionOffset < 0 ? -1 : nextQuestionPosition++;
+          return (
+            <QuestionPosition key={index} value={position}>
+              {renderNode(child)}
+            </QuestionPosition>
+          );
+        })}
       </div>
     );
   },
@@ -597,6 +617,7 @@ export const aetherOpenUILibrary = createLibrary({
     File,
     FileList,
     Artifact,
+    Video,
     Image,
     ImageGallery,
     Carousel,

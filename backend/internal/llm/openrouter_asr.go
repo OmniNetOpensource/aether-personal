@@ -1,4 +1,4 @@
-// 本文件封装基于 OpenRouter 专用转写接口（/audio/transcriptions）的语音转文字客户端，供实时分段听写调用。
+// 本文件封装基于 OpenRouter 专用转写接口（/audio/transcriptions）的语音转文字客户端，供整段录音识别调用。
 
 package llm
 
@@ -13,9 +13,9 @@ import (
 	"strings"
 )
 
-// 默认使用中文与方言表现领先、低成本的 Qwen-Audio-3.1-ASR Flash；10 MiB 上限可容纳超 5 分钟 16kHz 单声道 WAV。
+// 默认使用中英混说与专有名词表现领先的 StepAudio 3 ASR Max；10 MiB 上限可容纳超 5 分钟 16kHz 单声道 WAV。
 const (
-	OpenRouterASRModel            = "qwen/qwen-audio-3.1-asr-flash"
+	OpenRouterASRModel            = "stepfun/stepaudio-3-asr-max"
 	MaxOpenRouterASRBytes         = 10 << 20
 	maxOpenRouterASRResponseBytes = 1 << 20
 )

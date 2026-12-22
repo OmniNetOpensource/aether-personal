@@ -18,8 +18,9 @@ import { createLruCache } from './cache.js';
 import { remarkLatexMath } from './latexMath.js';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock.js';
 import type { SourceLink } from './SourcePreviews.js';
-import { InteractionMessage } from '../chat/forms/context.js';
+import { OpenUIBlockMeta } from '../chat/forms/context.js';
 import { OpenUIBlock } from '../openui/OpenUIBlock.js';
+import { countOpenUIQuestions } from '../openui/QuestionCard.js';
 import { safeLink } from '../../lib/platform.js';
 import 'katex/dist/katex.min.css';
 
@@ -28,7 +29,39 @@ type MarkdownMode = 'streaming' | 'message' | 'share';
 const MarkdownContext = createContext<{
   mode: MarkdownMode;
   lastBlock?: Root['children'][number];
-}>({ mode: 'message' });
+  questionOffsets: WeakMap<Element, number>;
+}>({ mode: 'message', questionOffsets: new WeakMap() });
+
+// extractOpenUICode 从 HAST <pre> 节点读取 openui/openui-lang 源码，非 OpenUI 代码块返回 null。
+function extractOpenUICode(node: Root['children'][number] | undefined): string | null {
+  if (!node || node.type !== 'element' || node.tagName !== 'pre') return null;
+  const codeNode = node.children[0];
+  if (codeNode?.type !== 'element' || codeNode.tagName !== 'code') return null;
+  const classes = codeNode.properties.className;
+  const languageClass = Array.isArray(classes)
+    ? classes.find((name) => typeof name === 'string' && name.startsWith('language-'))
+    : undefined;
+  const language = typeof languageClass === 'string' ? languageClass.slice('language-'.length) : '';
+  const normalizedLang = language.trim().toLowerCase();
+  if (normalizedLang !== 'openui' && normalizedLang !== 'openui-lang') return null;
+  return codeNode.children
+    .map((child) => (child.type === 'text' ? child.value : ''))
+    .join('')
+    .replace(/\n$/, '');
+}
+
+// buildQuestionOffsets 按顶层出现顺序预计算每个 openui 块的 Question 起始序号，确保多块多题与后端 position 精确对齐。
+function buildQuestionOffsets(tree: Root): WeakMap<Element, number> {
+  const offsets = new WeakMap<Element, number>();
+  let offset = 0;
+  for (const child of tree.children) {
+    const code = extractOpenUICode(child);
+    if (code === null || child.type !== 'element') continue;
+    offsets.set(child, offset);
+    offset += countOpenUIQuestions(code);
+  }
+  return offsets;
+}
 
 // 在 rehype-sanitize 默认白名单基础上放行 math-inline/math-display 类名，供 rehype-katex 区分行内与段落内展示公式。
 const markdownSanitizeSchema: Parameters<typeof rehypeSanitize>[0] = {
@@ -167,7 +200,7 @@ function MarkdownTable({
 
 // HAST 来自上方的解析管线，直接按其已确定的节点类型读取围栏语言和原始代码；openui 围栏交给 OpenUI 流式渲染器。
 function MarkdownPre({ node, children }: ComponentProps<'pre'> & { node?: Element }) {
-  const { mode, lastBlock } = useContext(MarkdownContext);
+  const { mode, lastBlock, questionOffsets } = useContext(MarkdownContext);
   const codeNode = node?.children[0];
   if (codeNode?.type !== 'element' || codeNode.tagName !== 'code') return <pre>{children}</pre>;
   const classes = codeNode.properties.className;
@@ -181,12 +214,12 @@ function MarkdownPre({ node, children }: ComponentProps<'pre'> & { node?: Elemen
     .replace(/\n$/, '');
   const normalizedLang = language.trim().toLowerCase();
   if (normalizedLang === 'openui' || normalizedLang === 'openui-lang') {
-    // 同一消息里的其他展示块、嵌套示例不能借用最后一问的提交或更正权限。
-    const block = <OpenUIBlock code={code} isStreaming={mode === 'streaming'} />;
-    return node === lastBlock ? (
-      block
-    ) : (
-      <InteractionMessage value={null}>{block}</InteractionMessage>
+    // 单槽交互仍限定在回复末尾的独立块；独立 Question 通过预计算的偏移量支持单条消息多块多题。
+    const questionOffset = node ? (questionOffsets.get(node) ?? -1) : -1;
+    return (
+      <OpenUIBlockMeta value={{ questionOffset, allowSingleInteraction: node === lastBlock }}>
+        <OpenUIBlock code={code} isStreaming={mode === 'streaming'} />
+      </OpenUIBlockMeta>
     );
   }
   return <MarkdownCodeBlock code={code} language={language} />;
@@ -353,8 +386,9 @@ export const Markdown = memo(function Markdown({
   mode: MarkdownMode;
 }) {
   const tree = parseMarkdownTree(text, mode === 'streaming');
+  const questionOffsets = buildQuestionOffsets(tree);
   return (
-    <MarkdownContext value={{ mode, lastBlock: tree.children.at(-1) }}>
+    <MarkdownContext value={{ mode, lastBlock: tree.children.at(-1), questionOffsets }}>
       <div className={joinClassNames(MARKDOWN_ROOT_CLASS, className)}>
         {toJsxRuntime(tree, {
           Fragment,

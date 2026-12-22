@@ -102,31 +102,43 @@ func PrepareRequest(ctx context.Context, config Config, request Request) (Outgoi
 	}
 }
 
-// ExtractStreamTextDelta 从单条 SSE 载荷中提取对用户可见的正文文本增量；思考内容与工具调用参数一律忽略。
-func ExtractStreamTextDelta(protocol Protocol, payload []byte) string {
-	switch protocol {
-	case ProtocolOpenAI:
-		return extractOpenAIStreamTextDelta(payload)
-	case ProtocolOpenAIResponses:
-		return extractOpenAIResponsesStreamTextDelta(payload)
-	case ProtocolGemini:
-		return extractGeminiStreamTextDelta(payload)
-	default:
-		return ""
+// StreamDelta 表示单条 SSE 载荷提取出的实时增量，分别对应用户可见正文与模型思考摘要。
+type StreamDelta struct {
+	Text    string
+	Thought string
+}
+
+// StreamExtractor 在单次流式请求内按协议有状态地解析 SSE 分片；Responses API 切换不同 message 项时自动补分段空行。
+type StreamExtractor struct {
+	protocol         Protocol
+	responsesTracker openAIResponsesStreamTracker
+}
+
+// NewStreamExtractor 创建绑定协议的流式增量提取器，每次模型流式请求独立创建一个实例。
+func NewStreamExtractor(protocol Protocol) *StreamExtractor {
+	return &StreamExtractor{
+		protocol:         protocol,
+		responsesTracker: newOpenAIResponsesStreamTracker(),
 	}
 }
 
-// ExtractStreamThoughtDelta 从单条 SSE 载荷中提取模型思考摘要增量，供上层抓取阶段标题更新前端状态条。
-func ExtractStreamThoughtDelta(protocol Protocol, payload []byte) string {
-	switch protocol {
+// Extract 从单条 SSE 载荷中提取实时增量；非正文与思考事件返回零值。
+func (e *StreamExtractor) Extract(payload []byte) StreamDelta {
+	switch e.protocol {
 	case ProtocolOpenAI:
-		return extractOpenAIStreamThoughtDelta(payload)
+		return StreamDelta{
+			Text:    extractOpenAIStreamTextDelta(payload),
+			Thought: extractOpenAIStreamThoughtDelta(payload),
+		}
 	case ProtocolOpenAIResponses:
-		return extractOpenAIResponsesStreamThoughtDelta(payload)
+		return e.responsesTracker.extract(payload)
 	case ProtocolGemini:
-		return extractGeminiStreamThoughtDelta(payload)
+		return StreamDelta{
+			Text:    extractGeminiStreamTextDelta(payload),
+			Thought: extractGeminiStreamThoughtDelta(payload),
+		}
 	default:
-		return ""
+		return StreamDelta{}
 	}
 }
 

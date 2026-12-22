@@ -1,4 +1,4 @@
-// 本文件提供实时听写分段语音转文字 HTTP 接口：校验已登录用户的 WAV 音频并经 OpenRouter ASR 返回识别文本。
+// 本文件提供整段语音转文字 HTTP 接口：校验已登录用户的 WAV 音频并经 OpenRouter ASR 返回识别文本。
 
 package httpapi
 
@@ -16,7 +16,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const transcribeAudioTimeout = 30 * time.Second
+const transcribeAudioTimeout = 60 * time.Second
 
 type transcribeAudioResponse struct {
 	Text string `json:"text"`
@@ -27,7 +27,7 @@ func isValidWAV(data []byte) bool {
 	return len(data) >= 44 && bytes.Equal(data[0:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WAVE"))
 }
 
-// transcribeAudioHandler 处理 POST /api/audio/transcribe：读取前端 VAD 切出的 WAV 语音片段并调用 OpenRouter ASR 返回纯文本。
+// transcribeAudioHandler 处理 POST /api/audio/transcribe：读取前端录制的整段 WAV 音频并调用 OpenRouter ASR 返回纯文本。
 func (s *server) transcribeAudioHandler(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	openRouterConfig, err := s.services.OpenRouterConfig()
 	if errors.Is(err, services.ErrNotConfigured) {

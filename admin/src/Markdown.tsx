@@ -139,10 +139,10 @@ function MarkdownTable({
   );
 }
 
-// buildComponents 生成单次渲染所需的自定义元素映射，将 Tailwind 排版类与复制提示回调注入各 Markdown 节点；可选拦截 /memories/ 内链用于记忆看板跳转。
+// buildComponents 生成单次渲染所需的自定义元素映射，将 Tailwind 排版类与复制提示回调注入各 Markdown 节点；可选拦截 /wiki/ 内链用于 Wiki 看板跳转。
 function buildComponents(
   notify: (message: string) => void,
-  onOpenMemoryPath?: (path: string) => void,
+  onOpenWikiPath?: (path: string) => void,
 ): Partial<Components> {
   function MarkdownPre({ node, children }: ComponentProps<'pre'> & { node?: Element }) {
     const codeNode = node?.children[0];
@@ -259,8 +259,14 @@ function buildComponents(
       />
     ),
     a: (props) => {
-      if (onOpenMemoryPath && props.href?.startsWith('/memories/')) {
-        const targetPath = props.href;
+      if (onOpenWikiPath && props.href?.startsWith('/wiki/')) {
+        const rawPath = props.href.split(/[?#]/, 1)[0];
+        let targetPath = rawPath;
+        try {
+          targetPath = decodeURIComponent(rawPath);
+        } catch {
+          targetPath = rawPath;
+        }
         return (
           <button
             type="button"
@@ -268,7 +274,7 @@ function buildComponents(
               `${markdownLinkClass} cursor-pointer border-0 bg-transparent p-0 text-left [font:inherit]`,
               props.className,
             )}
-            onClick={() => onOpenMemoryPath(targetPath)}
+            onClick={() => onOpenWikiPath(targetPath)}
           >
             {props.children}
           </button>
@@ -306,20 +312,20 @@ function buildComponents(
   };
 }
 
-// Markdown 渲染单条助手回答或记忆文件的 Markdown 正文；以 memo 包裹配合 LRU 缓存减少轮询开销。
+// Markdown 渲染单条助手回答或 Wiki 页面的 Markdown 正文；以 memo 包裹配合 LRU 缓存减少轮询开销。
 export const Markdown = memo(function Markdown({
   text,
   notify,
-  onOpenMemoryPath,
+  onOpenWikiPath,
 }: {
   text: string;
   notify: (message: string) => void;
-  onOpenMemoryPath?: (path: string) => void;
+  onOpenWikiPath?: (path: string) => void;
 }) {
   const tree = parseMarkdownTree(text);
   const components = useMemo(
-    () => buildComponents(notify, onOpenMemoryPath),
-    [notify, onOpenMemoryPath],
+    () => buildComponents(notify, onOpenWikiPath),
+    [notify, onOpenWikiPath],
   );
 
   return (
