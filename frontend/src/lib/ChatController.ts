@@ -1548,6 +1548,7 @@ export const makeChatSession: Effect.Effect<
                     ? {
                         id: question.id,
                         position: question.position,
+                        component: question.component ?? item.component,
                         title: question.title,
                         status: question.status,
                         answer: question.answer,

@@ -4,6 +4,7 @@ import { Fragment, useContext, useState } from 'react';
 import { createLibrary, defineComponent } from '@openuidev/react-lang';
 import { z } from 'zod/v4';
 import { OpenUIBlockMeta, QuestionPosition } from '../chat/forms/context.js';
+import { isQuestionComponent } from './QuestionCard.js';
 import { interactionComponents } from './interactions.js';
 import { Weather, WeatherForecast, Route, Ticket, Schedule, Receipt } from './daily.js';
 import {
@@ -575,7 +576,7 @@ const Stack = defineComponent({
             typeof child === 'object' &&
             child !== null &&
             'typeName' in child &&
-            child.typeName === 'Question';
+            isQuestionComponent(child.typeName);
           if (!isQuestion) return <Fragment key={index}>{renderNode(child)}</Fragment>;
           const position = questionOffset < 0 ? -1 : nextQuestionPosition++;
           return (

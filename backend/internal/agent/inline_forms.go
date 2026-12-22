@@ -1,4 +1,4 @@
-// 本文件在请求后阶段识别最终回复中的 OpenUI 交互块：单槽表单/凭据限定末尾两行块，独立 Question 支持同消息多题按出现顺序登记。
+// 本文件在请求后阶段识别最终回复中的 OpenUI 交互块：单槽表单/确认/凭据限定末尾两行块，独立问答（Question/Choice/MultiChoice/QuickReply）支持同消息多题按出现顺序登记。
 
 package agent
 
@@ -21,8 +21,8 @@ const maxQuestionsPerMessage = 20
 // 只识别根 Stack 唯一引用的声明，避免把展示组件的字符串或未引用的定义当作请求。
 var interactionRoot = regexp.MustCompile(`^root\s*=\s*Stack\(\s*\[\s*([a-zA-Z_]\w*)\s*\]\s*\)$`)
 var stackChildrenRoot = regexp.MustCompile(`^root\s*=\s*Stack\(\s*\[([^\]]*)\]`)
-var interactionCall = regexp.MustCompile(`^([a-zA-Z_]\w*)\s*=\s*(Form|Choice|MultiChoice|Confirm|QuickReply|Credential)\s*\((.*)\)$`)
-var questionCall = regexp.MustCompile(`^([a-zA-Z_]\w*)\s*=\s*Question\s*\((.*)\)$`)
+var interactionCall = regexp.MustCompile(`^([a-zA-Z_]\w*)\s*=\s*(Form|Confirm|Credential)\s*\((.*)\)$`)
+var questionCall = regexp.MustCompile(`^([a-zA-Z_]\w*)\s*=\s*(Question|Choice|MultiChoice|QuickReply)\s*\((.*)\)$`)
 var openUIIdent = regexp.MustCompile(`^[a-zA-Z_]\w*$`)
 
 // 登录只接受裸域名。拒绝带账号的 URL、端口、路径、IP 和无效的域名标签。
@@ -56,7 +56,7 @@ func inlineInteraction(text string, userID, messageID uuid.UUID) (*inlineRequest
 			return nil
 		}
 
-		// 检查是否包含单槽交互组件（Form/Choice/MultiChoice/Confirm/QuickReply/Credential）。
+		// 检查是否包含单槽交互组件（Form/Confirm/Credential）。
 		var blockSingle []string
 		for i, line := range blockLines {
 			if match := interactionCall.FindStringSubmatch(line); match != nil {
@@ -72,18 +72,25 @@ func inlineInteraction(text string, userID, messageID uuid.UUID) (*inlineRequest
 			return nil
 		}
 
-		// 按 root = Stack([...]) 中的引用顺序收集块内全部 Question，跳过未引用的声明。
+		// 按 root = Stack([...]) 中的引用顺序收集块内全部独立问答组件，跳过未引用的声明。
 		stackMatch := stackChildrenRoot.FindStringSubmatch(blockLines[0])
 		if stackMatch == nil {
 			return nil
 		}
-		questionDefs := make(map[string]string)
+		type questionDef struct {
+			component string
+			rawJSON   string
+		}
+		questionDefs := make(map[string]questionDef)
 		for _, line := range blockLines[1:] {
 			if match := questionCall.FindStringSubmatch(line); match != nil {
 				if _, dup := questionDefs[match[1]]; dup {
 					return errors.New("duplicate question identifier")
 				}
-				questionDefs[match[1]] = strings.TrimSpace(match[2])
+				questionDefs[match[1]] = questionDef{
+					component: match[2],
+					rawJSON:   strings.TrimSpace(match[3]),
+				}
 			}
 		}
 		if len(questionDefs) == 0 {
@@ -95,7 +102,7 @@ func inlineInteraction(text string, userID, messageID uuid.UUID) (*inlineRequest
 			if !openUIIdent.MatchString(ident) {
 				continue
 			}
-			rawJSON, ok := questionDefs[ident]
+			def, ok := questionDefs[ident]
 			if !ok {
 				continue
 			}
@@ -107,18 +114,22 @@ func inlineInteraction(text string, userID, messageID uuid.UUID) (*inlineRequest
 				return errors.New("too many questions in a single message")
 			}
 			var input forms.Interaction
-			if err := decodeInteraction(rawJSON, &input); err != nil {
+			if err := decodeInteraction(def.rawJSON, &input); err != nil {
 				return err
 			}
-			prepared, err := input.PrepareInteraction("Question", userID, messageID)
+			prepared, err := input.PrepareInteraction(def.component, userID, messageID)
 			if err != nil {
 				return err
 			}
 			questions = append(questions, database.InsertMessageQuestionParams{
-				MessageID: messageID,
-				UserID:    userID,
-				Position:  int32(len(questions)),
-				Title:     prepared.Title,
+				MessageID:   messageID,
+				UserID:      userID,
+				Position:    int32(len(questions)),
+				Component:   def.component,
+				Title:       prepared.Title,
+				Description: prepared.Description,
+				SubmitLabel: prepared.SubmitLabel,
+				Fields:      prepared.Fields,
 			})
 		}
 		return nil
