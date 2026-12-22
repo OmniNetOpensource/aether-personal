@@ -424,7 +424,7 @@ export const syncInteractionAtom = appRuntime.fn<string>()((requestID, get) =>
 export const answerQuestionAtom = Atom.family((questionID: string) =>
   appRuntime.fn<{
     readonly token: string;
-    readonly answer: string;
+    readonly answer: string | readonly string[];
   }>()((args, get) =>
     Effect.gen(function* () {
       const response = yield* answerQuestionEffect(args.token, questionID, args.answer);

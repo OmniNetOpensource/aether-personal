@@ -104,11 +104,11 @@ export function cancelFormRequestEffect(
   });
 }
 
-// answerQuestionEffect 提交独立 Question 卡片的回答并拿回新生成的用户消息与问题终态。
+// answerQuestionEffect 提交独立问答卡片（单选、多选或自由文本）的回答并拿回新生成的用户消息与问题终态。
 export function answerQuestionEffect(
   token: string,
   questionID: string,
-  answer: string,
+  answer: string | readonly string[],
 ): Effect.Effect<AnswerQuestionResponse, ApiError, ApiClient> {
   return Effect.gen(function* () {
     const api = yield* ApiClient;
