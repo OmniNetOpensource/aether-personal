@@ -172,15 +172,19 @@ type Message struct {
 }
 
 type MessageQuestion struct {
-	ID         uuid.UUID
-	MessageID  uuid.UUID
-	UserID     uuid.UUID
-	Position   int32
-	Title      string
-	Status     string
-	Answer     string
-	CreatedAt  time.Time
-	AnsweredAt *time.Time
+	ID          uuid.UUID
+	MessageID   uuid.UUID
+	UserID      uuid.UUID
+	Position    int32
+	Title       string
+	Status      string
+	Answer      string
+	CreatedAt   time.Time
+	AnsweredAt  *time.Time
+	Component   string
+	Description string
+	SubmitLabel string
+	Fields      []byte
 }
 
 type MessageShare struct {

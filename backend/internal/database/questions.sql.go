@@ -15,7 +15,7 @@ const answerMessageQuestion = `-- name: AnswerMessageQuestion :one
 UPDATE message_questions
 SET status = 'answered', answer = $3, answered_at = now()
 WHERE id = $1 AND user_id = $2 AND status = 'active'
-RETURNING id, message_id, position, title, status, answer
+RETURNING id, message_id, position, component, title, status, answer
 `
 
 type AnswerMessageQuestionParams struct {
@@ -28,12 +28,13 @@ type AnswerMessageQuestionRow struct {
 	ID        uuid.UUID
 	MessageID uuid.UUID
 	Position  int32
+	Component string
 	Title     string
 	Status    string
 	Answer    string
 }
 
-// 原子地将 active 问题推进为 answered 并记录回答；并发重复提交或已结束时返回 pgx.ErrNoRows。
+// 原子地将 active 问题推进为 answered 并记录回答摘要；并发重复提交或已结束时返回 pgx.ErrNoRows。
 func (q *Queries) AnswerMessageQuestion(ctx context.Context, arg AnswerMessageQuestionParams) (AnswerMessageQuestionRow, error) {
 	row := q.db.QueryRow(ctx, answerMessageQuestion, arg.ID, arg.UserID, arg.Answer)
 	var i AnswerMessageQuestionRow
@@ -41,6 +42,7 @@ func (q *Queries) AnswerMessageQuestion(ctx context.Context, arg AnswerMessageQu
 		&i.ID,
 		&i.MessageID,
 		&i.Position,
+		&i.Component,
 		&i.Title,
 		&i.Status,
 		&i.Answer,
@@ -48,32 +50,79 @@ func (q *Queries) AnswerMessageQuestion(ctx context.Context, arg AnswerMessageQu
 	return i, err
 }
 
+const getActiveMessageQuestion = `-- name: GetActiveMessageQuestion :one
+SELECT id, message_id, position, component, title, description, submit_label, fields
+FROM message_questions
+WHERE id = $1 AND user_id = $2 AND status = 'active'
+`
+
+type GetActiveMessageQuestionParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+type GetActiveMessageQuestionRow struct {
+	ID          uuid.UUID
+	MessageID   uuid.UUID
+	Position    int32
+	Component   string
+	Title       string
+	Description string
+	SubmitLabel string
+	Fields      []byte
+}
+
+// 在用户消息锁内读取待答问题定义用于服务端字段校验。
+func (q *Queries) GetActiveMessageQuestion(ctx context.Context, arg GetActiveMessageQuestionParams) (GetActiveMessageQuestionRow, error) {
+	row := q.db.QueryRow(ctx, getActiveMessageQuestion, arg.ID, arg.UserID)
+	var i GetActiveMessageQuestionRow
+	err := row.Scan(
+		&i.ID,
+		&i.MessageID,
+		&i.Position,
+		&i.Component,
+		&i.Title,
+		&i.Description,
+		&i.SubmitLabel,
+		&i.Fields,
+	)
+	return i, err
+}
+
 const insertMessageQuestion = `-- name: InsertMessageQuestion :exec
 
-INSERT INTO message_questions (message_id, user_id, position, title, status)
-VALUES ($1, $2, $3, $4, 'active')
+INSERT INTO message_questions (message_id, user_id, position, component, title, description, submit_label, fields, status)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active')
 `
 
 type InsertMessageQuestionParams struct {
-	MessageID uuid.UUID
-	UserID    uuid.UUID
-	Position  int32
-	Title     string
+	MessageID   uuid.UUID
+	UserID      uuid.UUID
+	Position    int32
+	Component   string
+	Title       string
+	Description string
+	SubmitLabel string
+	Fields      []byte
 }
 
-// 本文件管理消息内独立 Question 卡片的写入、批量读取与原子回答/跳过。
+// 本文件管理消息内独立问答卡片（Question/Choice/MultiChoice/QuickReply）的写入、批量读取与原子回答/跳过。
 func (q *Queries) InsertMessageQuestion(ctx context.Context, arg InsertMessageQuestionParams) error {
 	_, err := q.db.Exec(ctx, insertMessageQuestion,
 		arg.MessageID,
 		arg.UserID,
 		arg.Position,
+		arg.Component,
 		arg.Title,
+		arg.Description,
+		arg.SubmitLabel,
+		arg.Fields,
 	)
 	return err
 }
 
 const listMessageQuestionsByMessageIDs = `-- name: ListMessageQuestionsByMessageIDs :many
-SELECT id, message_id, position, title, status, answer
+SELECT id, message_id, position, component, title, description, submit_label, fields, status, answer
 FROM message_questions
 WHERE user_id = $1 AND message_id = ANY($2::uuid[])
 ORDER BY message_id, position
@@ -85,12 +134,16 @@ type ListMessageQuestionsByMessageIDsParams struct {
 }
 
 type ListMessageQuestionsByMessageIDsRow struct {
-	ID        uuid.UUID
-	MessageID uuid.UUID
-	Position  int32
-	Title     string
-	Status    string
-	Answer    string
+	ID          uuid.UUID
+	MessageID   uuid.UUID
+	Position    int32
+	Component   string
+	Title       string
+	Description string
+	SubmitLabel string
+	Fields      []byte
+	Status      string
+	Answer      string
 }
 
 // 按消息集合批量取回全部问题并按出现顺序排列，避免逐条查询产生 N+1。
@@ -107,7 +160,11 @@ func (q *Queries) ListMessageQuestionsByMessageIDs(ctx context.Context, arg List
 			&i.ID,
 			&i.MessageID,
 			&i.Position,
+			&i.Component,
 			&i.Title,
+			&i.Description,
+			&i.SubmitLabel,
+			&i.Fields,
 			&i.Status,
 			&i.Answer,
 		); err != nil {
@@ -125,7 +182,7 @@ const skipMessageQuestion = `-- name: SkipMessageQuestion :one
 UPDATE message_questions
 SET status = 'skipped', answer = '', answered_at = now()
 WHERE id = $1 AND user_id = $2 AND status = 'active'
-RETURNING id, message_id, position, title, status, answer
+RETURNING id, message_id, position, component, title, status, answer
 `
 
 type SkipMessageQuestionParams struct {
@@ -137,6 +194,7 @@ type SkipMessageQuestionRow struct {
 	ID        uuid.UUID
 	MessageID uuid.UUID
 	Position  int32
+	Component string
 	Title     string
 	Status    string
 	Answer    string
@@ -150,6 +208,7 @@ func (q *Queries) SkipMessageQuestion(ctx context.Context, arg SkipMessageQuesti
 		&i.ID,
 		&i.MessageID,
 		&i.Position,
+		&i.Component,
 		&i.Title,
 		&i.Status,
 		&i.Answer,

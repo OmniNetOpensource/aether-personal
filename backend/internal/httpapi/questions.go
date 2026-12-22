@@ -1,4 +1,4 @@
-// 本文件处理消息内独立 Question 卡片的批量装配、回答提交与跳过：每道题独立推进状态并写回聊天流。
+// 本文件处理消息内独立问答卡片（Question/Choice/MultiChoice/QuickReply）的批量装配、校验提交与跳过：每道题独立推进状态并写回聊天流。
 
 package httpapi
 
@@ -17,19 +17,23 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// messageQuestion 描述助手消息内单个 Question 卡片的持久状态与最终回答。
+// messageQuestion 描述助手消息内单个独立问答卡片的持久状态、选项定义与最终回答。
 type messageQuestion struct {
-	ID        string `json:"id"`
-	MessageID string `json:"message_id,omitempty"`
-	Position  int    `json:"position"`
-	Title     string `json:"title"`
-	Status    string `json:"status"`
-	Answer    string `json:"answer,omitempty"`
+	ID          string        `json:"id"`
+	MessageID   string        `json:"message_id,omitempty"`
+	Position    int           `json:"position"`
+	Component   string        `json:"component"`
+	Title       string        `json:"title"`
+	Description string        `json:"description,omitempty"`
+	SubmitLabel string        `json:"submit_label,omitempty"`
+	Fields      []forms.Field `json:"fields,omitempty"`
+	Status      string        `json:"status"`
+	Answer      string        `json:"answer,omitempty"`
 }
 
-// answerQuestionRequest 是 POST /api/questions/{id}/answer 的请求体。
+// answerQuestionRequest 是 POST /api/questions/{id}/answer 的请求体；answer 对单选/文本为 string，对多选为 []string。
 type answerQuestionRequest struct {
-	Answer   string `json:"answer"`
+	Answer   any    `json:"answer"`
 	Timezone string `json:"timezone,omitempty"`
 }
 
@@ -47,7 +51,7 @@ type skipQuestionResponse struct {
 
 var errQuestionConflict = errors.New("question is no longer active")
 
-// chatMessagesWithQuestions 批量装配当前页助手消息的全部 Question，避免逐条查询造成 N+1。
+// chatMessagesWithQuestions 批量装配当前页助手消息的全部独立问答卡片，避免逐条查询造成 N+1。
 func (s *server) chatMessagesWithQuestions(ctx context.Context, userID uuid.UUID, rows []database.ListChatRowsAfterRow) ([]chatMessage, error) {
 	messages := chatMessagesWithPreviews(rows)
 	assistantIDs := make([]uuid.UUID, 0, len(messages))
@@ -71,13 +75,25 @@ func (s *server) chatMessagesWithQuestions(ctx context.Context, userID uuid.UUID
 	}
 	byMessage := make(map[uuid.UUID][]messageQuestion)
 	for _, row := range questionRows {
-		byMessage[row.MessageID] = append(byMessage[row.MessageID], messageQuestion{
-			ID:       row.ID.String(),
-			Position: int(row.Position),
-			Title:    row.Title,
-			Status:   row.Status,
-			Answer:   row.Answer,
-		})
+		item := messageQuestion{
+			ID:          row.ID.String(),
+			Position:    int(row.Position),
+			Component:   row.Component,
+			Title:       row.Title,
+			Description: row.Description,
+			SubmitLabel: row.SubmitLabel,
+			Status:      row.Status,
+			Answer:      row.Answer,
+		}
+		// 仅 active 态需要把服务端权威选项与默认值下发给前端渲染控件，终态折叠条只读标题与摘要。
+		if row.Status == "active" && len(row.Fields) > 0 {
+			var fields []forms.Field
+			if err := json.Unmarshal(row.Fields, &fields); err != nil {
+				return nil, err
+			}
+			item.Fields = fields
+		}
+		byMessage[row.MessageID] = append(byMessage[row.MessageID], item)
 	}
 	for i := range messages {
 		if questions := byMessage[messages[i].Position]; len(questions) > 0 {
@@ -87,7 +103,7 @@ func (s *server) chatMessagesWithQuestions(ctx context.Context, userID uuid.UUID
 	return messages, nil
 }
 
-// answerQuestion 处理 POST /api/questions/{id}/answer：原子将 active 问题推进到 answered，写入用户气泡并唤醒 Main。
+// answerQuestion 处理 POST /api/questions/{id}/answer：按组件字段校验回答，原子推进到 answered，写入用户气泡并唤醒 Main。
 func (s *server) answerQuestion(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	questionID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
@@ -97,15 +113,6 @@ func (s *server) answerQuestion(w http.ResponseWriter, r *http.Request, userID u
 	var input answerQuestionRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&input); err != nil {
 		http.Error(w, "请求格式无效", http.StatusBadRequest)
-		return
-	}
-	answer := strings.TrimSpace(input.Answer)
-	if answer == "" {
-		http.Error(w, "请填写回答", http.StatusBadRequest)
-		return
-	}
-	if utf8.RuneCountInString(answer) > forms.MaxShortValueRunes {
-		http.Error(w, "回答内容过长", http.StatusBadRequest)
 		return
 	}
 
@@ -118,11 +125,53 @@ func (s *server) answerQuestion(w http.ResponseWriter, r *http.Request, userID u
 		if err := queries.LockUserMessages(ctx, userID); err != nil {
 			return err
 		}
-		var err error
+		active, err := queries.GetActiveMessageQuestion(ctx, database.GetActiveMessageQuestionParams{
+			ID:     questionID,
+			UserID: userID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errQuestionConflict
+		}
+		if err != nil {
+			return err
+		}
+
+		var fields []forms.Field
+		if len(active.Fields) > 0 {
+			if err := json.Unmarshal(active.Fields, &fields); err != nil {
+				return err
+			}
+		}
+
+		var cleaned map[string]any
+		var summary string
+		if len(fields) > 0 {
+			cleaned, _, err = forms.ValidateAnswers(fields, map[string]any{"answer": input.Answer}, false)
+			if err != nil {
+				return formValidationError{message: err.Error()}
+			}
+			summary = forms.FormatUserSummary(active.Component, active.Title, active.SubmitLabel, fields, cleaned)
+		} else {
+			// 兼容迁移 00118 之前落库的旧 Question 记录（fields 为空数组）。
+			raw, ok := input.Answer.(string)
+			if !ok {
+				return formValidationError{message: "请填写回答"}
+			}
+			answer := strings.TrimSpace(raw)
+			if answer == "" {
+				return formValidationError{message: "请填写回答"}
+			}
+			if utf8.RuneCountInString(answer) > forms.MaxShortValueRunes {
+				return formValidationError{message: "回答内容过长"}
+			}
+			cleaned = map[string]any{"answer": answer}
+			summary = answer
+		}
+
 		resolved, err = queries.AnswerMessageQuestion(ctx, database.AnswerMessageQuestionParams{
 			ID:     questionID,
 			UserID: userID,
-			Answer: answer,
+			Answer: summary,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errQuestionConflict
@@ -133,10 +182,10 @@ func (s *server) answerQuestion(w http.ResponseWriter, r *http.Request, userID u
 
 		eventPayload, err := json.Marshal(map[string]any{
 			"status":     "submitted",
-			"component":  "Question",
+			"component":  resolved.Component,
 			"request_id": resolved.ID.String(),
 			"title":      resolved.Title,
-			"values":     map[string]string{"answer": answer},
+			"values":     cleaned,
 		})
 		if err != nil {
 			return err
@@ -145,7 +194,7 @@ func (s *server) answerQuestion(w http.ResponseWriter, r *http.Request, userID u
 			"role":      "user",
 			"name":      agent.FormEventMessageName,
 			"content":   agent.FormSubmittedPrompt + "\n" + string(eventPayload),
-			"user_text": answer,
+			"user_text": summary,
 		}
 		if timezone != "" {
 			messageMap["timezone"] = timezone
@@ -164,6 +213,11 @@ func (s *server) answerQuestion(w http.ResponseWriter, r *http.Request, userID u
 		http.Error(w, "该问题已处理", http.StatusConflict)
 		return
 	}
+	var validationErr formValidationError
+	if errors.As(err, &validationErr) {
+		http.Error(w, validationErr.message, http.StatusBadRequest)
+		return
+	}
 	if err != nil {
 		internalError(w, r, "answer message question", err)
 		return
@@ -178,6 +232,7 @@ func (s *server) answerQuestion(w http.ResponseWriter, r *http.Request, userID u
 			ID:        resolved.ID.String(),
 			MessageID: resolved.MessageID.String(),
 			Position:  int(resolved.Position),
+			Component: resolved.Component,
 			Title:     resolved.Title,
 			Status:    resolved.Status,
 			Answer:    resolved.Answer,
@@ -214,7 +269,7 @@ func (s *server) skipQuestion(w http.ResponseWriter, r *http.Request, userID uui
 
 		eventPayload, err := json.Marshal(map[string]string{
 			"status":     "cancelled",
-			"component":  "Question",
+			"component":  resolved.Component,
 			"request_id": resolved.ID.String(),
 			"title":      resolved.Title,
 		})
@@ -250,6 +305,7 @@ func (s *server) skipQuestion(w http.ResponseWriter, r *http.Request, userID uui
 			ID:        resolved.ID.String(),
 			MessageID: resolved.MessageID.String(),
 			Position:  int(resolved.Position),
+			Component: resolved.Component,
 			Title:     resolved.Title,
 			Status:    resolved.Status,
 		},
