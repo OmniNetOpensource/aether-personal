@@ -1,9 +1,24 @@
--- 本文件是用户认证的查询集合：用户名与密码注册/登录、自助改名改密、会话创建与续期，以及跨实例认证限流（sqlc 据此生成代码）。
+-- 本文件是用户认证的查询集合：用户名与密码注册/登录、手机号验证码建号与绑定、自助改名改密、会话创建与续期，以及跨实例认证限流（sqlc 据此生成代码）。
 
 -- name: CreateUserWithPassword :one
 INSERT INTO users (username, password_hash)
 VALUES ($1, $2)
 RETURNING id;
+
+-- name: CreateUserWithPhone :one
+INSERT INTO users (username, password_hash, phone)
+VALUES ($1, '', $2)
+RETURNING id;
+
+-- name: GetUserByPhone :one
+SELECT id, username, phone
+FROM users
+WHERE phone = $1;
+
+-- name: UpdateUserPhone :exec
+UPDATE users
+SET phone = $2
+WHERE id = $1;
 
 -- name: UpsertDevUser :one
 -- 本地 dev 一键登录复用固定测试账号，首次启动自动创建。
@@ -35,7 +50,12 @@ INSERT INTO sessions (user_id, token_hash, expires_at)
 VALUES ($1, $2, now() + interval '30 days');
 
 -- name: GetActiveSession :one
-SELECT sessions.id, sessions.user_id, users.username
+SELECT
+    sessions.id,
+    sessions.user_id,
+    users.username,
+    users.phone,
+    (users.password_hash <> '') AS has_password
 FROM sessions
 JOIN users ON users.id = sessions.user_id
 WHERE sessions.token_hash = $1 AND sessions.expires_at > now();

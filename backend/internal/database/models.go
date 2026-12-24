@@ -282,6 +282,7 @@ type User struct {
 	MainFailedThroughSequence *int64
 	MainLeaseEpoch            int64
 	PasswordHash              string
+	Phone                     *string
 }
 
 type UserCredential struct {
