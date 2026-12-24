@@ -1,4 +1,4 @@
-// 本文件为历史搜索提供独立的原文阅读区，按消息定位、双向翻页并保留引用与链接预览。
+// 本文件为历史搜索、收藏架与收发文件提供独立的原文阅读区，按消息定位、双向翻页并保留引用与链接预览。
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Dialog } from '@base-ui/react/dialog';
@@ -21,7 +21,7 @@ import { highlightQuote } from '../messages/QuoteSelection.js';
 // id 保留最初选中的消息，quote 指向正在读的引用。即使两者指向同一条消息，每次定位也有独立的选择。
 export type HistorySelection = { readonly id: string; readonly quote: MessageQuote | null };
 
-// ChatJumpTarget 描述从历史搜索或收藏架跳转至主聊天原文所需的目标消息、可选引文/关键词与已预取上下文。
+// ChatJumpTarget 描述从历史搜索、收藏架或收发文件跳转至主聊天原文所需的目标消息、可选引文/关键词与已预取上下文。
 export interface ChatJumpTarget {
   readonly messageID: string;
   readonly quote: MessageQuote | null;

@@ -103,7 +103,7 @@ export type BookmarkMutationResult = typeof BookmarkMutationSchema.Type;
 // ChatSharedFileKind 枚举对话附件列表支持的类型筛选值。
 export type ChatSharedFileKind = 'all' | 'file' | 'image';
 
-// ChatSharedFileSchema 描述对话中双方收发的单个文件或图片附件及其站内预览/下载链接，供表单选择最近对话附件。
+// ChatSharedFileSchema 描述对话中双方收发的单个文件或图片附件及其站内预览/下载链接，供收发文件浮层与表单选择最近对话附件使用。
 export const ChatSharedFileSchema = Schema.Struct({
   message_id: Schema.String,
   part_index: Schema.Number,
@@ -373,7 +373,7 @@ export function fetchMessageContextEffect(
   });
 }
 
-// listChatFilesEffect 按类型读取当前用户最近对话中的文件与图片列表，供表单文件字段复用。
+// listChatFilesEffect 按类型、文件名关键词与复合游标读取当前用户对话中的文件与图片列表。
 export function listChatFilesEffect(
   token: string,
   options: {
