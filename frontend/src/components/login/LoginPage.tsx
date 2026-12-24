@@ -1,10 +1,18 @@
-// 本文件提供用户名与密码登录/注册页面，生产提交前统一完成 Turnstile 安全验证；dev 保留一键登录，全部命令走 Effect Atom。
+// 本文件提供手机号验证码与用户名密码登录/注册页面，生产发码及密码提交前统一完成 Turnstile 安全验证；dev 保留一键登录，全部命令走 Effect Atom。
 
 import { useEffect, useRef, useState } from 'react';
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
 import { Exit } from 'effect';
+import { normalizeChinaPhone } from '../../lib/chatApi.js';
 import { formatCauseError } from '../../lib/errors.js';
-import { chatStateAtom, devSignInAtom, loginAtom, registerAtom } from '../../lib/runtime.js';
+import {
+  chatStateAtom,
+  devSignInAtom,
+  loginAtom,
+  loginWithSmsAtom,
+  registerAtom,
+  sendLoginSmsCodeAtom,
+} from '../../lib/runtime.js';
 import { useTheme } from '../../lib/theme.js';
 import { AetherBrandIcon, ThemeModeIcon } from '../AetherBrandIcon.js';
 import { PasswordInput } from '../PasswordInput.js';
@@ -32,29 +40,45 @@ declare global {
   }
 }
 
-type AuthMode = 'login' | 'register';
+type AuthMode = 'sms' | 'login' | 'register';
 type ChallengeStatus = 'idle' | 'loading' | 'ready' | 'error';
 
-// LoginPage 管理登录/注册表单与 Turnstile 安全验证生命周期；令牌由 Effect SessionStorage 统一管理。
+const smsResendCooldownSeconds = 60;
+
+// LoginPage 管理手机号验证码与用户名密码登录/注册表单及 Turnstile 安全验证生命周期；令牌由 Effect SessionStorage 统一管理。
 export function LoginPage() {
   const initialUsername = useAtomValue(chatStateAtom, (state) => state.username);
   const devLogin = useAtomValue(chatStateAtom, (state) => state.devLoginAvailable);
+  const smsLogin = useAtomValue(chatStateAtom, (state) => state.smsLoginAvailable);
   const siteKey = useAtomValue(chatStateAtom, (state) => state.turnstileSiteKey);
   const sessionError = useAtomValue(chatStateAtom, (state) => state.error);
   const login = useAtomSet(loginAtom, { mode: 'promiseExit' });
   const register = useAtomSet(registerAtom, { mode: 'promiseExit' });
+  const sendLoginSmsCode = useAtomSet(sendLoginSmsCodeAtom, { mode: 'promiseExit' });
+  const loginWithSms = useAtomSet(loginWithSmsAtom, { mode: 'promiseExit' });
   const devSignIn = useAtomSet(devSignInAtom, { mode: 'promiseExit' });
   const { theme, toggle: toggleTheme } = useTheme();
 
-  const [mode, setMode] = useState<AuthMode>('login');
+  const [selectedMode, setSelectedMode] = useState<AuthMode | null>(null);
+  const mode: AuthMode = selectedMode ?? (smsLogin ? 'sms' : 'login');
+  const effectiveMode: AuthMode = !smsLogin && mode === 'sms' ? 'login' : mode;
+
   const [username, setUsername] = useState(initialUsername);
   const [password, setPassword] = useState('');
+  const [phone, setPhone] = useState('');
+  const [smsCode, setSmsCode] = useState('');
+  const [smsNotice, setSmsNotice] = useState('');
+  const [smsSentOnce, setSmsSentOnce] = useState(false);
+  const [smsCooldown, setSmsCooldown] = useState(0);
+  const [sendingSms, setSendingSms] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const submitting = useRef(false);
   const challengeContainer = useRef<HTMLDivElement>(null);
   const [challengeVersion, setChallengeVersion] = useState(0);
-  const challengeKey = `${mode}:${siteKey}:${challengeVersion}`;
+
+  const turnstileAction = effectiveMode === 'sms' ? 'sms_send' : effectiveMode;
+  const challengeKey = `${turnstileAction}:${siteKey}:${challengeVersion}`;
   const [challengeState, setChallengeState] = useState<{
     readonly key: string;
     readonly token: string;
@@ -70,7 +94,16 @@ export function LoginPage() {
       ? challengeState.status
       : 'loading';
 
-  // 显式渲染 Turnstile 以适配 React 生命周期；切换模式或提交失败后重建组件，避免复用已消费令牌。
+  // 短信发送冷却倒计时，每秒递减直至归零。
+  useEffect(() => {
+    if (smsCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setSmsCooldown((current) => (current <= 1 ? 0 : current - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [smsCooldown]);
+
+  // 显式渲染 Turnstile 以适配 React 生命周期；切换模式或消费令牌后重建组件，避免复用一次性令牌。
   useEffect(() => {
     if (!challengeActive) return;
     let disposed = false;
@@ -85,7 +118,7 @@ export function LoginPage() {
       if (disposed || !window.turnstile || !challengeContainer.current) return;
       widgetID = window.turnstile.render(challengeContainer.current, {
         sitekey: siteKey,
-        action: mode,
+        action: turnstileAction,
         theme: 'auto',
         size: 'flexible',
         callback: (token) => {
@@ -117,55 +150,134 @@ export function LoginPage() {
       script.removeEventListener('error', failed);
       if (widgetID !== undefined) window.turnstile?.remove(widgetID);
     };
-  }, [challengeActive, challengeKey, mode, siteKey]);
+  }, [challengeActive, challengeKey, siteKey, turnstileAction]);
 
-  // switchMode 在登录与注册间切换，保留已输入的用户名并清空旧密码和错误提示。
+  // switchMode 在验证码登录、密码登录与用户名注册间切换，清空旧密码和错误提示。
   const switchMode = (nextMode: AuthMode) => {
-    if (nextMode === mode || busy) return;
-    setMode(nextMode);
+    if (nextMode === effectiveMode || busy || sendingSms) return;
+    setSelectedMode(nextMode);
     setPassword('');
     setError('');
   };
 
-  const buttonLabel = devLogin ? '开发测试登录' : mode === 'register' ? '注册并开始' : '登录';
+  // handleSendSmsCode 校验中国大陆手机号与安全验证后请求发送短信验证码，成功后启动 60 秒冷却。
+  const handleSendSmsCode = async () => {
+    if (sendingSms || busy || smsCooldown > 0) return;
+    const normalizedPhone = normalizeChinaPhone(phone);
+    if (!normalizedPhone) {
+      setError('请输入正确的 11 位中国大陆手机号');
+      return;
+    }
+    if (!devLogin && !challengeToken) {
+      setError(siteKey ? '请先完成安全验证' : '登录服务暂不可用，请稍后再试');
+      return;
+    }
+
+    setSendingSms(true);
+    setError('');
+    setSmsNotice('');
+    try {
+      const exit = await sendLoginSmsCode({ phone: normalizedPhone, turnstileToken: challengeToken });
+      setChallengeVersion((version) => version + 1);
+      if (Exit.isFailure(exit)) {
+        setError(formatCauseError(exit.cause, '发送验证码失败，请稍后重试'));
+        return;
+      }
+      setSmsSentOnce(true);
+      setSmsCooldown(smsResendCooldownSeconds);
+      setSmsNotice('验证码已发送，5 分钟内有效。');
+    } finally {
+      setSendingSms(false);
+    }
+  };
+
+  const buttonLabel = devLogin
+    ? '开发测试登录'
+    : effectiveMode === 'sms'
+      ? '登录 / 注册'
+      : effectiveMode === 'register'
+        ? '注册并开始'
+        : '登录';
+
+  const subtitle = devLogin
+    ? '本地开发环境，一键进入测试对话。'
+    : effectiveMode === 'sms'
+      ? '输入中国大陆手机号，未注册自动建号。'
+      : effectiveMode === 'register'
+        ? '起个用户名和密码，马上开始对话。'
+        : '私人常驻 Agent · 继续你的长期主对话。';
 
   const submit = async () => {
-    if (submitting.current) return;
+    if (submitting.current || sendingSms) return;
+
+    if (devLogin) {
+      submitting.current = true;
+      setBusy(true);
+      setError('');
+      try {
+        const exit = await devSignIn(undefined);
+        if (Exit.isFailure(exit)) {
+          setError(formatCauseError(exit.cause, '连接失败，请检查网络后重试'));
+        }
+      } finally {
+        submitting.current = false;
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (effectiveMode === 'sms') {
+      const normalizedPhone = normalizeChinaPhone(phone);
+      const trimmedCode = smsCode.trim();
+      if (!normalizedPhone) {
+        setError('请输入正确的 11 位中国大陆手机号');
+        return;
+      }
+      if (!/^\d{6}$/.test(trimmedCode)) {
+        setError('请输入 6 位数字验证码');
+        return;
+      }
+
+      submitting.current = true;
+      setBusy(true);
+      setError('');
+      try {
+        const exit = await loginWithSms({ phone: normalizedPhone, code: trimmedCode });
+        if (Exit.isFailure(exit)) {
+          setError(formatCauseError(exit.cause, '验证码错误或已过期'));
+        }
+      } finally {
+        submitting.current = false;
+        setBusy(false);
+      }
+      return;
+    }
+
     const trimmedUsername = username.trim();
-    if (!devLogin) {
-      if (trimmedUsername.length < 2 || trimmedUsername.length > 64 || /\s/.test(trimmedUsername)) {
-        setError('用户名需为 2 到 64 个字符，且不能包含空格');
-        return;
-      }
-      if (mode === 'register' && (password.length < 8 || password.length > 128)) {
-        setError('密码长度需为 8 到 128 位');
-        return;
-      }
-      if (mode === 'login' && !password) {
-        setError('请输入密码');
-        return;
-      }
-      if (!challengeToken) {
-        setError(siteKey ? '请先完成安全验证' : '登录服务暂不可用，请稍后再试');
-        return;
-      }
+    if (trimmedUsername.length < 2 || trimmedUsername.length > 64 || /\s/.test(trimmedUsername)) {
+      setError('用户名需为 2 到 64 个字符，且不能包含空格');
+      return;
+    }
+    if (effectiveMode === 'register' && (password.length < 8 || password.length > 128)) {
+      setError('密码长度需为 8 到 128 位');
+      return;
+    }
+    if (effectiveMode === 'login' && !password) {
+      setError('请输入密码');
+      return;
+    }
+    if (!challengeToken) {
+      setError(siteKey ? '请先完成安全验证' : '登录服务暂不可用，请稍后再试');
+      return;
     }
 
     submitting.current = true;
     setBusy(true);
     setError('');
     try {
-      if (devLogin) {
-        const exit = await devSignIn(undefined);
-        if (Exit.isFailure(exit)) {
-          setError(formatCauseError(exit.cause, '连接失败，请检查网络后重试'));
-        }
-        return;
-      }
-
       const token = challengeToken;
       const exit =
-        mode === 'register'
+        effectiveMode === 'register'
           ? await register({ username: trimmedUsername, password, turnstileToken: token })
           : await login({ username: trimmedUsername, password, turnstileToken: token });
       if (Exit.isFailure(exit)) {
@@ -177,6 +289,12 @@ export function LoginPage() {
       setBusy(false);
     }
   };
+
+  const primaryDisabled =
+    busy ||
+    sendingSms ||
+    (!devLogin && effectiveMode !== 'sms' && !challengeToken) ||
+    (!devLogin && effectiveMode === 'sms' && !siteKey);
 
   return (
     <main className="relative flex-1 min-h-0 overflow-y-auto w-full h-full bg-forest">
@@ -202,16 +320,47 @@ export function LoginPage() {
             <h1 className="mt-4 text-[22px] leading-[28px] font-semibold tracking-[-0.02em] text-ink">
               欢迎回到 aether
             </h1>
-            <p className="mt-1.5 mb-5 text-[14.5px] leading-[21px] text-ink-muted">
-              {devLogin
-                ? '本地开发环境，一键进入测试对话。'
-                : mode === 'register'
-                  ? '起个用户名和密码，马上开始对话。'
-                  : '私人常驻 Agent · 继续你的长期主对话。'}
-            </p>
+            <p className="mt-1.5 mb-5 text-[14.5px] leading-[21px] text-ink-muted">{subtitle}</p>
           </div>
 
-          {!devLogin && (
+          {!devLogin && smsLogin && (
+            <div
+              className="mb-4 grid grid-cols-2 gap-[2px] rounded-[10px] bg-surface-muted p-[3px]"
+              role="tablist"
+              aria-label="登录方式"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveMode === 'sms'}
+                className={`h-8 rounded-[7px] text-[14.5px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
+                  effectiveMode === 'sms'
+                    ? 'bg-surface text-ink shadow-row'
+                    : 'bg-transparent text-ink-muted hover:text-ink'
+                }`}
+                disabled={busy || sendingSms}
+                onClick={() => switchMode('sms')}
+              >
+                验证码登录
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveMode !== 'sms'}
+                className={`h-8 rounded-[7px] text-[14.5px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
+                  effectiveMode !== 'sms'
+                    ? 'bg-surface text-ink shadow-row'
+                    : 'bg-transparent text-ink-muted hover:text-ink'
+                }`}
+                disabled={busy || sendingSms}
+                onClick={() => switchMode('login')}
+              >
+                密码登录
+              </button>
+            </div>
+          )}
+
+          {!devLogin && !smsLogin && (
             <div
               className="mb-4 grid grid-cols-2 gap-[2px] rounded-[10px] bg-surface-muted p-[3px]"
               role="tablist"
@@ -220,9 +369,9 @@ export function LoginPage() {
               <button
                 type="button"
                 role="tab"
-                aria-selected={mode === 'login'}
+                aria-selected={effectiveMode === 'login'}
                 className={`h-8 rounded-[7px] text-[14.5px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
-                  mode === 'login'
+                  effectiveMode === 'login'
                     ? 'bg-surface text-ink shadow-row'
                     : 'bg-transparent text-ink-muted hover:text-ink'
                 }`}
@@ -234,9 +383,9 @@ export function LoginPage() {
               <button
                 type="button"
                 role="tab"
-                aria-selected={mode === 'register'}
+                aria-selected={effectiveMode === 'register'}
                 className={`h-8 rounded-[7px] text-[14.5px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
-                  mode === 'register'
+                  effectiveMode === 'register'
                     ? 'bg-surface text-ink shadow-row'
                     : 'bg-transparent text-ink-muted hover:text-ink'
                 }`}
@@ -248,13 +397,80 @@ export function LoginPage() {
             </div>
           )}
 
-          {!devLogin && (
+          {!devLogin && effectiveMode === 'sms' && (
+            <>
+              <div className="mb-3 flex h-10 w-full items-center rounded-[8px] border border-line-strong bg-surface transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-forest-border focus-within:shadow-focus-ring motion-reduce:transition-none">
+                <span className="inline-flex h-full shrink-0 select-none items-center border-r border-line pr-2.5 pl-3 text-[15px] font-medium tabular-nums text-ink-secondary">
+                  +86
+                </span>
+                <input
+                  id="sms-phone"
+                  className="h-full min-w-0 flex-1 border-0 bg-transparent px-3 text-[16px] tabular-nums text-ink placeholder:text-ink-muted focus:outline-none disabled:opacity-60"
+                  type="tel"
+                  inputMode="numeric"
+                  autoComplete="tel-national"
+                  placeholder="手机号"
+                  aria-label="中国大陆手机号"
+                  value={phone}
+                  maxLength={14}
+                  required
+                  disabled={busy || sendingSms}
+                  onChange={(event) => {
+                    setPhone(event.target.value);
+                    setError('');
+                  }}
+                />
+              </div>
+
+              <div className="mb-3 flex items-stretch gap-2">
+                <input
+                  id="sms-code"
+                  className="h-10 min-w-0 flex-1 rounded-[8px] border border-line-strong bg-surface px-3 text-[16px] tabular-nums tracking-[0.08em] text-ink placeholder:tracking-normal placeholder:text-ink-muted transition-[border-color,box-shadow] duration-150 ease-out focus:border-forest-border focus:shadow-focus-ring focus-visible:outline-none disabled:opacity-60 motion-reduce:transition-none"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="6 位验证码"
+                  aria-label="短信验证码"
+                  value={smsCode}
+                  maxLength={6}
+                  required
+                  disabled={busy}
+                  onChange={(event) => {
+                    setSmsCode(event.target.value.replace(/\D/g, '').slice(0, 6));
+                    setError('');
+                  }}
+                />
+                <button
+                  type="button"
+                  className="h-10 min-w-[108px] shrink-0 rounded-[8px] border border-line-strong bg-surface px-3 text-[14px] font-medium tabular-nums text-ink whitespace-nowrap transition-[background-color,border-color,color] duration-150 ease-out hover:enabled:bg-surface-muted disabled:cursor-not-allowed disabled:text-ink-muted motion-reduce:transition-none"
+                  disabled={busy || sendingSms || smsCooldown > 0 || !challengeToken}
+                  onClick={() => void handleSendSmsCode()}
+                >
+                  {sendingSms
+                    ? '发送中…'
+                    : smsCooldown > 0
+                      ? `${smsCooldown}s 后重发`
+                      : smsSentOnce
+                        ? '重新获取'
+                        : '获取验证码'}
+                </button>
+              </div>
+
+              {smsNotice && (
+                <p className="mb-3 rounded-[8px] bg-surface-muted px-3 py-2 text-[13.5px] leading-5 text-ink-secondary">
+                  {smsNotice}
+                </p>
+              )}
+            </>
+          )}
+
+          {!devLogin && effectiveMode !== 'sms' && (
             <>
               <input
                 id="username"
                 className="w-full h-10 mb-3 px-3 rounded-[8px] border border-line-strong bg-surface text-[16px] placeholder:text-ink-muted transition-[border-color,box-shadow] duration-150 ease-out focus:border-forest-border focus:shadow-focus-ring focus-visible:outline-none motion-reduce:transition-none"
                 type="text"
-                placeholder={mode === 'register' ? '用户名（手机号或昵称）' : '用户名'}
+                placeholder={effectiveMode === 'register' ? '用户名（2 到 64 个字符）' : '用户名'}
                 aria-label="用户名"
                 autoComplete="username"
                 autoCapitalize="none"
@@ -269,9 +485,9 @@ export function LoginPage() {
               <PasswordInput
                 id="password"
                 className="mb-3 h-10 text-base"
-                placeholder={mode === 'register' ? '设置密码（至少 8 位）' : '密码'}
+                placeholder={effectiveMode === 'register' ? '设置密码（至少 8 位）' : '密码'}
                 ariaLabel="密码"
-                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                autoComplete={effectiveMode === 'register' ? 'new-password' : 'current-password'}
                 value={password}
                 required
                 disabled={busy}
@@ -295,7 +511,7 @@ export function LoginPage() {
                   <button
                     type="button"
                     className="bg-transparent text-accent-text underline shrink-0 font-medium"
-                    disabled={busy}
+                    disabled={busy || sendingSms}
                     onClick={() => setChallengeVersion((version) => version + 1)}
                   >
                     重试安全验证
@@ -318,12 +534,26 @@ export function LoginPage() {
           )}
 
           <button
-            className="mt-1 flex h-10 w-full items-center justify-center rounded-[8px] bg-primary-action text-[15px] font-medium text-primary-action-fg transition-[background-color,transform] duration-150 ease-out hover:enabled:bg-primary-action-hover active:enabled:scale-[0.98] motion-reduce:transition-none"
+            className="mt-1 flex h-10 w-full items-center justify-center rounded-[8px] bg-primary-action text-[15px] font-medium text-primary-action-fg transition-[background-color,transform] duration-150 ease-out hover:enabled:bg-primary-action-hover active:enabled:scale-[0.98] disabled:opacity-50 motion-reduce:transition-none"
             type="submit"
-            disabled={busy || (!devLogin && !challengeToken)}
+            disabled={primaryDisabled}
           >
             {busy ? '请稍候…' : buttonLabel}
           </button>
+
+          {!devLogin && smsLogin && effectiveMode !== 'sms' && (
+            <p className="mt-3.5 mb-0 text-center text-[13.5px] leading-5 text-ink-muted">
+              {effectiveMode === 'register' ? '已有账号？' : '没有账号？'}
+              <button
+                type="button"
+                className="ml-1 border-0 bg-transparent p-0 text-[13.5px] font-medium text-accent-text underline underline-offset-[3px]"
+                disabled={busy}
+                onClick={() => switchMode(effectiveMode === 'register' ? 'login' : 'register')}
+              >
+                {effectiveMode === 'register' ? '返回密码登录' : '用用户名注册'}
+              </button>
+            </p>
+          )}
         </form>
       </div>
     </main>

@@ -19,10 +19,33 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// SMSConfig 保存阿里云号码认证（短信认证 API）凭据与系统赠送签名/模板；四项全空时关闭手机验证码认证。
+type SMSConfig struct {
+	AccessKeyID     string
+	AccessKeySecret string
+	SignName        string
+	TemplateCode    string
+}
+
+// Enabled 返回是否已完整配置阿里云短信认证能力。
+func (c SMSConfig) Enabled() bool {
+	return c.AccessKeyID != "" && c.AccessKeySecret != "" && c.SignName != "" && c.TemplateCode != ""
+}
+
+// Validate 要求阿里云短信认证四项环境变量同时配置或全部留空。
+func (c SMSConfig) Validate() error {
+	anySet := c.AccessKeyID != "" || c.AccessKeySecret != "" || c.SignName != "" || c.TemplateCode != ""
+	if anySet && !c.Enabled() {
+		return fmt.Errorf("configure all of SMS_ALIYUN_ACCESS_KEY_ID, SMS_ALIYUN_ACCESS_KEY_SECRET, SMS_ALIYUN_SIGN_NAME and SMS_ALIYUN_TEMPLATE_CODE, or leave all empty")
+	}
+	return nil
+}
+
 type Config struct {
 	Sandbox              sandbox.Config
 	R2                   storage.R2Config
 	Push                 push.Config
+	SMS                  SMSConfig
 	Services             services.StaticConfig
 	CFAccessTeamDomain   string
 	CFAccessAUD          string
@@ -239,10 +262,22 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	// 阿里云号码认证（短信认证）配置；四项全空时不阻塞启动并关闭生产手机验证码登录。
+	smsConfig := SMSConfig{
+		AccessKeyID:     strings.TrimSpace(os.Getenv("SMS_ALIYUN_ACCESS_KEY_ID")),
+		AccessKeySecret: strings.TrimSpace(os.Getenv("SMS_ALIYUN_ACCESS_KEY_SECRET")),
+		SignName:        strings.TrimSpace(os.Getenv("SMS_ALIYUN_SIGN_NAME")),
+		TemplateCode:    strings.TrimSpace(os.Getenv("SMS_ALIYUN_TEMPLATE_CODE")),
+	}
+	if err := smsConfig.Validate(); err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		Sandbox:              sandboxConfig,
 		R2:                   r2Config,
 		Push:                 pushConfig,
+		SMS:                  smsConfig,
 		Services:             serviceConfig,
 		AppEnv:               appEnv,
 		CFAccessTeamDomain:   cfAccessTeamDomain,

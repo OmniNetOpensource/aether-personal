@@ -34,9 +34,10 @@ func withChatUserID(r *http.Request, userID uuid.UUID) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), chatUserIDKey{}, userID))
 }
 
-// authConfigResponse 告诉未登录页当前环境是否开放开发登录，以及生产 Turnstile 公开站点密钥。
+// authConfigResponse 告诉未登录页当前环境是否开放开发登录、手机验证码登录，以及生产 Turnstile 公开站点密钥。
 type authConfigResponse struct {
 	DevLogin         bool   `json:"dev_login"`
+	SMSLogin         bool   `json:"sms_login"`
 	TurnstileSiteKey string `json:"turnstile_site_key,omitempty"`
 }
 
@@ -46,15 +47,20 @@ type authTokenResponse struct {
 	Username string `json:"username"`
 }
 
-// authSessionResponse 返回当前登录账号的用户名与沙箱工作区可用状态。
+// authSessionResponse 返回当前登录账号的用户名、脱敏手机号、是否已设密码、短信能力与沙箱工作区可用状态。
 type authSessionResponse struct {
 	Username         string `json:"username"`
+	Phone            string `json:"phone,omitempty"`
+	HasPassword      bool   `json:"has_password"`
+	SMSLogin         bool   `json:"sms_login"`
 	SandboxAvailable bool   `json:"sandbox_available"`
 }
 
-// authAccountResponse 在自助修改用户名或密码成功后返回最新用户名。
+// authAccountResponse 在自助修改用户名、密码或绑定手机号成功后返回最新账号状态。
 type authAccountResponse struct {
-	Username string `json:"username"`
+	Username    string `json:"username"`
+	Phone       string `json:"phone,omitempty"`
+	HasPassword bool   `json:"has_password"`
 }
 
 // requireChatSession 用 Bearer 令牌校验用户会话，并把完整会话行传给需要 session.ID 或用户名的接口。
@@ -92,7 +98,10 @@ func (s *server) requireChatUser(next func(http.ResponseWriter, *http.Request, u
 // getAuthConfig 向未登录页下发登录方式配置，避免在登录前建立聊天 WebSocket。
 func (s *server) getAuthConfig(w http.ResponseWriter, r *http.Request) {
 	devLogin := s.appConfig.AppEnv == "dev"
-	response := authConfigResponse{DevLogin: devLogin}
+	response := authConfigResponse{
+		DevLogin: devLogin,
+		SMSLogin: s.smsAuthEnabled(),
+	}
 	if !devLogin {
 		response.TurnstileSiteKey = s.appConfig.TurnstileSiteKey
 	}
@@ -264,10 +273,6 @@ func (s *server) updateAuthAccount(w http.ResponseWriter, r *http.Request, sessi
 		}
 	}
 	if changingPassword {
-		if body.CurrentPassword == "" {
-			http.Error(w, "请输入当前密码", http.StatusBadRequest)
-			return
-		}
 		if !validatePassword(body.NewPassword) {
 			http.Error(w, "新密码长度需为 8 到 128 位", http.StatusBadRequest)
 			return
@@ -275,6 +280,8 @@ func (s *server) updateAuthAccount(w http.ResponseWriter, r *http.Request, sessi
 	}
 
 	var updatedUsername string
+	var updatedHasPassword bool
+	missingCurrentPassword := false
 	wrongCurrentPassword := false
 	err := pgx.BeginFunc(r.Context(), s.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
@@ -288,9 +295,15 @@ func (s *server) updateAuthAccount(w http.ResponseWriter, r *http.Request, sessi
 		}
 		nextPasswordHash := current.PasswordHash
 		if changingPassword {
-			if !verifyPassword(current.PasswordHash, body.CurrentPassword) {
-				wrongCurrentPassword = true
-				return nil
+			if current.PasswordHash != "" {
+				if body.CurrentPassword == "" {
+					missingCurrentPassword = true
+					return nil
+				}
+				if !verifyPassword(current.PasswordHash, body.CurrentPassword) {
+					wrongCurrentPassword = true
+					return nil
+				}
 			}
 			nextPasswordHash, err = hashPassword(body.NewPassword)
 			if err != nil {
@@ -305,8 +318,13 @@ func (s *server) updateAuthAccount(w http.ResponseWriter, r *http.Request, sessi
 			return err
 		}
 		updatedUsername = nextUsername
+		updatedHasPassword = nextPasswordHash != ""
 		return nil
 	})
+	if missingCurrentPassword {
+		http.Error(w, "请输入当前密码", http.StatusBadRequest)
+		return
+	}
 	if wrongCurrentPassword {
 		http.Error(w, "当前密码不正确", http.StatusBadRequest)
 		return
@@ -319,7 +337,11 @@ func (s *server) updateAuthAccount(w http.ResponseWriter, r *http.Request, sessi
 		internalError(w, r, "update auth account", err)
 		return
 	}
-	writeAdminJSON(w, authAccountResponse{Username: updatedUsername})
+	writeAdminJSON(w, authAccountResponse{
+		Username:    updatedUsername,
+		Phone:       maskPhoneForDisplay(session.Phone),
+		HasPassword: updatedHasPassword,
+	})
 }
 
 // devLogin 仅在 dev 环境下为固定测试账号签发普通会话，prod 直接拒绝。
@@ -383,6 +405,9 @@ func (s *server) getAuthSession(w http.ResponseWriter, r *http.Request, session 
 	}
 	writeAdminJSON(w, authSessionResponse{
 		Username:         session.Username,
+		Phone:            maskPhoneForDisplay(session.Phone),
+		HasPassword:      session.HasPassword,
+		SMSLogin:         s.smsAuthEnabled(),
 		SandboxAvailable: sandboxAvailable,
 	})
 }
@@ -448,6 +473,12 @@ func validatePassword(password string) bool {
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+// isUniqueConstraint 判断错误是否命中指定名称的 PostgreSQL 唯一约束或唯一索引（SQLSTATE 23505）。
+func isUniqueConstraint(err error, constraint string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == constraint
 }
 
 // internalError 记录带请求路由与可选 user_id 的服务端错误日志，并统一向客户端返回 500。
