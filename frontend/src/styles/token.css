@@ -1302,11 +1302,29 @@
   .ui-receipt {
     @apply flex flex-wrap items-center justify-between gap-2.5 rounded-[14px] border border-line bg-surface px-3.5 py-3 text-[15px] leading-[22px] font-medium;
   }
+  .ui-receipt-disclosure {
+    @apply overflow-hidden rounded-[14px] border border-line bg-surface;
+  }
+  .ui-receipt-summary {
+    @apply flex cursor-pointer list-none flex-wrap items-center justify-between gap-2.5 px-3.5 py-3 text-[15px] leading-[22px] font-medium transition-[background-color] duration-[160ms] hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-(--forest-border) motion-reduce:transition-none [&::-webkit-details-marker]:hidden;
+    &:hover .ui-badge {
+      @apply bg-surface;
+    }
+  }
+  .ui-receipt-body {
+    @apply flex flex-col gap-3 border-t border-line px-3.5 py-3 text-sm leading-[21px] font-normal text-ink-secondary;
+  }
   .ui-badge {
     @apply max-w-full rounded-full bg-surface-muted px-[9px] py-0.5 text-xs leading-[18px] font-medium text-ink-secondary;
   }
   .ui-confirm {
     @apply flex flex-wrap items-center gap-[18px] border-b border-line pb-3.5 max-[600px]:gap-[13px];
+    & > div + div {
+      @apply flex-1 border-l border-line pl-[18px] max-[600px]:pl-[13px];
+    }
+  }
+  .ui-confirm-readonly {
+    @apply flex flex-wrap items-center gap-[18px] max-[600px]:gap-[13px];
     & > div + div {
       @apply flex-1 border-l border-line pl-[18px] max-[600px]:pl-[13px];
     }

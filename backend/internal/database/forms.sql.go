@@ -108,7 +108,7 @@ const insertVisibleFormMessage = `-- name: InsertVisibleFormMessage :one
 INSERT INTO messages (user_id, role, content, sender, visible)
 VALUES ($1, 'user', $2, 'user', true)
 RETURNING id, role, sender, client_message_id, content, created_at,
-    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor, ''::text AS form_status, false::boolean AS bookmarked
+    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor, ''::text AS form_status, ''::text AS form_summary, false::boolean AS bookmarked
 `
 
 type InsertVisibleFormMessageParams struct {
@@ -125,6 +125,7 @@ type InsertVisibleFormMessageRow struct {
 	CreatedAt       time.Time
 	ChangeCursor    int64
 	FormStatus      string
+	FormSummary     string
 	Bookmarked      bool
 }
 
@@ -141,6 +142,7 @@ func (q *Queries) InsertVisibleFormMessage(ctx context.Context, arg InsertVisibl
 		&i.CreatedAt,
 		&i.ChangeCursor,
 		&i.FormStatus,
+		&i.FormSummary,
 		&i.Bookmarked,
 	)
 	return i, err
@@ -207,6 +209,24 @@ func (q *Queries) SaveFormDraft(ctx context.Context, arg SaveFormDraftParams) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const saveFormSummary = `-- name: SaveFormSummary :exec
+UPDATE form_requests
+SET summary = $3
+WHERE id = $1 AND user_id = $2
+`
+
+type SaveFormSummaryParams struct {
+	ID      uuid.UUID
+	UserID  uuid.UUID
+	Summary string
+}
+
+// 在同一提交事务内写入表单脱敏摘要，供历史消息的折叠回执直接展开回看。
+func (q *Queries) SaveFormSummary(ctx context.Context, arg SaveFormSummaryParams) error {
+	_, err := q.db.Exec(ctx, saveFormSummary, arg.ID, arg.UserID, arg.Summary)
+	return err
 }
 
 const supersedePendingInteractions = `-- name: SupersedePendingInteractions :exec

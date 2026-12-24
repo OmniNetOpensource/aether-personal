@@ -28,6 +28,7 @@ type chatMessage struct {
 	Parts           []messagePart     `json:"parts,omitempty"`
 	CreatedAt       time.Time         `json:"created_at"`
 	FormStatus      string            `json:"form_status,omitempty"`
+	FormSummary     string            `json:"form_summary,omitempty"`
 	Questions       []messageQuestion `json:"questions,omitempty"`
 	Bookmarked      bool              `json:"bookmarked,omitempty"`
 }
@@ -261,12 +262,13 @@ func chatMessagesFromRow(row database.ListChatRowsAfterRow) []chatMessage {
 		return nil
 	}
 	return []chatMessage{{
-		ID:         row.ID.String(),
-		Position:   row.ID,
-		Sender:     "main",
-		Text:       text,
-		FormStatus: row.FormStatus,
-		Bookmarked: row.Bookmarked,
-		CreatedAt:  row.CreatedAt,
+		ID:          row.ID.String(),
+		Position:    row.ID,
+		Sender:      "main",
+		Text:        text,
+		FormStatus:  row.FormStatus,
+		FormSummary: row.FormSummary,
+		Bookmarked:  row.Bookmarked,
+		CreatedAt:   row.CreatedAt,
 	}}
 }

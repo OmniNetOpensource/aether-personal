@@ -15,7 +15,7 @@ import (
 const getChatMessage = `-- name: GetChatMessage :one
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
     coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, c.status, '')::text AS form_status,
-    (b.message_id IS NOT NULL)::boolean AS bookmarked
+    coalesce(f.summary, '')::text AS form_summary, (b.message_id IS NOT NULL)::boolean AS bookmarked
 FROM messages AS m
 LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
 LEFT JOIN credential_requests c ON c.message_id = m.id AND c.user_id = m.user_id
@@ -38,6 +38,7 @@ type GetChatMessageRow struct {
 	CreatedAt       time.Time
 	ChangeCursor    int64
 	FormStatus      string
+	FormSummary     string
 	Bookmarked      bool
 }
 
@@ -54,6 +55,7 @@ func (q *Queries) GetChatMessage(ctx context.Context, arg GetChatMessageParams) 
 		&i.CreatedAt,
 		&i.ChangeCursor,
 		&i.FormStatus,
+		&i.FormSummary,
 		&i.Bookmarked,
 	)
 	return i, err
@@ -62,7 +64,7 @@ func (q *Queries) GetChatMessage(ctx context.Context, arg GetChatMessageParams) 
 const listChatContextAfter = `-- name: ListChatContextAfter :many
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
     coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, c.status, '')::text AS form_status,
-    (b.message_id IS NOT NULL)::boolean AS bookmarked
+    coalesce(f.summary, '')::text AS form_summary, (b.message_id IS NOT NULL)::boolean AS bookmarked
 FROM messages AS m
 LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
 LEFT JOIN credential_requests c ON c.message_id = m.id AND c.user_id = m.user_id
@@ -86,6 +88,7 @@ type ListChatContextAfterRow struct {
 	CreatedAt       time.Time
 	ChangeCursor    int64
 	FormStatus      string
+	FormSummary     string
 	Bookmarked      bool
 }
 
@@ -107,6 +110,7 @@ func (q *Queries) ListChatContextAfter(ctx context.Context, arg ListChatContextA
 			&i.CreatedAt,
 			&i.ChangeCursor,
 			&i.FormStatus,
+			&i.FormSummary,
 			&i.Bookmarked,
 		); err != nil {
 			return nil, err
@@ -122,7 +126,7 @@ func (q *Queries) ListChatContextAfter(ctx context.Context, arg ListChatContextA
 const listChatContextBefore = `-- name: ListChatContextBefore :many
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
     coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, c.status, '')::text AS form_status,
-    (b.message_id IS NOT NULL)::boolean AS bookmarked
+    coalesce(f.summary, '')::text AS form_summary, (b.message_id IS NOT NULL)::boolean AS bookmarked
 FROM messages AS m
 LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
 LEFT JOIN credential_requests c ON c.message_id = m.id AND c.user_id = m.user_id
@@ -146,6 +150,7 @@ type ListChatContextBeforeRow struct {
 	CreatedAt       time.Time
 	ChangeCursor    int64
 	FormStatus      string
+	FormSummary     string
 	Bookmarked      bool
 }
 
@@ -167,6 +172,7 @@ func (q *Queries) ListChatContextBefore(ctx context.Context, arg ListChatContext
 			&i.CreatedAt,
 			&i.ChangeCursor,
 			&i.FormStatus,
+			&i.FormSummary,
 			&i.Bookmarked,
 		); err != nil {
 			return nil, err

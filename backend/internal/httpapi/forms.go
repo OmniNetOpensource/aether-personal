@@ -231,6 +231,15 @@ func (s *server) submitFormRequest(w http.ResponseWriter, r *http.Request, userI
 
 		// content 携带真实表单值供模型使用，user_text 仅存保密字段脱敏后的精简摘要供聊天流、搜索与公开分享使用。
 		summary := forms.FormatUserSummary(resolved.Component, resolved.Title, resolved.SubmitLabel, fields, cleaned)
+		if resolved.Component == "Form" {
+			if err := queries.SaveFormSummary(ctx, database.SaveFormSummaryParams{
+				ID:      resolved.ID,
+				UserID:  userID,
+				Summary: summary,
+			}); err != nil {
+				return err
+			}
+		}
 		messageMap := map[string]any{
 			"role":      "user",
 			"name":      agent.FormEventMessageName,

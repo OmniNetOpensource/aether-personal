@@ -73,6 +73,7 @@ export interface ChatMessage {
   readonly position: string;
   readonly isStreaming?: boolean;
   readonly formStatus?: ChatMessageRow['form_status'];
+  readonly formSummary?: string;
   readonly questions?: readonly MessageQuestion[];
   readonly bookmarked?: boolean;
 }
@@ -231,6 +232,7 @@ export function chatMessageFromRow(row: ChatMessageRow): ChatMessage {
     createdAt: new Date(row.created_at),
     position: row.position,
     formStatus: row.form_status,
+    formSummary: row.form_summary,
     questions: row.questions,
     bookmarked: row.bookmarked === true,
   };
@@ -338,10 +340,11 @@ function mergeMessageList(
       if (message.formStatus === 'pending' && previousStatus && previousStatus !== 'pending')
         continue;
       const mergedQuestions = mergeMessageQuestions(existing.questions, message.questions);
+      const mergedFormSummary = message.formSummary || existing.formSummary;
       next[index] =
-        mergedQuestions === message.questions
+        mergedQuestions === message.questions && mergedFormSummary === message.formSummary
           ? message
-          : { ...message, questions: mergedQuestions };
+          : { ...message, questions: mergedQuestions, formSummary: mergedFormSummary };
     }
   }
   next.sort((a, b) => a.position.localeCompare(b.position));
@@ -1553,7 +1556,17 @@ export const makeChatSession: Effect.Effect<
           const messageID = form?.message_id ?? login?.message_id;
           const nextMessages = messageID
             ? merged.messages.map((message) =>
-                message.id === messageID ? { ...message, formStatus: status } : message,
+                message.id === messageID
+                  ? {
+                      ...message,
+                      formStatus: status,
+                      ...(form?.component === 'Form' &&
+                      status === 'submitted' &&
+                      submittedMessage?.text
+                        ? { formSummary: submittedMessage.text }
+                        : {}),
+                    }
+                  : message,
               )
             : merged.messages;
           return {
