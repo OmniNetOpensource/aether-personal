@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/push"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/sandbox"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/services"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/storage"
@@ -31,16 +32,30 @@ var errLostLease = errors.New("agent execution lease was superseded")
 
 // Runner 是单个用户 Main 在本进程内的一次执行者：每次写库校验 leaseEpoch、写状态校验 leasePrefix 防止跨实例覆盖。
 type Runner struct {
-	manager      *Manager
+	drainCtx     context.Context
 	databasePool *pgxpool.Pool
 	redisClient  *redis.Client
 	modelClient  *http.Client
 	storage      *storage.Store
 	sandbox      *sandbox.Store
 	services     *services.Store
+	push         *push.Service
 	userID       uuid.UUID
 	leaseEpoch   int64
 	leasePrefix  string
+}
+
+// isDraining 判断本实例是否已收到停机排空信号：为真时当前 step 跑完即停，不再开启下一步或重试。
+func (r *Runner) isDraining() bool {
+	return r.drainCtx != nil && r.drainCtx.Err() != nil
+}
+
+// drainDone 返回软停机信号通道，用于打断重试退避等待。
+func (r *Runner) drainDone() <-chan struct{} {
+	if r.drainCtx == nil {
+		return nil
+	}
+	return r.drainCtx.Done()
 }
 
 // lockAndVerifyLease 获取用户消息事务锁并核对 main_lease_epoch 未被新实例递增取代。
@@ -60,7 +75,7 @@ func (r *Runner) lockAndVerifyLease(ctx context.Context, queries *database.Queri
 
 // hasWork 判断当前用户的 Main 是否还有待处理工作。
 func (r *Runner) hasWork(ctx context.Context) (bool, error) {
-	return database.New(r.databasePool).HasMainWork(ctx, r.userID)
+	return database.New(r.databasePool).HasPendingWork(ctx, r.userID)
 }
 
 // notifyChat 使用独立短超时向 Redis 广播聊天状态更新，唤醒持有该用户 WebSocket 的实例查表推送。
@@ -123,7 +138,7 @@ const (
 
 // run 是 agent loop：一轮轮执行三个阶段，直到当前 Agent 没有活、租约失效或进程收到停机取消信号。
 // 每一步的结果都先落库，下一轮再从数据库读，所以进程中断或重启交棒后从任何一步都能接着走。
-// Main 启动与结束时的聊天通知由 Manager 调度层在租约生效后与释放后统一触发。
+// Main 启动与结束时的聊天通知由 Executor 在租约生效后与释放后统一触发。
 func (r *Runner) run(ctx context.Context) error {
 	hasWork, err := r.hasWork(ctx)
 	if err != nil {
@@ -141,7 +156,7 @@ func (r *Runner) run(ctx context.Context) error {
 		}
 	}()
 	for {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || r.isDraining() {
 			return nil
 		}
 		if retry.budget == nil {
@@ -164,7 +179,7 @@ func (r *Runner) run(ctx context.Context) error {
 		if end == roundRetry {
 			continue
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || r.isDraining() {
 			return nil
 		}
 		hasWork, err := r.hasWork(ctx)

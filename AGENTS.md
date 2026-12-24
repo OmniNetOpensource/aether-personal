@@ -36,9 +36,9 @@
 
 核心是 `backend/internal/agent/` 的 agent loop，每一轮依次走三个阶段：
 
-- 请求前 `before_request.go`：整理状态并产出请求——清理上次进程退出的残留、补跑缺回执的工具、必要时在发请求前执行运行中自动压缩（200k）、读个人模型设置、开步骤、组装请求。
+- 请求前 `before_request.go`：整理状态并产出请求——清理上次进程退出的残留、补跑缺回执的工具、按需在发请求前执行上下文自动压缩（200k 运行中硬兜底，或 80k 且距上轮 ≥25 分钟时压旧留新）、读个人模型设置、开步骤、组装请求。
 - 请求 `request.go`：发出请求并收回完整回复——发前在用户消息锁内校验租约与新输入并占位，发出后不再中断。
-- 请求后 `after_request.go`：处理本轮结局——保存回复、必要时在同事务登记 25 分钟延迟热压缩（80k，到期后在 Main 租约内优先压旧留新执行）、执行工具、被新输入取代、临时故障重试、失败收尾；前两个阶段的错误也交给它。
+- 请求后 `after_request.go`：处理本轮结局——保存回复、执行工具、被新输入取代、临时故障重试、失败收尾；前两个阶段的错误也交给它。
 - 循环主体 `runner.go` 只判断还有没有活（含收尾任务提醒），按顺序调用三个阶段，不放业务逻辑。
 
 修改 agent loop 前，先说明改动属于哪个阶段；业务改动只落在三个阶段内。阶段之间只通过 `modelRequest` 与 `chatResponse` 交接，不互相调用阶段入口（共用的函数除外，如压缩复用 `sendModelRequest`、请求前补跑工具复用 `executeToolCalls`）。修改循环主体本身须单独取得用户确认。
@@ -46,7 +46,7 @@
 ## 技术栈
 
 - 后端：Go `1.27.2`、标准库 `net/http`、`log/slog`、pgx v5（`pgxpool`）、`redis/go-redis` v9。
-- 数据库与信号协调：PostgreSQL 18 + pgvector（保存全部持久状态与租约栅栏代数，主键 `uuidv7()`）；Redis 8（纯内存无持久化，传递跨实例唤醒队列、用户临时租约、思考打断与聊天推送广播）。
+- 数据库与信号协调：PostgreSQL 18 + pgvector（保存全部持久状态与租约栅栏代数，主键 `uuidv7()`）；Redis 8（纯内存无持久化，保存用户临时租约、活跃流式事件流与跨实例聊天推送广播）。
 - 迁移：goose（`go tool goose`，版本固定在 `go.mod`）。
 - 数据库访问：sqlc `v1.31.1`（单独安装），手写 SQL 在 `backend/db/queries/`，生成代码在 `backend/internal/database/` 并提交进仓库，不要手改。
 - 模型：内置 OpenRouter（环境变量 `OPENROUTER_API_KEY`）、官方 Google Gemini（环境变量 `GEMINI_API_KEY`）与部署级 ChatGPT 订阅（OAuth 2.0 + PKCE，由 `scripts/chatgpt-auth.py` 授权并加密存库），底层共用与供应商无关的 `backend/internal/llm/` 协议包（OpenAI 兼容、OpenAI 原生 Responses、Gemini 原生，上下文压缩沿用发起步骤的模型）；存储与沙箱：私有 Cloudflare R2（直连并发读取）、阿里云 FC Agent Sandbox + AgenticFS 持久工作区。
@@ -93,7 +93,7 @@ SQL
 ## 约定
 
 - 提示词语言：`backend/internal/agent/prompt.go` 中的系统指令、上下文压缩与事件触发提示词（以及后续新增或调整的 Agent 提示词）一律使用平实、紧凑的中文编写，并按语义拆段或分点排布以便快速扫读；协议消息名常量（`current_time`、`schedule_event`、`collector_digest`、`credential_event`、`form_event`）与技术标识符（环境变量、HTTP API 路径与参数、沙箱路径、工具名、JSON 字段名、OpenUI 组件名等）保持原样不译。
-- 基础设施与第三方服务凭证（`OPENROUTER_API_KEY`、`GEMINI_API_KEY`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY`、`AMAP_API_KEY`、`FLYAI_API_KEY`、`R2_*`、`SANDBOX_*`、`SMS_ALIYUN_*`）统一来自环境变量；上下文压缩策略（`hotCompactAtTokens = 80000`、`hotCompactDelay = 25m`、`runtimeCompactAtTokens = 200000`）作为 Agent 运行时常量维护在 `after_request.go`。每用户模型配置保存在 PostgreSQL `user_model_settings`（新用户创建时写入主模型 `chatgpt:gpt-6.3-astra`、备用模型 `openrouter/free`、朗读模型 `google/gemini-3.8-flash-lite-tts` 与音色 `Kore`，按需直接改库，App 不暴露模型选择器）；管理看板仅提供运行过程观测，不再承担配置职责；部署级 ChatGPT 订阅由维护者本机运行 `scripts/chatgpt-auth.py` 授权并加密存库。`SERVICE_ENCRYPTION_KEY` 由部署端提供并单独备份（用于加密 ChatGPT OAuth 与沙箱令牌）；`APP_ENV` 必须为 `dev` 或 `prod`，无默认值。缺少业务服务 Key 不阻止启动，调用该服务时报未配置。
+- 基础设施与第三方服务凭证（`OPENROUTER_API_KEY`、`GEMINI_API_KEY`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`EVERYINFRA_API_KEY`、`ALIYUN_FC_API_KEY`、`AMAP_API_KEY`、`FLYAI_API_KEY`、`R2_*`、`SANDBOX_*`、`SMS_ALIYUN_*`）统一来自环境变量；上下文压缩策略（`idleCompactAtTokens = 80000`、`idleCompactAfter = 25m`、`runtimeCompactAtTokens = 200000`）作为 Agent 运行时常量维护在 `before_request.go`。每用户模型配置保存在 PostgreSQL `user_model_settings`（新用户创建时写入主模型 `chatgpt:gpt-6.3-astra`、备用模型 `openrouter/free`、朗读模型 `google/gemini-3.8-flash-lite-tts` 与音色 `Kore`，按需直接改库，App 不暴露模型选择器）；管理看板仅提供运行过程观测，不再承担配置职责；部署级 ChatGPT 订阅由维护者本机运行 `scripts/chatgpt-auth.py` 授权并加密存库。`SERVICE_ENCRYPTION_KEY` 由部署端提供并单独备份（用于加密 ChatGPT OAuth 与沙箱令牌）；`APP_ENV` 必须为 `dev` 或 `prod`，无默认值。缺少业务服务 Key 不阻止启动，调用该服务时报未配置。
 - 迁移文件按 `00001_...sql` 顺序编号，包含 Up 与 Down；新增迁移后不在本地执行、回滚或再执行来验证。自 `00097` 起永远禁止在迁移或运维 SQL 中执行任何 `DROP` 或 `TRUNCATE` 操作（由 `scripts/check-migrations.py`、CI/部署流水线与 PostgreSQL `forbid_sql_drop` 事件触发器共同强制拦截）。
 - 表结构：固定取值的字段用 `text` + `CHECK`，不用 enum；外键一律 `ON DELETE CASCADE`。
 - sqlc 生成类型：不能为空的列用普通类型，能为空的列加 `*`（`nil` 表示空）；UUID 用 `google/uuid`，时间用 `time.Time`，`numeric` 用 `shopspring/decimal`。

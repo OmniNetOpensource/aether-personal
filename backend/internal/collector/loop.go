@@ -43,13 +43,13 @@ return 0
 `
 
 // Run 作为独立后台协程周期扫描待处理采集队列，并通过有界并发处理各用户的累积投递与决策评估。
-func Run(ctx context.Context, pool *pgxpool.Pool, redisClient *redis.Client, serviceSettings *services.Store, manager *agent.Manager) {
+func Run(ctx context.Context, pool *pgxpool.Pool, redisClient *redis.Client, serviceSettings *services.Store, agents *agent.Executor) {
 	httpClient := &http.Client{Timeout: triageTimeout}
 	ticker := time.NewTicker(scanInterval)
 	defer ticker.Stop()
 
 	for {
-		scanPendingWork(ctx, pool, redisClient, serviceSettings, manager, httpClient, time.Now().UTC())
+		scanPendingWork(ctx, pool, redisClient, serviceSettings, agents, httpClient, time.Now().UTC())
 		select {
 		case <-ctx.Done():
 			return
@@ -64,7 +64,7 @@ func scanPendingWork(
 	pool *pgxpool.Pool,
 	redisClient *redis.Client,
 	serviceSettings *services.Store,
-	manager *agent.Manager,
+	agents *agent.Executor,
 	httpClient *http.Client,
 	now time.Time,
 ) {
@@ -97,7 +97,7 @@ func scanPendingWork(
 		}
 		batchWG.Go(func() {
 			defer func() { <-sem }()
-			if err := processUser(ctx, pool, redisClient, serviceSettings, manager, httpClient, work, now, maxWaitCutoff); err != nil && ctx.Err() == nil {
+			if err := processUser(ctx, pool, redisClient, serviceSettings, agents, httpClient, work, now, maxWaitCutoff); err != nil && ctx.Err() == nil {
 				slog.Error("process collector work failed", "user_id", work.UserID, "error", err)
 			}
 		})
@@ -111,7 +111,7 @@ func processUser(
 	pool *pgxpool.Pool,
 	redisClient *redis.Client,
 	serviceSettings *services.Store,
-	manager *agent.Manager,
+	agents *agent.Executor,
 	httpClient *http.Client,
 	work database.ListUsersWithPendingCollectorWorkRow,
 	now time.Time,
@@ -130,12 +130,12 @@ func processUser(
 
 	// 累积阈值优先于决策模型：达到条数、总字数或最长等待上限时直接全量清空队列唤醒 Main，省去一次决策调用。
 	if reason := accumulationTriggerReason(work, maxWaitCutoff); reason != "" {
-		return deliverDigest(ctx, pool, manager, work.UserID, deliveryMeta{TriggerReason: reason})
+		return deliverDigest(ctx, pool, agents, work.UserID, deliveryMeta{TriggerReason: reason})
 	}
 	if !work.HasDueTriage {
 		return nil
 	}
-	return triageEvents(ctx, pool, serviceSettings, manager, httpClient, work.UserID, now)
+	return triageEvents(ctx, pool, serviceSettings, agents, httpClient, work.UserID, now)
 }
 
 // accumulationTriggerReason 判断当前用户的待处理事件是否已触达条数、总字符数或最长等待时长上限。

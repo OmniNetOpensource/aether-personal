@@ -1,5 +1,5 @@
-// 本文件是 agent loop 的请求后阶段：处理本轮的结局。成功就保存回复、登记 OpenUI 交互和必要的回复后延迟热压缩
-// 或执行工具；到期热压缩与共享的上下文压缩提交也位于本文件；被新输入取代或遇到临时故障就安排下一轮；其余失败在这里统一收尾。
+// 本文件是 agent loop 的请求后阶段：处理本轮的结局。成功就保存回复、登记 OpenUI 交互或执行工具；
+// 被新输入取代或遇到临时故障就安排下一轮；其余失败在这里统一收尾。
 
 package agent
 
@@ -52,7 +52,7 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 		if err := r.saveReply(ctx, stepID, replyID, response, replyTexts, through, final); err != nil {
 			return r.failRun(ctx, through, err)
 		}
-		// 最终回复已落库，推送已发起，延迟热压缩待办已在同事务登记。
+		// 最终回复已落库，推送已发起。
 		if final {
 			return roundDone, nil
 		}
@@ -92,6 +92,9 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 		if err := r.abandonAttempt(ctx, stepID, err.Error()); err != nil {
 			return r.failRun(ctx, through, err)
 		}
+		if r.isDraining() {
+			return roundStop, nil
+		}
 		retry.usingBackup = true
 		retry.retries = 0
 		return roundRetry, nil
@@ -100,10 +103,15 @@ func (r *Runner) afterRequest(ctx context.Context, retry *modelRetry, through in
 	if err := r.abandonAttempt(ctx, stepID, err.Error()); err != nil {
 		return r.failRun(ctx, through, err)
 	}
+	if r.isDraining() {
+		return roundStop, nil
+	}
 	delay := retryBackoff(retry.retries)
 	retry.retries++
 	select {
 	case <-ctx.Done():
+		return roundStop, nil
+	case <-r.drainDone():
 		return roundStop, nil
 	case <-retry.budget.Done():
 		return r.failRun(ctx, through, context.Cause(retry.budget))
@@ -131,7 +139,7 @@ func (r *Runner) abandonAttempt(ctx context.Context, stepID uuid.UUID, reason st
 	return nil
 }
 
-// saveReply 在同一租约事务内发布助手消息、交互请求、步骤记账和延迟热压缩登记。
+// saveReply 在同一租约事务内发布助手消息、交互请求与步骤记账。
 func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, response chatResponse, replyTexts []string, through int64, final bool) error {
 	// 在用户消息锁外处理模型输出。交互声明不合法时只展示正文，不让错误定义覆盖已有请求。
 	replyText := strings.Join(replyTexts, "\n\n")
@@ -166,7 +174,6 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 			}
 		}
 	}
-	scheduleHotCompact := final && replyText != "" && response.Usage.PromptTokens != nil && *response.Usage.PromptTokens >= hotCompactAtTokens
 	err := pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
 		queries := database.New(tx)
 		if err := r.lockAndVerifyLease(ctx, queries); err != nil {
@@ -207,24 +214,13 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 				}
 			}
 		}
-		if err := queries.FinishStep(ctx, database.FinishStepParams{
+		return queries.FinishStep(ctx, database.FinishStepParams{
 			ID:                stepID,
 			InputTokens:       response.Usage.PromptTokens,
 			CachedInputTokens: response.Usage.CachedTokens,
 			OutputTokens:      response.Usage.CompletionTokens,
 			Cost:              response.Usage.Cost,
-		}); err != nil {
-			return err
-		}
-		if scheduleHotCompact {
-			return queries.UpsertPendingHotCompaction(ctx, database.UpsertPendingHotCompactionParams{
-				UserID:  r.userID,
-				StepID:  stepID,
-				ReplyID: replyID,
-				DueAt:   time.Now().UTC().Add(hotCompactDelay),
-			})
-		}
-		return nil
+		})
 	})
 	if err != nil {
 		return err
@@ -239,290 +235,16 @@ func (r *Runner) saveReply(ctx context.Context, stepID, replyID uuid.UUID, respo
 
 // notifyPushFinalReply 在一轮最终回复落库后异步投递离线设备通知，正文为清理 Markdown 标记后的纯文本预览。
 func (r *Runner) notifyPushFinalReply(replyText string) {
-	if r.manager == nil || r.manager.push == nil {
+	if r.push == nil {
 		return
 	}
-	r.manager.push.SendAsync(r.userID, push.Payload{
+	r.push.SendAsync(r.userID, push.Payload{
 		Title:   "aether",
 		Body:    push.ReplyPreview(replyText, push.DefaultReplyPreviewRunes),
 		URL:     "/",
 		Tag:     "aether-reply",
 		Urgency: "normal",
 	})
-}
-
-const (
-	// hotCompactAtTokens 是最终回复后登记延迟热压缩的输入 Token 阈值；属于 Agent 运行时策略常量，不经环境变量配置。
-	hotCompactAtTokens int32 = 80000
-	// hotCompactDelay 是最终回复后等待用户追问的空闲时长；25 分钟覆盖多数离场追问，同时尽量在缓存失效前完成压缩。
-	hotCompactDelay = 25 * time.Minute
-	// runtimeCompactAtTokens 是请求前阶段触发自动运行中压缩的输入 Token 阈值，防止连续对话或长工具链无限膨胀。
-	runtimeCompactAtTokens int32 = 200000
-	// hotCompactKeepMaxTurns 与 hotCompactKeepMaxBytes 控制热压缩“压旧留新”时保留尾部原文的轮次与字节上限，
-	// 既避免刚聊完就断片，也防止留尾过大导致下一轮立刻再次撞上 80k 触发线。
-	hotCompactKeepMaxTurns = 2
-	hotCompactKeepMaxBytes = 40 * 1024
-)
-
-// sumContextRowBytes 统计给定消息切片原始 JSON 内容的总字节数，用作压旧留新切分时的轻量体量估算。
-func sumContextRowBytes(rows []database.ListAgentContextRowsRow) int {
-	total := 0
-	for _, row := range rows {
-		total += len(row.Content)
-	}
-	return total
-}
-
-// isCleanCompactionBoundary 检查在 cutIndex 处切分时，左右两侧的工具调用与工具回执是否各自完全闭合，
-// 防止并发插话把同一组 assistant(tool_calls) 与 tool 回执拆散到摘要前后。
-func isCleanCompactionBoundary(rows []database.ListAgentContextRowsRow, cutIndex int) bool {
-	leftCalls := map[string]bool{}
-	leftResults := map[string]bool{}
-	for _, row := range rows[:cutIndex+1] {
-		message := parseContextMessage(row.Content)
-		switch message.Role {
-		case "assistant":
-			for _, call := range message.ToolCalls {
-				leftCalls[call.ID] = true
-			}
-		case "tool":
-			leftResults[message.ToolCallID] = true
-		}
-	}
-	if len(leftCalls) != len(leftResults) {
-		return false
-	}
-	for callID := range leftCalls {
-		if !leftResults[callID] {
-			return false
-		}
-	}
-	rightCalls := map[string]bool{}
-	for _, row := range rows[cutIndex+1:] {
-		message := parseContextMessage(row.Content)
-		if message.Role == "assistant" {
-			for _, call := range message.ToolCalls {
-				rightCalls[call.ID] = true
-			}
-		}
-	}
-	for _, row := range rows[cutIndex+1:] {
-		message := parseContextMessage(row.Content)
-		if message.Role == "tool" && !rightCalls[message.ToolCallID] {
-			return false
-		}
-	}
-	return true
-}
-
-// selectHotCompactionCut 为热压缩选择“压旧留新”的严格前缀切分点：
-// 优先保留尾部最近 2 轮完整原文（其次退到 1 轮），前提是待压缩段包含非摘要消息、尾段不超过 40 KiB 且不超过整代一半、
-// 且切分边界不拆散任何工具调用对；不满足时回退为全量压缩。
-func selectHotCompactionCut(rows []database.ListAgentContextRowsRow) (cutIndex int, keptTail bool) {
-	fullCut := len(rows) - 1
-	if len(rows) == 0 {
-		return -1, false
-	}
-	firstNonSummary := 0
-	if rows[0].IsSummary {
-		firstNonSummary = 1
-	}
-	var turnStarts []int
-	for index := firstNonSummary; index < len(rows); index++ {
-		message := parseContextMessage(rows[index].Content)
-		if message.Role == "user" {
-			turnStarts = append(turnStarts, index)
-		}
-	}
-	if len(turnStarts) <= 1 {
-		return fullCut, false
-	}
-	totalBytes := sumContextRowBytes(rows)
-	maxKeep := min(hotCompactKeepMaxTurns, len(turnStarts)-1)
-	for keepTurns := maxKeep; keepTurns >= 1; keepTurns-- {
-		tailStart := turnStarts[len(turnStarts)-keepTurns]
-		candidate := tailStart - 1
-		if candidate < firstNonSummary {
-			continue
-		}
-		tailBytes := sumContextRowBytes(rows[tailStart:])
-		if tailBytes > hotCompactKeepMaxBytes || tailBytes*2 > totalBytes {
-			continue
-		}
-		if !isCleanCompactionBoundary(rows, candidate) {
-			continue
-		}
-		return candidate, true
-	}
-	return fullCut, false
-}
-
-// runDueHotCompaction 在当前 Main 租约保护下执行已到期的延迟热压缩：
-// 执行前在消息锁内复核无新待办且目标回复仍在上下文末尾；成功或业务失败后清理待办行，停机取消与失租约则留给存活实例接管。
-func (r *Runner) runDueHotCompaction(ctx context.Context) error {
-	compactCtx, cancel := context.WithTimeout(ctx, modelRequestTimeout)
-	defer cancel()
-
-	var pending database.GetDueHotCompactionRow
-	var rows []database.ListAgentContextRowsRow
-	var shouldRun bool
-	err := pgx.BeginFunc(compactCtx, r.databasePool, func(tx pgx.Tx) error {
-		q := database.New(tx)
-		if err := r.lockAndVerifyLease(compactCtx, q); err != nil {
-			return err
-		}
-		hasWork, err := q.HasMainWork(compactCtx, r.userID)
-		if err != nil {
-			return err
-		}
-		if hasWork {
-			return q.DeletePendingHotCompaction(compactCtx, r.userID)
-		}
-		item, err := q.GetDueHotCompaction(compactCtx, r.userID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		contextRows, err := q.ListAgentContextRows(compactCtx, r.userID)
-		if err != nil {
-			return err
-		}
-		if len(contextRows) == 0 || contextRows[len(contextRows)-1].ID != item.ReplyID {
-			return q.DeletePendingHotCompactionByReply(compactCtx, database.DeletePendingHotCompactionByReplyParams{
-				UserID:  r.userID,
-				ReplyID: item.ReplyID,
-			})
-		}
-		// 清理先前可能因进程异常退出遗留的未结束步骤，避免管理看板出现悬挂步骤。
-		interrupted := "interrupted before the step finished"
-		if err := q.FailUnfinishedSteps(compactCtx, database.FailUnfinishedStepsParams{UserID: r.userID, Error: &interrupted}); err != nil {
-			return err
-		}
-		pending = item
-		rows = contextRows
-		shouldRun = true
-		return nil
-	})
-	if err != nil || !shouldRun {
-		return err
-	}
-	cutIndex, keptTail := selectHotCompactionCut(rows)
-	if err := r.compactContext(compactCtx, rows[:cutIndex+1], rows[cutIndex].Sequence, pending.Model, "hot_compact", keptTail); err != nil {
-		if ctx.Err() != nil || errors.Is(err, errLostLease) {
-			return err
-		}
-		slog.Error("hot compaction failed", "user_id", r.userID, "reply_id", pending.ReplyID, "error", err)
-		// 失败后按 reply_id 清除本次待办，避免周期扫描每 5 秒无限重试同一失败回复。
-		cleanup, cancelCleanup := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancelCleanup()
-		if clearErr := pgx.BeginFunc(cleanup, r.databasePool, func(tx pgx.Tx) error {
-			q := database.New(tx)
-			if err := r.lockAndVerifyLease(cleanup, q); err != nil {
-				return err
-			}
-			return q.DeletePendingHotCompactionByReply(cleanup, database.DeletePendingHotCompactionByReplyParams{
-				UserID:  r.userID,
-				ReplyID: pending.ReplyID,
-			})
-		}); clearErr != nil && !errors.Is(clearErr, errLostLease) {
-			slog.Error("clear failed pending hot compaction failed", "user_id", r.userID, "reply_id", pending.ReplyID, "error", clearErr)
-		}
-	}
-	return nil
-}
-
-// compactContext 在当前 Main 租约保护下复用旧世代前缀生成压缩摘要，并按 purpose（hot_compact/compact）与步骤用量原子提交。
-func (r *Runner) compactContext(ctx context.Context, rows []database.ListAgentContextRowsRow, through int64, model, purpose string, keptTail bool) error {
-	queries := database.New(r.databasePool)
-	hasCollector, err := queries.HasCollectorAccess(ctx, r.userID)
-	if err != nil {
-		return err
-	}
-	wikiIndex, err := loadWikiIndex(ctx, queries, r.userID)
-	if err != nil {
-		return err
-	}
-	prompt := runtimeCompactPrompt
-	summaryPrefix := runtimeContextSummaryPrompt
-	if purpose == "hot_compact" {
-		prompt = hotCompactPrompt
-		if keptTail {
-			prompt += "\n\n" + hotCompactPartialTailNote
-		}
-		summaryPrefix = hotContextSummaryPrompt
-	}
-	request := r.buildAgentRequest(rows, model, hasCollector, wikiIndex)
-	request.Messages = append(request.Messages, runtimeMessage("compaction", compactInstructions+"\n\n"+prompt))
-	var compactStepID uuid.UUID
-	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
-		txQueries := database.New(tx)
-		if err := r.lockAndVerifyLease(ctx, txQueries); err != nil {
-			return err
-		}
-		var err error
-		compactStepID, err = txQueries.StartCompactStep(ctx, database.StartCompactStepParams{
-			UserID:  r.userID,
-			Model:   model,
-			Purpose: purpose,
-		})
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	committed := false
-	defer func() {
-		if committed {
-			return
-		}
-		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		failure := "compaction did not commit; original context preserved"
-		_ = queries.FinishStep(cleanup, database.FinishStepParams{ID: compactStepID, Error: &failure})
-	}()
-	result, _, err := r.sendModelRequest(ctx, request)
-	if err != nil {
-		return fmt.Errorf("compact context: %w", err)
-	}
-	message := result.Choices[0].Message
-	summary := AssistantTextToUser(message)
-	if summary == "" || len(parseContextMessage(message).ToolCalls) > 0 {
-		return errors.New("compact response must contain summary text without tool calls")
-	}
-	summaryJSON, _ := json.Marshal(map[string]any{"role": "user", "name": "context_summary", "content": summaryPrefix + "\n\n" + summary})
-	err = pgx.BeginFunc(ctx, r.databasePool, func(tx pgx.Tx) error {
-		q := database.New(tx)
-		if err := r.lockAndVerifyLease(ctx, q); err != nil {
-			return err
-		}
-		if err := q.InsertContextSummary(ctx, database.InsertContextSummaryParams{
-			UserID:                 r.userID,
-			Content:                summaryJSON,
-			StepID:                 &compactStepID,
-			SummaryThroughSequence: &through,
-		}); err != nil {
-			return err
-		}
-		if purpose == "hot_compact" {
-			if err := q.DeletePendingHotCompaction(ctx, r.userID); err != nil {
-				return err
-			}
-		}
-		return q.FinishStep(ctx, database.FinishStepParams{
-			ID:                compactStepID,
-			InputTokens:       result.Usage.PromptTokens,
-			CachedInputTokens: result.Usage.CachedTokens,
-			OutputTokens:      result.Usage.CompletionTokens,
-			Cost:              result.Usage.Cost,
-		})
-	})
-	if err != nil {
-		return err
-	}
-	committed = true
-	return nil
 }
 
 // turnStatusTracker 在单轮并发工具执行期间汇总在飞工具的状态文案，仅在派生结果变化时更新 Redis 租约状态并广播聊天刷新。
