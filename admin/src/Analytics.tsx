@@ -19,6 +19,7 @@ const featureCatalog: readonly (readonly [string, string])[] = [
   ['play_speech', '语音朗读'],
   ['copy_message', '复制回复'],
   ['quote_message', '划词引用'],
+  ['open_shared_files', '收发文件'],
   ['open_history_search', '搜索历史聊天'],
   ['open_credentials', '已保存账号'],
   ['open_account_settings', '账号与密码'],
@@ -27,11 +28,7 @@ const featureCatalog: readonly (readonly [string, string])[] = [
 ];
 
 // legacyFeatureLabels 保留已下线或迁移入口的中文映射，确保历史窗口中的旧事件仍可读而不计入 0 次补全。
-const featureLabels = new Map<string, string>([
-  ...featureCatalog,
-  ['open_shared_files', '共享文件'],
-  ['open_schedules', '定时安排'],
-]);
+const featureLabels = new Map<string, string>([...featureCatalog, ['open_schedules', '定时安排']]);
 
 const rangeLabels: Readonly<Record<AnalyticsRange, string>> = {
   '24h': '近 24 小时',

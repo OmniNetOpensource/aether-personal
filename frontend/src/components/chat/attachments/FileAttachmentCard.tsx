@@ -126,27 +126,41 @@ const categoryClasses: Record<FileCategory, string> = {
   default: 'bg-ft-default-bg text-ft-default-fg',
 };
 
-// FileTypeBadgeView 渲染带类别图形与扩展名短标的文件类型图标，支持标准 34px 与用户气泡大号 44px 两种尺寸。
+type FileBadgeSize = 'sm' | 'md' | 'lg';
+
+// FileTypeBadgeView 渲染带类别图形与扩展名短标的文件类型图标，支持标准 34px、文件列表 40px 与用户气泡 44px 三种尺寸。
 function FileTypeBadgeView({
   name,
   mimeType,
   uploading = false,
-  large = false,
+  size = 'sm',
 }: {
   name: string;
   mimeType?: string;
   uploading?: boolean;
-  large?: boolean;
+  size?: FileBadgeSize;
 }) {
   const { category, label } = classifyFile(name, mimeType);
-  const iconClass = large ? 'size-[18px] shrink-0' : 'size-3.5 shrink-0';
+  const boxClass =
+    size === 'lg'
+      ? 'size-11 rounded-[10px]'
+      : size === 'md'
+        ? 'size-10 rounded-[10px]'
+        : 'size-[34px] rounded-sm';
+  const iconClass =
+    size === 'lg'
+      ? 'size-[18px] shrink-0'
+      : size === 'md'
+        ? 'size-[15px] shrink-0'
+        : 'size-3.5 shrink-0';
+  const labelClass = size === 'lg' ? 'text-[9px]' : size === 'md' ? 'text-[8.5px]' : 'text-[8px]';
   return (
     <span
-      className={`grid shrink-0 overflow-hidden ${large ? 'size-11 rounded-[10px]' : 'size-[34px] rounded-sm'} ${categoryClasses[category]}`}
+      className={`grid shrink-0 overflow-hidden ${boxClass} ${categoryClasses[category]}`}
       aria-hidden="true"
     >
       <span
-        className={`col-start-1 row-start-1 flex flex-col items-center justify-center ${large ? 'gap-0.5' : 'gap-[1px]'}`}
+        className={`col-start-1 row-start-1 flex flex-col items-center justify-center ${size === 'lg' ? 'gap-0.5' : 'gap-[1px]'}`}
       >
         {category === 'sheet' ? (
           <svg
@@ -225,7 +239,7 @@ function FileTypeBadgeView({
         )}
         <span
           // design-guard-allow: 8px/9px uppercase file-extension micro-badge requires 700 weight for legibility
-          className={`font-mono font-bold leading-none tracking-[0.03em] uppercase ${large ? 'text-[9px]' : 'text-[8px]'}`}
+          className={`font-mono font-bold leading-none tracking-[0.03em] uppercase ${labelClass}`}
         >
           {label}
         </span>
@@ -244,12 +258,14 @@ export function FileTypeBadge({
   name,
   mimeType,
   uploading = false,
+  size = 'sm',
 }: {
   name: string;
   mimeType?: string;
   uploading?: boolean;
+  size?: FileBadgeSize;
 }) {
-  return <FileTypeBadgeView name={name} mimeType={mimeType} uploading={uploading} />;
+  return <FileTypeBadgeView name={name} mimeType={mimeType} uploading={uploading} size={size} />;
 }
 
 // FileAttachmentCard 渲染消息气泡中的文件下载卡片，支持历史消息、用户托盘与 OpenUI 行内文件。
@@ -262,7 +278,9 @@ export function FileAttachmentCard({
 }) {
   const inline = variant === 'inline';
   const isTray = variant === 'tray';
-  const badge = <FileTypeBadgeView name={file.name} mimeType={file.mime_type} large={isTray} />;
+  const badge = (
+    <FileTypeBadgeView name={file.name} mimeType={file.mime_type} size={isTray ? 'lg' : 'sm'} />
+  );
   const baseClass = inline
     ? 'flex items-center min-w-0 gap-3 py-[13px] text-ink no-underline hover:text-accent-text'
     : isTray

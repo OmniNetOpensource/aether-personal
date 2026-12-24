@@ -21,6 +21,7 @@ import {
   getAuthConfigEffect,
   getAuthSessionEffect,
   listBookmarksEffect,
+  listChatFilesEffect,
   loginAccountEffect,
   logoutAuthSessionEffect,
   registerAccountEffect,
@@ -34,6 +35,8 @@ import type {
   AuthToken,
   ChatBookmarksResult,
   ChatSearchResults,
+  ChatSharedFileKind,
+  ChatSharedFilesResult,
   InitialMessages,
   MessageContextResult,
   UpdateAccountInput,
@@ -276,6 +279,11 @@ export interface ChatSession {
     readonly keyword?: string;
     readonly before?: string;
   }) => Effect.Effect<ChatBookmarksResult, ChatCommandError>;
+  readonly listChatFiles: (options: {
+    readonly kind: ChatSharedFileKind;
+    readonly keyword?: string;
+    readonly before?: string;
+  }) => Effect.Effect<ChatSharedFilesResult, ChatCommandError>;
   readonly setMessageBookmark: (
     messageID: string,
     bookmarked: boolean,
@@ -1957,6 +1965,26 @@ export const makeChatSession: Effect.Effect<
           yield* reconcileServerBookmarks(observed, startedSeq);
         }
         return result;
+      }),
+
+    listChatFiles: (options) =>
+      Effect.gen(function* () {
+        const current = yield* getState;
+        if (!current.token) {
+          return yield* Effect.fail(new AuthError({ message: '登录已过期，请重新登录' }));
+        }
+        const trimmedKeyword = options.keyword?.trim();
+        return yield* provideApi(
+          listChatFilesEffect(current.token, {
+            kind: options.kind,
+            keyword: trimmedKeyword ? trimmedKeyword : undefined,
+            before: options.before,
+          }),
+        ).pipe(
+          Effect.tapError((error) =>
+            error instanceof AuthError ? handleAuthExpired('登录已过期，请重新登录') : Effect.void,
+          ),
+        );
       }),
 
     setMessageBookmark: (messageID, nextBookmarked, currentBookmarked) =>
