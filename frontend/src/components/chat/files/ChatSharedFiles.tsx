@@ -15,7 +15,7 @@ import {
   ModalDialog,
 } from '../../ModalDialog.js';
 import { FileTypeBadge } from '../attachments/FileAttachmentCard.js';
-import { ImageLightbox, imageDownloadURL, type PreviewGroup } from '../attachments/ImagePreview.js';
+import { ImageLightbox, type PreviewGroup } from '../attachments/ImagePreview.js';
 import {
   HistoryMessages,
   type ChatJumpTarget,
@@ -193,10 +193,10 @@ export function ChatSharedFiles({
     return groups;
   }, [files]);
 
-  // 打开灯箱时汇总当前已加载的可用图片，支持左右翻页浏览。
+  // 打开灯箱时汇总当前已加载的全部图片，支持左右翻页浏览。
   const openImageLightbox = useCallback(
     (target: ChatSharedFile) => {
-      const available = files.filter((item) => item.kind === 'image' && !!item.url);
+      const available = files.filter((item) => item.kind === 'image');
       const index = available.findIndex((item) => fileItemKey(item) === fileItemKey(target));
       if (index < 0) return;
       setLightbox({
@@ -204,7 +204,7 @@ export function ChatSharedFiles({
         images: available.map((item) => ({
           name: fileDisplayName(item),
           url: item.url,
-          downloadURL: item.download_url || imageDownloadURL(item.storage_url, item.name),
+          downloadURL: item.download_url,
         })),
       });
     },
@@ -384,7 +384,7 @@ export function ChatSharedFiles({
 
           <div className="flex shrink-0 items-center justify-between gap-2.5 border-b border-line px-4 py-2 max-[700px]:px-3.5">
             <div
-              role="tablist"
+              role="group"
               aria-label="按类型筛选"
               className="inline-flex items-center gap-0.5 rounded-[10px] border border-line bg-canvas p-[3px]"
             >
@@ -394,8 +394,7 @@ export function ChatSharedFiles({
                   <button
                     key={tab.value}
                     type="button"
-                    role="tab"
-                    aria-selected={active}
+                    aria-pressed={active}
                     className={`rounded-[7px] border-0 px-3 py-1 text-[13px] leading-[18px] font-medium transition-[background-color,color] duration-140 motion-reduce:transition-none ${
                       active
                         ? 'bg-surface text-ink shadow-row'
@@ -598,7 +597,7 @@ function SharedFileRow({
 }) {
   const displayName = fileDisplayName(item);
   const createdAt = new Date(item.created_at);
-  const hasPreview = item.kind === 'image' && !!item.url;
+  const isImage = item.kind === 'image';
 
   return (
     <div
@@ -610,10 +609,10 @@ function SharedFileRow({
             : 'hover:bg-surface-muted'
       }`}
     >
-      {hasPreview && (
+      {isImage && (
         <button
           type="button"
-          className="block size-10 shrink-0 cursor-zoom-in overflow-hidden rounded-[10px] border border-line bg-file-surface p-0"
+          className="block size-10 shrink-0 cursor-zoom-in overflow-hidden rounded-[10px] border border-line bg-file-surface p-0 focus-visible:outline-gold focus-visible:-outline-offset-2"
           aria-label={`预览图片：${displayName}`}
           onClick={onPreviewImage}
         >
@@ -633,24 +632,7 @@ function SharedFileRow({
         className="flex min-w-0 flex-1 items-center gap-2.5 border-0 bg-transparent p-0 text-left text-ink"
         onClick={(event) => onOpenContext(event.currentTarget)}
       >
-        {!hasPreview &&
-          (item.kind === 'image' ? (
-            <span
-              className="grid size-10 shrink-0 place-items-center rounded-[10px] border border-line bg-file-surface text-ink-muted"
-              aria-hidden="true"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                className="size-[18px] fill-none stroke-current stroke-[1.7] [stroke-linecap:round] [stroke-linejoin:round]"
-              >
-                <rect x="3.5" y="4.5" width="17" height="15" rx="2.2" />
-                <circle cx="9" cy="10" r="1.5" />
-                <path d="m4.5 16.5 4.8-4.5 3.4 3.2 2.5-2.3 4.3 3.6" />
-              </svg>
-            </span>
-          ) : (
-            <FileTypeBadge name={displayName} mimeType={item.mime_type} size="md" />
-          ))}
+        {!isImage && <FileTypeBadge name={displayName} mimeType={item.mime_type} size="md" />}
 
         <span className="min-w-0 flex-1">
           <span
@@ -667,31 +649,23 @@ function SharedFileRow({
             <span>{formatFileSize(item.size)}</span>
             <span aria-hidden="true">·</span>
             <MessageTimestamp createdAt={createdAt} timeOnly />
-            {!item.download_url && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="text-error">链接暂不可用</span>
-              </>
-            )}
           </span>
         </span>
       </button>
 
-      {item.download_url && (
-        <a
-          className="grid size-8 shrink-0 place-items-center rounded-[8px] bg-transparent text-ink-muted no-underline transition-[background-color,color] duration-140 hover:bg-quote-surface hover:text-ink focus-visible:bg-quote-surface focus-visible:text-ink motion-reduce:transition-none [&_svg]:size-4 [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]"
-          href={item.download_url}
-          target="_blank"
-          rel="noopener noreferrer"
-          download={displayName}
-          title="下载原文件"
-          aria-label={`下载 ${displayName}`}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" />
-          </svg>
-        </a>
-      )}
+      <a
+        className="grid size-8 shrink-0 place-items-center rounded-[8px] bg-transparent text-ink-muted no-underline transition-[background-color,color] duration-140 hover:bg-quote-surface hover:text-ink focus-visible:bg-quote-surface focus-visible:text-ink motion-reduce:transition-none [&_svg]:size-4 [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]"
+        href={item.download_url}
+        target="_blank"
+        rel="noopener noreferrer"
+        download={displayName}
+        title="下载原文件"
+        aria-label={`下载 ${displayName}`}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" />
+        </svg>
+      </a>
     </div>
   );
 }
@@ -720,29 +694,20 @@ function PhotoGridTile({
         active ? 'border-gold ring-1 ring-gold' : 'border-line'
       }`}
     >
-      {item.url ? (
-        <button
-          type="button"
-          className="block size-full cursor-zoom-in border-0 bg-transparent p-0"
-          aria-label={`预览图片：${displayName}`}
-          title={displayName}
-          onClick={onPreview}
-        >
-          <img
-            src={item.url}
-            alt={displayName}
-            loading="lazy"
-            className="block size-full object-cover"
-          />
-        </button>
-      ) : (
-        <div
-          className="grid size-full place-items-center text-xs text-ink-muted"
-          title={displayName}
-        >
-          图片不可用
-        </div>
-      )}
+      <button
+        type="button"
+        className="block size-full cursor-zoom-in border-0 bg-transparent p-0 focus-visible:outline-gold focus-visible:-outline-offset-2"
+        aria-label={`预览图片：${displayName}`}
+        title={displayName}
+        onClick={onPreview}
+      >
+        <img
+          src={item.url}
+          alt={displayName}
+          loading="lazy"
+          className="block size-full object-cover"
+        />
+      </button>
 
       <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-gradient-to-t from-tray-close-bg/90 via-tray-close-bg/45 to-transparent px-2 pt-5 pb-1.5 text-[11.5px] leading-4 text-on-scrim tabular-nums">
         <span className="truncate">

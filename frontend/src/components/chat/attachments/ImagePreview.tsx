@@ -132,7 +132,7 @@ export function ImageLightbox({
             ))}
           {image.downloadURL !== undefined ? (
             <ImageViewer
-              key={image.url}
+              key={`${preview.index}:${image.url}`}
               url={image.url}
               name={image.name}
               downloadURL={image.downloadURL}

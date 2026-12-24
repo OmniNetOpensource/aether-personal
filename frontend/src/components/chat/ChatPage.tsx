@@ -126,7 +126,7 @@ export function ChatPage() {
               speechStatus === 'paused') && (
               <button
                 type="button"
-                className="inline-flex h-[38px] items-center gap-[6px] rounded-full border border-dock-border bg-dock-bg pr-[12px] pl-[11px] text-[13.5px] font-medium text-ink shadow-dock backdrop-blur-[12px] transition-[background-color,scale] duration-[150ms] ease-out hover:bg-dock-hover active:scale-[0.96] motion-reduce:transition-none"
+                className="inline-flex h-[38px] items-center gap-[6px] rounded-full border border-dock-border bg-dock-bg pr-[12px] pl-[11px] text-[13.5px] font-medium text-ink shadow-dock backdrop-blur-[12px] transition-[background-color,scale] duration-[150ms] ease-out hover:bg-dock-hover active:scale-[0.96] motion-reduce:transition-none max-[430px]:w-[38px] max-[430px]:justify-center max-[430px]:px-0"
                 aria-label="回到正在朗读的消息"
                 title="回到正在朗读的消息"
                 onClick={() => {
@@ -160,7 +160,7 @@ export function ChatPage() {
                     }`}
                   />
                 </span>
-                <span>
+                <span className="max-[430px]:hidden">
                   {speechStatus === 'loading'
                     ? '生成中'
                     : speechStatus === 'paused'
