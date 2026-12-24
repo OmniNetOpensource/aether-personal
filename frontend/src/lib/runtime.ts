@@ -195,6 +195,29 @@ export const loginAtom = appRuntime.fn<{
   ),
 );
 
+export const sendLoginSmsCodeAtom = appRuntime.fn<{
+  readonly phone: string;
+  readonly turnstileToken: string;
+}>()((args, get) =>
+  withChatSession(get, (session) => session.sendLoginSmsCode(args.phone, args.turnstileToken)),
+);
+
+export const loginWithSmsAtom = appRuntime.fn<{
+  readonly phone: string;
+  readonly code: string;
+}>()((args, get) =>
+  withChatSession(get, (session) => session.loginWithSms(args.phone, args.code)),
+);
+
+export const sendBindPhoneSmsCodeAtom = appRuntime.fn<{
+  readonly phone: string;
+}>()((args, get) => withChatSession(get, (session) => session.sendBindPhoneSmsCode(args.phone)));
+
+export const bindPhoneAtom = appRuntime.fn<{
+  readonly phone: string;
+  readonly code: string;
+}>()((args, get) => withChatSession(get, (session) => session.bindPhone(args.phone, args.code)));
+
 export const updateAccountAtom = appRuntime.fn<{
   readonly username?: string;
   readonly currentPassword?: string;

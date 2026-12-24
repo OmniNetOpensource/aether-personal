@@ -14,9 +14,10 @@ import {
   PendingFormRequestSchema,
 } from './serverEvents.js';
 
-// AuthConfigSchema 描述未登录页所需的开发登录开关与生产 Turnstile 站点密钥。
+// AuthConfigSchema 描述未登录页所需的开发登录开关、手机验证码开关与生产 Turnstile 站点密钥。
 export const AuthConfigSchema = Schema.Struct({
   dev_login: Schema.Boolean,
+  sms_login: Schema.optional(Schema.Boolean),
   turnstile_site_key: Schema.optional(Schema.String),
 });
 export type AuthConfig = typeof AuthConfigSchema.Type;
@@ -28,16 +29,21 @@ export const AuthTokenSchema = Schema.Struct({
 });
 export type AuthToken = typeof AuthTokenSchema.Type;
 
-// AuthSessionSchema 描述当前会话对应的用户名与沙箱工作区可用状态。
+// AuthSessionSchema 描述当前会话对应的用户名、脱敏手机号、密码状态、短信能力与沙箱工作区可用状态。
 export const AuthSessionSchema = Schema.Struct({
   username: Schema.String,
+  phone: Schema.optional(Schema.String),
+  has_password: Schema.optional(Schema.Boolean),
+  sms_login: Schema.optional(Schema.Boolean),
   sandbox_available: Schema.Boolean,
 });
 export type AuthSession = typeof AuthSessionSchema.Type;
 
-// AuthAccountSchema 描述自助修改用户名或密码成功后返回的最新用户名。
+// AuthAccountSchema 描述自助修改用户名、密码或绑定手机号成功后返回的最新账号状态。
 export const AuthAccountSchema = Schema.Struct({
   username: Schema.String,
+  phone: Schema.optional(Schema.String),
+  has_password: Schema.optional(Schema.Boolean),
 });
 export type AuthAccount = typeof AuthAccountSchema.Type;
 
@@ -46,6 +52,12 @@ export interface UpdateAccountInput {
   readonly username?: string;
   readonly currentPassword?: string;
   readonly newPassword?: string;
+}
+
+// normalizeChinaPhone 清洗空白与短横线并去除可选 +86 前缀，返回合法的 11 位中国大陆手机号，无效返回空串。
+export function normalizeChinaPhone(input: string): string {
+  const cleaned = input.replace(/[\s-]+/g, '').replace(/^\+?86(?=\d{11}$)/, '');
+  return /^1[3-9]\d{9}$/.test(cleaned) ? cleaned : '';
 }
 
 // InitialMessagesSchema 描述首屏拉取的最新一页历史、实时推送游标、Main 运行态与当前状态文案、待填凭据与待填表单请求。
@@ -214,6 +226,77 @@ export function loginAccountEffect(
       );
     }
     return result.data;
+  });
+}
+
+// sendLoginSmsCodeEffect 校验安全验证后向中国大陆手机号发送登录/注册验证码。
+export function sendLoginSmsCodeEffect(
+  phone: string,
+  turnstileToken: string,
+): Effect.Effect<void, HttpApiError | NetworkError, ApiClient> {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    yield* api.requestPublicVoid('/api/auth/sms/send', {
+      method: 'POST',
+      body: HttpBody.jsonUnsafe({
+        phone,
+        turnstile_token: turnstileToken,
+      }),
+      fallbackError: '发送验证码失败，请稍后重试',
+    });
+  });
+}
+
+// verifyLoginSmsCodeEffect 提交手机号与 6 位验证码完成登录或自动建号。
+export function verifyLoginSmsCodeEffect(
+  phone: string,
+  code: string,
+): Effect.Effect<AuthToken, PublicJsonError, ApiClient> {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    const result = yield* api.requestPublicJson('/api/auth/sms/verify', AuthTokenSchema, {
+      method: 'POST',
+      body: HttpBody.jsonUnsafe({ phone, code }),
+      fallbackError: '验证失败，请稍后重试',
+    });
+    if (!result.ok) {
+      return yield* Effect.fail(
+        new HttpApiError({ status: result.status, message: '验证码错误或已过期' }),
+      );
+    }
+    return result.data;
+  });
+}
+
+// sendBindPhoneSmsCodeEffect 为当前登录账号发送绑定或换绑手机号验证码。
+export function sendBindPhoneSmsCodeEffect(
+  token: string,
+  phone: string,
+): Effect.Effect<void, AuthError | HttpApiError | NetworkError, ApiClient> {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    yield* api.requestVoid('/api/auth/account/phone/send', token, {
+      method: 'POST',
+      body: HttpBody.jsonUnsafe({ phone }),
+      fallbackError: '发送验证码失败，请稍后重试',
+    });
+  });
+}
+
+// bindAccountPhoneEffect 提交手机号与验证码将其绑定到当前登录账号。
+export function bindAccountPhoneEffect(
+  token: string,
+  phone: string,
+  code: string,
+): Effect.Effect<AuthAccount, ApiError, ApiClient> {
+  return Effect.gen(function* () {
+    const api = yield* ApiClient;
+    return yield* api.requestJson('/api/auth/account/phone/bind', token, AuthAccountSchema, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: HttpBody.jsonUnsafe({ phone, code }),
+      fallbackError: '绑定手机号失败，请稍后重试',
+    });
   });
 }
 

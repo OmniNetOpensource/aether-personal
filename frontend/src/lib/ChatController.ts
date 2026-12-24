@@ -14,6 +14,7 @@ import {
 import { ApiClient } from './api.js';
 import type { ApiError } from './api.js';
 import {
+  bindAccountPhoneEffect,
   devLoginEffect,
   fetchInitialMessagesEffect,
   fetchMessageContextEffect,
@@ -25,9 +26,12 @@ import {
   logoutAuthSessionEffect,
   registerAccountEffect,
   searchMessagesEffect,
+  sendBindPhoneSmsCodeEffect,
+  sendLoginSmsCodeEffect,
   sendMessageEffect,
   setMessageBookmarkEffect,
   updateAccountEffect,
+  verifyLoginSmsCodeEffect,
 } from './chatApi.js';
 import type {
   AuthAccount,
@@ -112,8 +116,11 @@ export interface ChatState {
   readonly latestResetSeq: number;
   readonly bookmarkOverrides: Readonly<Record<string, boolean>>;
   readonly username: string;
+  readonly phone: string;
+  readonly hasPassword: boolean;
   readonly iconURL: string;
   readonly devLoginAvailable: boolean;
+  readonly smsLoginAvailable: boolean;
   readonly sandboxAvailable: boolean;
   readonly turnstileSiteKey: string;
   readonly error: string | null;
@@ -141,8 +148,11 @@ export const initialChatState: ChatState = {
   latestResetSeq: 0,
   bookmarkOverrides: {},
   username: '',
+  phone: '',
+  hasPassword: true,
   iconURL: '/app-icon.png',
   devLoginAvailable: false,
+  smsLoginAvailable: false,
   sandboxAvailable: false,
   turnstileSiteKey: '',
   error: null,
@@ -243,6 +253,13 @@ export interface ChatSession {
     password: string,
     turnstileToken: string,
   ) => Effect.Effect<void, ChatCommandError>;
+  readonly sendLoginSmsCode: (
+    phone: string,
+    turnstileToken: string,
+  ) => Effect.Effect<void, ChatCommandError>;
+  readonly loginWithSms: (phone: string, code: string) => Effect.Effect<void, ChatCommandError>;
+  readonly sendBindPhoneSmsCode: (phone: string) => Effect.Effect<void, ChatCommandError>;
+  readonly bindPhone: (phone: string, code: string) => Effect.Effect<AuthAccount, ChatCommandError>;
   readonly updateAccount: (
     input: UpdateAccountInput,
   ) => Effect.Effect<AuthAccount, ChatCommandError>;
@@ -546,6 +563,8 @@ export const makeChatSession: Effect.Effect<
     yield* updateState((state) => ({
       ...state,
       token: null,
+      phone: '',
+      hasPassword: true,
       connected: false,
       sandboxAvailable: false,
       mainThinking: false,
@@ -782,6 +801,7 @@ export const makeChatSession: Effect.Effect<
       yield* updateState((state) => ({
         ...state,
         devLoginAvailable: config.dev_login,
+        smsLoginAvailable: config.sms_login === true,
         turnstileSiteKey: config.turnstile_site_key ?? '',
         initializing: shouldDevLogin ? state.initializing : false,
       }));
@@ -949,6 +969,9 @@ export const makeChatSession: Effect.Effect<
                 ...state,
                 token,
                 username: session.username,
+                phone: session.phone ?? '',
+                hasPassword: session.has_password !== false,
+                smsLoginAvailable: session.sms_login === true || state.smsLoginAvailable,
                 sandboxAvailable: session.sandbox_available,
                 mainThinking: initial.main_thinking,
                 currentStatus: resolveCurrentStatus(initial.main_thinking, initial.current_status),
@@ -1429,6 +1452,39 @@ export const makeChatSession: Effect.Effect<
     login: (username, password, turnstileToken) =>
       completeLogin(loginAccountEffect(username.trim(), password, turnstileToken)),
 
+    sendLoginSmsCode: (phone, turnstileToken) =>
+      provideApi(sendLoginSmsCodeEffect(phone.trim(), turnstileToken)),
+
+    loginWithSms: (phone, code) =>
+      completeLogin(verifyLoginSmsCodeEffect(phone.trim(), code.trim())),
+
+    sendBindPhoneSmsCode: (phone) =>
+      Effect.gen(function* () {
+        const current = yield* getState;
+        if (!current.token) {
+          return yield* Effect.fail(new AuthError({ message: '请先登录' }));
+        }
+        yield* provideApi(sendBindPhoneSmsCodeEffect(current.token, phone.trim()));
+      }),
+
+    bindPhone: (phone, code) =>
+      Effect.gen(function* () {
+        const current = yield* getState;
+        if (!current.token) {
+          return yield* Effect.fail(new AuthError({ message: '请先登录' }));
+        }
+        const updated = yield* provideApi(
+          bindAccountPhoneEffect(current.token, phone.trim(), code.trim()),
+        );
+        yield* updateState((state) => ({
+          ...state,
+          username: updated.username,
+          phone: updated.phone ?? state.phone,
+          hasPassword: updated.has_password ?? state.hasPassword,
+        }));
+        return updated;
+      }),
+
     updateAccount: (input) =>
       Effect.gen(function* () {
         const current = yield* getState;
@@ -1440,6 +1496,8 @@ export const makeChatSession: Effect.Effect<
         yield* updateState((state) => ({
           ...state,
           username: updated.username,
+          phone: updated.phone ?? state.phone,
+          hasPassword: updated.has_password ?? state.hasPassword,
         }));
         return updated;
       }),
