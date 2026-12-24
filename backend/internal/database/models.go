@@ -133,6 +133,7 @@ type FormRequest struct {
 	MessageID   *uuid.UUID
 	Component   string
 	Draft       []byte
+	Summary     string
 }
 
 type LoginRateLimit struct {
