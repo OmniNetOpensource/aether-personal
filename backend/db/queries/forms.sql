@@ -35,9 +35,15 @@ SET status = $3, resolved_at = now(), draft = NULL
 WHERE id = $1 AND user_id = $2 AND status = 'pending'
 RETURNING id, title, description, submit_label, fields, status, created_at, resolved_at, component;
 
+-- name: SaveFormSummary :exec
+-- 在同一提交事务内写入表单脱敏摘要，供历史消息的折叠回执直接展开回看。
+UPDATE form_requests
+SET summary = $3
+WHERE id = $1 AND user_id = $2;
+
 -- name: InsertVisibleFormMessage :one
 -- 写入用户提交表单后的消息行：对聊天界面展示脱敏后的 user_text，同时将真实提交载荷保存在 content 中供 Main 继续执行。
 INSERT INTO messages (user_id, role, content, sender, visible)
 VALUES ($1, 'user', $2, 'user', true)
 RETURNING id, role, sender, client_message_id, content, created_at,
-    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor, ''::text AS form_status, false::boolean AS bookmarked;
+    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor, ''::text AS form_status, ''::text AS form_summary, false::boolean AS bookmarked;

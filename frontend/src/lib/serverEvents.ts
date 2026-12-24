@@ -79,6 +79,7 @@ export const ChatMessageRowSchema = Schema.Struct({
   form_status: Schema.optional(
     Schema.Literals(['pending', 'submitted', 'cancelled', 'superseded']),
   ),
+  form_summary: Schema.optional(Schema.String),
   questions: Schema.optional(Schema.Array(MessageQuestionSchema)),
   bookmarked: Schema.optional(Schema.Boolean),
 });

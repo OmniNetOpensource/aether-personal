@@ -11,12 +11,9 @@ import {
   syncQuestionMessageAtom,
 } from '../../lib/runtime.js';
 import type { MessageQuestion } from '../../lib/serverEvents.js';
-import {
-  InteractionContext,
-  InteractionMessage,
-  QuestionPosition,
-} from '../chat/forms/context.js';
+import { InteractionContext, InteractionMessage, QuestionPosition } from '../chat/forms/context.js';
 import { GrowingText } from '../chat/forms/FormFields.js';
+import { InteractionReceipt } from './InteractionReceipt.js';
 
 export type QuestionComponentName = 'Question' | 'Choice' | 'MultiChoice' | 'QuickReply';
 
@@ -60,10 +57,7 @@ const openUIIdent = /^[a-zA-Z_]\w*$/;
 // isQuestionComponent 判断 OpenUI 组件名是否属于走独立 message_questions 生命周期的四类问答组件。
 export function isQuestionComponent(name: unknown): name is QuestionComponentName {
   return (
-    name === 'Question' ||
-    name === 'Choice' ||
-    name === 'MultiChoice' ||
-    name === 'QuickReply'
+    name === 'Question' || name === 'Choice' || name === 'MultiChoice' || name === 'QuickReply'
   );
 }
 
@@ -121,6 +115,122 @@ export function resolveQuestionState({
   };
 }
 
+// buildQuestionReceiptBody 为已回答或已跳过的四类问答卡片渲染只读说明与全部候选项，并轻度标出用户当时选中的条目。
+function buildQuestionReceiptBody(
+  kind: QuestionComponentName,
+  spec: QuestionSpec,
+  status: 'answered' | 'skipped',
+  answer: string,
+) {
+  const description = spec.description?.trim() || '';
+  const choices = (spec.choices ?? []).flatMap((choice) => {
+    const label = choice.label?.trim();
+    return label
+      ? [
+          {
+            label,
+            description: choice.description?.trim() || '',
+            detail: choice.detail?.trim() || '',
+            summary: choice.summary?.trim() || '',
+          },
+        ]
+      : [];
+  });
+  const options = (spec.options ?? []).map((item) => item.trim()).filter(Boolean);
+  if (!description && choices.length === 0 && options.length === 0) return null;
+
+  const trimmedAnswer = status === 'answered' ? answer.trim() : '';
+  const selectedMulti =
+    kind === 'MultiChoice' && trimmedAnswer
+      ? new Set(trimmedAnswer.split('、').map((item) => item.trim()))
+      : null;
+  const isSelected = (label: string) =>
+    trimmedAnswer !== '' &&
+    (selectedMulti ? selectedMulti.has(label) || trimmedAnswer === label : trimmedAnswer === label);
+
+  return (
+    <>
+      {description && (
+        <p className="m-0 text-sm leading-[21px] whitespace-pre-wrap text-ink-secondary [overflow-wrap:anywhere]">
+          {description}
+        </p>
+      )}
+      {choices.length > 0 && (
+        <ul className="flex min-w-0 flex-col gap-1.5">
+          {choices.map((choice, index) => {
+            const selected = isSelected(choice.label);
+            return (
+              <li
+                key={`${choice.label}:${index}`}
+                className={`flex min-w-0 items-start justify-between gap-3 rounded-md px-2.5 py-2 ${selected ? 'bg-surface-muted text-ink' : 'text-ink-secondary'}`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`text-sm leading-[21px] [overflow-wrap:anywhere] ${selected ? 'font-medium text-ink' : 'font-normal text-ink-secondary'}`}
+                    >
+                      {choice.label}
+                    </span>
+                    {selected && (
+                      <svg
+                        role="img"
+                        aria-label="已选"
+                        viewBox="0 0 24 24"
+                        className="size-3.5 shrink-0 fill-none stroke-current stroke-[2] text-ink [stroke-linecap:round] [stroke-linejoin:round]"
+                      >
+                        <path d="M5 13l4 4L19 7" />
+                      </svg>
+                    )}
+                  </div>
+                  {choice.description && (
+                    <div className="mt-0.5 text-[13px] leading-5 text-ink-muted [overflow-wrap:anywhere]">
+                      {choice.description}
+                    </div>
+                  )}
+                  {choice.summary && (
+                    <div className="mt-0.5 text-[13px] leading-5 text-ink-secondary [overflow-wrap:anywhere]">
+                      {choice.summary}
+                    </div>
+                  )}
+                </div>
+                {choice.detail && (
+                  <span className="shrink-0 text-right text-sm leading-[21px] font-medium tabular-nums text-ink">
+                    {choice.detail}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {choices.length === 0 && options.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {options.map((option, index) => {
+            const selected = isSelected(option);
+            return (
+              <span
+                key={`${option}:${index}`}
+                className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-3 py-1 text-[13px] leading-5 [overflow-wrap:anywhere] ${selected ? 'border-line-strong bg-surface-muted font-medium text-ink' : 'border-line text-ink-secondary'}`}
+              >
+                {selected && (
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    className="size-3 shrink-0 fill-none stroke-current stroke-[2.2] [stroke-linecap:round] [stroke-linejoin:round]"
+                  >
+                    <path d="M5 13l4 4L19 7" />
+                  </svg>
+                )}
+                {option}
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
 // QuestionCard 独立管理单道问答（Question/Choice/MultiChoice/QuickReply）的回答与跳过请求，多题并行且互不干扰。
 export function QuestionCard({
   kind,
@@ -169,20 +279,13 @@ export function QuestionCard({
   const [error, setError] = useState('');
   const inFlight = useRef(false);
 
-  // 已回答或已跳过态直接折叠为紧凑只读条，禁止再次回答。
+  // 已回答或已跳过态折叠为只读回执条，支持展开回看原说明与候选项，始终禁止再次回答。
   if (state.kind === 'answered') {
-    const badge =
-      state.status === 'skipped' ? '已跳过' : kind === 'Choice' ? '已选择' : '已回答';
+    const badge = state.status === 'skipped' ? '已跳过' : kind === 'Choice' ? '已选择' : '已回答';
     return (
-      <div className="ui-receipt">
-        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{spec.title}</span>
-        <span className="ui-badge shrink-0">{badge}</span>
-        {state.answer && (
-          <p className="w-full text-sm leading-[21px] font-normal whitespace-pre-wrap text-ink-secondary [overflow-wrap:anywhere]">
-            {state.answer}
-          </p>
-        )}
-      </div>
+      <InteractionReceipt title={spec.title} badge={badge} subtitle={state.answer || undefined}>
+        {buildQuestionReceiptBody(kind, spec, state.status, state.answer)}
+      </InteractionReceipt>
     );
   }
 

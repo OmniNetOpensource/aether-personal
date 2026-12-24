@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/agent"
+	"github.com/OmniNetOpensource/aether-personal/backend/internal/aliyun"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/analytics"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/config"
 	"github.com/OmniNetOpensource/aether-personal/backend/internal/database"
@@ -32,6 +33,7 @@ type server struct {
 	httpClient         *http.Client
 	speechHTTPClient   *http.Client
 	amapHTTPClient     *http.Client
+	smsClient          *aliyun.Client
 	previewClient      *http.Client
 	previewSlots       chan struct{}
 	cfAccess           *cfAccessVerifier
@@ -50,6 +52,10 @@ type server struct {
 // NewHandler 装配聊天与管理接口；聊天输入落库后直接唤醒本机 Agent 执行器并经 Redis 广播聊天推送，排空时摘流并在关闭 HTTP 时断开 WebSocket。
 func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, redisClient *redis.Client, appConfig config.Config, serviceSettings *services.Store, agents *agent.Executor, objectStore *storage.Store, pushService *push.Service, analyticsSink *analytics.Sink) http.Handler {
 	httpClient := &http.Client{Timeout: 10 * time.Second}
+	var smsClient *aliyun.Client
+	if appConfig.SMS.Enabled() {
+		smsClient = aliyun.NewClient(appConfig.SMS.AccessKeyID, appConfig.SMS.AccessKeySecret, aliyunSMSTimeout)
+	}
 	s := &server{
 		wsCtx:        wsCtx,
 		drainCtx:     drainCtx,
@@ -58,6 +64,7 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 		queries:      database.New(databasePool),
 		appConfig:    appConfig,
 		httpClient:   httpClient,
+		smsClient:    smsClient,
 		speechHTTPClient: &http.Client{
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
@@ -130,7 +137,11 @@ func NewHandler(wsCtx, drainCtx context.Context, databasePool *pgxpool.Pool, red
 	mux.HandleFunc("GET /api/auth/config", s.getAuthConfig)
 	mux.HandleFunc("POST /api/auth/register", s.registerAuthAccount)
 	mux.HandleFunc("POST /api/auth/login", s.loginAuthAccount)
+	mux.HandleFunc("POST /api/auth/sms/send", s.sendLoginSMSCode)
+	mux.HandleFunc("POST /api/auth/sms/verify", s.verifyLoginSMSCode)
 	mux.HandleFunc("PATCH /api/auth/account", s.requireChatSession(s.updateAuthAccount))
+	mux.HandleFunc("POST /api/auth/account/phone/send", s.requireChatSession(s.sendBindPhoneSMSCode))
+	mux.HandleFunc("POST /api/auth/account/phone/bind", s.requireChatSession(s.bindAccountPhone))
 	mux.HandleFunc("POST /api/auth/dev-login", s.devLogin)
 	mux.HandleFunc("GET /api/auth/session", s.requireChatSession(s.getAuthSession))
 	mux.HandleFunc("POST /api/auth/logout", s.requireChatSession(s.logoutAuthSession))

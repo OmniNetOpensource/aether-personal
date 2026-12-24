@@ -142,6 +142,60 @@ func (s *server) reserveLoginRateLimits(ctx context.Context, ipHash, usernameHas
 	return 0, ""
 }
 
+// reserveSMSSendRateLimits 在生产环境按单手机号、来源 IP 与全站日预算四重限流，防止短信轰炸与恶意盗刷。
+func (s *server) reserveSMSSendRateLimits(ctx context.Context, ipHash, phoneHash [32]byte, ipValid bool) (int, string) {
+	if s.appConfig.AppEnv != "prod" {
+		return 0, ""
+	}
+	globalHash := sha256.Sum256(nil)
+	limits := []database.UseLoginRateLimitParams{
+		{Scope: "sms_send_phone_minute", KeyHash: phoneHash[:], WindowSeconds: 60, MaxAttempts: 1},
+		{Scope: "sms_send_phone_day", KeyHash: phoneHash[:], WindowSeconds: 86400, MaxAttempts: 10},
+	}
+	if ipValid {
+		limits = append(limits, database.UseLoginRateLimitParams{
+			Scope: "sms_send_ip_hour", KeyHash: ipHash[:], WindowSeconds: 3600, MaxAttempts: 10,
+		})
+	}
+	limits = append(limits, database.UseLoginRateLimitParams{
+		Scope: "sms_send_global_day", KeyHash: globalHash[:], WindowSeconds: 86400, MaxAttempts: 200,
+	})
+	allowed, err := useLoginRateLimits(ctx, s.queries, limits)
+	if err != nil {
+		slog.Error("reserve sms send rate limit failed", "error", err)
+		return http.StatusServiceUnavailable, "短信服务暂不可用，请稍后再试"
+	}
+	if !allowed {
+		return http.StatusTooManyRequests, "发送过于频繁，请稍后再试"
+	}
+	return 0, ""
+}
+
+// reserveSMSVerifyRateLimits 在生产环境限制验证码提交频次，防止暴力枚举 6 位数字验证码。
+func (s *server) reserveSMSVerifyRateLimits(ctx context.Context, ipHash, phoneHash [32]byte, ipValid bool) (int, string) {
+	if s.appConfig.AppEnv != "prod" {
+		return 0, ""
+	}
+	limits := make([]database.UseLoginRateLimitParams, 0, 2)
+	if ipValid {
+		limits = append(limits, database.UseLoginRateLimitParams{
+			Scope: "sms_verify_ip_minute", KeyHash: ipHash[:], WindowSeconds: 60, MaxAttempts: 10,
+		})
+	}
+	limits = append(limits, database.UseLoginRateLimitParams{
+		Scope: "sms_verify_phone_15m", KeyHash: phoneHash[:], WindowSeconds: 900, MaxAttempts: 10,
+	})
+	allowed, err := useLoginRateLimits(ctx, s.queries, limits)
+	if err != nil {
+		slog.Error("reserve sms verify rate limit failed", "error", err)
+		return http.StatusServiceUnavailable, "验证服务暂不可用，请稍后再试"
+	}
+	if !allowed {
+		return http.StatusTooManyRequests, "尝试过于频繁，请稍后再试"
+	}
+	return 0, ""
+}
+
 // useLoginRateLimits 依序占用多个共享窗口；任一窗口达上限立即返回 false。
 func useLoginRateLimits(ctx context.Context, queries *database.Queries, limits []database.UseLoginRateLimitParams) (bool, error) {
 	for _, limit := range limits {

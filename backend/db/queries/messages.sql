@@ -37,10 +37,10 @@ RETURNING id, role, sender, client_message_id, content, created_at,
     WHERE c.user_id = sqlc.arg(user_id) AND c.status = 'pending'
       AND c.message_id IS NOT NULL AND EXISTS (SELECT 1 FROM inserted)
 )
-SELECT id, role, sender, client_message_id, content, created_at, change_cursor, ''::text AS form_status, false::boolean AS bookmarked FROM inserted
+SELECT id, role, sender, client_message_id, content, created_at, change_cursor, ''::text AS form_status, ''::text AS form_summary, false::boolean AS bookmarked FROM inserted
 UNION ALL
 SELECT id, role, sender, client_message_id, content, created_at,
-    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor, ''::text AS form_status, false::boolean AS bookmarked
+    coalesce(chat_updated_sequence, sequence)::bigint AS change_cursor, ''::text AS form_status, ''::text AS form_summary, false::boolean AS bookmarked
 FROM messages
 WHERE user_id = sqlc.arg(user_id) AND client_message_id = sqlc.arg(client_message_id)
     AND NOT EXISTS (SELECT 1 FROM inserted);
@@ -173,7 +173,7 @@ WHERE user_id = sqlc.arg(user_id)
 -- 连接已确认的变更序号之后，包含先占位、现在才公开的旧行。
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
     coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, c.status, '')::text AS form_status,
-    (b.message_id IS NOT NULL)::boolean AS bookmarked
+    coalesce(f.summary, '')::text AS form_summary, (b.message_id IS NOT NULL)::boolean AS bookmarked
 FROM messages AS m
 LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
 LEFT JOIN credential_requests c ON c.message_id = m.id AND c.user_id = m.user_id
@@ -185,7 +185,7 @@ LIMIT 100;
 -- name: ListChatRowsBefore :many
 SELECT m.id, m.role, m.sender, m.client_message_id, m.content, m.created_at,
     coalesce(m.chat_updated_sequence, m.sequence)::bigint AS change_cursor, coalesce(f.status, c.status, '')::text AS form_status,
-    (b.message_id IS NOT NULL)::boolean AS bookmarked
+    coalesce(f.summary, '')::text AS form_summary, (b.message_id IS NOT NULL)::boolean AS bookmarked
 FROM messages AS m
 LEFT JOIN form_requests f ON f.message_id = m.id AND f.user_id = m.user_id
 LEFT JOIN credential_requests c ON c.message_id = m.id AND c.user_id = m.user_id

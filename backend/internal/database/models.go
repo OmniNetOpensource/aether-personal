@@ -133,6 +133,7 @@ type FormRequest struct {
 	MessageID   *uuid.UUID
 	Component   string
 	Draft       []byte
+	Summary     string
 }
 
 type LoginRateLimit struct {
@@ -282,6 +283,7 @@ type User struct {
 	MainFailedThroughSequence *int64
 	MainLeaseEpoch            int64
 	PasswordHash              string
+	Phone                     *string
 }
 
 type UserCredential struct {

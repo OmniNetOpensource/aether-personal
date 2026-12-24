@@ -30,6 +30,7 @@ var allowedEvents = map[string]struct{}{
 	"copy_message":               {},
 	"bookmark_message":           {},
 	"quote_message":              {},
+	"open_shared_files":          {},
 	"open_bookmarks":             {},
 	"open_history_search":        {},
 	"open_credentials":           {},

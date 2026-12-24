@@ -1,4 +1,4 @@
-// 本文件组合聊天列表、输入框、收藏架、历史搜索与账号入口；状态通过 Effect Atom 细粒度订阅。
+// 本文件组合聊天列表、输入框、收发文件、收藏架、历史搜索与账号入口；状态通过 Effect Atom 细粒度订阅。
 
 import { Exit } from 'effect';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -13,6 +13,7 @@ import { FormSessionProvider } from './forms/FormSessionProvider.js';
 import { ChatMessageList, type ChatJumpRequest } from './messages/ChatMessageList.js';
 import { MessageComposer } from './composer/MessageComposer.js';
 import { ChatBookmarks } from './bookmarks/ChatBookmarks.js';
+import { ChatSharedFiles } from './files/ChatSharedFiles.js';
 import { ChatHistorySearch } from './history/ChatHistorySearch.js';
 import type { ChatJumpTarget } from './history/ChatHistoryContext.js';
 import { ChatAccountSettings } from './account/ChatAccountSettings.js';
@@ -28,6 +29,7 @@ export function ChatPage() {
 
   const composer = useRef<MessageComposerHandle | null>(null);
   const accountWrap = useRef<HTMLDivElement>(null);
+  const [filesOpen, setFilesOpen] = useState(false);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -42,6 +44,7 @@ export function ChatPage() {
 
   // 关闭当前阅读弹窗并将目标消息交给主聊天流定位高亮；序号独立维护以便消费后立即释放预取上下文。
   const jumpToMessage = (target: ChatJumpTarget) => {
+    setFilesOpen(false);
     setBookmarksOpen(false);
     setSearchOpen(false);
     jumpSeqRef.current += 1;
@@ -123,7 +126,7 @@ export function ChatPage() {
               speechStatus === 'paused') && (
               <button
                 type="button"
-                className="inline-flex h-[38px] items-center gap-[6px] rounded-full border border-dock-border bg-dock-bg pr-[12px] pl-[11px] text-[13.5px] font-medium text-ink shadow-dock backdrop-blur-[12px] transition-[background-color,scale] duration-[150ms] ease-out hover:bg-dock-hover active:scale-[0.96] motion-reduce:transition-none"
+                className="inline-flex h-[38px] items-center gap-[6px] rounded-full border border-dock-border bg-dock-bg pr-[12px] pl-[11px] text-[13.5px] font-medium text-ink shadow-dock backdrop-blur-[12px] transition-[background-color,scale] duration-[150ms] ease-out hover:bg-dock-hover active:scale-[0.96] motion-reduce:transition-none max-[430px]:w-[38px] max-[430px]:justify-center max-[430px]:px-0"
                 aria-label="回到正在朗读的消息"
                 title="回到正在朗读的消息"
                 onClick={() => {
@@ -157,7 +160,7 @@ export function ChatPage() {
                     }`}
                   />
                 </span>
-                <span>
+                <span className="max-[430px]:hidden">
                   {speechStatus === 'loading'
                     ? '生成中'
                     : speechStatus === 'paused'
@@ -172,6 +175,24 @@ export function ChatPage() {
               role="toolbar"
               aria-label="快捷工具"
             >
+              <button
+                type="button"
+                className={`${actionButtonBaseClass} bg-transparent text-ink-muted`}
+                aria-label="收发文件"
+                title="收发文件"
+                aria-haspopup="dialog"
+                aria-expanded={filesOpen}
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  setAccountOpen(false);
+                  setFilesOpen(true);
+                  trackEvent('open_shared_files');
+                }}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9.5Z" />
+                </svg>
+              </button>
               <button
                 type="button"
                 className={`${actionButtonBaseClass} bg-transparent text-ink-muted`}
@@ -332,6 +353,7 @@ export function ChatPage() {
           }}
         />
       )}
+      {filesOpen && <ChatSharedFiles onClose={() => setFilesOpen(false)} onJump={jumpToMessage} />}
       {bookmarksOpen && (
         <ChatBookmarks onClose={() => setBookmarksOpen(false)} onJump={jumpToMessage} />
       )}

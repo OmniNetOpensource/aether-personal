@@ -54,9 +54,27 @@ type CreateUserWithPasswordParams struct {
 	PasswordHash string
 }
 
-// 本文件是用户认证的查询集合：用户名与密码注册/登录、自助改名改密、会话创建与续期，以及跨实例认证限流（sqlc 据此生成代码）。
+// 本文件是用户认证的查询集合：用户名与密码注册/登录、手机号验证码建号与绑定、自助改名改密、会话创建与续期，以及跨实例认证限流（sqlc 据此生成代码）。
 func (q *Queries) CreateUserWithPassword(ctx context.Context, arg CreateUserWithPasswordParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, createUserWithPassword, arg.Username, arg.PasswordHash)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const createUserWithPhone = `-- name: CreateUserWithPhone :one
+INSERT INTO users (username, password_hash, phone)
+VALUES ($1, '', $2)
+RETURNING id
+`
+
+type CreateUserWithPhoneParams struct {
+	Username string
+	Phone    *string
+}
+
+func (q *Queries) CreateUserWithPhone(ctx context.Context, arg CreateUserWithPhoneParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, createUserWithPhone, arg.Username, arg.Phone)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
@@ -94,22 +112,35 @@ func (q *Queries) ExtendSession(ctx context.Context, id uuid.UUID) error {
 }
 
 const getActiveSession = `-- name: GetActiveSession :one
-SELECT sessions.id, sessions.user_id, users.username
+SELECT
+    sessions.id,
+    sessions.user_id,
+    users.username,
+    users.phone,
+    (users.password_hash <> '') AS has_password
 FROM sessions
 JOIN users ON users.id = sessions.user_id
 WHERE sessions.token_hash = $1 AND sessions.expires_at > now()
 `
 
 type GetActiveSessionRow struct {
-	ID       uuid.UUID
-	UserID   uuid.UUID
-	Username string
+	ID          uuid.UUID
+	UserID      uuid.UUID
+	Username    string
+	Phone       *string
+	HasPassword bool
 }
 
 func (q *Queries) GetActiveSession(ctx context.Context, tokenHash []byte) (GetActiveSessionRow, error) {
 	row := q.db.QueryRow(ctx, getActiveSession, tokenHash)
 	var i GetActiveSessionRow
-	err := row.Scan(&i.ID, &i.UserID, &i.Username)
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Username,
+		&i.Phone,
+		&i.HasPassword,
+	)
 	return i, err
 }
 
@@ -130,6 +161,25 @@ func (q *Queries) GetUserAuthForUpdate(ctx context.Context, id uuid.UUID) (GetUs
 	row := q.db.QueryRow(ctx, getUserAuthForUpdate, id)
 	var i GetUserAuthForUpdateRow
 	err := row.Scan(&i.Username, &i.PasswordHash)
+	return i, err
+}
+
+const getUserByPhone = `-- name: GetUserByPhone :one
+SELECT id, username, phone
+FROM users
+WHERE phone = $1
+`
+
+type GetUserByPhoneRow struct {
+	ID       uuid.UUID
+	Username string
+	Phone    *string
+}
+
+func (q *Queries) GetUserByPhone(ctx context.Context, phone *string) (GetUserByPhoneRow, error) {
+	row := q.db.QueryRow(ctx, getUserByPhone, phone)
+	var i GetUserByPhoneRow
+	err := row.Scan(&i.ID, &i.Username, &i.Phone)
 	return i, err
 }
 
@@ -178,6 +228,22 @@ type UpdateUserCredentialsParams struct {
 
 func (q *Queries) UpdateUserCredentials(ctx context.Context, arg UpdateUserCredentialsParams) error {
 	_, err := q.db.Exec(ctx, updateUserCredentials, arg.ID, arg.Username, arg.PasswordHash)
+	return err
+}
+
+const updateUserPhone = `-- name: UpdateUserPhone :exec
+UPDATE users
+SET phone = $2
+WHERE id = $1
+`
+
+type UpdateUserPhoneParams struct {
+	ID    uuid.UUID
+	Phone *string
+}
+
+func (q *Queries) UpdateUserPhone(ctx context.Context, arg UpdateUserPhoneParams) error {
+	_, err := q.db.Exec(ctx, updateUserPhone, arg.ID, arg.Phone)
 	return err
 }
 

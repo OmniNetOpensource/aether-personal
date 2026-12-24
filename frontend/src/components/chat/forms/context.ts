@@ -53,7 +53,7 @@ export const InteractionContext = createContext<{
 // OpenUI 组件从真实消息取得身份与问题列表，模型无法自定义请求 ID、终态或发送权限。
 export const InteractionMessage = createContext<Pick<
   ChatMessage,
-  'id' | 'formStatus' | 'questions' | 'isStreaming'
+  'id' | 'formStatus' | 'formSummary' | 'questions' | 'isStreaming'
 > | null>(null);
 
 // OpenUIBlockMeta 区分当前块在消息中的问题偏移与是否为末尾单槽交互块。
